@@ -435,11 +435,12 @@ func evalFunctionLiteral(fl *ast.FunctionLiteral, env *object.Environment) objec
 	params := make([]*ast.Identifier, len(fl.Parameters))
 	copy(params, fl.Parameters)
 	fn := &object.Function{
-		Parameters: params,
-		Body:       fl.Body,
-		Env:        env,
-		Name:       fl.Name,
-		ReturnType: fl.ReturnType,
+		Parameters:  params,
+		Body:        fl.Body,
+		Env:         env,
+		Name:        fl.Name,
+		ReturnType:  fl.ReturnType,
+		Alternative: fl.Alternative,
 	}
 	// 命名函数：把函数名绑定到当前环境，支持递归调用
 	if fl.Name != "" {
@@ -684,6 +685,15 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 			return err
 		}
 		extended := extendFunctionEnvWith(fn, args, env)
+
+		// fn f() { ... } else { ... }：else 在函数体执行完后运行（含提前 return）
+		// 用 defer 保证所有返回路径都会执行，且不影响返回值
+		if fn.Alternative != nil {
+			defer func() {
+				Eval(fn.Alternative, extended)
+			}()
+		}
+
 		result := unwrapReturnValue(Eval(fn.Body, extended))
 		if isError(result) {
 			return result
@@ -717,6 +727,14 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 		extended := extendFunctionEnv(fn.Fn, args)
 		extended.Define(thisKey, fn.Receiver)
 		extended.Define(superKey, fn.Class)
+
+		// 方法的 else 分支：方法体执行完后运行
+		if fn.Fn.Alternative != nil {
+			defer func() {
+				Eval(fn.Fn.Alternative, extended)
+			}()
+		}
+
 		return unwrapReturnValue(Eval(fn.Fn.Body, extended))
 	case *object.Class:
 		// 类本身可被调用，作为构造函数（工厂模式）
@@ -728,6 +746,14 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 			extended := extendFunctionEnv(init, args)
 			extended.Define(thisKey, instance)
 			extended.Define(superKey, defClass)
+
+			// init 的 else 分支
+			if init.Alternative != nil {
+				defer func() {
+					Eval(init.Alternative, extended)
+				}()
+			}
+
 			result := unwrapReturnValue(Eval(init.Body, extended))
 			if isError(result) {
 				return result
@@ -1816,10 +1842,11 @@ func evalClassLiteral(cl *ast.ClassLiteral, env *object.Environment) object.Obje
 	methods := make(map[string]*object.Function)
 	for name, fn := range cl.Methods {
 		methods[name] = &object.Function{
-			Parameters: fn.Parameters,
-			Body:       fn.Body,
-			Env:        env,
-			Name:       name,
+			Parameters:  fn.Parameters,
+			Body:        fn.Body,
+			Env:         env,
+			Name:        name,
+			Alternative: fn.Alternative,
 		}
 	}
 
@@ -2048,6 +2075,14 @@ func instantiate(class *object.Class, args []object.Object) object.Object {
 		extended := extendFunctionEnv(init, args)
 		extended.Define(thisKey, instance)
 		extended.Define(superKey, defClass)
+
+		// init 的 else 分支：初始化完成后运行
+		if init.Alternative != nil {
+			defer func() {
+				Eval(init.Alternative, extended)
+			}()
+		}
+
 		result := unwrapReturnValue(Eval(init.Body, extended))
 		if isError(result) {
 			return result

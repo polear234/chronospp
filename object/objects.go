@@ -94,6 +94,8 @@ type Function struct {
 	Env        *Environment
 	Name       string
 	ReturnType string // C++ 风格返回类型，空串表示不检查
+	// Alternative 函数体的 else 分支：执行完（含提前 return）后运行
+	Alternative *ast.BlockStatement
 }
 
 func (f *Function) Type() ObjectType { return FUNCTION_OBJ }

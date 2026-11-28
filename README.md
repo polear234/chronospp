@@ -253,6 +253,26 @@ print(add(1, 2))               // 3
 print(mul(3, 4))               // 12
 ```
 
+#### 函数结束钩子
+
+```chronos
+fn loadFile() {
+    print("加载中...")
+    return 42
+} else {
+    print("加载完成（return 之后仍会执行）")
+}
+```
+
+`else` 在函数体执行完后运行，**提前 return 也会执行**，且不影响返回值：
+
+```chronos
+fn f() { return 42 } else { print("清理") }
+print(f())    // 先打印"清理"，再打印 42
+```
+
+适合做资源清理、日志收尾。函数体出错时也会执行。
+
 ### 类与继承
 
 ```chronos

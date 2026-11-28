@@ -244,6 +244,9 @@ type FunctionLiteral struct {
 	Name       string // 用于递归调用
 	ReturnType string   // C++ 风格返回类型：int add(...) 里的 "int"
 	TypeParams []string // 泛型类型参数：fn max<T>(...) 里的 ["T"]
+	// Alternative 可选的 else 分支：fn f() { ... } else { ... }
+	// 函数体执行完毕后（含 return 提前返回）执行，不影响返回值
+	Alternative *BlockStatement
 }
 
 func (fl *FunctionLiteral) expressionNode()      {}

@@ -669,6 +669,16 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 		return nil
 	}
 	lit.Body = p.parseBlockStatement()
+
+	// 可选 else：fn f() { ... } else { ... }
+	// 函数体执行完后运行，类似 C++ 的 RAII / Go 的 defer
+	if p.peekTokenIs(token.ELSE) {
+		p.nextToken() // curToken: } → else
+		if p.expectPeek(token.LBRACE) {
+			lit.Alternative = p.parseBlockStatement()
+		}
+	}
+
 	return lit
 }
 
@@ -1012,6 +1022,15 @@ func (p *Parser) parseMethod(name string, nameTok token.Token) *ast.FunctionLite
 		return nil
 	}
 	lit.Body = p.parseBlockStatement()
+
+	// 可选 else：方法体执行完后运行
+	if p.peekTokenIs(token.ELSE) {
+		p.nextToken()
+		if p.expectPeek(token.LBRACE) {
+			lit.Alternative = p.parseBlockStatement()
+		}
+	}
+
 	return lit
 }
 
