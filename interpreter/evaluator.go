@@ -516,6 +516,13 @@ func evalCallExpression(ce *ast.CallExpression, env *object.Environment) object.
 			if _, defined := env.Get(id.Value); !defined {
 				return evalStartCall(ce.Arguments, env)
 			}
+		case "startTime":
+			// 读最近一次 start() 的计时（毫秒）
+			//   startTime()      → 整体耗时
+			//   startTime(n)     → 第 n 个任务耗时（1 起）
+			if _, defined := env.Get(id.Value); !defined {
+				return evalStartTime(ce.Arguments)
+			}
 		case "map", "filter", "forEach", "reduce", "find":
 			// 数组高阶函数的「全局函数形态」：map(arr, fn)
 			// 仅当用户没有自定义同名函数时才生效，保证可覆盖

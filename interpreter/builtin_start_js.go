@@ -3,6 +3,8 @@
 package interpreter
 
 import (
+	"time"
+
 	"chronospp/ast"
 	"chronospp/object"
 )
@@ -20,13 +22,18 @@ func evalStartCall(args []ast.Expression, env *object.Environment) object.Object
 	}
 
 	results := make([]object.Object, 0, len(args))
+	durations := make([]time.Duration, 0, len(args))
+	overallStart := time.Now()
+
 	for i, arg := range args {
 		// 调用表达式：直接求值
 		if call, ok := arg.(*ast.CallExpression); ok {
 			if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "start" {
 				return newError("start() 里面不能再嵌套 start()")
 			}
+			t0 := time.Now()
 			results = append(results, Eval(arg, env))
+			durations = append(durations, time.Since(t0))
 			continue
 		}
 
@@ -38,7 +45,38 @@ func evalStartCall(args []ast.Expression, env *object.Environment) object.Object
 		if !ok {
 			return newError("start() 第 %d 个参数不是函数或函数调用，收到 %s", i+1, val.Type())
 		}
+		t0 := time.Now()
 		results = append(results, applyFunction(fn, nil, env))
+		durations = append(durations, time.Since(t0))
 	}
+
+	// 记录统计，与 !js 版行为一致
+	lastStartStats.PerTask = durations
+	lastStartStats.Total = time.Since(overallStart)
+
 	return &object.Array{Elements: results}
+}
+
+// evalStartTime 实现 startTime()：读取最近一次 start() 的计时（WASM 版）
+func evalStartTime(args []ast.Expression) object.Object {
+	if len(args) == 0 {
+		return &object.Float{Value: float64(lastStartStats.Total.Microseconds()) / 1000.0}
+	}
+	if len(args) != 1 {
+		return newError("startTime() 最多接受一个参数")
+	}
+	val := Eval(args[0], nil)
+	if isError(val) {
+		return val
+	}
+	idxObj, ok := val.(*object.Integer)
+	if !ok {
+		return newError("startTime() 的参数必须是整数，收到 %s", val.Type())
+	}
+	idx := int(idxObj.Value) - 1
+	if idx < 0 || idx >= len(lastStartStats.PerTask) {
+		return newError("startTime(): 没有第 %d 个任务（共 %d 个）",
+			idx+1, len(lastStartStats.PerTask))
+	}
+	return &object.Float{Value: float64(lastStartStats.PerTask[idx].Microseconds()) / 1000.0}
 }

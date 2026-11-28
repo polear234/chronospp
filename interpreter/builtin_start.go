@@ -5,6 +5,7 @@ package interpreter
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"chronospp/ast"
 	"chronospp/object"
@@ -31,13 +32,19 @@ type startTask struct {
 // 任一任务出错时，该位置放 Error 对象，不影响其它任务。
 func runParallel(tasks []startTask, env *object.Environment) object.Object {
 	results := make([]object.Object, len(tasks))
+	durations := make([]time.Duration, len(tasks))
 	var wg sync.WaitGroup
 	wg.Add(len(tasks))
+
+	overallStart := time.Now()
 
 	for i, task := range tasks {
 		go func(idx int, t startTask) {
 			defer wg.Done()
+			taskStart := time.Now()
 			defer func() {
+				// 记录这个任务的实际执行时间
+				durations[idx] = time.Since(taskStart)
 				// 单个任务 panic 不应该拖垮整个程序
 				if r := recover(); r != nil {
 					results[idx] = newError("start(): 任务 %d 崩溃: %v", idx+1, r)
@@ -55,6 +62,11 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 	}
 
 	wg.Wait()
+
+	// 记录统计，供 startStats() 读取
+	lastStartStats.PerTask = durations
+	lastStartStats.Total = time.Since(overallStart)
+
 	return &object.Array{Elements: results}
 }
 
@@ -101,4 +113,30 @@ func parallelPrint(s string) {
 	outputMu.Lock()
 	defer outputMu.Unlock()
 	outputWriter.Write([]byte(strings.TrimRight(s, "\n") + "\n"))
+}
+
+// evalStartTime 实现 startTime()：读取最近一次 start() 的计时
+//   startTime()   → 整体耗时（毫秒，浮点）
+//   startTime(n)  → 第 n 个任务耗时（1 起，毫秒）
+func evalStartTime(args []ast.Expression) object.Object {
+	if len(args) == 0 {
+		return &object.Float{Value: float64(lastStartStats.Total.Microseconds()) / 1000.0}
+	}
+	if len(args) != 1 {
+		return newError("startTime() 最多接受一个参数")
+	}
+	val := Eval(args[0], nil)
+	if isError(val) {
+		return val
+	}
+	idxObj, ok := val.(*object.Integer)
+	if !ok {
+		return newError("startTime() 的参数必须是整数，收到 %s", val.Type())
+	}
+	idx := int(idxObj.Value) - 1
+	if idx < 0 || idx >= len(lastStartStats.PerTask) {
+		return newError("startTime(): 没有第 %d 个任务（共 %d 个）",
+			idx+1, len(lastStartStats.PerTask))
+	}
+	return &object.Float{Value: float64(lastStartStats.PerTask[idx].Microseconds()) / 1000.0}
 }
