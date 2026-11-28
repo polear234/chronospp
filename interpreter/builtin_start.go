@@ -116,11 +116,11 @@ func parallelPrint(s string) {
 }
 
 // evalStartTime 实现 startTime()：读取最近一次 start() 的计时
-//   startTime()   → 整体耗时（毫秒，浮点）
-//   startTime(n)  → 第 n 个任务耗时（1 起，毫秒）
+//   startTime()   → 整体耗时（秒，浮点）
+//   startTime(n)  → 第 n 个任务耗时（1 起，秒）
 func evalStartTime(args []ast.Expression) object.Object {
 	if len(args) == 0 {
-		return &object.Float{Value: float64(lastStartStats.Total.Microseconds()) / 1000.0}
+		return &object.Float{Value: float64(lastStartStats.Total.Microseconds()) / 1e6}
 	}
 	if len(args) != 1 {
 		return newError("startTime() 最多接受一个参数")
@@ -138,5 +138,5 @@ func evalStartTime(args []ast.Expression) object.Object {
 		return newError("startTime(): 没有第 %d 个任务（共 %d 个）",
 			idx+1, len(lastStartStats.PerTask))
 	}
-	return &object.Float{Value: float64(lastStartStats.PerTask[idx].Microseconds()) / 1000.0}
+	return &object.Float{Value: float64(lastStartStats.PerTask[idx].Microseconds()) / 1e6}
 }

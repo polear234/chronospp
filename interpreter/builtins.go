@@ -1,6 +1,7 @@
 package interpreter
 
 import (
+	"time"
 	"fmt"
 	"strconv"
 	"strings"
@@ -288,6 +289,56 @@ var builtins = map[string]*object.Builtin{
 				}
 			}
 			return &object.Array{Elements: elements}
+		},
+	},
+
+	// sleep(秒) — 当前任务阻塞等待，其它 start() 任务照常跑
+	"sleep": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("sleep expects 1 argument (seconds), got %d", len(args))
+			}
+			var sec float64
+			switch a := args[0].(type) {
+			case *object.Integer:
+				sec = float64(a.Value)
+			case *object.Float:
+				sec = a.Value
+			default:
+				return newError("sleep expects a number, got %s", args[0].Type())
+			}
+			if sec < 0 {
+				return newError("sleep: 秒数不能为负")
+			}
+			time.Sleep(time.Duration(sec * float64(time.Second)))
+			return NIL
+		},
+	},
+
+	// now() — 当前时间戳（秒，Float）
+	"now": {
+		Fn: func(args ...object.Object) object.Object {
+			return &object.Float{Value: float64(time.Now().UnixNano()) / 1e9}
+		},
+	},
+
+	// elapsed(start) — 从 start 到现在过了多少秒
+	"elapsed": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("elapsed expects 1 argument")
+			}
+			var start float64
+			switch a := args[0].(type) {
+			case *object.Integer:
+				start = float64(a.Value)
+			case *object.Float:
+				start = a.Value
+			default:
+				return newError("elapsed expects a number, got %s", args[0].Type())
+			}
+			nowSec := float64(time.Now().UnixNano()) / 1e9
+			return &object.Float{Value: nowSec - start}
 		},
 	},
 }
