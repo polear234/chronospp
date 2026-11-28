@@ -1188,6 +1188,17 @@ func (p *Parser) parseAssignExpression(left ast.Expression) ast.Expression {	exp
 func (p *Parser) parseCallExpression(function ast.Expression) ast.Expression {
 	exp := &ast.CallExpression{Token: p.curToken, Function: function}
 	exp.Arguments = p.parseExpressionList(token.RPAREN)
+
+	// 可选 else：start(...) else { ... }
+	// 只在 start(...) 这种调用后支持，且必须紧跟 else
+	if id, ok := function.(*ast.Identifier); ok && id.Value == "start" {
+		if p.peekTokenIs(token.ELSE) {
+			p.nextToken() // curToken: ) → else
+			if p.expectPeek(token.LBRACE) {
+				exp.Alternative = p.parseBlockStatement()
+			}
+		}
+	}
 	return exp
 }
 

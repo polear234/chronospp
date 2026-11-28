@@ -348,6 +348,10 @@ func evalIfExpression(ie *ast.IfExpression, env *object.Environment) object.Obje
 
 func evalWhileExpression(we *ast.WhileExpression, env *object.Environment) object.Object {
 	for {
+		// 每轮检查取消信号（close(fn) 后尽快退出）
+		if env.Canceled() {
+			return CANCELED
+		}
 		condition := Eval(we.Condition, env)
 		if isError(condition) {
 			return condition
@@ -400,6 +404,10 @@ func evalForExpression(fe *ast.ForExpression, env *object.Environment) object.Ob
 	}
 
 	for _, elem := range elements {
+		// 每轮检查取消信号
+		if env.Canceled() {
+			return CANCELED
+		}
 		loopEnv := object.NewEnclosedEnvironment(env)
 		loopEnv.Define(fe.Variable.Value, elem)
 		result := Eval(fe.Body, loopEnv)
@@ -514,7 +522,21 @@ func evalCallExpression(ce *ast.CallExpression, env *object.Environment) object.
 		case "start":
 			// 并行执行多个函数，返回结果数组（仅在本机命令行版本真正并行）
 			if _, defined := env.Get(id.Value); !defined {
-				return evalStartCall(ce.Arguments, env)
+				result := evalStartCall(ce.Arguments, env)
+				// start(...) else { }：所有任务完成后执行
+				if ce.Alternative != nil && !isError(result) {
+					elseResult := Eval(ce.Alternative, env)
+					if isError(elseResult) {
+						return elseResult
+					}
+					return result   // 返回值仍是结果数组
+				}
+				return result
+			}
+		case "close":
+			// close(fn) 取消正在运行的函数
+			if _, defined := env.Get(id.Value); !defined {
+				return evalCloseCall(ce.Arguments, env)
 			}
 		case "startTime":
 			// 读最近一次 start() 的计时（毫秒）
@@ -661,7 +683,7 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 		if err := checkFunctionArgs(fn, args); err != nil {
 			return err
 		}
-		extended := extendFunctionEnv(fn, args)
+		extended := extendFunctionEnvWith(fn, args, env)
 		result := unwrapReturnValue(Eval(fn.Body, extended))
 		if isError(result) {
 			return result
@@ -745,7 +767,22 @@ func checkFunctionArgs(fn *object.Function, args []object.Object) object.Object 
 }
 
 func extendFunctionEnv(fn *object.Function, args []object.Object) *object.Environment {
-	env := object.NewEnclosedEnvironment(fn.Env)
+	return extendFunctionEnvWith(fn, args, nil)
+}
+
+// extendFunctionEnvWith 在给定调用环境下扩展函数作用域。
+// callEnv 非空时用它代替 fn.Env，从而让取消信号等上下文能传进函数体。
+func extendFunctionEnvWith(fn *object.Function, args []object.Object, callEnv *object.Environment) *object.Environment {
+	base := fn.Env
+	// callEnv 只用于把取消检查挂上去，不替换闭包环境
+	if base == nil {
+		base = callEnv
+	}
+	env := object.NewEnclosedEnvironment(base)
+	// 从 callEnv 继承取消检查（闭包环境下 fn.Env 不含它）
+	if callEnv != nil && callEnv != base {
+		callEnv.CopyCancelCheckTo(env)
+	}
 	for i, param := range fn.Parameters {
 		var val object.Object
 		if i < len(args) {

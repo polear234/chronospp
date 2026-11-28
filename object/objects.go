@@ -306,6 +306,9 @@ type Environment struct {
 
 	ImportDir   string                 // import 解析的基准目录（相对路径基于此）
 	ImportChain map[string]bool        // 共享的导入链，用于循环 import 检测
+
+	// cancelCheck 非空时，循环体每轮检查一次；返回 true 表示该任务已被取消
+	cancelCheck func() bool
 }
 
 func NewEnvironment() *Environment {
@@ -348,6 +351,27 @@ func (e *Environment) findScope(name string) *Environment {
 		return e.outer.findScope(name)
 	}
 	return nil
+}
+
+// SetCancelCheck 给环境挂上取消检查（由 start() 的并行任务设置）
+func (e *Environment) SetCancelCheck(f func() bool) { e.cancelCheck = f }
+
+// CopyCancelCheckTo 把取消检查复制到另一个环境（闭包扩展时用）
+func (e *Environment) CopyCancelCheckTo(dst *Environment) {
+	if e.cancelCheck != nil {
+		dst.cancelCheck = e.cancelCheck
+	}
+}
+
+// Canceled 检查当前环境是否已被取消（会向父环境查找）
+func (e *Environment) Canceled() bool {
+	if e.cancelCheck != nil && e.cancelCheck() {
+		return true
+	}
+	if e.outer != nil {
+		return e.outer.Canceled()
+	}
+	return false
 }
 
 func (e *Environment) Get(name string) (Object, bool) {

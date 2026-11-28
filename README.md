@@ -505,6 +505,64 @@ fn work(n) { return n * n }
 start(work(3), work(4))               // → [9, 16]
 ```
 
+#### 全部完成后执行
+
+```chronos
+start(fetchA(), fetchB()) else {
+    print("两个都跑完了")
+}
+```
+
+#### 中途取消
+
+```chronos
+fn longTask() {
+    let i = 0
+    while i < 1000000000 { i = i + 1 }
+    return i
+}
+
+fn killer() {
+    sleep(0.2)          // 等 0.2 秒
+    return close(longTask)   // 取消 longTask，返回 1
+}
+
+let r = start(longTask(), killer()) else {
+    print("结束了")
+}
+```
+
+`close(fn)` 会让目标函数里的循环在下一轮退出，返回已算出的部分结果。
+如果那个函数没在跑，`close` 返回 0。
+
+#### 计时
+
+```chronos
+let r = start(compute(1000000), timer(1.5))
+
+print("总耗时:", startTime(), "秒")   // 整体（≈ 最慢的那个）
+print("任务1:", startTime(1), "秒")    // 单个任务
+```
+
+配套的三个时间函数都以**秒**为单位：
+
+| 函数 | 作用 |
+|------|------|
+| `sleep(秒)` | 当前任务阻塞等待，其它 `start()` 任务照常跑 |
+| `now()` | 当前时间戳（秒） |
+| `elapsed(t0)` | 从 `t0` 到现在过了多少秒 |
+
+一个干活一个计时：
+
+```chronos
+fn timer(sec) {
+    let t0 = now()
+    sleep(sec)
+    return elapsed(t0)
+}
+start(compute(2000000), timer(1.5))
+```
+
 ### 包管理
 
 ```bash

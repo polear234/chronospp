@@ -80,3 +80,19 @@ func evalStartTime(args []ast.Expression) object.Object {
 	}
 	return &object.Float{Value: float64(lastStartStats.PerTask[idx].Microseconds()) / 1e6}
 }
+
+// evalCloseCall WASM 版：单线程顺序执行，没有真正在跑的任务可取消
+func evalCloseCall(args []ast.Expression, env *object.Environment) object.Object {
+	if len(args) != 1 {
+		return newError("close() 需要一个函数参数")
+	}
+	val := Eval(args[0], env)
+	if isError(val) {
+		return val
+	}
+	if _, ok := val.(*object.Function); !ok {
+		return newError("close() 的参数必须是函数，收到 %s", val.Type())
+	}
+	// WASM 是顺序执行，调用 close 时目标函数不可能正在并行跑
+	return &object.Integer{Value: 0}
+}

@@ -270,6 +270,9 @@ type CallExpression struct {
 	Token     token.Token // (
 	Function  Expression
 	Arguments []Expression
+	// Alternative 可选的 else 分支：start(...) else { ... }
+	// 所有并行任务完成后执行（区别于循环 else 的「自然结束」语义）
+	Alternative *BlockStatement
 }
 
 func (ce *CallExpression) expressionNode()      {}

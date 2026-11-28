@@ -26,6 +26,74 @@ type startTask struct {
 	// 二选一：fn 不为空表示调用函数；expr 不为空表示求值表达式（如 add(3,4)）
 	fn   *object.Function
 	expr ast.Expression
+	// 调用表达式对应的函数（供 close(fn) 查找），可能为空
+	namedFn *object.Function
+}
+
+// taskCancel 一个任务的取消信号
+type taskCancel struct {
+	mu       sync.Mutex
+	canceled bool
+}
+
+func (tc *taskCancel) Cancel() {
+	tc.mu.Lock()
+	tc.canceled = true
+	tc.mu.Unlock()
+}
+
+func (tc *taskCancel) Canceled() bool {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	return tc.canceled
+}
+
+// cancelRegistry 正在运行的任务：函数名 → 取消信号
+// close(fn) 会查这张表，找到就置取消标志
+var cancelRegistry = struct {
+	mu sync.Mutex
+	m  map[*object.Function]*taskCancel
+}{m: make(map[*object.Function]*taskCancel)}
+
+func registerTask(fn *object.Function, tc *taskCancel) {
+	cancelRegistry.mu.Lock()
+	cancelRegistry.m[fn] = tc
+	cancelRegistry.mu.Unlock()
+}
+
+func unregisterTask(fn *object.Function) {
+	cancelRegistry.mu.Lock()
+	delete(cancelRegistry.m, fn)
+	cancelRegistry.mu.Unlock()
+}
+
+func lookupTask(fn *object.Function) *taskCancel {
+	cancelRegistry.mu.Lock()
+	defer cancelRegistry.mu.Unlock()
+	return cancelRegistry.m[fn]
+}
+
+// evalCloseCall 处理 close(fn)：取消正在运行的 fn
+//   close(fn)  → 找到对应的运行中任务，置取消标志
+// 返回被取消的任务数
+func evalCloseCall(args []ast.Expression, env *object.Environment) object.Object {
+	if len(args) != 1 {
+		return newError("close() 需要一个函数参数")
+	}
+	val := Eval(args[0], env)
+	if isError(val) {
+		return val
+	}
+	fn, ok := val.(*object.Function)
+	if !ok {
+		return newError("close() 的参数必须是函数，收到 %s", val.Type())
+	}
+	tc := lookupTask(fn)
+	if tc == nil {
+		return &object.Integer{Value: 0}   // 没在跑
+	}
+	tc.Cancel()
+	return &object.Integer{Value: 1}
 }
 
 // runParallel 并行执行多个任务，按传入顺序返回结果数组。
@@ -52,6 +120,20 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 			}()
 			// 每个任务在自己的子环境里跑，避免并发写同一张 map
 			childEnv := object.NewEnclosedEnvironment(env)
+
+			// 挂上取消检查，让循环能响应 close()
+			tc := &taskCancel{}
+			childEnv.SetCancelCheck(tc.Canceled)
+			// 注册到取消表：函数形态和调用表达式形态都要，close(fn) 才找得到
+			if t.fn != nil {
+				registerTask(t.fn, tc)
+				defer unregisterTask(t.fn)
+			}
+			if t.namedFn != nil {
+				registerTask(t.namedFn, tc)
+				defer unregisterTask(t.namedFn)
+			}
+
 			if t.fn != nil {
 				results[idx] = applyFunction(t.fn, nil, childEnv)
 			} else {
@@ -89,7 +171,16 @@ func evalStartCall(args []ast.Expression, env *object.Environment) object.Object
 			if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "start" {
 				return newError("start() 里面不能再嵌套 start()")
 			}
-			tasks = append(tasks, startTask{expr: arg})
+			// 尝试解析出被调用的函数对象，注册进取消表，这样 close(fn) 才找得到
+			var named *object.Function
+			if id, ok := call.Function.(*ast.Identifier); ok {
+				if v := Eval(id, env); !isError(v) {
+					if f, ok2 := v.(*object.Function); ok2 {
+						named = f
+					}
+				}
+			}
+			tasks = append(tasks, startTask{expr: arg, namedFn: named})
 			continue
 		}
 
