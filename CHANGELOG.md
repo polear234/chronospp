@@ -1,5 +1,56 @@
 # 更新日志
 
+## 1.7.1
+
+### 新增：箭头函数
+
+```chronos
+let double = x => x * 2
+let add = (a, b) => a + b
+let greet = () => "hi"
+
+map(nums, x => x * x)                 // [1, 4, 9, 16, 25]
+sort(arr, (a, b) => a - b)            // 升序
+nums |> map(x => x + 10) |> filter(x => x > 12)
+```
+
+函数体可以是单表达式，也可以是代码块：
+
+```chronos
+let abs = x => {
+    if x < 0 { return -x }
+    return x
+}
+```
+
+解析阶段降级成普通函数字面量，运行时不新增任何东西。
+
+### 改进：类字段误用的提示
+
+类方法里忘了写 `this.`，之前只报：
+
+```
+ERROR: identifier not found: x
+```
+
+现在会指出具体问题：
+
+```
+ERROR: identifier not found: x（类 Point 的字段，这里要写 this.x）
+ERROR: identifier not found: bark（类 Dog 的方法，这里要写 this.bark()）
+```
+
+### 修复
+
+- **Win32 编辑器输出面板白底**：只读 EDIT 控件发的是 `WM_CTLCOLORSTATIC`
+  而不是 `WM_CTLCOLOREDIT`，之前只处理了后者，所以深色界面下底部是
+  一大块刺眼的白色。已补上处理，改成深色底。
+- **Win32 编辑器布局**：输出面板原来从 `x = 0` 铺满整个窗口宽度，
+  会盖住左侧栏。改成从侧栏右边开始，并与编辑区左边界对齐；
+  窗口变矮时优先收缩输出面板，保证编辑区不被挤没。
+
+---
+
 ## 1.7.0
 
 ### 新增：调试器
