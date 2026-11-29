@@ -4,6 +4,8 @@
 > 当前版本：1.7.0
 >
 > **本轮 9 项待办已全部完成。**
+>
+> 之后又做了一批（箭头函数、类字段提示等），见下方「新增」。
 
 ## ✅ 已完成（近期会话）
 
@@ -35,6 +37,30 @@
 4. **GOGC=200** — 减少 GC 频率（用户显式设置环境变量时尊重用户）
 
 详见 [`BENCHMARK.md`](BENCHMARK.md)
+
+## ✅ 本轮之后新增
+
+### 箭头函数
+```chronos
+let f = x => x * 2
+let g = (a, b) => a + b
+map(nums, x => x * x)
+sort(arr, (a, b) => a - b)
+```
+
+解析阶段降级成 FunctionLiteral，运行时不新增东西。
+括号形式需要预判 `(` 是参数列表还是分组表达式 —— 最终给 lexer 加了
+`SaveState`/`RestoreState`（状态只有 5 个整数，几乎零成本）才干净解决。
+17 个测试。
+
+### 类字段提示
+忘写 `this.` 时不再只报 `identifier not found: x`，而是：
+
+```
+ERROR: identifier not found: x（类 Point 的字段，这里要写 this.x）
+```
+
+4 个测试。
 
 ## 🔴 高优先级
 
