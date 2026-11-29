@@ -20,7 +20,7 @@ import (
 )
 
 // version 由 ldflags 在编译期注入（-X main.version=...），必须是 var 不能是 const
-var version = "1.6.0"
+var version = "1.7.0"
 
 func main() {
 	// GC 调优：解释器会创建大量短命对象（每轮循环的变量环境、整数等），

@@ -16,7 +16,7 @@ import (
 	"chronospp/parser"
 )
 
-var version = "1.6.0"
+var version = "1.7.0"
 
 type runResult struct {
 	Output string `json:"output"`
