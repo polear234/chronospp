@@ -28,6 +28,9 @@ type startTask struct {
 	expr ast.Expression
 	// 调用表达式对应的函数（供 close(fn) 查找），可能为空
 	namedFn *object.Function
+	// perTaskElse 该任务自己的 else 分支：start(a() else { ... })
+	// 在这个任务完成后立刻执行，不等其它任务
+	perTaskElse *ast.BlockStatement
 }
 
 // taskCancel 一个任务的取消信号
@@ -140,6 +143,11 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 				// 调用表达式在这里才求值——这是并行的关键
 				results[idx] = Eval(t.expr, childEnv)
 			}
+
+			// 该任务自己的 else：完成后立刻执行
+			if t.perTaskElse != nil {
+				Eval(t.perTaskElse, childEnv)
+			}
 		}(i, task)
 	}
 
@@ -180,7 +188,12 @@ func evalStartCall(args []ast.Expression, env *object.Environment) object.Object
 					}
 				}
 			}
-			tasks = append(tasks, startTask{expr: arg, namedFn: named})
+			// 该调用表达式自己挂的 else
+			tasks = append(tasks, startTask{
+				expr:        arg,
+				namedFn:     named,
+				perTaskElse: call.Alternative,
+			})
 			continue
 		}
 

@@ -1228,16 +1228,35 @@ func (p *Parser) parseExpressionList(end token.TokenType) []ast.Expression {
 		return list
 	}
 	p.nextToken()
-	list = append(list, p.parseExpression(LOWEST))
+	list = append(list, p.parseListElement())
 	for p.peekTokenIs(token.COMMA) {
 		p.nextToken()
 		p.nextToken()
-		list = append(list, p.parseExpression(LOWEST))
+		list = append(list, p.parseListElement())
 	}
 	if !p.expectPeek(end) {
 		return nil
 	}
 	return list
+}
+
+// parseListElement 解析列表里的一项，允许调用表达式后跟 else：
+//   start(a() else { ... }, b() else { ... })
+// 这里把 else 挂到该调用表达式的 Alternative 上，
+// 和 start(...) 整体的 else 区分开（后者在 RPAREN 之后）。
+func (p *Parser) parseListElement() ast.Expression {
+	expr := p.parseExpression(LOWEST)
+	if expr == nil {
+		return nil
+	}
+	// 参数内的 else：紧跟在调用表达式之后
+	if call, ok := expr.(*ast.CallExpression); ok && p.peekTokenIs(token.ELSE) {
+		p.nextToken() // curToken: ) → else
+		if p.expectPeek(token.LBRACE) {
+			call.Alternative = p.parseBlockStatement()
+		}
+	}
+	return expr
 }
 
 func (p *Parser) parseIndexExpression(left ast.Expression) ast.Expression {

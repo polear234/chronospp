@@ -525,11 +525,33 @@ fn work(n) { return n * n }
 start(work(3), work(4))               // → [9, 16]
 ```
 
+#### 单个任务完成后执行
+
+给 `start()` 里某个函数单独挂 `else`，它完成时立刻执行（不等其它任务）：
+
+```chronos
+start(
+    fast() else { print("fast 完成") },
+    slow() else { print("slow 完成") }
+)
+```
+
 #### 全部完成后执行
 
 ```chronos
 start(fetchA(), fetchB()) else {
     print("两个都跑完了")
+}
+```
+
+两种可以同时用，时间点不同：
+
+```chronos
+start(
+    fast() else { print("0.1s: fast 完成") },
+    slow() else { print("0.5s: slow 完成") }
+) else {
+    print("0.5s: 全部完成")
 }
 ```
 
