@@ -329,7 +329,8 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 const (
 	_           = iota
 	LOWEST      // 1
-	STREAM      // 2  << >>（C++ 数据流，最低优先级）
+	ARROWFN     // 2  箭头函数 =>（最松的运算符，右边整个表达式都是函数体）
+	STREAM      // 3  << >>（C++ 数据流）
 	ASSIGN      // 3  =
 	LOGICAL     // 3  && ||
 	EQUALS      // 4  == !=
@@ -362,6 +363,7 @@ var precedences = map[token.TokenType]int{
 	token.PLUS:         SUM,
 	token.MINUS:        SUM,
 	token.PIPE:         SUM,
+	token.ARROW:        ARROWFN,
 	token.ASTERISK:     PRODUCT,
 	token.SLASH:        PRODUCT,
 	token.MOD:          PRODUCT,
@@ -650,12 +652,121 @@ func (p *Parser) parsePrefixExpression() ast.Expression {
 }
 
 func (p *Parser) parseGroupedExpression() ast.Expression {
+	// 先尝试箭头函数：(a, b) => body / () => body
+	if fn := p.tryParseArrowFromParen(); fn != nil {
+		return fn
+	}
+
 	p.nextToken()
 	exp := p.parseExpression(LOWEST)
 	if !p.expectPeek(token.RPAREN) {
 		return nil
 	}
 	return exp
+}
+
+// parseSingleParamArrow 处理 x => expr 形式（中缀，左边是参数名）。
+func (p *Parser) parseSingleParamArrow(left ast.Expression) ast.Expression {
+	id, ok := left.(*ast.Identifier)
+	if !ok {
+		p.errors = append(p.errors,
+			fmt.Sprintf("line %d: 箭头函数 => 左边必须是参数名或 (参数列表)", p.curToken.Line))
+		return nil
+	}
+	arrowTok := p.curToken
+	p.nextToken() // 到 => 后面
+
+	lit := &ast.FunctionLiteral{
+		Token:      arrowTok,
+		Parameters: []*ast.Identifier{{Token: id.Token, Value: id.Value}},
+	}
+	if p.curTokenIs(token.LBRACE) {
+		lit.Body = p.parseBlockStatement()
+		return lit
+	}
+	expr := p.parseExpression(LOWEST)
+	if expr == nil {
+		return nil
+	}
+	lit.Body = &ast.BlockStatement{
+		Token:      arrowTok,
+		Statements: []ast.Statement{&ast.ReturnStatement{Token: arrowTok, ReturnValue: expr}},
+	}
+	return lit
+}
+
+// tryParseArrowFromParen 判断当前 "(" 是不是箭头函数的参数列表。
+//
+// 判断过程需要向后看若干 token，所以先给 lexer 和 parser 的游标拍快照，
+// 看完无论成功失败都不影响原有状态：
+//   - 成功：返回函数字面量，游标停在函数体之后
+//   - 失败：还原快照，调用方按普通分组表达式继续
+//
+// 之前试过只回滚 curToken/peekToken 两个字段，因为前瞻深度可能超过 2
+// （"(a, b)" 要看 4 个 token），导致 "(5 + 10)" 这类普通括号被解析坏。
+func (p *Parser) tryParseArrowFromParen() ast.Expression {
+	openTok := p.curToken
+	savedCur, savedPeek := p.curToken, p.peekToken
+	savedLex := p.l.SaveState()
+	savedErrs := len(p.errors)
+
+	fail := func() ast.Expression {
+		p.curToken = savedCur
+		p.peekToken = savedPeek
+		p.l.RestoreState(savedLex)
+		if len(p.errors) > savedErrs {
+			p.errors = p.errors[:savedErrs]
+		}
+		return nil
+	}
+
+	// 进到 "(" 后面
+	p.nextToken()
+
+	var params []*ast.Identifier
+	if !p.curTokenIs(token.RPAREN) {
+		// 必须是「标识符, 标识符, ...」
+		for {
+			if !p.curTokenIs(token.IDENT) {
+				return fail()
+			}
+			params = append(params, &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal})
+			if p.peekTokenIs(token.COMMA) {
+				p.nextToken() // 到 ,
+				p.nextToken() // 到下一个标识符
+				continue
+			}
+			break
+		}
+		if !p.peekTokenIs(token.RPAREN) {
+			return fail()
+		}
+		p.nextToken() // 到 )
+	}
+
+	// curToken 是 ")"，下一个必须是 =>
+	if !p.peekTokenIs(token.ARROW) {
+		return fail()
+	}
+	p.nextToken() // 到 =>
+	p.nextToken() // 到函数体第一个 token
+
+	lit := &ast.FunctionLiteral{Token: openTok, Parameters: params}
+	if p.curTokenIs(token.LBRACE) {
+		lit.Body = p.parseBlockStatement()
+		return lit
+	}
+
+	// 单表达式：包装成 { return expr }
+	expr := p.parseExpression(LOWEST)
+	if expr == nil {
+		return fail()
+	}
+	lit.Body = &ast.BlockStatement{
+		Token:      openTok,
+		Statements: []ast.Statement{&ast.ReturnStatement{Token: openTok, ReturnValue: expr}},
+	}
+	return lit
 }
 
 func (p *Parser) parseIfExpression() ast.Expression {
@@ -1630,6 +1741,7 @@ func (p *Parser) registerInfixFns() {
 		token.MINUS:        p.parseInfixExpression,
 		token.ASTERISK:     p.parseInfixExpression,
 		token.PTR_ARROW:    p.parseArrowExpression,
+		token.ARROW:        p.parseSingleParamArrow,
 		token.SLASH:        p.parseInfixExpression,
 		token.MOD:          p.parseInfixExpression,
 		token.POW:          p.parseInfixExpression,

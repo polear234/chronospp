@@ -42,6 +42,37 @@ func (l *Lexer) readChar() {
 	}
 }
 
+// State 是词法分析器的完整状态快照。
+// lexer 的状态只有几个整数，存/取成本极低，
+// 让调用方（parser）需要前瞻时可以先存一份、看完再还原。
+type State struct {
+	position     int
+	readPosition int
+	ch           byte
+	line         int
+	column       int
+}
+
+// SaveState 保存当前状态
+func (l *Lexer) SaveState() State {
+	return State{
+		position:     l.position,
+		readPosition: l.readPosition,
+		ch:           l.ch,
+		line:         l.line,
+		column:       l.column,
+	}
+}
+
+// RestoreState 恢复到之前保存的状态
+func (l *Lexer) RestoreState(st State) {
+	l.position = st.position
+	l.readPosition = st.readPosition
+	l.ch = st.ch
+	l.line = st.line
+	l.column = st.column
+}
+
 func (l *Lexer) peekChar() byte {
 	if l.readPosition >= len(l.input) {
 		return 0

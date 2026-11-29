@@ -243,6 +243,45 @@ while i < 3 {
 }
 ```
 
+### 箭头函数
+
+```chronos
+let double = x => x * 2
+let add = (a, b) => a + b
+let greet = () => "hi"
+
+print(double(5))     // 10
+print(add(3, 4))     // 7
+print(greet())       // hi
+```
+
+箭头函数体可以是单个表达式，也可以是代码块：
+
+```chronos
+let abs = x => {
+    if x < 0 { return -x }
+    return x
+}
+```
+
+配合高阶函数和管道用起来最顺手：
+
+```chronos
+let nums = [1, 2, 3, 4, 5]
+map(nums, x => x * x)                    // [1, 4, 9, 16, 25]
+filter(nums, x => x > 2)                 // [3, 4, 5]
+nums |> map(x => x + 10) |> filter(x => x > 12)   // [13, 14, 15]
+sort([3, 1, 2], (a, b) => a - b)         // [1, 2, 3]
+```
+
+三种写法等价：
+
+```chronos
+fn(x) { return x * 2 }      // 传统
+x => x * 2                   // 单参数箭头
+(x) => x * 2                 // 带括号
+```
+
 ### 字符串插值
 
 双引号字符串里的 `${表达式}` 会被求值并转成字符串：
