@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"chronospp/ast"
 	"chronospp/lexer"
@@ -42,7 +43,7 @@ func (p *Parser) nextToken() {
 	p.peekToken = p.l.NextToken()
 }
 
-func (p *Parser) curTokenIs(t token.TokenType) bool { return p.curToken.Type == t }
+func (p *Parser) curTokenIs(t token.TokenType) bool  { return p.curToken.Type == t }
 func (p *Parser) peekTokenIs(t token.TokenType) bool { return p.peekToken.Type == t }
 
 func (p *Parser) expectPeek(t token.TokenType) bool {
@@ -126,7 +127,9 @@ func (p *Parser) isTypeName(s string) bool {
 }
 
 // parseCStyleFunctionStatement 解析 C++ 风格函数定义：
-//   int add(int a, int b) { return a + b }
+//
+//	int add(int a, int b) { return a + b }
+//
 // 当前 curToken 是返回类型，peekToken 是函数名。
 func (p *Parser) parseCStyleFunctionStatement() ast.Statement {
 	retType := p.curToken.Literal
@@ -512,6 +515,125 @@ func (p *Parser) parseStringLiteral() ast.Expression {
 	return &ast.StringLiteral{Token: p.curToken, Value: p.curToken.Literal}
 }
 
+// parseTemplateString 把 "你好 ${name}，今年 ${age + 1} 岁" 降级为
+// ("你好 " + str(name)) + ("，今年 " + str(age + 1)) + " 岁"。
+// 不新增运行时对象，也不改字符串的 str() 语义；插值内支持完整表达式和嵌套字符串。
+func (p *Parser) parseTemplateString() ast.Expression {
+	tok := p.curToken
+	// tok.Literal 是解码后的内容（不含外层引号）。
+	// 转义的 \${ 在词法器里把 $ 换成了哨兵，这里保持哨兵直到输出文本时才还原，
+	// 这样扫描 ${ 时不会误判。
+	s := tok.Literal
+	var result ast.Expression
+
+	appendPart := func(expr ast.Expression) {
+		if result == nil {
+			result = expr
+			return
+		}
+		result = &ast.InfixExpression{Token: tok, Left: result, Operator: "+", Right: expr}
+	}
+
+	for len(s) > 0 {
+		start := indexInterp(s)
+		if start < 0 {
+			if s != "" {
+				appendPart(&ast.StringLiteral{Token: tok, Value: restoreEsc(s)})
+			}
+			break
+		}
+		if start > 0 {
+			appendPart(&ast.StringLiteral{Token: tok, Value: restoreEsc(s[:start])})
+		}
+
+		bodyStart := start + 2
+		depth := 1
+		quote := byte(0)
+		escaped := false
+		end := -1
+		for i := bodyStart; i < len(s); i++ {
+			c := s[i]
+			if quote != 0 {
+				if escaped {
+					escaped = false
+				} else if c == '\\' {
+					escaped = true
+				} else if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			switch c {
+			case '"', '\'':
+				quote = c
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = i
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			p.errors = append(p.errors,
+				fmt.Sprintf("line %d: 字符串插值缺少结束符 }", tok.Line))
+			return nil
+		}
+
+		body := s[bodyStart:end]
+		sub := New(lexer.New(body))
+		expr := sub.parseExpression(LOWEST)
+		if len(sub.errors) > 0 {
+			for _, e := range sub.errors {
+				p.errors = append(p.errors,
+					fmt.Sprintf("line %d: 字符串插值 ${%s}：%s", tok.Line, body, e))
+			}
+			return nil
+		}
+		if expr == nil {
+			p.errors = append(p.errors,
+				fmt.Sprintf("line %d: 字符串插值 ${%s} 不是有效表达式", tok.Line, body))
+			return nil
+		}
+		appendPart(&ast.CallExpression{
+			Token: tok,
+			Function: &ast.Identifier{
+				Token: token.Token{Type: token.IDENT, Literal: "str", Line: tok.Line},
+				Value: "str",
+			},
+			Arguments: []ast.Expression{expr},
+		})
+		s = s[end+1:]
+	}
+
+	if result == nil {
+		return &ast.StringLiteral{Token: tok, Value: ""}
+	}
+	return result
+}
+
+// indexInterp 找下一个未转义的 "${" 起始位置，没有返回 -1
+func indexInterp(s string) int {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] == '$' && s[i+1] == '{' {
+			return i
+		}
+	}
+	return -1
+}
+
+// restoreEsc 把转义占位符还原成字面量 $
+func restoreEsc(s string) string {
+	if strings.IndexByte(s, lexer.EscSentinel()) < 0 {
+		return s
+	}
+	return strings.ReplaceAll(s, string(lexer.EscSentinel()), "$")
+}
+
 func (p *Parser) parseBooleanLiteral() ast.Expression {
 	return &ast.BooleanLiteral{Token: p.curToken, Value: p.curTokenIs(token.TRUE)}
 }
@@ -730,10 +852,11 @@ func (p *Parser) parseHashLiteral() ast.Expression {
 }
 
 // parseInterfaceLiteral 解析接口声明：
-//   interface Animal {
-//       fn speak()
-//       fn name()
-//   }
+//
+//	interface Animal {
+//	    fn speak()
+//	    fn name()
+//	}
 func (p *Parser) parseInterfaceLiteral() ast.Expression {
 	il := &ast.InterfaceLiteral{Token: p.curToken}
 
@@ -792,7 +915,8 @@ func (p *Parser) parseInterfaceLiteral() ast.Expression {
 }
 
 // parseTransactionStatement 解析事务块：
-//   transaction { ... }
+//
+//	transaction { ... }
 func (p *Parser) parseTransactionStatement() ast.Statement {
 	stmt := &ast.TransactionStatement{Token: p.curToken}
 	if !p.expectPeek(token.LBRACE) {
@@ -803,12 +927,15 @@ func (p *Parser) parseTransactionStatement() ast.Statement {
 }
 
 // parseStructLiteral 解析 C 风格结构体：
-//   struct Point {
-//       int x
-//       int y
-//   }
+//
+//	struct Point {
+//	    int x
+//	    int y
+//	}
+//
 // 或者带分号的写法：
-//   struct Point { int x; int y }
+//
+//	struct Point { int x; int y }
 func (p *Parser) parseStructLiteral() ast.Expression {
 	cl := &ast.ClassLiteral{
 		Token:        p.curToken,
@@ -822,7 +949,7 @@ func (p *Parser) parseStructLiteral() ast.Expression {
 		return nil
 	}
 	cl.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
-	p.userTypes[cl.Name.Value] = true   // 登记为可用类型名
+	p.userTypes[cl.Name.Value] = true // 登记为可用类型名
 
 	// 泛型参数：struct Pair<T> { T first; T second }
 	if p.peekTokenIs(token.LT) {
@@ -924,7 +1051,7 @@ func (p *Parser) parseClassLiteral() ast.Expression {
 		return nil
 	}
 	cl.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
-	p.userTypes[cl.Name.Value] = true   // 登记为可用类型名
+	p.userTypes[cl.Name.Value] = true // 登记为可用类型名
 
 	// 泛型参数：class Box<T> / class Pair<T, U>
 	if p.peekTokenIs(token.LT) {
@@ -934,7 +1061,7 @@ func (p *Parser) parseClassLiteral() ast.Expression {
 				return nil
 			}
 			cl.TypeParams = append(cl.TypeParams, p.curToken.Literal)
-			p.userTypes[p.curToken.Literal] = true  // T 可作为类型名
+			p.userTypes[p.curToken.Literal] = true // T 可作为类型名
 			if p.peekTokenIs(token.COMMA) {
 				p.nextToken()
 				continue
@@ -1139,8 +1266,10 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 }
 
 // parseStreamExpression 解析 C++ 风格数据流：
-//   prints << x     输出
-//   inputs >> name  读入
+//
+//	prints << x     输出
+//	inputs >> name  读入
+//
 // 两者都按中缀表达式处理，求值时按左操作数决定方向。
 // parsePointerExpression 解析 &x（取地址）
 // 注意：这里只吃一个标识符就返回，不参与后续中缀运算，
@@ -1198,7 +1327,8 @@ func (p *Parser) parseStreamExpression(left ast.Expression) ast.Expression {
 	return exp
 }
 
-func (p *Parser) parseAssignExpression(left ast.Expression) ast.Expression {	exp := &ast.AssignExpression{Token: p.curToken, Left: left}
+func (p *Parser) parseAssignExpression(left ast.Expression) ast.Expression {
+	exp := &ast.AssignExpression{Token: p.curToken, Left: left}
 	p.nextToken()
 	exp.Value = p.parseExpression(LOWEST)
 	return exp
@@ -1241,7 +1371,9 @@ func (p *Parser) parseExpressionList(end token.TokenType) []ast.Expression {
 }
 
 // parseListElement 解析列表里的一项，允许调用表达式后跟 else：
-//   start(a() else { ... }, b() else { ... })
+//
+//	start(a() else { ... }, b() else { ... })
+//
 // 这里把 else 挂到该调用表达式的 Alternative 上，
 // 和 start(...) 整体的 else 区分开（后者在 RPAREN 之后）。
 func (p *Parser) parseListElement() ast.Expression {
@@ -1461,33 +1593,34 @@ func (p *Parser) registerPrefixFns() {
 	p.userTypes = make(map[string]bool)
 
 	p.prefixParseFns = map[token.TokenType]prefixParseFn{
-		token.IDENT:    p.parseIdentifier,
-		token.INT:      p.parseIntegerLiteral,
-		token.FLOAT:    p.parseFloatLiteral,
-		token.STRING:   p.parseStringLiteral,
-		token.TRUE:     p.parseBooleanLiteral,
-		token.FALSE:    p.parseBooleanLiteral,
-		token.NIL:      p.parseNilLiteral,
-		token.NOT:      p.parsePrefixExpression,
-		token.NOT_KW:   p.parsePrefixExpression,
-		token.MINUS:    p.parsePrefixExpression,
-		token.AMPERSAND: p.parsePointerExpression,
-		token.ASTERISK:  p.parseDerefExpression,
-		token.LPAREN:   p.parseGroupedExpression,
-		token.IF:       p.parseIfExpression,
-		token.ELIF:     p.parseIfExpression,
-		token.WHILE:    p.parseWhileExpression,
-		token.FOR:      p.parseForExpression,
-		token.FN:       p.parseFunctionLiteral,
-		token.LBRACKET: p.parseArrayLiteral,
-		token.LBRACE:   p.parseHashLiteral,
-		token.CLASS:     p.parseClassLiteral,
-		token.INTERFACE: p.parseInterfaceLiteral,
-		token.STRUCT:    p.parseStructLiteral,
-		token.NEW:      p.parseNewExpression,
-		token.THIS:     p.parseThisExpression,
-		token.SUPER:    p.parseSuperExpression,
-		token.MATCH:    p.parseMatchExpression,
+		token.IDENT:           p.parseIdentifier,
+		token.INT:             p.parseIntegerLiteral,
+		token.FLOAT:           p.parseFloatLiteral,
+		token.STRING:          p.parseStringLiteral,
+		token.TEMPLATE_STRING: p.parseTemplateString,
+		token.TRUE:            p.parseBooleanLiteral,
+		token.FALSE:           p.parseBooleanLiteral,
+		token.NIL:             p.parseNilLiteral,
+		token.NOT:             p.parsePrefixExpression,
+		token.NOT_KW:          p.parsePrefixExpression,
+		token.MINUS:           p.parsePrefixExpression,
+		token.AMPERSAND:       p.parsePointerExpression,
+		token.ASTERISK:        p.parseDerefExpression,
+		token.LPAREN:          p.parseGroupedExpression,
+		token.IF:              p.parseIfExpression,
+		token.ELIF:            p.parseIfExpression,
+		token.WHILE:           p.parseWhileExpression,
+		token.FOR:             p.parseForExpression,
+		token.FN:              p.parseFunctionLiteral,
+		token.LBRACKET:        p.parseArrayLiteral,
+		token.LBRACE:          p.parseHashLiteral,
+		token.CLASS:           p.parseClassLiteral,
+		token.INTERFACE:       p.parseInterfaceLiteral,
+		token.STRUCT:          p.parseStructLiteral,
+		token.NEW:             p.parseNewExpression,
+		token.THIS:            p.parseThisExpression,
+		token.SUPER:           p.parseSuperExpression,
+		token.MATCH:           p.parseMatchExpression,
 	}
 }
 

@@ -12,6 +12,8 @@ const (
 	INT    = "INT"    // 整数
 	FLOAT  = "FLOAT"  // 浮点数
 	STRING = "STRING" // 字符串
+	// TEMPLATE_STRING 含 ${表达式} 的双引号字符串，由 parser 拆成拼接表达式
+	TEMPLATE_STRING = "TEMPLATE_STRING"
 
 	// 运算符
 	ASSIGN   = "="
@@ -34,8 +36,8 @@ const (
 	SHR = ">>"
 
 	// 指针
-	AMPERSAND = "&"   // 取地址
-	PTR_ARROW = "->"  // 指针成员访问
+	AMPERSAND = "&"  // 取地址
+	PTR_ARROW = "->" // 指针成员访问
 
 	AND = "&&"
 	OR  = "||"
@@ -66,81 +68,81 @@ const (
 	RBRACKET = "]"
 
 	// 关键字
-	LET      = "LET"
-	CONST    = "CONST"
-	FN       = "FN"
-	RETURN   = "RETURN"
-	IF       = "IF"
-	ELSE     = "ELSE"
-	ELIF     = "ELIF"
-	WHILE    = "WHILE"
-	FOR      = "FOR"
-	IN       = "IN"
-	BREAK    = "BREAK"
-	CONTINUE = "CONTINUE"
-	TRUE     = "TRUE"
-	FALSE    = "FALSE"
-	NIL      = "NIL"
-	AND_KW   = "AND"
-	OR_KW    = "OR"
-	NOT_KW   = "NOT"
-	CLASS     = "CLASS"
-	INTERFACE = "INTERFACE"
+	LET         = "LET"
+	CONST       = "CONST"
+	FN          = "FN"
+	RETURN      = "RETURN"
+	IF          = "IF"
+	ELSE        = "ELSE"
+	ELIF        = "ELIF"
+	WHILE       = "WHILE"
+	FOR         = "FOR"
+	IN          = "IN"
+	BREAK       = "BREAK"
+	CONTINUE    = "CONTINUE"
+	TRUE        = "TRUE"
+	FALSE       = "FALSE"
+	NIL         = "NIL"
+	AND_KW      = "AND"
+	OR_KW       = "OR"
+	NOT_KW      = "NOT"
+	CLASS       = "CLASS"
+	INTERFACE   = "INTERFACE"
 	STRUCT      = "STRUCT"
 	TRANSACTION = "TRANSACTION"
-	NEW      = "NEW"
-	THIS     = "THIS"
-	SUPER    = "SUPER"
-	IMPORT   = "IMPORT"
-	EXPORT   = "EXPORT"
-	FROM     = "FROM"
-	AS       = "AS"
-	TRY      = "TRY"
-	CATCH    = "CATCH"
-	FINALLY  = "FINALLY"
-	THROW    = "THROW"
-	MATCH    = "MATCH"
-	CASE     = "CASE"
-	DEFAULT  = "DEFAULT"
+	NEW         = "NEW"
+	THIS        = "THIS"
+	SUPER       = "SUPER"
+	IMPORT      = "IMPORT"
+	EXPORT      = "EXPORT"
+	FROM        = "FROM"
+	AS          = "AS"
+	TRY         = "TRY"
+	CATCH       = "CATCH"
+	FINALLY     = "FINALLY"
+	THROW       = "THROW"
+	MATCH       = "MATCH"
+	CASE        = "CASE"
+	DEFAULT     = "DEFAULT"
 )
 
 var keywords = map[string]TokenType{
-	"let":      LET,
-	"const":    CONST,
-	"fn":       FN,
-	"return":   RETURN,
-	"if":       IF,
-	"else":     ELSE,
-	"elif":     ELIF,
-	"while":    WHILE,
-	"for":      FOR,
-	"in":       IN,
-	"break":    BREAK,
-	"continue": CONTINUE,
-	"true":     TRUE,
-	"false":    FALSE,
-	"nil":      NIL,
-	"and":      AND_KW,
-	"or":       OR_KW,
-	"not":      NOT_KW,
-	"class":     CLASS,
-	"interface": INTERFACE,
+	"let":         LET,
+	"const":       CONST,
+	"fn":          FN,
+	"return":      RETURN,
+	"if":          IF,
+	"else":        ELSE,
+	"elif":        ELIF,
+	"while":       WHILE,
+	"for":         FOR,
+	"in":          IN,
+	"break":       BREAK,
+	"continue":    CONTINUE,
+	"true":        TRUE,
+	"false":       FALSE,
+	"nil":         NIL,
+	"and":         AND_KW,
+	"or":          OR_KW,
+	"not":         NOT_KW,
+	"class":       CLASS,
+	"interface":   INTERFACE,
 	"struct":      STRUCT,
 	"transaction": TRANSACTION,
-	"new":      NEW,
-	"this":     THIS,
-	"super":    SUPER,
-	"import":   IMPORT,
-	"export":   EXPORT,
-	"from":     FROM,
-	"as":       AS,
-	"try":      TRY,
-	"catch":    CATCH,
-	"finally":  FINALLY,
-	"throw":    THROW,
-	"match":    MATCH,
-	"case":     CASE,
-	"default":  DEFAULT,
+	"new":         NEW,
+	"this":        THIS,
+	"super":       SUPER,
+	"import":      IMPORT,
+	"export":      EXPORT,
+	"from":        FROM,
+	"as":          AS,
+	"try":         TRY,
+	"catch":       CATCH,
+	"finally":     FINALLY,
+	"throw":       THROW,
+	"match":       MATCH,
+	"case":        CASE,
+	"default":     DEFAULT,
 }
 
 func LookupIdent(ident string) TokenType {

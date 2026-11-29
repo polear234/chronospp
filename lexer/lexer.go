@@ -261,11 +261,16 @@ func (l *Lexer) NextToken() token.Token {
 		tok := makeTok(token.RBRACKET, string(l.ch))
 		l.readChar()
 		return tok
+	// 只有双引号支持 ${表达式} 插值；单引号保持原样，方便写正则、模板等字面文本。
 	case '"':
-		lit := l.readString('"')
+		lit, _ := l.scanString('"', true)
+		// 用解码后的串判断：\${ 已被换成哨兵，不会误判成插值
+		if strings.Contains(lit, "${") {
+			return makeTok(token.TEMPLATE_STRING, lit)
+		}
 		return makeTok(token.STRING, lit)
 	case '\'':
-		lit := l.readString('\'')
+		lit, _ := l.scanString('\'', false)
 		return makeTok(token.STRING, lit)
 	case 0:
 		return makeTok(token.EOF, "")
@@ -396,19 +401,72 @@ func (l *Lexer) readNumber() (token.TokenType, string) {
 }
 
 // readString 读取字符串字面量（quote 为分隔符，支持转义）
-func (l *Lexer) readString(quote byte) string {
-	// 起始引号已经消费前的字符是 l.ch == quote
+// 返回 (处理后的字符串值, 原始字面量字符串含引号)
+// scanString 读取字符串字面量。
+// interp 为 true 时（双引号）识别 ${...}：插值内部的引号/花括号不结束字符串，
+// 这样 "值 ${d["x"]}" 能正确读到最后一个引号。
+// 返回 (解码后的值, 原始字面量含引号)。
+func (l *Lexer) scanString(quote byte, interp bool) (string, string) {
 	var result []byte
-	// 消费起始引号
-	l.readChar()
+	var raw []byte
+	raw = append(raw, quote) // 开始引号
+	l.readChar()             // 消费起始引号
+
+	// 插值状态：inInterp 表示已进入 ${，depth 记录内部花括号层数
+	inInterp := false
+	depth := 0
+
 	for {
-		if l.ch == quote || l.ch == 0 {
-			l.readChar() // 消费结束引号
+		if l.ch == 0 {
+			raw = append(raw, quote)
 			break
 		}
-		if l.ch == '\\' && l.peekChar() != 0 {
+		if !inInterp && l.ch == quote {
+			raw = append(raw, quote) // 结束引号
 			l.readChar()
-			// 简单转义处理
+			break
+		}
+
+		// 检测 ${ 进入插值
+		if interp && !inInterp && l.ch == '$' && l.peekChar() == '{' {
+			inInterp = true
+			depth = 1
+			raw = append(raw, '$', '{')
+			result = append(result, '$', '{')
+			l.readChar()
+			l.readChar()
+			continue
+		}
+		if inInterp {
+			switch l.ch {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					inInterp = false
+				}
+			case '\\':
+				// 插值内的 \" 要还原成 "，否则子解析器看到孤立的反斜杠会报错
+				if l.peekChar() == '"' || l.peekChar() == '\'' {
+					q := l.peekChar()
+					raw = append(raw, l.ch, q)
+					result = append(result, q)
+					l.readChar()
+					l.readChar()
+					continue
+				}
+			}
+			raw = append(raw, l.ch)
+			result = append(result, l.ch)
+			l.readChar()
+			continue
+		}
+
+		if l.ch == '\\' && l.peekChar() != 0 {
+			raw = append(raw, '\\')
+			l.readChar()
+			raw = append(raw, l.ch)
 			switch l.ch {
 			case 'n':
 				result = append(result, '\n')
@@ -424,6 +482,9 @@ func (l *Lexer) readString(quote byte) string {
 				result = append(result, '\'')
 			case '0':
 				result = append(result, 0)
+			case '$':
+				// \${ 是转义：解码结果用哨兵占位，parser 还原成字面 ${ 不触发插值
+				result = append(result, escSentinel)
 			default:
 				result = append(result, '\\', l.ch)
 			}
@@ -431,10 +492,18 @@ func (l *Lexer) readString(quote byte) string {
 			continue
 		}
 		result = append(result, l.ch)
+		raw = append(raw, l.ch)
 		l.readChar()
 	}
-	return string(result)
+	return string(result), string(raw)
 }
+
+// escSentinel 是转义 $ 的占位符（\${ 表示字面量 ${，不触发插值）。
+// 用控制字符是因为源码里不会直接出现它。
+const escSentinel = '\x01'
+
+// EscSentinel 供 parser 还原 \${ 转义
+func EscSentinel() byte { return escSentinel }
 
 func isLetter(ch byte) bool {
 	return 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || ch == '_'
