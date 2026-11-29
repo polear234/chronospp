@@ -1104,7 +1104,39 @@ func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object
 	if builtin, ok := builtins[node.Value]; ok {
 		return builtin
 	}
+
+	// 类方法里忘了写 this.：这是最常见的笔误。
+	// 如果当前环境有 this，且它的类上有这个字段/方法，就直接给出针对性提示，
+	// 而不是让人对着 "identifier not found: x" 猜。
+	if hint := thisMemberHint(node.Value, env); hint != "" {
+		return newError("%s", hint)
+	}
+
 	return newError("identifier not found: %s", node.Value)
+}
+
+// thisMemberHint 检查 name 是否是 this 上的成员。
+// 是的话返回一条提示，否则返回空串。
+func thisMemberHint(name string, env *object.Environment) string {
+	thisVal, ok := env.Get(thisKey)
+	if !ok {
+		return ""
+	}
+	inst, ok := thisVal.(*object.Instance)
+	if !ok {
+		return ""
+	}
+	if _, exists := inst.Fields[name]; exists {
+		return fmt.Sprintf("identifier not found: %s（类 %s 的字段，这里要写 this.%s）",
+			name, inst.Class.Name, name)
+	}
+	if inst.Class != nil {
+		if _, exists := inst.Class.Methods[name]; exists {
+			return fmt.Sprintf("identifier not found: %s（类 %s 的方法，这里要写 this.%s()）",
+				name, inst.Class.Name, name)
+		}
+	}
+	return ""
 }
 
 func evalPrefixExpression(operator string, right object.Object) object.Object {
