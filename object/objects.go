@@ -765,6 +765,22 @@ func (e *Environment) isConst(name string) bool {
 	return e.consts[name]
 }
 
+// Names 返回当前环境及其外层作用域的所有变量名（供 REPL 补全用）。
+// 内层同名变量优先，结果不重复。
+func (e *Environment) Names() []string {
+	seen := map[string]bool{}
+	var out []string
+	for scope := e; scope != nil; scope = scope.outer {
+		for name := range scope.store {
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
 // Snapshot 返回当前作用域所有变量的只读副本（用于模块导出）
 func (e *Environment) Snapshot() map[string]Object {
 	out := make(map[string]Object, len(e.store))

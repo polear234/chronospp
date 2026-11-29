@@ -131,6 +131,19 @@ func installFromFile(path string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  依赖检查通过（%d 个）\n", len(mf.Requires))
 	}
 
+	// 冲突检测：已安装的其它包可能对本包有不同版本要求。
+	// 例：已装 lib-a 要求 common >=2.0，现在要装的 lib-b 要求 common >=1.0 <2.0，
+	// 两边不可能同时满足，提前报出来比装完再炸好。
+	if conflicts := detectConflicts(mf); len(conflicts) > 0 {
+		fmt.Fprintf(stderr, "error: %s 会与已安装的包产生依赖冲突：\n", mf.Name)
+		for _, c := range conflicts {
+			fmt.Fprintf(stderr, "  - %s\n", c)
+		}
+		fmt.Fprintf(stderr, "\n先卸载冲突的包，或改用兼容版本：\n")
+		fmt.Fprintf(stderr, "  chpp uninstall <包名>\n")
+		return 1
+	}
+
 	dest := filepath.Join(packagesDir(), mf.Name)
 	fmt.Fprintf(stdout, "正在安装 %s %s…\n", mf.Name, mf.Version)
 
@@ -648,11 +661,94 @@ func copyDir(src, dst string) error {
 	})
 }
 
-// versionSatisfies 判断 version 是否满足约束 constraint
-// 支持：">=1.0.0"、"^1.0.0"、"~1.0.0"、">1.0"、"<2.0"、"1.0.0"（精确）
+// detectConflicts 检查待安装包 mf 与已安装包的依赖约束是否冲突。
+// 只做「同一个包被要求了不兼容区间」的静态检测，不做完整求解。
+func detectConflicts(mf *chmManifest) []string {
+	dir := packagesDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+
+	// 收集：依赖包名 → [(来源包, 约束表达式)]
+	type demand struct {
+		from       string
+		constraint string
+	}
+	demands := map[string][]demand{}
+
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == mf.Name {
+			continue
+		}
+		other, err := readManifest(filepath.Join(dir, e.Name(), "manifest.json"))
+		if err != nil {
+			continue
+		}
+		for depName, c := range other.Requires {
+			demands[depName] = append(demands[depName], demand{from: other.Name, constraint: c})
+		}
+	}
+
+	var conflicts []string
+	for depName, c := range mf.Requires {
+		// 候选版本：已安装的版本 + 本包要求的版本
+		// 只用已安装版本和本包约束做交叉检查
+		depMF, err := readManifest(filepath.Join(dir, depName, "manifest.json"))
+		if err != nil {
+			continue // 没装就不是冲突，是缺失，前面已经报过
+		}
+		for _, d := range demands[depName] {
+			if d.constraint == c {
+				continue
+			}
+			// 两边都有约束，检查已安装版本能否同时满足
+			// 若已安装版本满足本包要求但不满足对方 → 冲突
+			if versionSatisfies(depMF.Version, c) && !versionSatisfies(depMF.Version, d.constraint) {
+				conflicts = append(conflicts, fmt.Sprintf(
+					"%s：%s 要求 %s，而 %s 要求 %s（已安装 %s）",
+					depName, mf.Name, c, d.from, d.constraint, depMF.Version))
+			}
+			// 反过来：满足对方但不满足本包（这种情况前面依赖检查会拦住，这里补一条更清楚的解释）
+			if !versionSatisfies(depMF.Version, c) && versionSatisfies(depMF.Version, d.constraint) {
+				conflicts = append(conflicts, fmt.Sprintf(
+					"%s：%s 要求 %s，而 %s 要求 %s（已安装 %s）",
+					depName, mf.Name, c, d.from, d.constraint, depMF.Version))
+			}
+		}
+	}
+	return conflicts
+}
+
+// versionSatisfies 判断 version 是否满足约束 constraint。
+//
+// 支持单个约束：">=1.0.0"、"^1.0.0"、"~1.0.0"、">1.0"、"<2.0"、"1.0.0"
+// 也支持组合（空格分隔，全部满足才算通过）：
+//     ">=1.0.0 <2.0.0"     区间
+//     ">=1.0.0 <2.0.0 || >=3.0.0"  或（|| 分隔，任一满足）
 func versionSatisfies(version, constraint string) bool {
 	constraint = strings.TrimSpace(constraint)
 	if constraint == "" || constraint == "*" {
+		return true
+	}
+
+	// 或运算：任一分支满足即可
+	if strings.Contains(constraint, "||") {
+		for _, branch := range strings.Split(constraint, "||") {
+			if versionSatisfies(version, branch) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 与运算：空格分隔的多个约束要全部满足
+	if fields := strings.Fields(constraint); len(fields) > 1 {
+		for _, f := range fields {
+			if !versionSatisfies(version, f) {
+				return false
+			}
+		}
 		return true
 	}
 
@@ -664,7 +760,7 @@ func versionSatisfies(version, constraint string) bool {
 	// 解析操作符
 	op := ""
 	rest := constraint
-	for _, prefix := range []string{">=", "<=", "^", "~", ">", "<", "="} {
+	for _, prefix := range []string{"!=", ">=", "<=", "^", "~", ">", "<", "="} {
 		if strings.HasPrefix(constraint, prefix) {
 			op = prefix
 			rest = strings.TrimSpace(constraint[len(prefix):])
@@ -674,6 +770,8 @@ func versionSatisfies(version, constraint string) bool {
 
 	cmp := compareVersions(version, rest)
 	switch op {
+	case "!=":
+		return cmp != 0
 	case ">=":
 		return cmp >= 0
 	case "<=":
