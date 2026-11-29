@@ -165,7 +165,7 @@ func evalInner(node ast.Node, env *object.Environment) object.Object {
 	case *ast.Identifier:
 		return evalIdentifier(node, env)
 	case *ast.IntegerLiteral:
-		return &object.Integer{Value: node.Value}
+		return object.NewInteger(node.Value)
 	case *ast.FloatLiteral:
 		return &object.Float{Value: node.Value}
 	case *ast.StringLiteral:
@@ -531,6 +531,8 @@ func evalForRange(fe *ast.ForExpression, env *object.Environment, r *object.Rang
 		if env.Canceled() {
 			return CANCELED
 		}
+		// 必须每轮新建环境：闭包会捕获循环变量，
+		// 复用同一个环境会导致所有闭包看到最后一次的值
 		loopEnv := object.NewEnclosedEnvironment(env)
 		loopEnv.Define(fe.Variable.Value, &object.Integer{Value: r.At(i)})
 		result := Eval(fe.Body, loopEnv)
@@ -587,6 +589,7 @@ func evalForExpression(fe *ast.ForExpression, env *object.Environment) object.Ob
 		if env.Canceled() {
 			return CANCELED
 		}
+		// 必须每轮新建环境（同上，闭包语义）
 		loopEnv := object.NewEnclosedEnvironment(env)
 		loopEnv.Define(fe.Variable.Value, elem)
 		result := Eval(fe.Body, loopEnv)
@@ -1280,23 +1283,23 @@ func evalIntegerInfixExpression(operator string, left, right object.Object) obje
 
 	switch operator {
 	case "+":
-		return &object.Integer{Value: l + r}
+		return object.NewInteger(l + r)
 	case "-":
-		return &object.Integer{Value: l - r}
+		return object.NewInteger(l - r)
 	case "*":
-		return &object.Integer{Value: l * r}
+		return object.NewInteger(l * r)
 	case "/":
 		if r == 0 {
 			return newError("division by zero")
 		}
-		return &object.Integer{Value: l / r}
+		return object.NewInteger(l / r)
 	case "%":
 		if r == 0 {
 			return newError("modulo by zero")
 		}
-		return &object.Integer{Value: l % r}
+		return object.NewInteger(l % r)
 	case "**":
-		return &object.Integer{Value: powInt(l, r)}
+		return object.NewInteger(powInt(l, r))
 	case "<":
 		return nativeBoolToBooleanObject(l < r)
 	case ">":
@@ -1581,24 +1584,28 @@ func evalAssignTarget(left ast.Expression, env *object.Environment, newVals ...o
 
 	case *ast.Identifier:
 		if assigning {
-			// 类型校验
-			if varType := env.GetVarType(l.Value); varType != "" {
-				newVal = coerceToType(newVal, varType)
-				if err := checkVarType(varType, newVal); err != nil {
-					return err
+			// 一次查找拿到「旧值 + 类型约束」，避免 Get/GetVarType/Set 三次遍历作用域链
+			existing, varType, found := env.LookupVar(l.Value)
+			if found {
+				// 类型校验
+				if varType != "" {
+					newVal = coerceToType(newVal, varType)
+					if err := checkVarType(varType, newVal); err != nil {
+						return err
+					}
 				}
-			}
-			// 若变量是 Traveller，走其 Set()（自动压历史栈）
-			if existing, ok := env.Get(l.Value); ok {
+				// 若变量是 Traveller，走其 Set()（自动压历史栈）
 				if trav, isTrav := existing.(*object.Traveller); isTrav {
 					trav.Set(newVal)
 					return newVal
 				}
+				if _, _, err := env.SetChecked(l.Value, newVal); err != nil {
+					return err
+				}
+				return newVal
 			}
-			// env.Set 可能返回 const 校验错误
-			if result := env.Set(l.Value, newVal); isError(result) {
-				return result
-			}
+			// 变量不存在：在当前作用域新建
+			env.Set(l.Value, newVal)
 			return newVal
 		}
 		if val, ok := env.Get(l.Value); ok {

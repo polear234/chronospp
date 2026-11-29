@@ -112,6 +112,28 @@ func (e *Error) Inspect() string {
 	return out
 }
 
+// smallInts 小整数缓存：-128..127 复用同一对象
+// 解释器里整数是最常见的对象，循环里每轮 `i = i + 1` 都会新建一个，
+// 缓存后能显著减少 GC 压力。
+const smallIntMin = -128
+const smallIntMax = 127
+
+var smallInts [smallIntMax - smallIntMin + 1]*Integer
+
+func init() {
+	for i := smallIntMin; i <= smallIntMax; i++ {
+		smallInts[i-smallIntMin] = &Integer{Value: int64(i)}
+	}
+}
+
+// NewInteger 返回 Integer 对象，小整数走缓存
+func NewInteger(v int64) *Integer {
+	if v >= smallIntMin && v <= smallIntMax {
+		return smallInts[v-smallIntMin]
+	}
+	return &Integer{Value: v}
+}
+
 // Range 惰性整数区间：for i in range(n) 不预先构造数组
 type Range struct {
 	Start int64
@@ -393,21 +415,16 @@ func NewEnvironment() *Environment {
 }
 
 func NewEnclosedEnvironment(outer *Environment) *Environment {
+	// 性能关键路径：循环体每轮都会创建一个环境，100 万次循环就是 100 万个。
+	// 这里只分配 store（几乎一定会用到），其余 map 惰性创建，
+	// ImportChain 直接共享父环境的引用（只读用途，import 时会复制）。
 	env := &Environment{
-		store:       make(map[string]Object),
-		consts:      make(map[string]bool),
-		history:     make(map[string][]Object),
-		varTypes:    make(map[string]string),
-		overloads:   make(map[string]map[string]*Function),
-		outer:       outer,
-		ImportChain: make(map[string]bool),
+		store: make(map[string]Object),
+		outer: outer,
 	}
 	if outer != nil {
-		// 继承导入目录，但 import 链独立（子环境有自己的链副本，避免污染）
 		env.ImportDir = outer.ImportDir
-		for k := range outer.ImportChain {
-			env.ImportChain[k] = true
-		}
+		env.ImportChain = outer.ImportChain
 	}
 	return env
 }
@@ -472,6 +489,9 @@ func (e *Environment) DefineOverload(fn *Function) {
 		e.overloads = make(map[string]map[string]*Function)
 	}
 	sig := functionSignature(fn)
+	if e.overloads == nil {
+		e.overloads = make(map[string]map[string]*Function)
+	}
 	if e.overloads[fn.Name] == nil {
 		e.overloads[fn.Name] = make(map[string]*Function)
 	}
@@ -591,6 +611,9 @@ func (e *Environment) Set(name string, val Object) Object {
 			return &Error{Message: "cannot reassign to constant: " + name}
 		}
 		// 记录历史：把旧值压栈，供 rollback 使用
+		if scope.history == nil {
+			scope.history = make(map[string][]Object)
+		}
 		scope.history[name] = append(scope.history[name], scope.store[name])
 		scope.store[name] = val
 		return val
@@ -614,8 +637,11 @@ func (e *Environment) DefineTyped(name string, val Object, varType string) Objec
 	e.store[name] = val
 	delete(e.history, name)
 	if varType != "" {
+		if e.varTypes == nil {
+			e.varTypes = make(map[string]string)
+		}
 		e.varTypes[name] = varType
-	} else {
+	} else if e.varTypes != nil {
 		delete(e.varTypes, name)
 	}
 	return val
@@ -633,8 +659,11 @@ func (e *Environment) GetVarType(name string) string {
 // DefineVarType 为已存在变量单独设置类型约束（不覆盖值）
 func (e *Environment) DefineVarType(name string, varType string) {
 	if varType != "" {
+		if e.varTypes == nil {
+			e.varTypes = make(map[string]string)
+		}
 		e.varTypes[name] = varType
-	} else {
+	} else if e.varTypes != nil {
 		delete(e.varTypes, name)
 	}
 }
@@ -642,10 +671,50 @@ func (e *Environment) DefineVarType(name string, varType string) {
 // DefineConst 在当前作用域定义常量（不可重新赋值）
 func (e *Environment) DefineConst(name string, val Object) Object {
 	e.store[name] = val
+	if e.consts == nil {
+		e.consts = make(map[string]bool)
+	}
 	e.consts[name] = true
 	delete(e.history, name)
 	delete(e.varTypes, name)
 	return val
+}
+
+// SetChecked 一次查找完成「常量检查 + 历史记录 + 写入」，避免多次遍历作用域链。
+// 返回 (旧值, 找到的作用域, 错误)。作用域为 nil 表示变量不存在。
+// 这是赋值热路径的优化版本：普通 Set 需要 findScope + isConst + history 多次查找。
+func (e *Environment) SetChecked(name string, val Object) (Object, *Environment, *Error) {
+	scope := e
+	for scope != nil {
+		if old, ok := scope.store[name]; ok {
+			// 找到变量所在作用域
+			if scope.consts[name] {
+				return nil, nil, &Error{Message: "cannot reassign to constant: " + name}
+			}
+			if scope.history == nil {
+				scope.history = make(map[string][]Object)
+			}
+			scope.history[name] = append(scope.history[name], old)
+			scope.store[name] = val
+			return old, scope, nil
+		}
+		scope = scope.outer
+	}
+	return nil, nil, nil
+}
+
+// LookupVar 一次查找同时返回「值」和「类型约束」，避免 Get + GetVarType 两次遍历
+func (e *Environment) LookupVar(name string) (Object, string, bool) {
+	for scope := e; scope != nil; scope = scope.outer {
+		if obj, ok := scope.store[name]; ok {
+			var vt string
+			if scope.varTypes != nil {
+				vt = scope.varTypes[name]
+			}
+			return obj, vt, true
+		}
+	}
+	return nil, "", false
 }
 
 // Rollback 回滚变量到上一次赋值前的值。

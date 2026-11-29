@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"chronospp/interpreter"
@@ -21,6 +22,14 @@ import (
 var version = "1.6.0"
 
 func main() {
+	// GC 调优：解释器会创建大量短命对象（每轮循环的变量环境、整数等），
+	// 默认 GOGC=100 太激进，GC 占用 20-30% 的时间。
+	// 调到 200 让堆稍大、GC 更少，兼顾速度与内存。
+	// 用户显式设置 GOGC 环境变量时尊重用户选择。
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(200)
+	}
+
 	// 被 chpp build 编译过的程序：直接执行内嵌脚本
 	if script, ok := selfPayload(); ok {
 		os.Exit(runEmbedded(script))
