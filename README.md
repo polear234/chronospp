@@ -930,3 +930,73 @@ make test          # 同上
 ## 📄 许可证
 
 [MIT](LICENSE) © 2026 Chronospp Contributors
+
+## 标准库模块
+
+### json
+
+```chronos
+import "json"
+
+let obj = json.parse("{\"a\":1,\"b\":[2,3]}")
+print(obj["a"])              // 1
+print(obj["b"][1])           // 3
+
+print(json.stringify(obj))   // {"a":1,"b":[2,3]}
+print(json.pretty(obj))      // 带缩进
+print(json.valid("{bad}"))   // false
+```
+
+### fs
+
+```chronos
+import "fs"
+
+// 读写
+fs.write("/tmp/a.txt", "你好")
+fs.append("/tmp/a.txt", "\n第二行")
+print(fs.read("/tmp/a.txt"))
+
+// 查询
+fs.exists("/tmp/a.txt")      // true
+fs.isDir("/tmp")             // true
+fs.size("/tmp/a.txt")        // 字节数
+fs.list("/tmp")              // 文件名数组（已排序）
+
+// 目录操作
+fs.mkdir("/tmp/a/b/c")
+fs.rename("/tmp/x", "/tmp/y")
+fs.remove("/tmp/a")          // 删空目录
+fs.remove("/tmp/a", true)    // 递归删
+
+// 路径
+fs.join("a", "b", "c")       // a/b/c
+fs.base("/a/b/c.chpp")       // c.chpp
+fs.dir("/a/b/c.chpp")        // /a/b
+fs.ext("/a/b/c.chpp")        // .chpp
+fs.abs("./x")                // 绝对路径
+```
+
+### crypto
+
+```chronos
+import "crypto"
+
+crypto.md5("abc")            // 十六进制
+crypto.sha1("abc")
+crypto.sha256("abc")
+crypto.sha512("abc")
+
+crypto.hmacSha256("data", "key")
+
+crypto.base64Encode("你好")   // 5L2g5aW9
+crypto.base64Decode("5L2g5aW9")
+crypto.hexEncode("AB")        // 4142
+crypto.hexDecode("4142")
+
+crypto.randomBytes(16)        // 32 个十六进制字符
+```
+
+**注意**：这三个是内置模块，用 Go 实现。`import "json"` 的解析顺序是
+本地文件 → 内置模块 → `~/.chronos/packages/` 里的第三方包。
+所以装过旧版纯脚本 `json` 包也没关系，内置的完整版会优先生效。

@@ -2386,10 +2386,14 @@ func evalImportStatement(is *ast.ImportStatement, env *object.Environment) objec
 	}
 	modPath := is.Module.Value
 
-	// 先尝试按文件解析（用户自己的模块优先）
-	fullPath := resolveModulePath(modPath, env.ImportDir)
-
-	// 没有对应文件时才用内置模块：import "os" / import "math"
+	// 解析顺序：
+	//   1. 本地文件（相对/绝对路径）—— 用户自己的模块优先
+	//   2. 内置模块 —— 语言标准库
+	//   3. ~/.chronos/packages —— 第三方包
+	//
+	// 内置在第三方包之前，是因为标准库属于语言能力：
+	// 装了旧的 json 包（纯脚本实现，功能残缺）不该让内置的完整实现失效。
+	fullPath := resolveModulePathLocal(modPath, env.ImportDir)
 	if fullPath == "" {
 		if mod := lookupBuiltinModule(modPath); mod != nil {
 			bindName := strings.TrimSuffix(filepath.Base(modPath), filepath.Ext(modPath))
@@ -2399,6 +2403,9 @@ func evalImportStatement(is *ast.ImportStatement, env *object.Environment) objec
 			env.Define(bindName, mod)
 			return mod
 		}
+		fullPath = resolveModulePathPackage(modPath)
+	}
+	if fullPath == "" {
 		return newError("cannot resolve import path: %s", modPath)
 	}
 
@@ -2458,7 +2465,9 @@ func evalImportStatement(is *ast.ImportStatement, env *object.Environment) objec
 
 // resolveModulePath 把 import 路径解析成实际文件路径
 // 优先 .chpp（新后缀），兼容旧版 .px。
-func resolveModulePath(modPath, baseDir string) string {
+// resolveModulePathLocal 只在本地文件系统里找模块（相对/绝对路径）。
+// 找不到返回空串，由调用方决定接着查内置模块还是第三方包。
+func resolveModulePathLocal(modPath, baseDir string) string {
 	// 已是绝对路径
 	if filepath.IsAbs(modPath) {
 		if moduleFileExists(modPath) {
@@ -2490,8 +2499,13 @@ func resolveModulePath(modPath, baseDir string) string {
 		}
 	}
 
-	// 本地找不到时，查已安装的第三方包：~/.chronos/packages/<name>/
-	// 支持 import "mypkg" 和 import "mypkg/sub"
+	return ""
+}
+
+// resolveModulePathPackage 在已安装的第三方包里找模块。
+// 支持 import "mypkg" 和 import "mypkg/sub"。
+// 单独拆出来是为了让导入顺序可控制（内置优先于第三方包）。
+func resolveModulePathPackage(modPath string) string {
 	if home, err := os.UserHomeDir(); err == nil {
 		pkgDir := filepath.Join(home, ".chronos", "packages", modPath)
 		if moduleFileExists(pkgDir) {

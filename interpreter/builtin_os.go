@@ -19,6 +19,15 @@ var builtinModules = map[string]func() *object.Module{
 	"process":  newProcessModule,
 	"ffi":      newFfiModule,
 	"ui":       newUiModule,
+	// 标准库：这些是语言能力的一部分，用 Go 实现，比纯脚本版完整得多
+	// （json 有 pretty/valid，crypto 有 sha256/hmac，fs 有全部路径操作）。
+	//
+	// 导入顺序见 evalImportStatement：用户本地文件 > ~/.chronos/packages > 内置。
+	// 这意味着如果用户装过同名包（比如旧版的纯 Chronos json），内置版不会被用到。
+	// 想用内置版：chpp uninstall json，或者用别名导入。
+	"json":     newJsonModule,
+	"fs":       newFsModule,
+	"crypto":   newCryptoModule,
 }
 
 // lookupBuiltinModule 按名字返回内置模块，没有则返回 nil
