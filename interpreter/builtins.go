@@ -1,13 +1,23 @@
 package interpreter
 
 import (
-	"time"
 	"fmt"
+	"math"
+	"math/rand"
 	"strconv"
 	"strings"
+	"time"
 
 	"chronospp/object"
 )
+
+// numArg 取单个数参数
+func numArg(args []object.Object, name string) (float64, bool) {
+	if len(args) != 1 {
+		return 0, false
+	}
+	return toFloat(args[0])
+}
 
 // builtins 全局内置函数
 var builtins = map[string]*object.Builtin{
@@ -92,6 +102,8 @@ var builtins = map[string]*object.Builtin{
 				return &object.Integer{Value: int64(len(arg.Elements))}
 			case *object.Hash:
 				return &object.Integer{Value: int64(len(arg.Pairs))}
+			case *object.Range:
+				return &object.Integer{Value: arg.Len()}
 			default:
 				return newError("len not supported on %s", args[0].Type())
 			}
@@ -278,17 +290,179 @@ var builtins = map[string]*object.Builtin{
 			if step == 0 {
 				return newError("range step cannot be zero")
 			}
-			elements := []object.Object{}
-			if step > 0 {
-				for i := start; i < end; i += step {
-					elements = append(elements, &object.Integer{Value: i})
+			// 惰性区间：不预先构造数组，for 循环直接按索引取值
+			// 这样 range(100000000) 不会瞬间吃掉几个 G 内存
+			return &object.Range{Start: start, End: end, Step: step}
+		},
+	},
+
+	// ── 数学函数 ──
+	"abs": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("abs expects 1 argument, got %d", len(args))
+			}
+			switch a := args[0].(type) {
+			case *object.Integer:
+				if a.Value < 0 {
+					return &object.Integer{Value: -a.Value}
 				}
-			} else {
-				for i := start; i > end; i += step {
-					elements = append(elements, &object.Integer{Value: i})
+				return a
+			case *object.Float:
+				if a.Value < 0 {
+					return &object.Float{Value: -a.Value}
+				}
+				return a
+			}
+			return newError("abs expects a number, got %s", args[0].Type())
+		},
+	},
+
+	"min": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) == 0 {
+				return newError("min 至少需要 1 个参数")
+			}
+			// min(数组) 或 min(a, b, c)
+			vals := args
+			if len(args) == 1 {
+				if arr, ok := args[0].(*object.Array); ok {
+					vals = arr.Elements
+					if len(vals) == 0 {
+						return newError("min 不能用于空数组")
+					}
 				}
 			}
-			return &object.Array{Elements: elements}
+			best := vals[0]
+			bestF, ok := toFloat(best)
+			if !ok {
+				return newError("min 需要数字，收到 %s", best.Type())
+			}
+			for _, v := range vals[1:] {
+				f, ok := toFloat(v)
+				if !ok {
+					return newError("min 需要数字，收到 %s", v.Type())
+				}
+				if f < bestF {
+					bestF, best = f, v
+				}
+			}
+			return best
+		},
+	},
+
+	"max": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) == 0 {
+				return newError("max 至少需要 1 个参数")
+			}
+			vals := args
+			if len(args) == 1 {
+				if arr, ok := args[0].(*object.Array); ok {
+					vals = arr.Elements
+					if len(vals) == 0 {
+						return newError("max 不能用于空数组")
+					}
+				}
+			}
+			best := vals[0]
+			bestF, ok := toFloat(best)
+			if !ok {
+				return newError("max 需要数字，收到 %s", best.Type())
+			}
+			for _, v := range vals[1:] {
+				f, ok := toFloat(v)
+				if !ok {
+					return newError("max 需要数字，收到 %s", v.Type())
+				}
+				if f > bestF {
+					bestF, best = f, v
+				}
+			}
+			return best
+		},
+	},
+
+	"floor": {
+		Fn: func(args ...object.Object) object.Object {
+			f, ok := numArg(args, "floor")
+			if !ok {
+				return newError("floor expects 1 number")
+			}
+			return &object.Integer{Value: int64(math.Floor(f))}
+		},
+	},
+
+	"ceil": {
+		Fn: func(args ...object.Object) object.Object {
+			f, ok := numArg(args, "ceil")
+			if !ok {
+				return newError("ceil expects 1 number")
+			}
+			return &object.Integer{Value: int64(math.Ceil(f))}
+		},
+	},
+
+	"round": {
+		Fn: func(args ...object.Object) object.Object {
+			f, ok := numArg(args, "round")
+			if !ok {
+				return newError("round expects 1 number")
+			}
+			return &object.Integer{Value: int64(math.Round(f))}
+		},
+	},
+
+	"sqrt": {
+		Fn: func(args ...object.Object) object.Object {
+			f, ok := numArg(args, "sqrt")
+			if !ok {
+				return newError("sqrt expects 1 number")
+			}
+			if f < 0 {
+				return newError("sqrt 不能对负数开方")
+			}
+			return &object.Float{Value: math.Sqrt(f)}
+		},
+	},
+
+	"pow": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 2 {
+				return newError("pow expects 2 arguments")
+			}
+			a, ok1 := toFloat(args[0])
+			b, ok2 := toFloat(args[1])
+			if !ok1 || !ok2 {
+				return newError("pow 需要两个数字")
+			}
+			return &object.Float{Value: math.Pow(a, b)}
+		},
+	},
+
+	"random": {
+		Fn: func(args ...object.Object) object.Object {
+			// random()        → [0, 1) 浮点
+			// random(n)       → [0, n) 整数
+			// random(a, b)    → [a, b) 整数
+			switch len(args) {
+			case 0:
+				return &object.Float{Value: rand.Float64()}
+			case 1:
+				n, ok := toFloat(args[0])
+				if !ok || n <= 0 {
+					return newError("random(n) 需要正数")
+				}
+				return &object.Integer{Value: rand.Int63n(int64(n))}
+			case 2:
+				a, ok1 := toFloat(args[0])
+				b, ok2 := toFloat(args[1])
+				if !ok1 || !ok2 || b <= a {
+					return newError("random(a, b) 需要 b > a")
+				}
+				return &object.Integer{Value: int64(a) + rand.Int63n(int64(b-a))}
+			}
+			return newError("random 最多接受 2 个参数")
 		},
 	},
 

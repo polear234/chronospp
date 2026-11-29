@@ -25,6 +25,7 @@ const (
 	TRAVELLER_OBJ    = "TRAVELLER"
 	POINTER_OBJ      = "POINTER"
 	INTERFACE_OBJ    = "INTERFACE"
+	RANGE_OBJ        = "RANGE"
 )
 
 // Object 所有运行时对象的统一接口

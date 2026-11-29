@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"time"
 	"strings"
@@ -50,7 +51,86 @@ func isTruthy(obj object.Object) bool {
 }
 
 // Eval 求值入口
+// Eval 求值入口：出错时自动补上出错行号
 func Eval(node ast.Node, env *object.Environment) object.Object {
+	result := evalInner(node, env)
+	// 补位置信息：只在第一次出错时填，避免外层反复覆盖
+	if err, ok := result.(*object.Error); ok && !err.Filled {
+		if line := nodeLine(node); line > 0 {
+			err.Line = line
+		}
+		err.Filled = true
+	}
+	return result
+}
+
+// nodeLine 取节点所在行号（覆盖常见语句和表达式）
+func nodeLine(node ast.Node) int {
+	switch n := node.(type) {
+	// 语句
+	case *ast.ExpressionStatement:
+		if n.Token.Line > 0 {
+			return n.Token.Line
+		}
+		return nodeLine(n.Expression)
+	case *ast.LetStatement:
+		return n.Token.Line
+	case *ast.ConstStatement:
+		return n.Token.Line
+	case *ast.ReturnStatement:
+		return n.Token.Line
+	case *ast.BlockStatement:
+		if len(n.Statements) > 0 {
+			return nodeLine(n.Statements[0])
+		}
+	case *ast.IfExpression:
+		return n.Token.Line
+	case *ast.WhileExpression:
+		return n.Token.Line
+	case *ast.ForExpression:
+		return n.Token.Line
+	// 表达式
+	case *ast.CallExpression:
+		return n.Token.Line
+	case *ast.InfixExpression:
+		return n.Token.Line
+	case *ast.PrefixExpression:
+		return n.Token.Line
+	case *ast.Identifier:
+		return n.Token.Line
+	case *ast.IntegerLiteral:
+		return n.Token.Line
+	case *ast.FloatLiteral:
+		return n.Token.Line
+	case *ast.StringLiteral:
+		return n.Token.Line
+	case *ast.IndexExpression:
+		return n.Token.Line
+	case *ast.PropertyExpression:
+		return n.Token.Line
+	case *ast.AssignExpression:
+		return n.Token.Line
+	}
+	return 0
+}
+
+// callStack 当前调用栈（单线程求值，用切片即可）
+// 出错时会把栈信息附到 Error 上
+var callStack []object.StackFrame
+
+// pushFrame 压栈，返回用于弹出的闭包
+func pushFrame(fnName string, line int) func() {
+	callStack = append(callStack, object.StackFrame{Func: fnName, Line: line})
+	depth := len(callStack)
+	return func() {
+		if len(callStack) >= depth {
+			callStack = callStack[:depth-1]
+		}
+	}
+}
+
+// evalInner 实际的求值实现
+func evalInner(node ast.Node, env *object.Environment) object.Object {
 	switch node := node.(type) {
 	case *ast.Program:
 		return evalProgram(node, env)
@@ -379,10 +459,109 @@ func evalWhileExpression(we *ast.WhileExpression, env *object.Environment) objec
 	}
 }
 
+// evalSortCall 实现 sort(arr) / sort(arr, cmp)
+func evalSortCall(args []ast.Expression, env *object.Environment) object.Object {
+	if len(args) < 1 || len(args) > 2 {
+		return newError("sort 需要 1-2 个参数")
+	}
+
+	arrObj := Eval(args[0], env)
+	if isError(arrObj) {
+		return arrObj
+	}
+	arr, ok := arrObj.(*object.Array)
+	if !ok {
+		return newError("sort 的第一个参数必须是数组，收到 %s", arrObj.Type())
+	}
+
+	// 复制，不改原数组
+	out := make([]object.Object, len(arr.Elements))
+	copy(out, arr.Elements)
+
+	var cmp *object.Function
+	if len(args) == 2 {
+		cmpObj := Eval(args[1], env)
+		if isError(cmpObj) {
+			return cmpObj
+		}
+		f, ok := cmpObj.(*object.Function)
+		if !ok {
+			return newError("sort 的第二个参数必须是函数，收到 %s", cmpObj.Type())
+		}
+		cmp = f
+	}
+
+	var sortErr object.Object
+	sort.SliceStable(out, func(i, j int) bool {
+		if sortErr != nil {
+			return false
+		}
+		if cmp != nil {
+			r := applyFunction(cmp, []object.Object{out[i], out[j]}, env)
+			if isError(r) {
+				sortErr = r
+				return false
+			}
+			f, ok := toFloat(r)
+			if !ok {
+				sortErr = newError("比较器必须返回数字，收到 %s", r.Type())
+				return false
+			}
+			return f < 0
+		}
+		// 默认：数字升序，其它按字符串比较
+		af, aok := toFloat(out[i])
+		bf, bok := toFloat(out[j])
+		if aok && bok {
+			return af < bf
+		}
+		return out[i].Inspect() < out[j].Inspect()
+	})
+	if sortErr != nil {
+		return sortErr
+	}
+	return &object.Array{Elements: out}
+}
+
+// evalForRange 迭代惰性区间，不构造元素数组
+func evalForRange(fe *ast.ForExpression, env *object.Environment, r *object.Range) object.Object {
+	n := r.Len()
+	for i := int64(0); i < n; i++ {
+		// 每轮检查取消信号
+		if env.Canceled() {
+			return CANCELED
+		}
+		loopEnv := object.NewEnclosedEnvironment(env)
+		loopEnv.Define(fe.Variable.Value, &object.Integer{Value: r.At(i)})
+		result := Eval(fe.Body, loopEnv)
+		if isError(result) {
+			return result
+		}
+		switch result.(type) {
+		case *object.Break:
+			return NIL
+		case *object.Continue:
+			continue
+		case *object.ReturnValue:
+			return result
+		}
+	}
+	// 自然结束：执行 else
+	if fe.Alternative != nil {
+		return Eval(fe.Alternative, env)
+	}
+	return NIL
+}
+
 func evalForExpression(fe *ast.ForExpression, env *object.Environment) object.Object {
 	iterable := Eval(fe.Iterable, env)
 	if isError(iterable) {
 		return iterable
+	}
+
+	// Range 走惰性路径，不展开成数组
+	if r, ok := iterable.(*object.Range); ok {
+		return evalForRange(fe, env, r)
 	}
 
 	var elements []object.Object
@@ -520,6 +699,12 @@ func evalCallExpression(ce *ast.CallExpression, env *object.Environment) object.
 			return &object.Array{Elements: out}
 		case "Timeline":
 			return evalTimelineConstruct(ce.Arguments, env)
+		case "sort":
+			// sort(arr) / sort(arr, fn(a,b){...})
+			// 需要调用比较器，所以在求值器里拦截而不是放进 builtins（避免初始化循环）
+			if _, defined := env.Get(id.Value); !defined {
+				return evalSortCall(ce.Arguments, env)
+			}
 		case "start":
 			// 并行执行多个函数，返回结果数组（仅在本机命令行版本真正并行）
 			if _, defined := env.Get(id.Value); !defined {
@@ -686,6 +871,14 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 		}
 		extended := extendFunctionEnvWith(fn, args, env)
 
+		// 记录调用栈：出错时能看出调用链
+		funcName := fn.Name
+		if funcName == "" {
+			funcName = "匿名函数"
+		}
+		pop := pushFrame(funcName, fn.Body.Token.Line)
+		defer pop()
+
 		// fn f() { ... } else { ... }：else 在函数体执行完后运行（含提前 return）
 		// 用 defer 保证所有返回路径都会执行，且不影响返回值
 		if fn.Alternative != nil {
@@ -696,6 +889,11 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 
 		result := unwrapReturnValue(Eval(fn.Body, extended))
 		if isError(result) {
+			// 把当前调用栈快照附到错误上
+			if err, ok := result.(*object.Error); ok && len(err.Stack) == 0 {
+				err.Stack = make([]object.StackFrame, len(callStack))
+				copy(err.Stack, callStack)
+			}
 			return result
 		}
 		// 返回类型检查（只在声明了类型时）

@@ -243,6 +243,58 @@ while i < 3 {
 }
 ```
 
+### 数学与数组
+
+```chronos
+abs(-5)          // 5
+min(3, 1, 2)     // 1
+max([5, 2, 8])   // 8
+floor(3.7)       // 3
+ceil(3.2)        // 4
+round(3.5)       // 4
+sqrt(16)         // 4
+pow(2, 10)       // 1024
+random()         // [0, 1) 浮点
+random(10)       // [0, 10) 整数
+random(5, 10)    // [5, 10) 整数
+```
+
+排序：
+
+```chronos
+sort([5, 2, 8])                    // [2, 5, 8]（不改原数组）
+sort(["b", "a"])                   // [a, b]
+sort([3, 1, 4], fn(x, y) {         // 自定义比较器
+    if x > y { return -1 }         // 负数表示 x 在前
+    return 1
+})
+```
+
+`range()` 是惰性区间，不会预先分配内存：
+
+```chronos
+for i in range(100000000) {
+    if i >= 3 { break }            // 只跑 3 次，不占 1.6GB 内存
+}
+len(range(10))                     // 10
+```
+
+### 错误信息
+
+出错时自动带行号和调用链：
+
+```chronos
+fn a() { b() }
+fn b() { let x = 1 / 0 }
+a()
+```
+
+```
+ERROR: division by zero (line 2)
+    at b() line 2
+    at a() line 1
+```
+
 ### 函数与闭包
 
 ```chronos

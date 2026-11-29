@@ -80,12 +80,80 @@ func (rv *ReturnValue) Inspect() string {
 }
 
 // Error 错误对象
+// StackFrame 调用栈的一帧
+type StackFrame struct {
+	Func string // 函数名，空表示顶层
+	Line int    // 源码行号
+}
+
 type Error struct {
 	Message string
+	Line    int          // 出错行号（0 表示未知）
+	Stack   []StackFrame // 调用栈，从内到外
+	// Filled 标记是否已经补过位置信息，避免重复叠加
+	Filled bool
 }
 
 func (e *Error) Type() ObjectType { return ERROR_OBJ }
-func (e *Error) Inspect() string  { return "ERROR: " + e.Message }
+
+func (e *Error) Inspect() string {
+	out := "ERROR: " + e.Message
+	if e.Line > 0 {
+		out += fmt.Sprintf(" (line %d)", e.Line)
+	}
+	for i := len(e.Stack) - 1; i >= 0; i-- {
+		f := e.Stack[i]
+		if f.Func == "" {
+			out += fmt.Sprintf("\n    at <top-level> line %d", f.Line)
+		} else {
+			out += fmt.Sprintf("\n    at %s() line %d", f.Func, f.Line)
+		}
+	}
+	return out
+}
+
+// Range 惰性整数区间：for i in range(n) 不预先构造数组
+type Range struct {
+	Start int64
+	End   int64
+	Step  int64
+}
+
+func (r *Range) Type() ObjectType { return RANGE_OBJ }
+
+// Inspect 展开成数组样子，保持和旧版 range() 返回数组时的输出一致
+// 但元素太多时不展开，避免卡死
+func (r *Range) Inspect() string {
+	n := r.Len()
+	if n > 1000 {
+		return fmt.Sprintf("<range: %d items>", n)
+	}
+	parts := make([]string, 0, n)
+	for i := int64(0); i < n; i++ {
+		parts = append(parts, fmt.Sprintf("%d", r.At(i)))
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// Len 元素个数
+func (r *Range) Len() int64 {
+	if r.Step == 0 {
+		return 0
+	}
+	if r.Step > 0 {
+		if r.End <= r.Start {
+			return 0
+		}
+		return (r.End - r.Start + r.Step - 1) / r.Step
+	}
+	if r.End >= r.Start {
+		return 0
+	}
+	return (r.Start - r.End + (-r.Step) - 1) / (-r.Step)
+}
+
+// At 第 i 个元素（0 起）
+func (r *Range) At(i int64) int64 { return r.Start + i*r.Step }
 
 // Function 用户函数对象
 type Function struct {
