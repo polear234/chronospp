@@ -3,6 +3,7 @@ package interpreter
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -702,6 +703,30 @@ func evalCallExpression(ce *ast.CallExpression, env *object.Environment) object.
 			return &object.Array{Elements: out}
 		case "Timeline":
 			return evalTimelineConstruct(ce.Arguments, env)
+		case "print", "prints":
+			// print/prints 需要感知「当前任务输出缓冲区」，
+			// 而 builtins 里的实现拿不到 env。这里拦截一下：
+			// 有缓冲（start 的任务内）就写到缓冲，否则走原来的内置实现。
+			if w := env.Output(); w != nil {
+				parts := make([]string, 0, len(ce.Arguments))
+				for _, arg := range ce.Arguments {
+					v := Eval(arg, env)
+					if isError(v) {
+						return v
+					}
+					if v == nil {
+						parts = append(parts, "nil")
+					} else {
+						parts = append(parts, v.Inspect())
+					}
+				}
+				if id.Value == "prints" {
+					fmt.Fprint(w, strings.Join(parts, " "))
+				} else {
+					fmt.Fprintln(w, strings.Join(parts, " "))
+				}
+				return NIL
+			}
 		case "sort":
 			// sort(arr) / sort(arr, fn(a,b){...})
 			// 需要调用比较器，所以在求值器里拦截而不是放进 builtins（避免初始化循环）
@@ -1009,6 +1034,9 @@ func extendFunctionEnvWith(fn *object.Function, args []object.Object, callEnv *o
 	// 从 callEnv 继承取消检查（闭包环境下 fn.Env 不含它）
 	if callEnv != nil && callEnv != base {
 		callEnv.CopyCancelCheckTo(env)
+		// 输出目标同理：start() 的任务缓冲挂在 callEnv 上，
+		// 而函数体沿闭包环境 fn.Env 查找，不复制的话 print 会绕过缓冲。
+		callEnv.CopyOutputTo(env)
 	}
 	for i, param := range fn.Parameters {
 		var val object.Object
@@ -1072,6 +1100,17 @@ func evalPrefixExpression(operator string, right object.Object) object.Object {
 //   prints << expr       把值输出到标准输出
 //   inputs >> name       从标准输入读一行，写进已声明的变量
 // inputs 右侧必须是已定义类型的变量名，否则报错。
+// envWriter 返回该环境生效的输出目标：
+// start() 的任务内走任务缓冲，否则用全局 outputWriter。
+func envWriter(env *object.Environment) io.Writer {
+	if env != nil {
+		if w := env.Output(); w != nil {
+			return w
+		}
+	}
+	return outputWriter
+}
+
 func evalStreamExpression(node *ast.InfixExpression, env *object.Environment) object.Object {
 	switch node.Operator {
 	case "<<":
@@ -1093,11 +1132,11 @@ func evalStreamExpression(node *ast.InfixExpression, env *object.Environment) ob
 		// endl / flush：C++ 风格换行符，不求值成变量
 		if id, ok := node.Right.(*ast.Identifier); ok {
 			if id.Value == "endl" {
-				fmt.Fprint(outputWriter, "\n")
+				fmt.Fprint(envWriter(env), "\n")
 				return NIL
 			}
 			if id.Value == "flush" {
-				if f, ok := outputWriter.(interface{ Sync() error }); ok {
+				if f, ok := envWriter(env).(interface{ Sync() error }); ok {
 					f.Sync()
 				}
 				return NIL
@@ -1108,7 +1147,7 @@ func evalStreamExpression(node *ast.InfixExpression, env *object.Environment) ob
 			return val
 		}
 		// C++ 的 cout << 不换行；要换行用 endl 或自己写 "\n"
-		fmt.Fprint(outputWriter, val.Inspect())
+		fmt.Fprint(envWriter(env), val.Inspect())
 		return NIL
 
 	case ">>":

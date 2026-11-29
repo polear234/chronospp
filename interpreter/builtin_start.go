@@ -3,6 +3,7 @@
 package interpreter
 
 import (
+	"bytes"
 	"strings"
 	"sync"
 	"time"
@@ -104,6 +105,7 @@ func evalCloseCall(args []ast.Expression, env *object.Environment) object.Object
 func runParallel(tasks []startTask, env *object.Environment) object.Object {
 	results := make([]object.Object, len(tasks))
 	durations := make([]time.Duration, len(tasks))
+	taskOutputs := make([][]byte, len(tasks))
 	var wg sync.WaitGroup
 	wg.Add(len(tasks))
 
@@ -123,6 +125,14 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 			}()
 			// 每个任务在自己的子环境里跑，避免并发写同一张 map
 			childEnv := object.NewEnclosedEnvironment(env)
+
+			// 每个任务一份独立输出缓冲：任务内的 print 先写进缓冲，
+			// 全部结束后按传入顺序整段输出，避免多任务输出交错。
+			var buf bytes.Buffer
+			childEnv.SetOutput(&buf)
+			defer func() {
+				taskOutputs[idx] = buf.Bytes()
+			}()
 
 			// 挂上取消检查，让循环能响应 close()
 			tc := &taskCancel{}
@@ -152,6 +162,14 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 	}
 
 	wg.Wait()
+
+	// 按传入顺序输出各任务的缓冲内容。
+	// 不加锁也能保证每段完整，因为写的是同一个 outputWriter，顺序由这里决定。
+	for _, out := range taskOutputs {
+		if len(out) > 0 {
+			outputWriter.Write(out)
+		}
+	}
 
 	// 记录统计，供 startStats() 读取
 	lastStartStats.PerTask = durations

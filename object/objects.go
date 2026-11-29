@@ -2,6 +2,7 @@ package object
 
 import (
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -401,6 +402,32 @@ type Environment struct {
 
 	// cancelCheck 非空时，循环体每轮检查一次；返回 true 表示该任务已被取消
 	cancelCheck func() bool
+
+	// out 非空时，这个环境的 print 输出写到它而不是全局 outputWriter。
+	// start() 给每个任务挂一个独立的 bytes.Buffer，任务结束后按顺序整段输出，
+	// 这样并发任务的输出不会交错。
+	out io.Writer
+}
+
+// SetOutput 给这个环境（及其子环境）挂输出目标。
+func (e *Environment) SetOutput(w io.Writer) { e.out = w }
+
+// CopyOutputTo 把输出目标复制到子环境
+func (e *Environment) CopyOutputTo(dst *Environment) {
+	if e.out != nil {
+		dst.out = e.out
+	}
+}
+
+// Output 返回该环境生效的输出目标：沿作用域链找最近的非空 out，
+// 都没有时返回 nil（调用方用全局 outputWriter）。
+func (e *Environment) Output() io.Writer {
+	for scope := e; scope != nil; scope = scope.outer {
+		if scope.out != nil {
+			return scope.out
+		}
+	}
+	return nil
 }
 
 func NewEnvironment() *Environment {
