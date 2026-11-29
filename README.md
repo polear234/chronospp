@@ -1000,3 +1000,65 @@ crypto.randomBytes(16)        // 32 个十六进制字符
 **注意**：这三个是内置模块，用 Go 实现。`import "json"` 的解析顺序是
 本地文件 → 内置模块 → `~/.chronos/packages/` 里的第三方包。
 所以装过旧版纯脚本 `json` 包也没关系，内置的完整版会优先生效。
+
+## 调试器
+
+### 命令行
+
+```bash
+chpp run --debug script.chpp              # 从第一行开始单步
+chpp run --debug --break 5,12 script.chpp # 预设断点
+```
+
+进入调试后可以用这些命令：
+
+| 命令 | 作用 |
+|------|------|
+| `c` / `continue` | 继续执行，直到下一个断点 |
+| `n` / `next` | 单步跳过（不进入函数） |
+| `s` / `step` | 单步进入（进入函数） |
+| `o` / `out` | 执行到当前函数返回 |
+| `bt` / `stack` | 显示调用栈 |
+| `l` / `list` | 显示当前所有变量 |
+| `p <名字>` | 显示某个变量 |
+| `b <行号>` | 在这一行设断点 |
+| `q` / `quit` | 停止调试 |
+
+示例会话：
+
+```
+$ chpp run --debug --break 2 demo.chpp
+调试 demo.chpp（输入 h 查看命令，c 继续执行）
+
+(debug line 1) > c
+(debug line 2) > l
+  a = 10
+  b = 20
+(debug line 2) > bt
+调用栈：
+  #1 add() 第 1 行
+(debug line 2) > c
+结果: 30
+```
+
+### 嵌入式（Studio / 工具集成）
+
+```go
+dbg := interpreter.NewDebugger()
+dbg.SetBreakpoint(5)
+dbg.OnPause = func(d *interpreter.Debugger, env *object.Environment) {
+    // 自定义 UI：读变量、设断点、决定继续还是单步
+    for _, name := range env.Names() {
+        if v, ok := env.Get(name); ok {
+            fmt.Println(name, "=", v.Inspect())
+        }
+    }
+    d.SetStep(interpreter.StepOver)  // 或 StepInto / StepOut / StepNone
+}
+
+interpreter.AttachDebugger(dbg)
+defer interpreter.DetachDebugger()
+interpreter.Eval(prog, env)
+```
+
+没有挂调试器时不产生开销（`Eval` 入口一次 nil 判断）。

@@ -54,6 +54,15 @@ func isTruthy(obj object.Object) bool {
 // Eval 求值入口
 // Eval 求值入口：出错时自动补上出错行号
 func Eval(node ast.Node, env *object.Environment) object.Object {
+	// 调试钩子：只在挂了调试器时有开销（一次 nil 判断）。
+	// 只对语句级节点触发，避免同一个表达式的嵌套求值导致断点重复命中。
+	if activeDebugger != nil && isStatementNode(node) {
+		debuggerCheck(node, env)
+		if activeDebugger.Stopped() {
+			return newError("debug: 调试被中止")
+		}
+	}
+
 	result := evalInner(node, env)
 	// 补位置信息：只在第一次出错时填，避免外层反复覆盖
 	if err, ok := result.(*object.Error); ok && !err.Filled {
@@ -63,6 +72,20 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		err.Filled = true
 	}
 	return result
+}
+
+// isStatementNode 判断节点是否是语句级（断点只在这些节点上触发）
+func isStatementNode(node ast.Node) bool {
+	switch node.(type) {
+	case *ast.ExpressionStatement, *ast.LetStatement, *ast.ConstStatement,
+		*ast.ReturnStatement, *ast.IfExpression, *ast.WhileExpression,
+		*ast.ForExpression, *ast.AssignExpression,
+		*ast.ImportStatement, *ast.BreakStatement, *ast.ContinueStatement:
+		return true
+	// 注意：BlockStatement 不算——它和内部第一条语句同行，
+	// 算进去会导致同一行触发两次断点。
+	}
+	return false
 }
 
 // nodeLine 取节点所在行号（覆盖常见语句和表达式）
@@ -906,6 +929,12 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 		}
 		pop := pushFrame(funcName, fn.Body.Token.Line)
 		defer pop()
+
+		// 同步维护调试器的调用栈
+		if activeDebugger != nil {
+			activeDebugger.PushFrame(funcName, fn.Body.Token.Line)
+			defer activeDebugger.PopFrame()
+		}
 
 		// fn f() { ... } else { ... }：else 在函数体执行完后运行（含提前 return）
 		// 用 defer 保证所有返回路径都会执行，且不影响返回值

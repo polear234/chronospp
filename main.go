@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"chronospp/interpreter"
@@ -105,11 +106,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	debugFlag := fs.Bool("debug", false, "调试模式：命令行断点/单步")
+	breakFlag := fs.String("break", "", "调试时先设断点，如 -break 5,12,20")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: chpp run [options] <file.chpp>")
 		fmt.Fprintln(stderr, "       chpp     -run <file.chpp>")
 		fmt.Fprintln(stderr, "\nOptions:")
 		fs.PrintDefaults()
+		fmt.Fprintln(stderr, "\n调试: chpp run --debug script.chpp")
+		fmt.Fprintln(stderr, "      chpp run --debug --break 5,12 script.chpp")
 	}
 	_ = fs.Parse(args)
 
@@ -128,7 +133,13 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			continue
 		}
-		if err := runFile(file, stdout); err != nil {
+		var err error
+		if *debugFlag {
+			err = runFileDebug(file, stdin, stdout, stderr, *breakFlag)
+		} else {
+			err = runFile(file, stdout)
+		}
+		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			exitCode = 1
 		}
@@ -197,6 +208,55 @@ func runFile(path string, out io.Writer) error {
 	}
 	// 注入脚本所在目录，供 import 相对路径解析
 	return runSource(string(src), out, filepath.Dir(path))
+}
+
+// runFileDebug 在调试模式下运行脚本：命令行断点/单步界面
+func runFileDebug(path string, stdin io.Reader, stdout, stderr io.Writer, breaks string) error {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read file %s: %w", path, err)
+	}
+
+	l := lexer.New(string(src))
+	p := parser.New(l)
+	program := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		for _, e := range p.Errors() {
+			fmt.Fprintf(stderr, "Parse error: %s\n", e)
+		}
+		return fmt.Errorf("parse failed with %d error(s)", len(p.Errors()))
+	}
+
+	dbg := interpreter.NewDebugger()
+	dbg.In = stdin
+	dbg.Out = stdout
+
+	// 命令行指定的断点：-break 5,12,20
+	if breaks != "" {
+		for _, part := range strings.Split(breaks, ",") {
+			if n, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && n > 0 {
+				dbg.SetBreakpoint(n)
+			}
+		}
+	}
+	dbg.SetStep(interpreter.StepInto) // 调试模式默认单步，方便逐行看
+
+	fmt.Fprintf(stdout, "调试 %s（输入 h 查看命令，c 继续执行）\n\n", filepath.Base(path))
+
+	interpreter.AttachDebugger(dbg)
+	defer interpreter.DetachDebugger()
+
+	env := object.NewEnvironment()
+	env.ImportDir = filepath.Dir(path)
+	result := interpreter.Eval(program, env)
+	if result != nil && result.Type() == object.ERROR_OBJ {
+		if dbg.Stopped() {
+			fmt.Fprintln(stdout, "\n调试已中止")
+			return nil
+		}
+		return fmt.Errorf("%s", result.Inspect())
+	}
+	return nil
 }
 
 func runReader(r io.Reader, out io.Writer) error {
