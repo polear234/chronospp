@@ -1,5 +1,54 @@
 # 更新日志
 
+## 1.8.0
+
+### 新增：`make` 声明变量
+
+```chronos
+make x = 42              // 推荐写法
+make int x = 7           // 带类型标注
+make string s = "hi"
+```
+
+`let` 保留兼容。
+
+### 新增：big int / big float 任意精度类型
+
+语言内置，不需要 import。
+
+```chronos
+make big int x = 123456789012345678901234567890
+make big float f = 3.14159265358979323846
+make long z = 42                // 等价 big int
+make long double d = 3.14       // 等价 big float
+make big big int y = 999...     // 等价 big int（替代 long long）
+```
+
+算术用 `math/big` 精确运算，不溢出。超出 int64 的字面量自动升级为 BigInt。
+
+### 新增：`string()` 函数
+
+`str()` 的别名，两种写法都支持。
+
+### 改进：列表字面量改为 `{}`
+
+```chronos
+make a = {1, 2, 3}       // 新写法
+make a = [1, 2, 3]       // 旧写法兼容
+make h = {"x": 1}        // 字典用 key:value 自动区分
+```
+
+### 改进：`prints <<` / `inputs >>` 移入 stream 模块
+
+需要先 `import "stream"` 才能使用，未导入时报错提示。
+
+### 修复
+
+- `fn` 函数参数的类型注解解析失败（如 `fn DTOB(int d)`）
+- 复合类型参数（`big int n`、`long long n`）现在也支持
+
+---
+
 ## 1.7.1
 
 ### 新增：箭头函数
