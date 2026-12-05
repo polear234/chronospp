@@ -2031,6 +2031,34 @@ func evalPropertyExpression(pe *ast.PropertyExpression, env *object.Environment)
 	if _, isSuper := pe.Object.(*ast.SuperExpression); isSuper {
 		return evalSuperProperty(pe.Property, env)
 	}
+
+	// 标识符直接取原始值（可能是 Traveller），
+	// 这样才能访问 .history / .current / .step 这类内省属性。
+	// 否则 evalIdentifier 会透明解包成当前值，属性访问就丢了。
+	if id, ok := pe.Object.(*ast.Identifier); ok {
+		if raw, found := env.Get(id.Value); found {
+			if trav, isTrav := raw.(*object.Traveller); isTrav {
+				switch pe.Property {
+				case "current", "value":
+					return trav.Current
+				case "history":
+					return &object.Array{Elements: trav.HistoryList()}
+				case "changes":
+					pairs := trav.Changes()
+					out := make([]object.Object, 0, len(pairs))
+					for _, ch := range pairs {
+						out = append(out, &object.Array{Elements: []object.Object{ch[0], ch[1]}})
+					}
+					return &object.Array{Elements: out}
+				case "step":
+					return &object.Integer{Value: int64(trav.Step())}
+				}
+				// 其他属性代理到当前值
+				return propertyOfValue(trav.Current, pe.Property)
+			}
+		}
+	}
+
 	obj := Eval(pe.Object, env)
 	if isError(obj) {
 		return obj
@@ -2067,9 +2095,49 @@ func evalPropertyExpression(pe *ast.PropertyExpression, env *object.Environment)
 			return pair.Value
 		}
 		return NIL
+	case *object.Traveller:
+		// traveller 变量的内省属性：看历史、看当前值、看变化次数
+		switch pe.Property {
+		case "current", "value":
+			return o.Current
+		case "history":
+			return &object.Array{Elements: o.HistoryList()}
+		case "changes":
+			pairs := o.Changes()
+			out := make([]object.Object, 0, len(pairs))
+			for _, ch := range pairs {
+				out = append(out, &object.Array{Elements: []object.Object{ch[0], ch[1]}})
+			}
+			return &object.Array{Elements: out}
+		case "step":
+			return &object.Integer{Value: int64(o.Step())}
+		}
+		// 其他属性落到当前值上，让 traveller 用起来像普通变量
+		return propertyOfValue(o.Current, pe.Property)
 	default:
 		return newError("property access not supported on %s", obj.Type())
 	}
+}
+
+// propertyOfValue 对普通值做属性访问（供 traveller 透明代理用）
+func propertyOfValue(obj object.Object, prop string) object.Object {
+	switch o := obj.(type) {
+	case *object.Hash:
+		key := &object.String{Value: prop}
+		if pair, ok := o.Pairs[key.HashKey()]; ok {
+			return pair.Value
+		}
+		return NIL
+	case *object.Instance:
+		if val, ok := o.Fields[prop]; ok {
+			return val
+		}
+		if m, defClass := lookupMethod(o.Class, prop); m != nil {
+			return &object.Method{Fn: m, Receiver: o, Class: defClass}
+		}
+		return NIL
+	}
+	return newError("property access not supported on %s", obj.Type())
 }
 
 func evalMethodCallExpression(mce *ast.MethodCallExpression, env *object.Environment) object.Object {

@@ -1102,6 +1102,37 @@ func (p *Parser) parseForExpression() ast.Expression {
 	return exp
 }
 
+// tryParseTypeParams 尝试解析泛型参数列表 <T, U>。
+// 成功返回参数名列表并把 curToken 停在 RANGLE 上；失败时回滚并返回 ok=false。
+func (p *Parser) tryParseTypeParams() ([]string, bool) {
+	snap := p.snapshot()
+	p.nextToken() // 到 <
+
+	var names []string
+	for {
+		if !p.expectPeek(token.IDENT) {
+			p.restore(snap)
+			return nil, false
+		}
+		names = append(names, p.curToken.Literal)
+		if p.peekTokenIs(token.COMMA) {
+			p.nextToken()
+			continue
+		}
+		break
+	}
+	if !p.expectPeek(token.GT) {
+		p.restore(snap)
+		return nil, false
+	}
+	// 必须有 ( 紧跟其后，否则不是泛型
+	if !p.peekTokenIs(token.LPAREN) {
+		p.restore(snap)
+		return nil, false
+	}
+	return names, true
+}
+
 func (p *Parser) parseFunctionLiteral() ast.Expression {
 	lit := &ast.FunctionLiteral{Token: p.curToken}
 
@@ -1109,6 +1140,15 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 	if p.peekTokenIs(token.IDENT) {
 		p.nextToken()
 		lit.Name = p.curToken.Literal
+	}
+
+	// 可选的泛型参数：fn name<T, U>(params) {...}
+	// 只在紧跟 < 且后面形如 标识符[, 标识符]* > ( 时才当作泛型，
+	// 避免把 fn f(a < b) 这类比较误判成泛型。
+	if p.peekTokenIs(token.LT) {
+		if params, ok := p.tryParseTypeParams(); ok {
+			lit.TypeParams = params
+		}
 	}
 
 	if !p.expectPeek(token.LPAREN) {

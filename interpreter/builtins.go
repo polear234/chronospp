@@ -265,6 +265,38 @@ var builtins = map[string]*object.Builtin{
 			return &object.String{Value: args[0].Inspect()}
 		},
 	},
+	// bool(x) 真值转换，规则与逻辑运算一致：
+	// 0 / 0.0 / "" / 空列表 / 空字典 / nil 为 false，其余为 true
+	"bool": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("bool expects 1 argument, got %d", len(args))
+			}
+			switch v := args[0].(type) {
+			case *object.Boolean:
+				return v
+			case *object.Integer:
+				return &object.Boolean{Value: v.Value != 0}
+			case *object.Float:
+				return &object.Boolean{Value: v.Value != 0}
+			case *object.String:
+				return &object.Boolean{Value: v.Value != ""}
+			case *object.BigInt:
+				return &object.Boolean{Value: v.Value.Sign() != 0}
+			case *object.BigFloat:
+				return &object.Boolean{Value: v.Value.Sign() != 0}
+			case *object.Array:
+				return &object.Boolean{Value: len(v.Elements) > 0}
+			case *object.Hash:
+				return &object.Boolean{Value: len(v.Pairs) > 0}
+			case *object.Nil:
+				return FALSE
+			default:
+				return TRUE
+			}
+		},
+	},
+
 	// string 是 str 的别名：两种写法都支持
 	// （C++ 风格 string(x) 和短名 str(x)，包含 string 类型转换的语义）
 	"string": {
@@ -278,6 +310,175 @@ var builtins = map[string]*object.Builtin{
 			return &object.String{Value: args[0].Inspect()}
 		},
 	},
+	// unique(arr) 去重，保持首次出现顺序
+	"unique": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("unique expects 1 argument, got %d", len(args))
+			}
+			a, ok := args[0].(*object.Array)
+			if !ok {
+				return newError("unique 的参数必须是数组，收到 %s", args[0].Type())
+			}
+			out := make([]object.Object, 0, len(a.Elements))
+			for _, e := range a.Elements {
+				dup := false
+				for _, seen := range out {
+					if objectsEqual(seen, e) {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					out = append(out, e)
+				}
+			}
+			return &object.Array{Elements: out}
+		},
+	},
+
+	// flatten(arr) 展平一层嵌套数组
+	"flatten": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("flatten expects 1 argument, got %d", len(args))
+			}
+			a, ok := args[0].(*object.Array)
+			if !ok {
+				return newError("flatten 的参数必须是数组，收到 %s", args[0].Type())
+			}
+			out := make([]object.Object, 0, len(a.Elements))
+			for _, e := range a.Elements {
+				if inner, ok := e.(*object.Array); ok {
+					out = append(out, inner.Elements...)
+				} else {
+					out = append(out, e)
+				}
+			}
+			return &object.Array{Elements: out}
+		},
+	},
+
+	// zip(a, b, ...) 按最短长度组合成二维数组
+	"zip": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) < 2 {
+				return newError("zip 至少需要 2 个数组")
+			}
+			arrs := make([]*object.Array, 0, len(args))
+			minLen := -1
+			for _, a := range args {
+				arr, ok := a.(*object.Array)
+				if !ok {
+					return newError("zip 的参数必须都是数组，收到 %s", a.Type())
+				}
+				arrs = append(arrs, arr)
+				if minLen < 0 || len(arr.Elements) < minLen {
+					minLen = len(arr.Elements)
+				}
+			}
+			out := make([]object.Object, 0, minLen)
+			for i := 0; i < minLen; i++ {
+				row := make([]object.Object, 0, len(arrs))
+				for _, a := range arrs {
+					row = append(row, a.Elements[i])
+				}
+				out = append(out, &object.Array{Elements: row})
+			}
+			return &object.Array{Elements: out}
+		},
+	},
+
+	// enumerate(arr[, start]) 生成 [[下标, 值], ...]，类似 Python
+	"enumerate": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) < 1 || len(args) > 2 {
+				return newError("enumerate expects 1-2 arguments, got %d", len(args))
+			}
+			a, ok := args[0].(*object.Array)
+			if !ok {
+				return newError("enumerate 的参数必须是数组，收到 %s", args[0].Type())
+			}
+			start := int64(0)
+			if len(args) == 2 {
+				if v, ok := args[1].(*object.Integer); ok {
+					start = v.Value
+				}
+			}
+			out := make([]object.Object, 0, len(a.Elements))
+			for i, e := range a.Elements {
+				out = append(out, &object.Array{Elements: []object.Object{
+					&object.Integer{Value: start + int64(i)}, e,
+				}})
+			}
+			return &object.Array{Elements: out}
+		},
+	},
+
+	// sum(arr) 求和，数字类型自动处理
+	"sum": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("sum expects 1 argument, got %d", len(args))
+			}
+			a, ok := args[0].(*object.Array)
+			if !ok {
+				return newError("sum 的参数必须是数组，收到 %s", args[0].Type())
+			}
+			allInt := true
+			var iSum int64
+			var fSum float64
+			for _, e := range a.Elements {
+				switch v := e.(type) {
+				case *object.Integer:
+					iSum += v.Value
+					fSum += float64(v.Value)
+				case *object.Float:
+					allInt = false
+					fSum += v.Value
+				default:
+					return newError("sum 只支持数字，收到 %s", e.Type())
+				}
+			}
+			if allInt {
+				return &object.Integer{Value: iSum}
+			}
+			return &object.Float{Value: fSum}
+		},
+	},
+
+	// product(arr) 求积
+	"product": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("product expects 1 argument, got %d", len(args))
+			}
+			a, ok := args[0].(*object.Array)
+			if !ok {
+				return newError("product 的参数必须是数组，收到 %s", args[0].Type())
+			}
+			allInt := true
+			var iProd int64 = 1
+			var fProd float64 = 1
+			for _, e := range a.Elements {
+				switch v := e.(type) {
+				case *object.Integer:
+					iProd *= v.Value
+					fProd *= float64(v.Value)
+				case *object.Float:
+					allInt = false
+					fProd *= v.Value
+				default:
+					return newError("product 只支持数字，收到 %s", e.Type())
+				}
+			}
+			if allInt {
+				return &object.Integer{Value: iProd}
+			}
+			return &object.Float{Value: fProd}
+		},
+	},
+
 	"range": {
 		Fn: func(args ...object.Object) object.Object {
 			if len(args) < 1 || len(args) > 3 {
@@ -604,6 +805,154 @@ var stringMethods = map[string]*object.Builtin{
 				return newError("replace requires string arguments")
 			}
 			return &object.String{Value: strings.ReplaceAll(s.Value, old.Value, newS.Value)}
+		},
+	},
+
+	// slice(start, end) 按字符切片（rune 安全，非字节）
+	"slice": {
+		Fn: func(args ...object.Object) object.Object {
+			s, ok := args[0].(*object.String)
+			if !ok {
+				return newError("slice 的第一个参数必须是字符串")
+			}
+			runes := []rune(s.Value)
+			n := int64(len(runes))
+			var start, end int64 = 0, n
+			if len(args) >= 2 {
+				v, ok := args[1].(*object.Integer)
+				if !ok {
+					return newError("slice 的起始位置必须是整数")
+				}
+				start = v.Value
+			}
+			if len(args) >= 3 {
+				v, ok := args[2].(*object.Integer)
+				if !ok {
+					return newError("slice 的结束位置必须是整数")
+				}
+				end = v.Value
+			}
+			// 负索引从末尾算
+			if start < 0 {
+				start += n
+			}
+			if end < 0 {
+				end += n
+			}
+			if start < 0 {
+				start = 0
+			}
+			if end > n {
+				end = n
+			}
+			if start > end {
+				start = end
+			}
+			return &object.String{Value: string(runes[start:end])}
+		},
+	},
+
+	// indexOf(sub[, from]) 返回子串位置（按字符计），找不到返回 -1
+	"indexOf": {
+		Fn: func(args ...object.Object) object.Object {
+			s, ok := args[0].(*object.String)
+			if !ok {
+				return newError("indexOf 的第一个参数必须是字符串")
+			}
+			if len(args) < 2 {
+				return newError("indexOf 需要 1 个参数（要查找的子串）")
+			}
+			sub, ok := args[1].(*object.String)
+			if !ok {
+				return newError("indexOf 的子串必须是字符串")
+			}
+			from := 0
+			if len(args) >= 3 {
+				if v, ok := args[2].(*object.Integer); ok {
+					from = int(v.Value)
+				}
+			}
+			runes := []rune(s.Value)
+			subRunes := []rune(sub.Value)
+			if from < 0 {
+				from = 0
+			}
+			if from > len(runes) {
+				return &object.Integer{Value: -1}
+			}
+			// 在 rune 序列里查找
+			for i := from; i+len(subRunes) <= len(runes); i++ {
+				match := true
+				for j := range subRunes {
+					if runes[i+j] != subRunes[j] {
+						match = false
+						break
+					}
+				}
+				if match {
+					return &object.Integer{Value: int64(i)}
+				}
+			}
+			return &object.Integer{Value: -1}
+		},
+	},
+
+	// concat(...) 拼接多个字符串
+	"concat": {
+		Fn: func(args ...object.Object) object.Object {
+			s, ok := args[0].(*object.String)
+			if !ok {
+				return newError("concat 的第一个参数必须是字符串")
+			}
+			var sb strings.Builder
+			sb.WriteString(s.Value)
+			for _, a := range args[1:] {
+				switch v := a.(type) {
+				case *object.String:
+					sb.WriteString(v.Value)
+				default:
+					// 非字符串按 Inspect 转成文本，方便拼接
+					sb.WriteString(v.Inspect())
+				}
+			}
+			return &object.String{Value: sb.String()}
+		},
+	},
+
+	// reverse() 反转字符串
+	"reverse": {
+		Fn: func(args ...object.Object) object.Object {
+			s, ok := args[0].(*object.String)
+			if !ok {
+				return newError("reverse 的第一个参数必须是字符串")
+			}
+			runes := []rune(s.Value)
+			for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
+				runes[i], runes[j] = runes[j], runes[i]
+			}
+			return &object.String{Value: string(runes)}
+		},
+	},
+
+	// join(sep) 把字符串的每个字符用 sep 连接（与数组 join 语义一致）
+	"join": {
+		Fn: func(args ...object.Object) object.Object {
+			s, ok := args[0].(*object.String)
+			if !ok {
+				return newError("join 的第一个参数必须是字符串")
+			}
+			sep := ""
+			if len(args) >= 2 {
+				if v, ok := args[1].(*object.String); ok {
+					sep = v.Value
+				}
+			}
+			runes := []rune(s.Value)
+			parts := make([]string, len(runes))
+			for i, r := range runes {
+				parts[i] = string(r)
+			}
+			return &object.String{Value: strings.Join(parts, sep)}
 		},
 	},
 }

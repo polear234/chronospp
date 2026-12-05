@@ -20,7 +20,7 @@ import (
 )
 
 // version 由 ldflags 在编译期注入（-X main.version=...），必须是 var 不能是 const
-var version = "1.9.1"
+var version = "1.9.2"
 
 //                   _ooOoo_
 //                  o8888888o

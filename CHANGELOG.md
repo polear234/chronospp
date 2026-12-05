@@ -1,5 +1,100 @@
 # 更新日志
 
+## 1.9.2
+
+### 新增：5 个字符串方法
+
+以前字符串只有 `length/upper/lower/trim/contains/split/replace`，
+现在补齐了常用的几个，且全部按**字符**（rune）处理，中文安全：
+
+```chronos
+"abcdef".slice(1, 3)      // "bc"
+"abcdef".slice(-3, -1)    // "de"（负索引从末尾算）
+"abcdef".indexOf("cd")    // 2（找不到返回 -1）
+"ab".concat("cd", 123)    // "abcdef123"（非字符串自动转文本）
+"abcdef".reverse()        // "fedcba"
+"你好世界".reverse()       // "界世好你"
+"abc".join("-")           // "a-b-c"
+```
+
+### 新增：6 个数组函数
+
+```chronos
+unique({1,2,2,3})              // [1, 2, 3]
+flatten({{1,2},{3,4}})         // [1, 2, 3, 4]
+zip({1,2}, {"a","b"})          // [[1, a], [2, b]]
+enumerate({"x","y"})           // [[0, x], [1, y]]
+enumerate({"x"}, 10)           // [[10, x]]（起始下标可指定）
+sum({1,2,3,4})                 // 10
+product({1,2,3,4})             // 24
+```
+
+`sum` / `product` 自动处理整数与浮点。
+
+### 新增：`bool()` 转换
+
+```chronos
+bool(0)      // false
+bool(1)      // true
+bool("")     // false
+bool("x")    // true
+bool({})     // false（空列表/空字典为假）
+```
+
+### 新增：泛型函数参数
+
+以前 `FunctionLiteral` 有 `TypeParams` 字段，但解析器从没填过。
+
+```chronos
+fn maxOf<T>(a, b) {
+    if a > b { return a }
+    return b
+}
+fn pair<T, U>(a, b) { return a + b }
+```
+
+解析时用「`<` 后面必须紧跟 `标识符[, 标识符]* > (`」判定，
+所以 `fn f(a) { if a < 3 ... }` 这种比较不会误判成泛型。
+
+### 修复：`traveller` 的内省属性全部失效
+
+`counter.history` 报 `property access not supported on INTEGER`。
+
+原因：`evalIdentifier` 读 traveller 变量时会**透明解包**成当前值，
+属性访问拿到的已经是整数，自然没有 `.history`。
+
+修法：在 `evalPropertyExpression` 里先看原始绑定，是 Traveller 就直接处理：
+
+```chronos
+let traveller c = 0
+c = 5
+c = 10
+
+c.current        // 10
+c.history        // [0, 5]        赋值前的历史值
+c.changes        // [[0,5],[5,10]] 每步变化
+c.step           // 2             改动次数
+c.rollback()     // 时间旅行仍然可用
+```
+
+其他属性会代理到当前值上，`c.name` 之于 `c` 是字典时依然能取。
+
+### 新增：Android 原生可执行文件
+
+新增一个构建目标 `GOOS=android GOARCH=arm64`，产出**不依赖 proot/termux**
+的 Android 原生二进制，普通权限即可运行：
+
+```
+/data/local/tmp/chpp-tools/chpp run 脚本.chpp
+```
+
+CI 里加了对应的 `build-android-bin` job，发布时打包成
+`chpp-android-1.9.2.tar.gz`（含安装脚本和说明）。
+
+ffi 模块在 Android 上不可用（该平台 purego 需要 cgo），
+已加 `builtin_ffi_android.go` 提供明确报错的空实现。
+
+
 ## 1.9.1
 
 ### 修复：安卓 / WASM 端 `import "stream"` 报错

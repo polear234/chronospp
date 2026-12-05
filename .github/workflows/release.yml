@@ -192,6 +192,114 @@ jobs:
           path: dist/*.deb
           retention-days: 7
 
+  # ── 4.5 Android 原生可执行文件（供 MT 管理器 / 终端直接运行） ──
+  build-android-bin:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - name: Read version
+        id: ver
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="$(grep -E '^VERSION *:=' Makefile | sed 's/.*:= *//')"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      # GOOS=android 需要 cgo（purego 的 dlfcn_android 依赖它）。
+      # 本仓库已为 android 加了 ffi stub（builtin_ffi_android.go），
+      # 但 Go 的 android 目标本身仍要求 CGO_ENABLED=1 才产出可执行文件。
+      - name: Build Android native binary
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p dist android-bin
+          # NDK 提供 android 目标的交叉编译器
+          echo "NDK: ${ANDROID_NDK_LATEST_HOME:-未设置}"
+          if [ -z "${ANDROID_NDK_LATEST_HOME:-}" ]; then
+            echo "::error::NDK 未安装，GOOS=android 需要它"
+            ls "$ANDROID_HOME/ndk" 2>/dev/null || true
+            exit 1
+          fi
+          CGO_ENABLED=1 GOOS=android GOARCH=arm64             CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang" \
+            go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
+            -o dist/chpp-android-arm64 .
+
+          ls -lh dist/
+          file dist/chpp-android-arm64
+
+      - name: Package for MT manager
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          # 打包成 MT 管理器可直接用的目录结构
+          cd dist
+          mkdir -p "chpp-android-$VERSION"
+          cp chpp-android-arm64 "chpp-android-$VERSION/chpp"
+          chmod 755 "chpp-android-$VERSION/chpp"
+          cat > "chpp-android-$VERSION/install.sh" <<'INST'
+          #!/system/bin/sh
+          # Chronospp 安装脚本 —— 在 MT 管理器里执行本脚本
+          set -e
+          cd "$(dirname "$0")"
+          TARGET="/data/local/tmp/chpp-tools"
+          echo "Chronospp 安装"
+          echo "=============="
+          mkdir -p "$TARGET"
+          cp ./chpp "$TARGET/chpp"
+          chmod 755 "$TARGET/chpp"
+          cat > "$TARGET/run" <<'LAUNCH'
+          #!/system/bin/sh
+          exec /data/local/tmp/chpp-tools/chpp run "$@"
+          LAUNCH
+          chmod 755 "$TARGET/run"
+          echo ""
+          echo "安装位置: $TARGET/chpp"
+          echo -n "版本: "
+          "$TARGET/chpp" version
+          echo ""
+          echo "用法: /data/local/tmp/chpp-tools/run 脚本.chpp"
+          INST
+          chmod 755 "chpp-android-$VERSION/install.sh"
+
+          cat > "chpp-android-$VERSION/README.txt" <<'TXT'
+          Chronospp for Android
+          =====================
+
+          这是 Android 原生可执行文件（GOOS=android, arm64），
+          不依赖 proot/termux，可直接在手机上运行。
+
+          安装（需要 root）：
+            1. 用 MT 管理器打开本目录
+            2. 长按 install.sh → 执行 → 以 root 运行
+            3. 安装到 /data/local/tmp/chpp-tools/
+
+          用法：
+            /data/local/tmp/chpp-tools/run 脚本.chpp
+            /data/local/tmp/chpp-tools/chpp explain 脚本.chpp
+            /data/local/tmp/chpp-tools/chpp stats .
+
+          注意：
+            - ffi 模块在 Android 上不可用（无 cgo 动态加载）
+            - os/process 等模块功能受限（bionic 环境）
+          TXT
+
+          tar czf "chpp-android-$VERSION.tar.gz" "chpp-android-$VERSION"
+          rm -rf "chpp-android-$VERSION"
+          ls -lh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-android
+          path: dist/*
+          retention-days: 7
+
   # ── 5. Android: IDE APK（WebView + WASM + 打包器） ──────
   package-android:
     needs: build
@@ -302,7 +410,7 @@ jobs:
 
   # ── 6. 汇总发布 ─────────────────────────────────────────
   release:
-    needs: [ build, package-windows, package-deb, package-android ]
+    needs: [ build, package-windows, package-deb, build-android-bin, package-android ]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -326,7 +434,7 @@ jobs:
             printf '用 Go 手写的轻量脚本语言：变量时间旅行 `rollback()`、`withSnapshot`、管道 `|>`、类继承、模式匹配、import 模块。\n\n'
             printf '### 下载\n\n'
             printf '| 平台 | 文件 |\n|---|---|\n'
-            for f in dist/chpp-* dist/*.deb dist/chronos-ide-*.apk; do
+            for f in dist/chpp-* dist/*.deb dist/chronos-ide-*.apk dist/chpp-android-*.tar.gz; do
               case "$f" in *SHA256*) continue;; esac
               [ -f "$f" ] || continue
               printf '| %s | `%s` |\n' "$(basename "$f")" "$(basename "$f")"
