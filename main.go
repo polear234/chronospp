@@ -20,7 +20,7 @@ import (
 )
 
 // version 由 ldflags 在编译期注入（-X main.version=...），必须是 var 不能是 const
-var version = "1.9.2"
+var version = "2.0.0"
 
 //                   _ooOoo_
 //                  o8888888o
@@ -128,9 +128,29 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "stats", "-stats", "--stats":
 		return cmdStats(args[1:], stdout, stderr)
 
+	case "test", "-test", "--test":
+		return cmdTest(args[1:], stdout, stderr)
+
+	case "lint", "-lint", "--lint":
+		return cmdLint(args[1:], stdout, stderr)
+
+	case "fmt", "-fmt", "--fmt":
+		return cmdFmt(args[1:], stdout, stderr)
+
+	case "doc", "-doc", "--doc":
+		return cmdDoc(args[1:], stdout, stderr)
+
+	case "bench", "-bench", "--bench":
+		return cmdBench(args[1:], stdout, stderr)
+
+	case "check-upgrade", "-check-upgrade", "--check-upgrade":
+		return cmdCheckUpgrade(args[1:], stdout, stderr)
+
+	case "pack-standalone", "-pack-standalone", "--pack-standalone":
+		return cmdPackStandalone(args[1:], stdout, stderr)
+
 	case "repl", "-repl", "--repl":
-		repl.Start(stdin, stdout)
-		return 0
+		return cmdRepl(args[1:], stdin, stdout, stderr)
 
 	case "version", "-v", "-version", "--version":
 		fmt.Fprintf(stdout, "Chronospp %s\n", version)
@@ -250,6 +270,15 @@ Engineering:
   chpp watch <file.chpp>            Re-run on file changes
   chpp stats <dir>                  Code statistics & complexity
 
+Development:
+  chpp test <file|dir>              Run tests (import "test")
+  chpp lint <file|dir>              Static checks
+  chpp fmt <file|dir> [-w]          Format code
+  chpp doc <file|dir>               Generate API docs from /// comments
+  chpp bench <a> <b> [-n N]         Benchmark / compare
+  chpp check-upgrade <dir>          Check upgrade compatibility
+  chpp pack-standalone <f> [-o]     Bundle script + deps into one file
+
 Packages:
   chpp install <pkg.chm | name>     Install a package
   chpp uninstall <name>             Remove an installed package
@@ -279,6 +308,12 @@ Examples:
   chpp diff v1/app.chpp v2/app.chpp         # 两个版本语义对比
   chpp watch app.chpp                       # 保存即执行
   chpp stats examples/                      # 代码统计
+  chpp test src/                            # 跑测试
+  chpp lint src/                            # 静态检查
+  chpp fmt src/ -w                          # 格式化
+  chpp doc src/ > API.md                    # 生成文档
+  chpp bench a.chpp b.chpp                  # 性能对比
+  chpp pack-standalone app.chpp -o app      # 打包单文件
   echo 'print("hi")' | chpp run -
 `, version)
 }
@@ -372,4 +407,34 @@ func runSource(src string, out io.Writer, importDirs ...string) error {
 		return fmt.Errorf("runtime error")
 	}
 	return nil
+}
+
+// cmdRepl 启动 REPL，支持 --save 保存会话
+func cmdRepl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	savePath := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--save", "-s":
+			if i+1 < len(args) {
+				savePath = args[i+1]
+				i++
+			}
+		case "-h", "--help":
+			fmt.Fprintln(stdout, `用法: chpp repl [--save 文件.chpp]
+
+启动交互式 REPL。
+
+选项：
+  --save <文件>   把会话记录保存到文件（输入 save 命令时写入）
+
+会话里的命令：
+  save      保存当前会话
+  history   查看历史
+  clear     清空环境
+  exit      退出`)
+			return 0
+		}
+	}
+	repl.StartWithSave(stdin, stdout, savePath)
+	return 0
 }

@@ -518,7 +518,14 @@ func evalConstStatement(stmt *ast.ConstStatement, env *object.Environment) objec
 func evalBlockStatement(block *ast.BlockStatement, env *object.Environment) object.Object {
 	var result object.Object = NIL
 	for _, stmt := range block.Statements {
-		result = Eval(stmt, env)
+		// 行级剖析：按语句计时
+		if activeProfiler != nil {
+			t0 := time.Now()
+			result = Eval(stmt, env)
+			ProfileLineStat(stmtLineOf(stmt), time.Since(t0))
+		} else {
+			result = Eval(stmt, env)
+		}
 		if result != nil {
 			switch result.Type() {
 			case object.RETURN_VALUE_OBJ, object.ERROR_OBJ, object.BREAK_OBJ, object.CONTINUE_OBJ:
@@ -527,6 +534,27 @@ func evalBlockStatement(block *ast.BlockStatement, env *object.Environment) obje
 		}
 	}
 	return result
+}
+
+// stmtLineOf 取语句的行号，供行级剖析使用
+func stmtLineOf(s ast.Statement) int {
+	switch v := s.(type) {
+	case *ast.ReturnStatement:
+		return v.Token.Line
+	case *ast.ExpressionStatement:
+		return v.Token.Line
+	case *ast.LetStatement:
+		return v.Token.Line
+	case *ast.ConstStatement:
+		return v.Token.Line
+	case *ast.BreakStatement:
+		return v.Token.Line
+	case *ast.ContinueStatement:
+		return v.Token.Line
+	case *ast.ThrowStatement:
+		return v.Token.Line
+	}
+	return 0
 }
 
 func evalIfExpression(ie *ast.IfExpression, env *object.Environment) object.Object {
@@ -2988,4 +3016,16 @@ func nativeBoolToBooleanObject(b bool) *object.Boolean {
 		return TRUE
 	}
 	return FALSE
+}
+
+// 把 applyFunction 注入给测试框架，避免初始化环
+func init() {
+	SetTestApplyFunc(applyFunction)
+}
+
+// 把 applyFunction 注入给 server 模块，避免初始化环
+func init() {
+	SetServerApplyFunc(func(fn *object.Function) object.Object {
+		return applyFunction(fn, nil, nil)
+	})
 }

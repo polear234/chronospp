@@ -29,6 +29,8 @@ var builtinModules = map[string]func() *object.Module{
 	"fs":       newFsModule,
 	"crypto":   newCryptoModule,
 	"stream":   newStreamModule,   // prints << / inputs >> 需要先导入
+	"test":     newTestModule,     // chpp test 的测试框架
+	"server":   newServerModule,   // 简单 HTTP 服务
 }
 
 // lookupBuiltinModule 按名字返回内置模块，没有则返回 nil

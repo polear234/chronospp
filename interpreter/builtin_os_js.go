@@ -20,6 +20,7 @@ var builtinModules = map[string]func() *object.Module{
 	"ui":       newUiModule,
 	// 纯语言能力，不依赖文件系统/子进程，WASM 环境下同样可用
 	"stream":   newStreamModule,   // prints << / inputs >> 需要先导入
+	"test":     newTestModule,     // chpp test 的测试框架
 }
 
 func lookupBuiltinModule(name string) *object.Module {

@@ -19,6 +19,15 @@ type ProfileStat struct {
 	File    string
 	Line    int
 	Children map[string]int64 // 子调用次数（用于调用树）
+	// Lines 行级耗时统计：行号 → 累计耗时和次数
+	Lines map[int]*LineStat
+}
+
+// LineStat 单行的耗时统计
+type LineStat struct {
+	Line    int
+	Total   time.Duration
+	Hits    int64
 }
 
 // profiler 性能剖析器
@@ -30,6 +39,28 @@ type profiler struct {
 	// 调用栈用于计算自身耗时
 	stack []*ProfileStat
 	start time.Time
+	// 当前正在执行的行（用于顶层语句统计）
+	topLines map[int]*LineStat
+}
+
+// ProfileLineStat 记录一行语句的耗时（顶层语句用）
+func ProfileLineStat(line int, d time.Duration) {
+	p := activeProfiler
+	if p == nil || !p.enabled || line <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.topLines == nil {
+		p.topLines = make(map[int]*LineStat)
+	}
+	st, ok := p.topLines[line]
+	if !ok {
+		st = &LineStat{Line: line}
+		p.topLines[line] = st
+	}
+	st.Total += d
+	st.Hits++
 }
 
 var activeProfiler *profiler
@@ -99,7 +130,23 @@ func ProfileReport(w io.Writer) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	pid := p.start
+
 	if len(p.stats) == 0 {
+		// 没有函数调用，但可能仍有行级数据（纯顶层代码）
+		if len(p.topLines) > 0 {
+			fmt.Fprintf(w, "\n性能剖析报告\n")
+			fmt.Fprintf(w, "────────────────────────────────────────────────\n")
+			fmt.Fprintf(w, "运行时间: %s\n", time.Since(pid).Round(time.Millisecond))
+			fmt.Fprintf(w, "没有函数调用，按行统计：\n")
+
+			var totalAll time.Duration
+			for _, ls := range p.topLines {
+				totalAll += ls.Total
+			}
+			printLineHotspots(w, p, totalAll)
+			return
+		}
 		fmt.Fprintln(w, "没有函数调用记录")
 		return
 	}
@@ -109,8 +156,6 @@ func ProfileReport(w io.Writer) {
 	for _, st := range p.stats {
 		grand += totalDur(st.Total)
 	}
-	pid := p.start
-
 	// 按总耗时排序
 	names := make([]string, len(p.order))
 	copy(names, p.order)
@@ -166,6 +211,54 @@ func ProfileReport(w io.Writer) {
 	roots := findRoots(p)
 	for _, root := range roots {
 		printCallTree(w, p, root, "", true)
+	}
+
+	// 行级热点：找出最慢的几行
+	printLineHotspots(w, p, totalAll)
+}
+
+// printLineHotspots 打印行级耗时排行
+func printLineHotspots(w io.Writer, p *profiler, totalAll time.Duration) {
+	if len(p.topLines) == 0 {
+		return
+	}
+
+	type lineEntry struct {
+		line  int
+		total time.Duration
+		hits  int64
+	}
+	var entries []lineEntry
+	for _, ls := range p.topLines {
+		entries = append(entries, lineEntry{ls.Line, ls.Total, ls.Hits})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].total > entries[j].total
+	})
+
+	// 只显示有实质耗时的行
+	var shown []lineEntry
+	for _, e := range entries {
+		if e.total >= time.Microsecond {
+			shown = append(shown, e)
+		}
+	}
+	if len(shown) == 0 {
+		return
+	}
+
+	fmt.Fprintf(w, "\n最慢的行：\n")
+	if totalAll == 0 {
+		totalAll = 1
+	}
+	for i, e := range shown {
+		if i >= 8 {
+			break
+		}
+		pct := float64(e.total) / float64(totalAll) * 100
+		bar := makeBar(pct, 16)
+		fmt.Fprintf(w, "  第 %-4d 行  %-10s %5.1f%%  执行 %d 次  %s\n",
+			e.line, fmtDuration(e.total), pct, e.hits, bar)
 	}
 }
 

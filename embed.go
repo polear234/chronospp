@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,9 @@ import (
 var (
 	magicPlain = []byte("CHRONOS_PAYLOAD_V1") // 18 字节：明文
 	magicEnc   = []byte("CHRONOS_PAYLOAD_E1") // 18 字节：AES-CTR 加密
+	// standalone 打包（含依赖）
+	magicPlainBundle = []byte("CHRONOS_BUNDLE_V1!") // 18 字节：明文
+	magicEncBundle   = []byte("CHRONOS_BUNDLE_E1!") // 18 字节：AES-CTR 加密
 )
 
 const (
@@ -129,6 +133,23 @@ func selfPayload() ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
+
+	// 优先检查 standalone bundle（含依赖）
+	if script, deps, ok := splitBundlePayload(bin); ok {
+		// 把依赖释放到可执行文件旁的临时目录，供 import 解析
+		tmpDir, err := os.MkdirTemp("", "chpp-bundle-*")
+		if err == nil {
+			for rel, content := range deps {
+				full := filepath.Join(tmpDir, filepath.FromSlash(rel))
+				_ = os.MkdirAll(filepath.Dir(full), 0o755)
+				_ = os.WriteFile(full, []byte(content), 0o644)
+			}
+			// 用环境变量告诉 runEmbedded 该去哪找依赖
+			os.Setenv("CHPP_BUNDLE_DIR", tmpDir)
+		}
+		return script, true
+	}
+
 	_, payload, encrypted, ok := splitPayload(bin)
 	if !ok {
 		return nil, false
@@ -148,7 +169,9 @@ func selfPayload() ([]byte, bool) {
 // import 的相对路径基准为可执行文件所在目录。
 func runEmbedded(script []byte) int {
 	dir := "."
-	if exe, err := os.Executable(); err == nil {
+	if bundleDir := os.Getenv("CHPP_BUNDLE_DIR"); bundleDir != "" {
+		dir = bundleDir
+	} else if exe, err := os.Executable(); err == nil {
 		dir = filepath.Dir(exe)
 	}
 	if err := runSource(string(script), os.Stdout, dir); err != nil {
@@ -293,4 +316,50 @@ func parseErrors(src string) []string {
 	p := parser.New(l)
 	p.ParseProgram()
 	return p.Errors()
+}
+
+// splitBundlePayload 从二进制尾部拆出 standalone bundle
+func splitBundlePayload(bin []byte) ([]byte, map[string]string, bool) {
+	var magic []byte
+	var encrypted bool
+
+	switch {
+	case bytes.HasSuffix(bin, magicEncBundle):
+		magic = magicEncBundle
+		encrypted = true
+	case bytes.HasSuffix(bin, magicPlainBundle):
+		magic = magicPlainBundle
+		encrypted = false
+	default:
+		return nil, nil, false
+	}
+
+	sizeStart := len(bin) - len(magic) - sizeLen
+	if sizeStart < 0 {
+		return nil, nil, false
+	}
+	size := binary.LittleEndian.Uint64(bin[sizeStart:])
+	payloadStart := sizeStart - int(size)
+	if payloadStart < 0 {
+		return nil, nil, false
+	}
+	payload := bin[payloadStart:sizeStart]
+
+	data := payload
+	if encrypted {
+		decoded, err := decryptPayload(payload)
+		if err != nil {
+			return nil, nil, false
+		}
+		data = decoded
+	}
+
+	var bundle struct {
+		Main  string            `json:"main"`
+		Files map[string]string `json:"files"`
+	}
+	if err := json.Unmarshal(data, &bundle); err != nil {
+		return nil, nil, false
+	}
+	return []byte(bundle.Main), bundle.Files, true
 }

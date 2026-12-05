@@ -22,6 +22,12 @@ const historyLimit = 200
 
 // Start 启动 REPL
 func Start(in io.Reader, out io.Writer) {
+	StartWithSave(in, out, "")
+}
+
+// StartWithSave 启动 REPL，可把会话记录保存到 savePath。
+// savePath 为空表示不保存；非空时每次成功执行的语句都会追加进去。
+func StartWithSave(in io.Reader, out io.Writer, savePath string) {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	env := object.NewEnvironment()
@@ -47,7 +53,7 @@ func Start(in io.Reader, out io.Writer) {
 	}
 
 	if ttyFile != nil {
-		runTTY(ttyFile, in, out, env)
+		runTTY(ttyFile, in, out, env, savePath)
 		return
 	}
 
@@ -81,6 +87,9 @@ func Start(in io.Reader, out io.Writer) {
 			case "help":
 				printHelp(out)
 				continue
+			case "save":
+				saveSession(out, savePath, history)
+				continue
 			case "":
 				continue
 			}
@@ -105,12 +114,12 @@ func Start(in io.Reader, out io.Writer) {
 }
 
 // runTTY 交互式终端模式：支持历史翻页（上下键）和 Tab 补全
-func runTTY(f *os.File, in io.Reader, out io.Writer, env *object.Environment) {
+func runTTY(f *os.File, in io.Reader, out io.Writer, env *object.Environment, savePath string) {
 	// 终端能力通过 ioctl 判断，做不到时退回普通模式
 	line, err := newLineEditor(f, out)
 	if err != nil {
 		// 退回行模式
-		runLineMode(in, out, env)
+		runLineMode(in, out, env, savePath)
 		return
 	}
 	defer line.Close()
@@ -152,6 +161,9 @@ func runTTY(f *os.File, in io.Reader, out io.Writer, env *object.Environment) {
 			case "help":
 				printHelp(out)
 				continue
+			case "save":
+				saveSession(out, savePath, history)
+				continue
 			case "":
 				continue
 			}
@@ -176,7 +188,7 @@ func runTTY(f *os.File, in io.Reader, out io.Writer, env *object.Environment) {
 }
 
 // runLineMode 无终端能力时的按行模式
-func runLineMode(in io.Reader, out io.Writer, env *object.Environment) {
+func runLineMode(in io.Reader, out io.Writer, env *object.Environment, savePath string) {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	var buffer strings.Builder
@@ -259,6 +271,28 @@ func appendHistory(h []string, line string) []string {
 		h = h[len(h)-historyLimit:]
 	}
 	return h
+}
+
+// saveSession 把当前会话写入文件
+func saveSession(out io.Writer, savePath string, history []string) {
+	if savePath == "" {
+		fmt.Fprintln(out, "没有指定保存文件。用 chpp --save <文件> 启动 REPL 才能保存。")
+		return
+	}
+	var sb strings.Builder
+	sb.WriteString("// Chronospp REPL 会话记录\n")
+	for _, h := range history {
+		sb.WriteString(h)
+		if !strings.HasSuffix(h, ";") {
+			sb.WriteString(";")
+		}
+		sb.WriteString("\n")
+	}
+	if err := os.WriteFile(savePath, []byte(sb.String()), 0644); err != nil {
+		fmt.Fprintf(out, "保存失败: %v\n", err)
+		return
+	}
+	fmt.Fprintf(out, "已保存 %d 条语句到 %s\n", len(history), savePath)
 }
 
 func printHistory(out io.Writer, history []string) {

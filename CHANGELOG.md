@@ -1,5 +1,182 @@
 # 更新日志
 
+## 2.0.0 —— 正式成熟
+
+这是 Chronospp 的第一个「能用在工作里」的版本。语言本身补完，工具链从
+「能跑脚本」延伸到「能写、能测、能查、能发」。
+
+### 新增：7 个开发工具
+
+**`chpp test` —— 内置测试框架**
+
+不用写 Go 测试，直接在脚本里测：
+
+```chronos
+import "test"
+
+test.run("加法正确", fn() {
+    assertEq(add(1, 2), 3)
+})
+
+test.run("会抛错的情况", fn() {
+    assertThrows(fn() { throw "boom" })
+})
+
+test.skip("暂不测这个")
+```
+
+```bash
+$ chpp test src/
+✓ 加法正确（0.01ms）
+✗ 边界值
+    期望 4，实际 3
+2 个通过，1 个失败
+```
+
+断言函数：`assert(条件)`、`assertEq(实际, 期望)`、`assertThrows(fn)`、`test.skip(名称)`。
+
+**`chpp lint` —— 静态检查**
+
+```
+⚠ 第 16 行：变量 unused 定义了但没有使用
+⚠ 第 13 行：这行代码永远执行不到（前面第 12 行已 return）
+⚠ 第 5 行：函数 manyArgs 有 6 个参数，调用时容易搞混顺序
+ℹ 第 9 行：函数 empty 是空的
+✗ 第 1 行：函数 badRec 递归调用自己，但没看到明确的退出条件
+```
+
+`--strict` 把警告也算失败。
+
+**`chpp fmt` —— 格式化**
+
+```bash
+chpp fmt src/ -w        # 就地格式化
+chpp fmt src/ --check   # 只检查（需格式化时退出码 1）
+```
+
+格式化是**幂等**的：跑一次和跑两次结果相同。
+
+**`chpp doc` —— 从注释生成文档**
+
+```chronos
+/// 计算两个数的和
+/// @param a 第一个加数
+/// @param b 第二个加数
+/// @return 两数之和
+fn add(a, b) { return a + b }
+```
+
+```bash
+chpp doc src/ > API.md       # Markdown
+chpp doc src/ --json        # JSON，接其它工具
+```
+
+支持 `@param` / `@return` / `@example`（多行）/ `@deprecated`。
+
+**`chpp bench` —— 基准对比**
+
+```bash
+$ chpp bench impl_a.chpp impl_b.chpp -n 20
+
+脚本                     平均耗时      最快        倍数
+impl_b.chpp                 7.7µs      2.5µs  1.00×（基准）
+impl_a.chpp              209.52ms   175.77ms  27077.38× 慢
+
+impl_b.chpp 比 impl_a.chpp 快 27077.4 倍 ✓
+```
+
+自动去掉首尾 10% 的抖动值，波动超 30% 会提示结果可能不准。
+
+**`chpp check-upgrade` —— 升级前兼容性检查**
+
+```bash
+$ chpp check-upgrade src/
+
+app.chpp
+  ⚠ let 关键字（第 1 行，自 1.8.0 起）
+     → 改用 make，let 只是兼容保留
+  ✗ make 无类型标注且未赋初值（第 3 行，自 1.9.0 起）
+     → 必须先声明类型，比如 make int x
+```
+
+**`chpp pack-standalone` —— 真·单文件打包**
+
+```bash
+$ chpp pack-standalone app.chpp -o app
+
+✓ 已打包: app
+  依赖:   2 个文件
+          mid.chpp
+          base.chpp
+```
+
+和 `chpp build` 的区别：build 只嵌主脚本，import 的文件还得在；
+pack-standalone 递归收集所有依赖，拷到任何机器都能直接跑（已验证）。
+
+### 新增：`server` 模块
+
+能写 HTTP 服务了：
+
+```chronos
+import "server"
+
+server.get("/api/users", fn() {
+    return "users: alice, bob"
+})
+
+server.post("/api/echo", fn() { return "posted" })
+
+server.listen(8080)
+```
+
+方法不匹配返回 405，处理函数抛错返回 500。
+
+### 新增：`repl --save`
+
+```bash
+$ chpp repl --save session.chpp
+chronos> make x = 10
+chronos> x * 2
+20
+chronos> save
+已保存 2 条语句到 session.chpp
+```
+
+保存的文件可以直接 `chpp run`。
+
+### 新增：行级性能剖析
+
+`--profile` 以前只到函数级，现在能定位到具体哪一行：
+
+```bash
+$ chpp run --profile app.chpp
+
+最慢的行：
+  第 16 行  142.7ms  32.0%  执行 300000 次  █████
+  第 15 行  131.2ms  29.4%  执行 300000 次  ████
+```
+
+没有函数调用的纯顶层脚本也会显示行级数据。
+
+### 语言补完（1.9.2 起累计）
+
+- 5 个字符串方法：`slice` / `indexOf` / `concat` / `reverse` / `join`（rune 安全）
+- 6 个数组函数：`unique` / `flatten` / `zip` / `enumerate` / `sum` / `product`
+- `bool()` 真值转换
+- 泛型函数参数 `fn f<T>(...)`
+- `traveller` 的 `.history` / `.current` / `.steps` / `.changes` 可用
+
+### 命令总览（17 个）
+
+```
+运行      run / build / pack-standalone / serve / upgrade
+包管理    install / uninstall / list / search / info / freeze / pack
+工程      impact / record / replay / profile / migrate / deps
+开发      explain / diff / watch / stats / test / lint / fmt / doc / bench
+检查      check-upgrade / deps --health
+```
+
+
 ## 1.9.2
 
 ### 新增：5 个字符串方法
