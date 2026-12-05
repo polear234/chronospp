@@ -1,5 +1,23 @@
 # 更新日志
 
+## 1.9.1
+
+### 修复：安卓 / WASM 端 `import "stream"` 报错
+
+```
+ERROR: cannot resolve import path: stream
+```
+
+`stream` 模块原先只注册在 `builtin_os.go`（带 `//go:build !js`），
+而 WASM 构建走的是 `builtin_os_js.go`，那张注册表里没有它。
+结果 dataflow 语法（`prints <<` / `inputs >>`）在安卓 IDE 和浏览器里完全不可用，
+本机命令行却正常。
+
+修法：把 `newStreamModule` 移到无构建约束的 `builtin_stream.go`，
+并在 WASM 注册表里补上。这个模块只放一个布尔标记，不依赖文件系统或子进程，
+本就该两端通用。
+
+
 ## 1.9.0
 
 ### 修复：`make int d` 先声明后赋值
