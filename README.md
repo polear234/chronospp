@@ -847,6 +847,11 @@ arr |> map(fn)      // 等价于 map(arr, fn)
 
 // 字典
 h.length()  h.keys()  h.values()  h.has("k")
+
+// 空字面量的类型由标注决定（无标注时 {} 是空列表）
+make e = {}            // ARRAY（空列表）
+make dict d = {}      // HASH（空字典）
+make dict m = {"a": 1} // HASH
 ```
 
 ---
@@ -862,6 +867,24 @@ chronos repl                # 交互式 REPL
 chpp version             # 查看版本
 chronos help                # 帮助
 ```
+
+### 工程化工具
+
+除了运行和编译，`chpp` 还内置了九个面向日常开发的工具：
+
+```bash
+chpp impact <file:line>      # 改这行会影响哪些地方
+chpp record / replay         # 录制运行，复现偶发 bug
+chpp run --profile           # 看看哪个函数最慢
+chpp migrate --check         # 数据库迁移脚本风险检查
+chpp deps --health           # 依赖健康度
+chpp explain <file>          # 把代码讲成人话
+chpp diff <old> <new>        # 两个版本的语义对比
+chpp watch <file>            # 保存即执行
+chpp stats <dir>             # 代码统计与复杂度
+```
+
+完整说明见 **[工程化工具链](TOOLS.md)**。
 
 ### 编译产物
 

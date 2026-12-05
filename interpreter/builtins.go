@@ -460,20 +460,24 @@ var builtins = map[string]*object.Builtin{
 			// random(a, b)    → [a, b) 整数
 			switch len(args) {
 			case 0:
-				return &object.Float{Value: rand.Float64()}
+				return &object.Float{Value: RecordHook("random", rand.Float64)}
 			case 1:
 				n, ok := toFloat(args[0])
 				if !ok || n <= 0 {
 					return newError("random(n) 需要正数")
 				}
-				return &object.Integer{Value: rand.Int63n(int64(n))}
+				return &object.Integer{Value: int64(RecordHook("random_int", func() float64 {
+					return float64(rand.Int63n(int64(n)))
+				}))}
 			case 2:
 				a, ok1 := toFloat(args[0])
 				b, ok2 := toFloat(args[1])
 				if !ok1 || !ok2 || b <= a {
 					return newError("random(a, b) 需要 b > a")
 				}
-				return &object.Integer{Value: int64(a) + rand.Int63n(int64(b-a))}
+				return &object.Integer{Value: int64(a) + int64(RecordHook("random_range", func() float64 {
+					return float64(rand.Int63n(int64(b - a)))
+				}))}
 			}
 			return newError("random 最多接受 2 个参数")
 		},
@@ -505,7 +509,9 @@ var builtins = map[string]*object.Builtin{
 	// now() — 当前时间戳（秒，Float）
 	"now": {
 		Fn: func(args ...object.Object) object.Object {
-			return &object.Float{Value: float64(time.Now().UnixNano()) / 1e9}
+			return &object.Float{Value: RecordHook("now", func() float64 {
+				return float64(time.Now().UnixNano()) / 1e9
+			})}
 		},
 	},
 

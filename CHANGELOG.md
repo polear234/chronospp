@@ -1,5 +1,71 @@
 # 更新日志
 
+## 1.9.0
+
+### 修复：`make int d` 先声明后赋值
+
+无初始值的声明以前会解析失败，现在支持：
+
+```chronos
+make int d
+inputs >> d          // 从标准输入读入，写进已声明类型的变量
+prints << d * 2
+```
+
+变量按类型**零值**初始化（`int`→0、`string`→""、`bool`→false、`array`→[]、`dict`→{}）。
+
+同时修了一个连带 bug：`make int d` 后面紧跟的标识符会被误当成类型词吃掉，
+导致下一条语句解析错乱。现在类型词只在同一行内收集。
+
+### 修复：多词返回类型的 C++ 风格函数
+
+```chronos
+big int factorial(int n) {      // 以前报 expected (
+    if n <= 1 { return 1 }
+    return n * factorial(n - 1)
+}
+
+long long double_it(int x) { return x * 2 }
+```
+
+`big int`、`long long`、`big float` 这类多词返回类型现在能正确识别。
+
+### 修复：`make dict d = {}` 造空字典
+
+`{}` 的字面量默认是空列表，但写了 `dict` 标注时应造空字典：
+
+```chronos
+make e = {}              // ARRAY
+make dict d = {}         // HASH
+make dict m = {"a": 1}   // HASH
+```
+
+类型别名：`map`/`hash`/`object` → dict，`list`/`arr` → array。
+
+### 新增：九个工程化工具
+
+面向日常开发的命令，全部内置、零外部依赖：
+
+| 命令 | 作用 |
+|------|------|
+| `chpp impact <file:line>` | 改这行会影响哪些调用方和测试 |
+| `chpp record` / `replay` | 录制运行，确定性复现偶发 bug |
+| `chpp run --profile` | 函数耗时剖析，找出真正瓶颈 |
+| `chpp migrate --check` | SQL 迁移脚本风险检查 |
+| `chpp deps --health` | 依赖健康度评分 |
+| `chpp explain <file>` | 把代码翻译成中文说明 |
+| `chpp diff <old> <new>` | 两个版本的语义对比 |
+| `chpp watch <file>` | 保存即重新运行 |
+| `chpp stats <dir>` | 代码统计、圈复杂度、重复检测 |
+
+详见 [TOOLS.md](TOOLS.md)。
+
+### 修复：`random()` / `now()` 可录制
+
+新增 `EnableRecordHooks` 钩子，`record`/`replay` 据此实现确定性回放。
+
+---
+
 ## 1.8.0
 
 ### 新增：`make` 声明变量

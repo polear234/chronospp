@@ -1,5 +1,25 @@
 package interpreter
 
+//                   _ooOoo_
+//                  o8888888o
+//                  88" . "88
+//                  (| -_- |)
+//                  O\  =  /O
+//               ____/`---'\____
+//             .'  \\|     |//  `.
+//            /  \\|||  :  |||//  \
+//           /  _||||| -:- |||||-  \
+//           |   | \\\  -  /// |   |
+//           | \_|  ''\---/''  |   |
+//           \  .-\__  `-`  ___/-. /
+//         ___`. .'  /--.--\  `. . __
+//      ."" '<  `.___\_<|>_/___.'  >'"".
+//     | | :  `- \`.;`\ _ /`;.`/ - ` : | |
+//     \  \ `-.   \_ __\ /__ _/   .-` /  /
+//======`-.____`-.___\_____/___.-`____.-'======
+//                   `=---='
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//            佛祖保佑       永无BUG
 import (
 	"encoding/json"
 	"fmt"
@@ -307,9 +327,16 @@ func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 }
 
 func evalLetStatement(stmt *ast.LetStatement, env *object.Environment) object.Object {
-	val := Eval(stmt.Value, env)
-	if isError(val) {
-		return val
+	// 无初始值的声明（make int d）：用该类型的零值初始化，
+	// 便于后续由 inputs >> 之类的语句赋值。
+	var val object.Object
+	if stmt.Value == nil {
+		val = zeroValueOfType(stmt.VarType)
+	} else {
+		val = Eval(stmt.Value, env)
+		if isError(val) {
+			return val
+		}
 	}
 
 	// 类型校验：VarType 非空时检查初值类型是否匹配
@@ -410,6 +437,31 @@ func coerceToType(val object.Object, targetType string) object.Object {
 	// 注意：不把 int/float 隐式转成 string —— 那样会掩盖 bug，
 	// 也破坏"类型化变量赋值严格校验"的语义。
 	return val
+}
+
+// zeroValueOfType 返回类型标注对应的零值。
+// 用于 make int d 这种「先声明后赋值」的写法。
+func zeroValueOfType(t string) object.Object {
+	switch t {
+	case "int":
+		return &object.Integer{Value: 0}
+	case "big int", "long", "long long", "big big int":
+		return &object.BigInt{Value: big.NewInt(0)}
+	case "float":
+		return &object.Float{Value: 0}
+	case "big float", "long double":
+		return &object.BigFloat{Value: new(big.Float)}
+	case "string":
+		return &object.String{Value: ""}
+	case "bool":
+		return &object.Boolean{Value: false}
+	case "array":
+		return &object.Array{Elements: []object.Object{}}
+	case "dict":
+		return &object.Hash{Pairs: map[object.HashKey]object.HashPair{}}
+	default:
+		return NIL
+	}
 }
 
 // checkVarType 校验对象类型是否匹配声明的类型标注
@@ -969,6 +1021,12 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 		}
 		pop := pushFrame(funcName, fn.Body.Token.Line)
 		defer pop()
+
+		// 性能剖析：记录函数耗时
+		if activeProfiler != nil {
+			profExit := ProfileEnter(funcName, "", fn.Body.Token.Line)
+			defer profExit()
+		}
 
 		// 同步维护调试器的调用栈
 		if activeDebugger != nil {

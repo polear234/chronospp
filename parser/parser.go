@@ -1,5 +1,25 @@
 package parser
 
+//                   _ooOoo_
+//                  o8888888o
+//                  88" . "88
+//                  (| -_- |)
+//                  O\  =  /O
+//               ____/`---'\____
+//             .'  \\|     |//  `.
+//            /  \\|||  :  |||//  \
+//           /  _||||| -:- |||||-  \
+//           |   | \\\  -  /// |   |
+//           | \_|  ''\---/''  |   |
+//           \  .-\__  `-`  ___/-. /
+//         ___`. .'  /--.--\  `. . __
+//      ."" '<  `.___\_<|>_/___.'  >'"".
+//     | | :  `- \`.;`\ _ /`;.`/ - ` : | |
+//     \  \ `-.   \_ __\ /__ _/   .-` /  /
+//======`-.____`-.___\_____/___.-`____.-'======
+//                   `=---='
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//            佛祖保佑       永无BUG
 import (
 	"fmt"
 	"strconv"
@@ -164,6 +184,10 @@ func combineTypeWords(words []string) string {
 		return "string"
 	case "bool", "boolean":
 		return "bool"
+	case "dict", "map", "hash", "object":
+		return "dict"
+	case "array", "list", "arr":
+		return "array"
 	default:
 		return s
 	}
@@ -178,21 +202,34 @@ func combineTypeWords(words []string) string {
 //   make big int x = 5    → ("big int", "x")
 //   make big big int x = 5 → ("big big int", "x")
 func (p *Parser) parseTypeAndName() (string, *ast.Identifier) {
+	// 词边界规则：
+	//   有 =  → 收集到 = 之前的所有 IDENT
+	//   没有 = → 只收集与第一个词同一行的 IDENT（即「类型... 变量名」）
+	// 这样 "make int d" 后面紧跟的下一行标识符不会被吃进来。
+	line := p.curToken.Line
+
 	snap := p.snapshot()
 	var words []string
 	var toks []token.Token
 
-	for p.curTokenIs(token.IDENT) {
+	for p.curTokenIs(token.IDENT) && p.curToken.Line == line {
 		words = append(words, p.curToken.Literal)
 		toks = append(toks, p.curToken)
 		if p.peekTokenIs(token.ASSIGN) {
 			break
 		}
+		// 下一个词若换行或不接 IDENT，就停
 		if !p.peekTokenIs(token.IDENT) {
-			// 不是 IDENT 也不是 =，停下来让调用方报错
 			break
 		}
+		// 先记住位置，推进后若换行就回退到最后一个有效词
+		saveCur, savePeek, saveLex := p.curToken, p.peekToken, p.l.SaveState()
 		p.nextToken()
+		if p.curToken.Line != line {
+			p.curToken, p.peekToken = saveCur, savePeek
+			p.l.RestoreState(saveLex)
+			break
+		}
 	}
 
 	if len(words) == 0 {
@@ -201,12 +238,10 @@ func (p *Parser) parseTypeAndName() (string, *ast.Identifier) {
 	}
 
 	if len(words) == 1 {
-		// 无类型标注：只有一个变量名
 		name := &ast.Identifier{Token: toks[0], Value: words[0]}
 		return "", name
 	}
 
-	// 有类型标注：前面是类型，最后是变量名
 	typ := combineTypeWords(words[:len(words)-1])
 	name := &ast.Identifier{Token: toks[len(toks)-1], Value: words[len(words)-1]}
 	return typ, name
@@ -233,7 +268,59 @@ func (p *Parser) isTypeName(s string) bool {
 //
 // 当前 curToken 是返回类型，peekToken 是函数名。
 func (p *Parser) parseCStyleFunctionStatement() ast.Statement {
-	retType := p.curToken.Literal
+	// 返回类型可能是多个词：big int、long long、big float 等。
+	// 规则：从当前词开始收集类型词，直到「下一个 IDENT 后面是 (」为止——
+	// 那个 IDENT 就是函数名。
+	var typeWords []string
+	for p.curTokenIs(token.IDENT) {
+		typeWords = append(typeWords, p.curToken.Literal)
+		// 函数名判定：peek 是 ( 说明当前词已经是函数名了，不该再进类型
+		if p.peekTokenIs(token.LPAREN) {
+			// 当前词其实是函数名，从类型里剔除，还原到它之前
+			if len(typeWords) > 1 {
+				nameWord := typeWords[len(typeWords)-1]
+				typeWords = typeWords[:len(typeWords)-1]
+				retType := combineTypeWords(typeWords)
+				if retType == "" {
+					retType = typeWords[0]
+				}
+				nameTok := p.curToken
+				p.nextToken() // 到 (
+				if !p.curTokenIs(token.LPAREN) {
+					return nil
+				}
+				params := p.parseTypedFunctionParameters()
+				if params == nil {
+					return nil
+				}
+				if !p.expectPeek(token.LBRACE) {
+					return nil
+				}
+				body := p.parseBlockStatement()
+				fn := &ast.FunctionLiteral{
+					Token:      nameTok,
+					Name:       nameWord,
+					Parameters: params,
+					Body:       body,
+					ReturnType: retType,
+				}
+				return &ast.ExpressionStatement{Token: nameTok, Expression: fn}
+			}
+			// 只有一个词：说明没有返回类型，交给调用方
+			break
+		}
+		// peek 不是 ( ：继续收集，但 peek 必须是 IDENT（类型词或函数名）
+		if !p.peekTokenIs(token.IDENT) {
+			break
+		}
+		p.nextToken()
+	}
+
+	retType := combineTypeWords(typeWords)
+	if retType == "" && len(typeWords) > 0 {
+		retType = typeWords[0]
+	}
+
 	p.nextToken() // curToken: 函数名
 	nameTok := p.curToken
 
@@ -350,12 +437,29 @@ func (p *Parser) parseLetStatement() *ast.LetStatement {
 	stmt.VarType = varType
 	stmt.Name = name
 
-	if !p.expectPeek(token.ASSIGN) {
-		return nil
+	// 无初始值的声明：make int d
+	// 用于先声明类型、稍后赋值的场景（如 inputs >> d）。
+	if !p.peekTokenIs(token.ASSIGN) {
+		p.consumeSemicolon()
+		return stmt
 	}
+	p.nextToken() // 到 =
 
 	p.nextToken()
 	stmt.Value = p.parseExpression(LOWEST)
+
+	// 类型标注优先：make dict d = {} 造空字典而非空列表。
+	// 字面量 {} 默认是空列表（见 parseBraceLiteral），
+	// 但写了 dict 标注时，空列表字面量改写成空字典。
+	if stmt.VarType == "dict" {
+		if arr, ok := stmt.Value.(*ast.ArrayLiteral); ok && len(arr.Elements) == 0 {
+			stmt.Value = &ast.HashLiteral{
+				Token: arr.Token,
+				Pairs: map[ast.Expression]ast.Expression{},
+			}
+		}
+	}
+
 	p.consumeSemicolon()
 	return stmt
 }
@@ -374,6 +478,8 @@ func (p *Parser) parseConstStatement() *ast.ConstStatement {
 
 	p.nextToken()
 	stmt.Value = p.parseExpression(LOWEST)
+
+
 	p.consumeSemicolon()
 	return stmt
 }
@@ -1905,6 +2011,8 @@ func (p *Parser) parseThrowStatement() *ast.ThrowStatement {
 	stmt := &ast.ThrowStatement{Token: p.curToken}
 	p.nextToken()
 	stmt.Value = p.parseExpression(LOWEST)
+
+
 	p.consumeSemicolon()
 	return stmt
 }

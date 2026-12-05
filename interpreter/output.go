@@ -87,3 +87,26 @@ func moduleFileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
 }
+
+// ── 录制/回放钩子 ─────────────────────────────────────
+
+// recordHook 拦截随机/时间类不确定调用的钩子。
+// kind 为 "random" / "now"，fallback 是真实取值。
+type recordHook func(kind string, fallback func() float64) float64
+
+var activeRecordHook recordHook
+
+// EnableRecordHooks 安装录制钩子，返回恢复函数。
+func EnableRecordHooks(h recordHook) func() {
+	old := activeRecordHook
+	activeRecordHook = h
+	return func() { activeRecordHook = old }
+}
+
+// RecordHook 供 builtins 调用：有钩子就走钩子，否则走真实值。
+func RecordHook(kind string, fallback func() float64) float64 {
+	if activeRecordHook != nil {
+		return activeRecordHook(kind, fallback)
+	}
+	return fallback()
+}

@@ -20,26 +20,28 @@ import (
 )
 
 // version 由 ldflags 在编译期注入（-X main.version=...），必须是 var 不能是 const
-var version = "1.8.0"
+var version = "1.9.0"
 
-// ┌─────────────────────────────────────────────────────┐
-// │                   🪷 电子佛祖 🪷                      │
-// │                                                     │
-// │                    ◯                                 │
-// │                   (o)                                │
-// │                  ╱    ╲                               │
-// │                 (  ☯  )    ← 保佑你的代码永远没 bug   │
-// │                  ╲    ╱                               │
-// │                   ╲||╱                                │
-// │                  ╱    ╲                               │
-// │                                                     │
-// │   南无阿弥陀佛，编译通过，运行正常。                    │
-// │   遇到段错误不要慌，先焚香三炷，再看堆栈。              │
-// │   一切变量皆有生命周期，一切递归皆有出口。              │
-// │   有 bug 是正常的，没 bug 才是不正常的。                │
-// │                                                     │
-// │                  —— 电子佛祖 保佑 ——                  │
-// └─────────────────────────────────────────────────────┘
+//                   _ooOoo_
+//                  o8888888o
+//                  88" . "88
+//                  (| -_- |)
+//                  O\  =  /O
+//               ____/`---'\____
+//             .'  \\|     |//  `.
+//            /  \\|||  :  |||//  \
+//           /  _||||| -:- |||||-  \
+//           |   | \\\  -  /// |   |
+//           | \_|  ''\---/''  |   |
+//           \  .-\__  `-`  ___/-. /
+//         ___`. .'  /--.--\  `. . __
+//      ."" '<  `.___\_<|>_/___.'  >'"".
+//     | | :  `- \`.;`\ _ /`;.`/ - ` : | |
+//     \  \ `-.   \_ __\ /__ _/   .-` /  /
+//======`-.____`-.___\_____/___.-`____.-'======
+//                   `=---='
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//            佛祖保佑       永无BUG
 
 func main() {
 	// GC 调优：解释器会创建大量短命对象（每轮循环的变量环境、整数等），
@@ -99,6 +101,33 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "serve", "-serve", "--serve":
 		return cmdServe(args[1:], stdout, stderr)
 
+	case "impact", "-impact", "--impact":
+		return cmdImpact(args[1:], stdout, stderr)
+
+	case "record", "-record", "--record":
+		return cmdRecord(args[1:], stdin, stdout, stderr)
+
+	case "replay", "-replay", "--replay":
+		return cmdReplay(args[1:], stdin, stdout, stderr)
+
+	case "migrate", "-migrate", "--migrate":
+		return cmdMigrate(args[1:], stdout, stderr)
+
+	case "deps", "-deps", "--deps":
+		return cmdDeps(args[1:], stdout, stderr)
+
+	case "explain", "-explain", "--explain":
+		return cmdExplain(args[1:], stdout, stderr)
+
+	case "diff", "-diff", "--diff":
+		return cmdDiff(args[1:], stdout, stderr)
+
+	case "watch", "-watch", "--watch":
+		return cmdWatch(args[1:], stdin, stdout, stderr)
+
+	case "stats", "-stats", "--stats":
+		return cmdStats(args[1:], stdout, stderr)
+
 	case "repl", "-repl", "--repl":
 		repl.Start(stdin, stdout)
 		return 0
@@ -127,12 +156,14 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	debugFlag := fs.Bool("debug", false, "调试模式：命令行断点/单步")
 	breakFlag := fs.String("break", "", "调试时先设断点，如 -break 5,12,20")
+	profileFlag := fs.Bool("profile", false, "性能剖析：输出函数耗时报告")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: chpp run [options] <file.chpp>")
 		fmt.Fprintln(stderr, "       chpp     -run <file.chpp>")
 		fmt.Fprintln(stderr, "\nOptions:")
 		fs.PrintDefaults()
 		fmt.Fprintln(stderr, "\n调试: chpp run --debug script.chpp")
+		fmt.Fprintln(stderr, "剖析: chpp run --profile script.chpp")
 		fmt.Fprintln(stderr, "      chpp run --debug --break 5,12 script.chpp")
 	}
 	_ = fs.Parse(args)
@@ -141,6 +172,13 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(files) == 0 {
 		fmt.Fprintln(stderr, "error: no input file (use 'chpp run file.chpp', or '-' to read from stdin)")
 		return 2
+	}
+
+	// 性能剖析
+	var profRestore func()
+	if *profileFlag {
+		profRestore = interpreter.EnableProfiler()
+		defer profRestore()
 	}
 
 	exitCode := 0
@@ -162,6 +200,10 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			exitCode = 1
 		}
+	}
+
+	if *profileFlag {
+		interpreter.ProfileReport(stdout)
 	}
 	return exitCode
 }
@@ -196,6 +238,18 @@ Usage:
   chpp serve [dir] [-p port]        Serve a directory over HTTP
   chpp upgrade [--check]            Update to the latest release
 
+Engineering:
+  chpp impact <file:line>           Analyze change impact (callers + tests)
+  chpp record <file.chpp>           Record a run (deterministic replay)
+  chpp replay <file.chpprec>        Replay a recorded run
+  chpp run --profile <file.chpp>    Profile function timings
+  chpp migrate --check <file.sql>   Check SQL migration risks
+  chpp deps --health                Dependency health report
+  chpp explain <file.chpp>          Explain what the script does
+  chpp diff <old> <new>             Semantic diff between two versions
+  chpp watch <file.chpp>            Re-run on file changes
+  chpp stats <dir>                  Code statistics & complexity
+
 Packages:
   chpp install <pkg.chm | name>     Install a package
   chpp uninstall <name>             Remove an installed package
@@ -216,6 +270,15 @@ Examples:
   chpp serve ./public -p 8080               # 静态网站服务器
   chpp install json                         # 装第三方包
   chpp search                               # 看看有哪些包
+  chpp impact parser/parser.go:125          # 改动会影响哪些地方
+  chpp run --profile app.chpp               # 性能剖析
+  chpp record app.chpp                      # 录制运行以便复现 bug
+  chpp migrate --check 001.sql              # 数据库迁移风险检查
+  chpp deps --health                        # 依赖健康度
+  chpp explain app.chpp                     # 把代码翻译成人话
+  chpp diff v1/app.chpp v2/app.chpp         # 两个版本语义对比
+  chpp watch app.chpp                       # 保存即执行
+  chpp stats examples/                      # 代码统计
   echo 'print("hi")' | chpp run -
 `, version)
 }
