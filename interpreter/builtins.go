@@ -265,6 +265,19 @@ var builtins = map[string]*object.Builtin{
 			return &object.String{Value: args[0].Inspect()}
 		},
 	},
+	// string 是 str 的别名：两种写法都支持
+	// （C++ 风格 string(x) 和短名 str(x)，包含 string 类型转换的语义）
+	"string": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("string expects 1 argument, got %d", len(args))
+			}
+			if s, ok := args[0].(*object.String); ok {
+				return s
+			}
+			return &object.String{Value: args[0].Inspect()}
+		},
+	},
 	"range": {
 		Fn: func(args ...object.Object) object.Object {
 			if len(args) < 1 || len(args) > 3 {

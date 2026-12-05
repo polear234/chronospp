@@ -1171,13 +1171,16 @@ func TestStreamOutput(t *testing.T) {
 		expected int64
 	}{
 		// prints << 字面量，最后返回整数验证链路没坏
-		{`prints << "hi"
+		{`import "stream"
+prints << "hi"
 1`, 1},
 		// prints << 表达式
-		{`prints << 2 + 3
+		{`import "stream"
+prints << 2 + 3
 2`, 2},
 		// 变量
-		{`let x = 7
+		{`import "stream"
+make x = 7
 prints << x
 3`, 3},
 	}
@@ -1274,7 +1277,8 @@ func TestEndlAndChaining(t *testing.T) {
 	old := SetOutput(&buf)
 	defer SetOutput(old)
 
-	src := `prints << "a" << endl
+	src := `import "stream"
+prints << "a" << endl
 prints << "b"`
 	l := lexer.New(src)
 	p := parser.New(l)

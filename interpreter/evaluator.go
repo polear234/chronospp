@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -190,6 +191,12 @@ func evalInner(node ast.Node, env *object.Environment) object.Object {
 		return evalIdentifier(node, env)
 	case *ast.IntegerLiteral:
 		return object.NewInteger(node.Value)
+	case *ast.BigIntLiteral:
+		bi := object.NewBigIntFromString(node.Value)
+		if bi == nil {
+			return newError("invalid big integer literal: %s", node.Value)
+		}
+		return bi
 	case *ast.FloatLiteral:
 		return &object.Float{Value: node.Value}
 	case *ast.StringLiteral:
@@ -375,6 +382,30 @@ func coerceToType(val object.Object, targetType string) object.Object {
 		case *object.Integer:
 			return &object.Float{Value: float64(v.Value)}
 		}
+	case "big int", "long", "long long", "big big int":
+		switch v := val.(type) {
+		case *object.Integer:
+			return object.NewBigInt(v.Value)
+		case *object.Float:
+			return &object.BigInt{Value: big.NewInt(int64(v.Value))}
+		case *object.String:
+			if bi := object.NewBigIntFromString(v.Value); bi != nil {
+				return bi
+			}
+		}
+	case "big float", "long double":
+		switch v := val.(type) {
+		case *object.Float:
+			return object.NewBigFloat(v.Value)
+		case *object.Integer:
+			return object.NewBigFloat(float64(v.Value))
+		case *object.BigInt:
+			return &object.BigFloat{Value: new(big.Float).SetPrec(256).SetInt(v.Value)}
+		case *object.String:
+			if f, err := new(big.Float).SetPrec(256).SetString(strings.TrimSpace(v.Value)); err {
+				return &object.BigFloat{Value: f}
+			}
+		}
 	}
 	// 注意：不把 int/float 隐式转成 string —— 那样会掩盖 bug，
 	// 也破坏"类型化变量赋值严格校验"的语义。
@@ -386,6 +417,15 @@ func checkVarType(varType string, val object.Object) *object.Error {
 	switch varType {
 	case "int":
 		if val.Type() != object.INTEGER_OBJ {
+			return newError("type mismatch: declared %s, got %s", varType, val.Type())
+		}
+	case "big int", "long", "long long", "big big int":
+		if val.Type() != object.BIGINT_OBJ && val.Type() != object.INTEGER_OBJ {
+			return newError("type mismatch: declared %s, got %s", varType, val.Type())
+		}
+	case "big float", "long double":
+		if val.Type() != object.BIGFLOAT_OBJ && val.Type() != object.FLOAT_OBJ &&
+			val.Type() != object.INTEGER_OBJ && val.Type() != object.BIGINT_OBJ {
 			return newError("type mismatch: declared %s, got %s", varType, val.Type())
 		}
 	case "float":
@@ -1172,7 +1212,29 @@ func envWriter(env *object.Environment) io.Writer {
 	return outputWriter
 }
 
+// streamImported 检查当前作用域链里有没有导入过 stream 模块。
+// import "stream" 会把模块绑定成名为 stream 的变量，
+// 所以这里看这个绑定是不是一个 Module。
+func streamImported(env *object.Environment) bool {
+	v, ok := env.Get("stream")
+	if !ok {
+		return false
+	}
+	mod, isMod := v.(*object.Module)
+	return isMod && mod.Name == "stream"
+}
+
 func evalStreamExpression(node *ast.InfixExpression, env *object.Environment) object.Object {
+	// prints << / inputs >> 现在属于 stream 模块，必须先导入。
+	// 报错里直接给出应该怎么写，免得用户以为是运算符用错了。
+	if !streamImported(env) {
+		op := "prints <<"
+		if node.Operator == ">>" {
+			op = "inputs >>"
+		}
+		return newError("%s 需要先导入 stream 模块，在文件开头写 import \"stream\"", op)
+	}
+
 	switch node.Operator {
 	case "<<":
 		// prints << x           左操作数是 prints/cout 标识符
@@ -1255,6 +1317,9 @@ func evalStreamExpression(node *ast.InfixExpression, env *object.Environment) ob
 
 func evalInfixExpression(operator string, left, right object.Object) object.Object {
 	switch {
+	case left.Type() == object.BIGINT_OBJ || right.Type() == object.BIGINT_OBJ ||
+		left.Type() == object.BIGFLOAT_OBJ || right.Type() == object.BIGFLOAT_OBJ:
+		return evalBigNumberInfixExpression(operator, left, right)
 	case left.Type() == object.INTEGER_OBJ && right.Type() == object.INTEGER_OBJ:
 		return evalIntegerInfixExpression(operator, left, right)
 	case isNumber(left) && isNumber(right):
@@ -1375,6 +1440,110 @@ func numberValue(obj object.Object) float64 {
 		return o.Value
 	}
 	return 0
+}
+
+// evalBigNumberInfixExpression 处理 BigInt / BigFloat 的算术和比较。
+// 任意精度运算不会溢出，比 int64 安全。
+func evalBigNumberInfixExpression(operator string, left, right object.Object) object.Object {
+	// 统一取 big.Float 做运算（BigInt 转 big.Float 精度不丢，因为 big.Float 精度 256）
+	lf := toBigFloat(left)
+	rf := toBigFloat(right)
+	if lf == nil || rf == nil {
+		return newError("unsupported operand types for %s: %s and %s", operator, left.Type(), right.Type())
+	}
+
+	// BigInt 参与的整数运算都用 BigInt 精确运算，
+	// 把 Integer 提升为 BigInt，避免掉进 big.Float 的科学计数法
+	li, ri := bigIntOperand(left), bigIntOperand(right)
+	if li != nil && ri != nil {
+		// 两边都是整数（BigInt 或 Integer）→ BigInt 精确运算
+		switch operator {
+		case "+":
+			return &object.BigInt{Value: new(big.Int).Add(li, ri)}
+		case "-":
+			return &object.BigInt{Value: new(big.Int).Sub(li, ri)}
+		case "*":
+			return &object.BigInt{Value: new(big.Int).Mul(li, ri)}
+		case "/":
+			if ri.Sign() == 0 {
+				return newError("division by zero")
+			}
+			return &object.BigInt{Value: new(big.Int).Quo(li, ri)}
+		case "%":
+			if ri.Sign() == 0 {
+				return newError("modulo by zero")
+			}
+			return &object.BigInt{Value: new(big.Int).Rem(li, ri)}
+		case "==":
+			return nativeBoolToBooleanObject(li.Cmp(ri) == 0)
+		case "!=":
+			return nativeBoolToBooleanObject(li.Cmp(ri) != 0)
+		case "<":
+			return nativeBoolToBooleanObject(li.Cmp(ri) < 0)
+		case ">":
+			return nativeBoolToBooleanObject(li.Cmp(ri) > 0)
+		case "<=":
+			return nativeBoolToBooleanObject(li.Cmp(ri) <= 0)
+		case ">=":
+			return nativeBoolToBooleanObject(li.Cmp(ri) >= 0)
+		}
+	}
+
+	// 混合或 BigFloat：用 big.Float 运算
+	switch operator {
+	case "+":
+		return &object.BigFloat{Value: new(big.Float).Add(lf, rf)}
+	case "-":
+		return &object.BigFloat{Value: new(big.Float).Sub(lf, rf)}
+	case "*":
+		return &object.BigFloat{Value: new(big.Float).Mul(lf, rf)}
+	case "/":
+		if rf.Sign() == 0 {
+			return newError("division by zero")
+		}
+		return &object.BigFloat{Value: new(big.Float).Quo(lf, rf)}
+	case "==":
+		return nativeBoolToBooleanObject(lf.Cmp(rf) == 0)
+	case "!=":
+		return nativeBoolToBooleanObject(lf.Cmp(rf) != 0)
+	case "<":
+		return nativeBoolToBooleanObject(lf.Cmp(rf) < 0)
+	case ">":
+		return nativeBoolToBooleanObject(lf.Cmp(rf) > 0)
+	case "<=":
+		return nativeBoolToBooleanObject(lf.Cmp(rf) <= 0)
+	case ">=":
+		return nativeBoolToBooleanObject(lf.Cmp(rf) >= 0)
+	}
+
+	return newError("unknown operator: %s %s %s", left.Type(), operator, right.Type())
+}
+
+// bigIntOperand 把 BigInt 或 Integer 转成 *big.Int，
+// 其他类型返回 nil（表示不是整数操作数）。
+func bigIntOperand(o object.Object) *big.Int {
+	switch v := o.(type) {
+	case *object.BigInt:
+		return v.Value
+	case *object.Integer:
+		return big.NewInt(v.Value)
+	}
+	return nil
+}
+
+// toBigFloat 把任意数字类型转成 big.Float
+func toBigFloat(o object.Object) *big.Float {
+	switch v := o.(type) {
+	case *object.BigFloat:
+		return v.Value
+	case *object.BigInt:
+		return new(big.Float).SetPrec(256).SetInt(v.Value)
+	case *object.Integer:
+		return new(big.Float).SetPrec(256).SetInt64(v.Value)
+	case *object.Float:
+		return new(big.Float).SetPrec(256).SetFloat64(v.Value)
+	}
+	return nil
 }
 
 func evalIntegerInfixExpression(operator string, left, right object.Object) object.Object {

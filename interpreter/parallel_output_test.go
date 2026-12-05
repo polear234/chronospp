@@ -47,7 +47,7 @@ start(emit("A", 3), emit("B", 3), emit("C", 3))
 
 // 任务内 print 与 prints 混用，也不能把不同任务的行穿插到一起。
 func TestParallelOutputNoInterleave(t *testing.T) {
-	src := `
+	src := `import "stream"
 fn task(tag) {
     prints << tag << "-1 "
     print(tag + "-2")

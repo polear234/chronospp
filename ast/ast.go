@@ -308,11 +308,25 @@ func (i *Identifier) String() string       { return i.Value }
 type IntegerLiteral struct {
 	Token token.Token
 	Value int64
+	// Raw 是原始字面量文本。当整数超出 int64 范围时
+	// Value 为 0，由求值器用 Raw 构造 BigInt。
+	Raw string
 }
 
 func (il *IntegerLiteral) expressionNode()      {}
 func (il *IntegerLiteral) TokenLiteral() string { return il.Token.Literal }
 func (il *IntegerLiteral) String() string       { return il.Token.Literal }
+
+// BigIntLiteral 任意精度整数字面量。
+// 仅当数字超出 int64 范围时使用（如 123456789012345678901234567890）。
+type BigIntLiteral struct {
+	Token token.Token
+	Value string // 十进制字符串
+}
+
+func (bl *BigIntLiteral) expressionNode()      {}
+func (bl *BigIntLiteral) TokenLiteral() string { return bl.Token.Literal }
+func (bl *BigIntLiteral) String() string       { return bl.Token.Literal }
 
 // FloatLiteral 浮点数字面量
 type FloatLiteral struct {

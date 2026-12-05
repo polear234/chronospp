@@ -3,6 +3,7 @@ package object
 import (
 	"fmt"
 	"io"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,42 @@ func (i *Integer) HashKey() HashKey {
 }
 
 // Float 浮点数对象
+// BigInt 任意精度整数。
+// 用来替代 C++ 的 long / long long：int64 会溢出，BigInt 不会。
+// 语法上写 big int，long long 对应 big big int。
+type BigInt struct {
+	Value *big.Int
+}
+
+func (b *BigInt) Type() ObjectType { return BIGINT_OBJ }
+func (b *BigInt) Inspect() string  { return b.Value.String() }
+
+// BigFloat 高精度小数，替代 C++ 的 long double。
+// 精度可配置（高精度场景用 256 位，普通用 256 足够）。
+type BigFloat struct {
+	Value *big.Float
+}
+
+func (b *BigFloat) Type() ObjectType { return BIGFLOAT_OBJ }
+func (b *BigFloat) Inspect() string  { return b.Value.Text('g', -1) }
+
+// NewBigInt 从 int64 构造
+func NewBigInt(v int64) *BigInt { return &BigInt{Value: big.NewInt(v)} }
+
+// NewBigIntFromString 从十进制字符串构造，失败返回 nil
+func NewBigIntFromString(s string) *BigInt {
+	n, ok := new(big.Int).SetString(strings.TrimSpace(s), 10)
+	if !ok {
+		return nil
+	}
+	return &BigInt{Value: n}
+}
+
+// NewBigFloat 从 float64 构造
+func NewBigFloat(v float64) *BigFloat {
+	return &BigFloat{Value: new(big.Float).SetPrec(256).SetFloat64(v)}
+}
+
 type Float struct {
 	Value float64
 }

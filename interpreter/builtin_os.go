@@ -28,6 +28,7 @@ var builtinModules = map[string]func() *object.Module{
 	"json":     newJsonModule,
 	"fs":       newFsModule,
 	"crypto":   newCryptoModule,
+	"stream":   newStreamModule,   // prints << / inputs >> 需要先导入
 }
 
 // lookupBuiltinModule 按名字返回内置模块，没有则返回 nil

@@ -43,6 +43,33 @@ func (p *Parser) nextToken() {
 	p.peekToken = p.l.NextToken()
 }
 
+// snapshot 记录解析器当前位置，供需要前瞻的语法判断回滚用。
+// lexer 的状态只有几个整数，存一份几乎零成本。
+type parserSnapshot struct {
+	cur      token.Token
+	peek     token.Token
+	lexState lexer.State
+	errCount int
+}
+
+func (p *Parser) snapshot() parserSnapshot {
+	return parserSnapshot{
+		cur:      p.curToken,
+		peek:     p.peekToken,
+		lexState: p.l.SaveState(),
+		errCount: len(p.errors),
+	}
+}
+
+func (p *Parser) restore(s parserSnapshot) {
+	p.curToken = s.cur
+	p.peekToken = s.peek
+	p.l.RestoreState(s.lexState)
+	if len(p.errors) > s.errCount {
+		p.errors = p.errors[:s.errCount]
+	}
+}
+
 func (p *Parser) curTokenIs(t token.TokenType) bool  { return p.curToken.Type == t }
 func (p *Parser) peekTokenIs(t token.TokenType) bool { return p.peekToken.Type == t }
 
@@ -83,7 +110,7 @@ func (p *Parser) ParseProgram() *ast.Program {
 
 func (p *Parser) parseStatement() ast.Statement {
 	switch p.curToken.Type {
-	case token.LET:
+	case token.MAKE, token.LET:
 		return p.parseLetStatement()
 	case token.CONST:
 		return p.parseConstStatement()
@@ -114,9 +141,83 @@ func (p *Parser) parseStatement() ast.Statement {
 }
 
 // isTypeName 判断是否是内置类型名（用于识别 C++ 风格函数定义）
+// combineTypeWords 把多词类型名组合成规范写法：
+//   ["big","int"]       → "big int"
+//   ["big","big","int"] → "big big int"（等价 long long）
+//   ["long","double"]   → "big float"
+//   ["long"]            → "big int"
+//   ["int"]             → "int"
+//
+// big int / big float 是语言内置类型，不需要 import。
+func combineTypeWords(words []string) string {
+	s := strings.Join(words, " ")
+	switch s {
+	case "big int", "big big int", "bigint", "long", "long long", "longlong":
+		return "big int"
+	case "big float", "bigbigfloat", "big double", "long double", "longdouble":
+		return "big float"
+	case "int", "integer":
+		return "int"
+	case "float", "double", "float64":
+		return "float"
+	case "string", "str":
+		return "string"
+	case "bool", "boolean":
+		return "bool"
+	default:
+		return s
+	}
+}
+
+// parseTypeWords 收集连续的类型单词。
+// 返回类型名（可能是空字符串表示无类型标注）和变量名。
+// 用快照向后看：IDENT+ 直到 = 之前，最后一个 IDENT 是变量名，
+// 前面的全部组合成类型名。
+//   make x = 5            → ("", "x")
+//   make int x = 5        → ("int", "x")
+//   make big int x = 5    → ("big int", "x")
+//   make big big int x = 5 → ("big big int", "x")
+func (p *Parser) parseTypeAndName() (string, *ast.Identifier) {
+	snap := p.snapshot()
+	var words []string
+	var toks []token.Token
+
+	for p.curTokenIs(token.IDENT) {
+		words = append(words, p.curToken.Literal)
+		toks = append(toks, p.curToken)
+		if p.peekTokenIs(token.ASSIGN) {
+			break
+		}
+		if !p.peekTokenIs(token.IDENT) {
+			// 不是 IDENT 也不是 =，停下来让调用方报错
+			break
+		}
+		p.nextToken()
+	}
+
+	if len(words) == 0 {
+		p.restore(snap)
+		return "", nil
+	}
+
+	if len(words) == 1 {
+		// 无类型标注：只有一个变量名
+		name := &ast.Identifier{Token: toks[0], Value: words[0]}
+		return "", name
+	}
+
+	// 有类型标注：前面是类型，最后是变量名
+	typ := combineTypeWords(words[:len(words)-1])
+	name := &ast.Identifier{Token: toks[len(toks)-1], Value: words[len(words)-1]}
+	return typ, name
+}
+
 func (p *Parser) isTypeName(s string) bool {
 	switch s {
-	case "int", "float", "string", "str", "bool", "void", "any":
+	case "int", "float", "string", "str", "bool", "void", "any",
+		"big", "long", "double", "char", "short":
+		// big/long/double/char/short 单独出现时也可能组成复合类型
+		// （big int、big float、long double），由 parseTypeName 组合
 		return true
 	}
 	// 用户定义的类型（struct / class）
@@ -167,10 +268,24 @@ func (p *Parser) parseTypedFunctionParameters() []*ast.Identifier {
 	}
 	for {
 		p.nextToken()
-		// 可能是 "int a" 或只是 "a"
+		// 可能是 "int a"、"big int a"、"big big int a" 或只是 "a"
 		if p.curTokenIs(token.IDENT) && p.peekTokenIs(token.IDENT) && p.isTypeName(p.curToken.Literal) {
-			typeHint := p.curToken.Literal
-			p.nextToken() // 到参数名
+			// 收集连续的类型词，最后一个 IDENT 是参数名
+			var typeWords []string
+			for p.curTokenIs(token.IDENT) && p.peekTokenIs(token.IDENT) && p.isTypeName(p.curToken.Literal) {
+				typeWords = append(typeWords, p.curToken.Literal)
+				p.nextToken()
+			}
+			// 现在 curToken 是最后一个类型词或参数名
+			if p.curTokenIs(token.IDENT) && p.isTypeName(p.curToken.Literal) && p.peekTokenIs(token.IDENT) {
+				typeWords = append(typeWords, p.curToken.Literal)
+				p.nextToken()
+			}
+			typeHint := combineTypeWords(typeWords)
+			if !p.curTokenIs(token.IDENT) {
+				p.errors = append(p.errors, fmt.Sprintf("line %d: expected parameter name after type, got %s", p.curToken.Line, p.curToken.Type))
+				return nil
+			}
 			idents = append(idents, &ast.Identifier{
 				Token:    p.curToken,
 				Value:    p.curToken.Literal,
@@ -220,25 +335,20 @@ func (p *Parser) parseLetStatement() *ast.LetStatement {
 		p.nextToken() // 到类型名或变量名
 	}
 
-	// 现在 curToken 可能是类型名（IDENT）或变量名（IDENT）
-	// 判据：若后面紧跟 IDENT，则当前是类型名；若后面紧跟 '='，则当前是变量名
 	if !p.curTokenIs(token.IDENT) {
 		p.errors = append(p.errors, fmt.Sprintf("line %d: expected identifier in let statement, got %s", p.curToken.Line, p.curToken.Type))
 		return nil
 	}
 
-	if p.peekTokenIs(token.IDENT) {
-		// 当前是类型名，下一个是变量名
-		stmt.VarType = p.curToken.Literal
-		p.nextToken() // 到变量名
-		stmt.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
-	} else if p.peekTokenIs(token.ASSIGN) {
-		// 当前就是变量名（无类型标注）
-		stmt.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
-	} else {
-		p.errors = append(p.errors, fmt.Sprintf("line %d: expected identifier or '=' in let statement", p.curToken.Line))
+	// 收集连续 IDENT：最后一个前的都是类型词，最后一个是变量名。
+	// 这样 "make int x", "make big int x", "make big big int x" 都能正确解析。
+	varType, name := p.parseTypeAndName()
+	if name == nil {
+		p.errors = append(p.errors, fmt.Sprintf("line %d: expected variable name in let statement", p.curToken.Line))
 		return nil
 	}
+	stmt.VarType = varType
+	stmt.Name = name
 
 	if !p.expectPeek(token.ASSIGN) {
 		return nil
@@ -492,11 +602,12 @@ func (p *Parser) parseStaticCast() ast.Expression {
 }
 
 func (p *Parser) parseIntegerLiteral() ast.Expression {
-	lit := &ast.IntegerLiteral{Token: p.curToken}
+	lit := &ast.IntegerLiteral{Token: p.curToken, Raw: p.curToken.Literal}
 	v, err := strconv.ParseInt(p.curToken.Literal, 0, 64)
 	if err != nil {
-		p.errors = append(p.errors, fmt.Sprintf("could not parse %q as integer", p.curToken.Literal))
-		return nil
+		// 超出 int64 范围：当作 BigInt 字面量
+		// （math/big 不限位数，能处理任意长的数字）
+		return &ast.BigIntLiteral{Token: p.curToken, Value: p.curToken.Literal}
 	}
 	lit.Value = v
 	return lit
@@ -915,18 +1026,71 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 	return lit
 }
 
+// parseFunctionParameters 解析 fn 函数的参数列表。
+// 支持带类型注解的写法：
+//   fn f(a, b)              无类型
+//   fn f(int a, int b)      带类型
+//   fn f(big int a)         复合类型
+//   fn f(int *p)            指针类型
 func (p *Parser) parseFunctionParameters() []*ast.Identifier {
 	idents := []*ast.Identifier{}
 	if p.peekTokenIs(token.RPAREN) {
 		p.nextToken()
 		return idents
 	}
-	p.nextToken()
-	idents = append(idents, &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal})
-	for p.peekTokenIs(token.COMMA) {
+	for {
 		p.nextToken()
-		p.nextToken()
-		idents = append(idents, &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal})
+		if !p.curTokenIs(token.IDENT) {
+			p.errors = append(p.errors, fmt.Sprintf("line %d: expected parameter name, got %s", p.curToken.Line, p.curToken.Type))
+			return nil
+		}
+
+		// 判断是否有类型前缀：当前是类型词且后面是 IDENT 或 *
+		if p.peekTokenIs(token.IDENT) && p.isTypeName(p.curToken.Literal) {
+			// 复合类型：收集连续的类型词
+			// 循环退出时 curToken 已经是参数名（peek 不是 IDENT 了）
+			var typeWords []string
+			typeWords = append(typeWords, p.curToken.Literal) // 第一个类型词
+			p.nextToken()
+			for p.curTokenIs(token.IDENT) && p.peekTokenIs(token.IDENT) && p.isTypeName(p.curToken.Literal) {
+				typeWords = append(typeWords, p.curToken.Literal)
+				p.nextToken()
+			}
+			// 现在 curToken 是参数名
+			if !p.curTokenIs(token.IDENT) {
+				p.errors = append(p.errors, fmt.Sprintf("line %d: expected parameter name after type, got %s", p.curToken.Line, p.curToken.Type))
+				return nil
+			}
+			typeHint := combineTypeWords(typeWords)
+			idents = append(idents, &ast.Identifier{
+				Token:    p.curToken,
+				Value:    p.curToken.Literal,
+				TypeHint: typeHint,
+			})
+		} else if p.peekTokenIs(token.ASTERISK) && p.isTypeName(p.curToken.Literal) {
+			// 指针类型：int *p
+			typeHint := p.curToken.Literal + "*"
+			p.nextToken() // 到 *
+			p.nextToken() // 到参数名
+			if !p.curTokenIs(token.IDENT) {
+				p.errors = append(p.errors, fmt.Sprintf("line %d: expected parameter name after *, got %s", p.curToken.Line, p.curToken.Type))
+				return nil
+			}
+			idents = append(idents, &ast.Identifier{
+				Token:    p.curToken,
+				Value:    p.curToken.Literal,
+				TypeHint: typeHint,
+			})
+		} else {
+			// 无类型注解
+			idents = append(idents, &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal})
+		}
+
+		if p.peekTokenIs(token.COMMA) {
+			p.nextToken()
+			continue
+		}
+		break
 	}
 	if !p.expectPeek(token.RPAREN) {
 		return nil
@@ -937,6 +1101,53 @@ func (p *Parser) parseFunctionParameters() []*ast.Identifier {
 func (p *Parser) parseArrayLiteral() ast.Expression {
 	arr := &ast.ArrayLiteral{Token: p.curToken}
 	arr.Elements = p.parseExpressionList(token.RBRACKET)
+	return arr
+}
+
+// parseBraceLiteral 解析 { } 字面量，自动区分列表和字典：
+//   {1, 2, 3}          → 列表
+//   {"a": 1, "b": 2}   → 字典
+//   {}                 → 空列表
+//
+// 判断方法：空的就是空列表；否则先解析第一个元素，
+// 后面紧跟冒号就按字典走，否则按列表走。
+// 这样 [] 和 {} 两种写法都能表示列表，旧代码不用改。
+func (p *Parser) parseBraceLiteral() ast.Expression {
+	tok := p.curToken
+
+	// 空 {}：当空列列表
+	if p.peekTokenIs(token.RBRACE) {
+		p.nextToken()
+		return &ast.ArrayLiteral{Token: tok, Elements: []ast.Expression{}}
+	}
+
+	// 预判：给解析器拍快照，解析第一个元素看后面是不是冒号
+	snap := p.snapshot()
+	p.nextToken()
+	first := p.parseExpression(LOWEST)
+	isHash := first != nil && p.peekTokenIs(token.COLON)
+	p.restore(snap)
+
+	if isHash {
+		return p.parseHashLiteral()
+	}
+
+	// 列表：逐个解析元素
+	arr := &ast.ArrayLiteral{Token: tok}
+	for !p.peekTokenIs(token.RBRACE) {
+		p.nextToken()
+		el := p.parseExpression(LOWEST)
+		if el == nil {
+			return nil
+		}
+		arr.Elements = append(arr.Elements, el)
+		if !p.peekTokenIs(token.RBRACE) && !p.expectPeek(token.COMMA) {
+			return nil
+		}
+	}
+	if !p.expectPeek(token.RBRACE) {
+		return nil
+	}
 	return arr
 }
 
@@ -1724,7 +1935,7 @@ func (p *Parser) registerPrefixFns() {
 		token.FOR:             p.parseForExpression,
 		token.FN:              p.parseFunctionLiteral,
 		token.LBRACKET:        p.parseArrayLiteral,
-		token.LBRACE:          p.parseHashLiteral,
+		token.LBRACE:          p.parseBraceLiteral,
 		token.CLASS:           p.parseClassLiteral,
 		token.INTERFACE:       p.parseInterfaceLiteral,
 		token.STRUCT:          p.parseStructLiteral,

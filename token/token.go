@@ -68,7 +68,8 @@ const (
 	RBRACKET = "]"
 
 	// 关键字
-	LET         = "LET"
+	MAKE        = "MAKE"   // 声明并初始化变量（推荐）
+	LET         = "LET"    // 同上，保留兼容
 	CONST       = "CONST"
 	FN          = "FN"
 	RETURN      = "RETURN"
@@ -107,7 +108,8 @@ const (
 )
 
 var keywords = map[string]TokenType{
-	"let":         LET,
+	"make":        MAKE,
+	"let":         LET,    // 兼容旧代码
 	"const":       CONST,
 	"fn":          FN,
 	"return":      RETURN,

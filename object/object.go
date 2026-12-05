@@ -6,6 +6,8 @@ type ObjectType string
 const (
 	INTEGER_OBJ      = "INTEGER"
 	FLOAT_OBJ        = "FLOAT"
+	BIGINT_OBJ       = "BIGINT"     // 任意精度整数，替代 long
+	BIGFLOAT_OBJ     = "BIGFLOAT"   // 高精度小数，替代 long double
 	STRING_OBJ       = "STRING"
 	BOOLEAN_OBJ      = "BOOLEAN"
 	NIL_OBJ          = "NIL"
