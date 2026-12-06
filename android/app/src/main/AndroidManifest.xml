@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.chronos.ide"
     android:versionCode="200"
-    android:versionName="2.0.0">
+    android:versionName="2.1.0">
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
