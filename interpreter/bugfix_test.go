@@ -22,7 +22,8 @@ func evalStr(t *testing.T, src string) string {
 	defer SetOutput(old)
 
 	env := object.NewEnvironment()
-	if r := Eval(prog, env); r != nil && r.Type() == object.ERROR_OBJ {
+	r := Eval(prog, env)
+	if r != nil && r.Type() == object.ERROR_OBJ {
 		t.Fatalf("运行错误: %s", r.Inspect())
 	}
 	return sb.String()

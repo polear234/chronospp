@@ -15,7 +15,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$Version = "2.1.0"
+$Version = "2.3.0"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # 优先脚本同目录（发布包），其次 ../bin（源码树）

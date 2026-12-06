@@ -406,10 +406,16 @@ func (ie *InfixExpression) String() string {
 }
 
 // IndexExpression 索引表达式 arr[index]
+// 当 Upper 非 nil 时表示切片 arr[lower:upper]，
+// Lower 为 nil 表示省略下界（a[:b]），Upper 为 nil 表示省略上界（a[b:]）。
 type IndexExpression struct {
 	Token token.Token // [
 	Left  Expression
 	Index Expression
+	// Upper 是切片的上界表达式，nil 表示取到末尾
+	Upper Expression
+	// IsSlice 标记这是切片而非普通索引
+	IsSlice bool
 }
 
 func (ie *IndexExpression) expressionNode()      {}
@@ -419,7 +425,17 @@ func (ie *IndexExpression) String() string {
 	out.WriteString("(")
 	out.WriteString(ie.Left.String())
 	out.WriteString("[")
-	out.WriteString(ie.Index.String())
+	if ie.IsSlice {
+		if ie.Index != nil {
+			out.WriteString(ie.Index.String())
+		}
+		out.WriteString(":")
+		if ie.Upper != nil {
+			out.WriteString(ie.Upper.String())
+		}
+	} else {
+		out.WriteString(ie.Index.String())
+	}
 	out.WriteString("])")
 	return out.String()
 }

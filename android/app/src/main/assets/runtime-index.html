@@ -24,6 +24,19 @@ html,body{height:100%;overflow:hidden;background:#1e1e1e;color:#ccc;
 #console .ok{color:#89d185}
 #console .dim{color:#858585}
 
+/* 交互输入栏 */
+#inbar{display:none;align-items:center;gap:8px;padding:8px 12px;
+  background:#161b22;border-top:1px solid #30363d;flex:0 0 auto}
+#inbar.on{display:flex}
+#inTip{color:#58a6ff;font-size:12px;white-space:nowrap;max-width:38%;
+  overflow:hidden;text-overflow:ellipsis}
+#inBox{flex:1;min-width:0;background:#0d1117;color:#e6edf3;
+  border:1px solid #30363d;border-radius:6px;padding:7px 9px;
+  font-family:'Consolas','Monaco',monospace;font-size:13px}
+#inBox:focus{outline:none;border-color:#2a9d8f}
+#inSend{background:transparent;color:#3ddcae;border:1px solid #2a9d8f;
+  border-radius:6px;padding:7px 14px;font-size:13px;white-space:nowrap;cursor:pointer}
+
 /* UI 模式 */
 #uiFrame{flex:1;width:100%;border:none;display:none;background:#fff}
 
@@ -39,6 +52,12 @@ html,body{height:100%;overflow:hidden;background:#1e1e1e;color:#ccc;
     <div class="txt">正在启动…</div>
   </div>
   <div id="console"></div>
+  <div id="inbar">
+    <span id="inTip"></span>
+    <input id="inBox" spellcheck="false" autocapitalize="off" autocorrect="off"
+           placeholder="输入内容…" autocomplete="off">
+    <button id="inSend">发送</button>
+  </div>
   <div id="uiRoot" style="display:none"></div>
   <div id="errorBar"></div>
 </div>
@@ -184,29 +203,72 @@ function startBoot(){
   }
 
   // 执行脚本
-  let res;
+  // 流式输出：WASM 侧边跑边推 chronosStream(text)，
+  // 这样交互式脚本等待 input() 时，提示字已经显示在输出区。
+  window.chronosStream = function(text) {
+    appendOut(String(text));
+  };
+
+  // 交互式输入：脚本 input() → 显示输入栏 → 用户输入 → 送回 WASM
+  const inbar = document.getElementById('inbar');
+  const inBox = document.getElementById('inBox');
+  const inTip = document.getElementById('inTip');
+  let awaitingInput = false;
+
+  window.askInput = function(prompt) {
+    awaitingInput = true;
+    inTip.textContent = prompt || '请输入：';
+    inbar.classList.add('on');
+    inBox.value = '';
+    inBox.focus();
+    return 'pending';
+  };
+  function sendInput() {
+    if (!awaitingInput) return;
+    const v = inBox.value;
+    awaitingInput = false;
+    inbar.classList.remove('on');
+    // 回显：像终端一样，用户输入的内容显示在输出区
+    appendOut(v + '\n');
+    if (typeof window.chronosInputReady === 'function') {
+      window.chronosInputReady(v);
+    }
+  }
+  document.getElementById('inSend').addEventListener('click', sendInput);
+  inBox.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') { e.preventDefault(); sendInput(); }
+  });
+
+  // 脚本执行完毕
+  window.chronosFinished = function(json) {
+    loadingEl.style.display = 'none';
+    inbar.classList.remove('on');
+    let res = {};
+    try { res = JSON.parse(json); } catch (e) { res = {}; }
+
+    // 有 UI 输出 → 渲染界面
+    if (res.ui && res.ui.length > 0) {
+      renderUI(res.ui);
+      return;
+    }
+    if (res.error) appendOut(res.error, 'err');
+    if (consoleEl.textContent.trim() === '') {
+      consoleEl.style.display = 'block';
+      appendOut('（无输出）', 'dim');
+    }
+  };
+
   try {
-    res = JSON.parse(window.chronosRun(script));
+    // chronosRun 立即返回，脚本在后台执行
+    window.chronosRun(script);
+    // 启动完成即隐藏 loading —— 不能等 chronosFinished，
+    // 因为交互式脚本会停在 input() 等待用户输入，永远到不了 finished，
+    // 那样全屏遮罩会一直盖住输出区。
+    loadingEl.style.display = 'none';
   } catch (e) {
     loadingEl.style.display = 'none';
     showError('运行时异常: ' + e);
     return;
-  }
-
-  loadingEl.style.display = 'none';
-
-  // 有 UI 输出 → 渲染界面
-  if (res.ui && res.ui.length > 0) {
-    renderUI(res.ui);
-    return;
-  }
-
-  // 否则显示终端输出
-  if (res.output) appendOut(res.output);
-  if (res.error) appendOut(res.error, 'err');
-  if (!res.output && !res.error) {
-    consoleEl.style.display = 'block';
-    appendOut('（无输出）', 'dim');
   }
 })();
 }

@@ -828,6 +828,28 @@ print(打招呼(名字))   // 你好，世界
 | 集合 | `len` `push` `pop` `shift` `unshift` `keys` `values` `range` |
 | 高阶 | `map` `filter` `forEach` `reduce` `find`（可被用户函数覆盖） |
 
+### 切片
+
+字符串和数组都支持切片，语义与 Python 一致：
+
+```chronos
+make s = "abcdef"
+print(s[1:3])      // bc      下界 1，上界 3（不含）
+print(s[1:])       // bcdef   上界省略 → 到末尾
+print(s[:3])       // abc     下界省略 → 从开头
+print(s[:])        // abcdef  全部
+print(s[-2:])      // ef      负数从末尾算
+print(s[1:100])    // bcdef   越界自动收敛，不报错
+
+make a = [1, 2, 3, 4, 5]
+print(a[1:3])      // [2, 3]
+print(a[-2:])      // [4, 5]
+```
+
+- 字符串按 **rune** 计数，中文安全：`"你好世界"[0:2]` → `"你好"`
+- 切片结果是**副本**，修改原数组不影响已切出的切片
+- `s.slice(1, 3)` 是等价写法
+
 ### 方法
 
 ```chronos
@@ -847,12 +869,23 @@ arr |> map(fn)      // 等价于 map(arr, fn)
 
 // 字典
 h.length()  h.keys()  h.values()  h.has("k")
+h.remove("k")        // 删键，返回是否删掉了
+h.get("k")           // 取值，不存在返回 nil
+h.get("k", "默认")   // 取值，不存在返回默认值
 
 // 空字面量的类型由标注决定（无标注时 {} 是空列表）
 make e = {}            // ARRAY（空列表）
 make dict d = {}      // HASH（空字典）
 make dict m = {"a": 1} // HASH
 ```
+
+> ⚠️ `make accounts = {}` 得到的是**空列表**，不是空字典。
+> 想建空字典**必须**写 `make dict accounts = {}`，
+> 否则 `accounts["alice"] = ...` 会报 `array index must be integer`。
+
+> ⚠️ `from` 是**保留字**（`import "x" from "y"` 用到），
+> 不能当参数名或变量名：`fn pay(from, to, ...)` 会解析失败，改用 `src` 之类。
+> `to` 不是保留字，可以用。
 
 ---
 
@@ -1131,6 +1164,10 @@ chronos/
 - **编译产物 ≈ 解释器体积**：打包而非 AOT 编译（约 10 MB）
 - **快照是浅拷贝**：`withSnapshot` 的数组快照只记录长度，元素覆写不会恢复
 - **加密是混淆而非保护**：`build` 默认 AES-256-CTR 加密脚本，但密钥在二进制内，有能力的逆向者仍可提取
+- **手机端 `input()` 走原生弹窗**：IDE / APK 里 `input()` 会弹系统输入框，
+  提示字显示在输出区。原因是 JS 调 Go 是同步的，Go 侧无法挂起等待输入
+  （挂起会冻结 JS 事件循环并让 Go 运行时判定死锁），
+  所以只能使用同步返回的浏览器原生 `prompt()`
 
 ---
 

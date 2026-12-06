@@ -4,7 +4,7 @@
 > 它把散落在代码、README、发布记录和长期记忆里的知识汇总成一份可执行的上下文，
 > 目的是让你在**不重新踩坑**的前提下继续推进项目。
 >
-> 仓库：<https://github.com/polear234/chronospp> ｜ 当前版本：**2.1.0**
+> 仓库：<https://github.com/polear234/chronospp> ｜ 当前版本：**2.2.0**
 
 ---
 
@@ -208,6 +208,16 @@ make i = 0
 while i < 3 { i += 1 }
 ```
 
+**`if` / `elif` / `else` 互斥**：命中一个分支后不再执行后面的分支。
+`elif` 可以链式写多个，整条链最多只有一个最终 `else`。
+`else if` 与 `elif` 等价。
+
+> 🔴 这个互斥曾经是 bug（2.2.0 修复）：`parseIfExpression` 只检查
+> `peekTokenIs(token.ELSE)`，导致 `elif` 没被挂到同一个 `IfExpression` 上，
+> `elif` 变成独立的第二个 if、`else` 变成独立的第三个语句。
+> 后果：`x == 1` 时会**同时**打印命中分支和 else 分支。
+> 现在有 `interpreter/elif_test.go`（14 个用例）守着。
+
 `for` / `while` 支持 `else`：自然结束或空迭代时执行，`break` 时不执行（Python 语义）。
 
 ```chronos
@@ -267,10 +277,35 @@ print("计算：${n * 2 + 8}")      // 计算：92
 
 | 写法 | 结果 |
 |------|------|
-| `{}` / `{1,2,3}` | ARRAY |
+| `{}` / `{1,2,3}` | **ARRAY** |
 | `{"a":1}` / `{1:2}` | HASH |
 
 用 `parserSnapshot` 区分：看首元素后是否有冒号。
+
+> 🔴 **`{}` 是空数组，不是空哈希！**
+> 这是写"字典类"代码最容易踩的坑。`make accounts = {}` 得到的是 ARRAY，
+> 后续 `accounts["alice"] = ...` 会报 `array index must be integer`。
+>
+> **要空哈希必须写 `make dict accounts = {}`**（`dict` 标注会让解析器把空数组字面量改写成空哈希）。
+>
+> 验证：`make dict d = {}` → `type(d)` 是 `HASH`；`make e = {}` → `type(e)` 是 `ARRAY`。
+
+### 5.6.1 保留字不能当变量名
+
+以下词是**保留字**，当参数名或变量名会解析报错
+（`expected parameter name, got FROM`）：
+
+```
+make  let  const  fn  return  if  else  elif  while  for  in
+break  continue  true  false  nil  and  or  not
+class  interface  struct  transaction  new  this  super
+import  export  from  as  try  catch  finally  throw
+match  case  default
+```
+
+> 特别注意 **`from`**：`import "x" from "y"` 用到它，所以
+> `fn pay(from, to, amount, pwd)` 会失败，改成 `fn pay(src, to, ...)`。
+> `to` **不是**保留字，可以放心用。
 
 ### 5.7 类与继承
 
@@ -373,7 +408,37 @@ make result = data
     |> sum()
 ```
 
-### 5.13 大数
+### 5.13 字符串操作
+
+```chronos
+make s = "Hello World"
+print(s.upper())        // 方法，不是全局函数
+print(s.lower())
+print(s.trim())
+print(s.length())       // 11
+print(s.indexOf("o"))   // 4，找不到返回 -1
+print(s.slice(0, 5))    // "Hello"，rune 安全
+print(s.slice(-5))      // "World"，负数从末尾算
+print(s.split(" "))     // ["Hello", "World"]
+print(s.replace("o", "0"))
+print(s.contains("World"))
+print(s.concat("!"))
+print(s.reverse())
+print(s.join("-"))      // 数组方法
+```
+
+**链式调用**：`print(s.trim().upper())`。
+
+> ⚠️ **不要写成 `upper(s)` / `trim(s)` / `slice(s, 0, 5)`**——
+> 这些不是全局函数，会报 `identifier not found`。
+> 全局函数只有 `len` `str` `int` `float` `type` `print` 这类，
+> 详见 [§6.2](#62-全局内置函数-vs-字符串数组方法最容易搞混的地方)。
+
+**取单个字符**：`make c = s[0]`。
+
+**切片**（2.2.0 新增）：`s[1:3]`、`s[1:]`、`s[:3]`、`s[:]`，语义同 Python，详见 §6.2.1。
+
+### 5.14 大数
 
 `big int` / `big float` 是**语言内建**（`math/big`），不是库。
 
@@ -381,7 +446,7 @@ make result = data
 - `BigIntLiteral` **仅用于超出 int64 的字面量**
 - `evalBigNumberInfixExpression` 用 `bigIntOperand` 保持整数精确
 
-### 5.14 模块
+### 5.15 模块
 
 ```chronos
 import "os"
@@ -398,11 +463,11 @@ import "mylib"            // ~/.chronos/packages/mylib/
 
 循环引用有检测。
 
-### 5.15 国际化
+### 5.16 国际化
 
 标识符支持 Unicode：中文 / 日文 / 俄文均可命名。
 
-### 5.16 类型转换
+### 5.17 类型转换
 
 ```chronos
 make s = str(42)
@@ -446,18 +511,101 @@ make b = bool(1)
 > 反过来，`init()` 里调用只在另一侧存在的符号会**炸掉 WASM 构建**，
 > 所以钩子注入要放在 `//go:build !js` 文件里（如 `interpreter/server_hook_nojs.go`）。
 
-### 6.2 全局内置函数
+### 6.2 全局内置函数 vs 字符串/数组方法（**最容易搞混的地方**）
+
+> ⚠️ **这是写 Chronospp 代码最常踩的坑。**
+> `upper` / `trim` / `indexOf` / `slice` / `split` / `replace` / `contains` / `join`
+> **不是全局函数**，它们是**字符串方法**，必须写成 `s.upper()`。
+> 写成 `upper("ab")` 会报 `identifier not found: upper`。
+
+**全局函数**（`interpreter/builtins.go` 的 `builtins` map，23-738 行）：
 
 ```
 print  println  len  length  type  str  string  int  float  bool
 abs  min  max  sum  product  floor  ceil  round  sqrt  pow  random
-range  sort  reverse  unique  flatten  zip  concat  join  split  trim
-upper  lower  replace  contains  has  indexOf  insert  removeAt
-push  pop  shift  unshift  keys  values  clear
+range  unique  flatten  zip  enumerate
 now  elapsed  sleep  input  inputInt  inputFloat
+push  pop  shift  unshift  keys  values
 ```
 
-新增内置函数：在 `interpreter/builtins.go` 的 `builtins` map 里，**插在约 294 行的闭合括号之前**。
+**字符串方法**（`stringMethods` map，741-958 行）——用 `s.xxx()`：
+
+```
+length  upper  lower  trim  contains  split  replace
+slice  indexOf  concat  reverse  join
+```
+
+**数组方法**（`arrayMethods` map，961-1150 行）——用 `a.xxx()`：
+
+```
+length  push  pop  shift  unshift  insert  removeAt
+indexOf  contains  slice  concat  clear  join  reverse  keys  values  has
+```
+
+**哈希方法**（`hashMethods` map，1153-1238 行）——用 `h.xxx()`：
+
+```
+length  keys  values  has  remove  get
+```
+
+`remove(key)` 删除一个键，返回是否真的删掉了（true/false）。
+`get(key[, default])` 取键值，不存在时返回默认值（缺省 `nil`）。
+
+新增全局内置函数：在 `interpreter/builtins.go` 的 `builtins` map 里，
+**插在 738 行的闭合括号之前**。
+新增方法：在对应的 `stringMethods` / `arrayMethods` / `hashMethods` map 里。
+
+### 6.2.1 切片语法 `a[lower:upper]`（2.2.0 新增）
+
+字符串和数组都支持切片，语义**与 Python 一致**：
+
+```chronos
+make s = "abcdef"
+print(s[1:3])     // bc      下界 1，上界 3（不含）
+print(s[1:])      // bcdef   上界省略 → 到末尾
+print(s[:3])      // abc     下界省略 → 从开头
+print(s[:])       // abcdef  全部
+print(s[-2:])     // ef      负数从末尾算
+print(s[1:100])   // bcdef   越界自动收敛，不报错
+print(s[3:1])     // ""      下界大于上界 → 空串
+
+make a = [1,2,3,4,5]
+print(a[1:3])     // [2, 3]
+```
+
+规则：
+
+| 规则 | 说明 |
+|------|------|
+| 下界缺省 | 为 `0` |
+| 上界缺省 | 为长度 |
+| 负数 | 从末尾算（`s[-2:]` = 最后两个字符） |
+| 越界 | **自动收敛**到合法范围，不报错 |
+| 字符串 | 按 **rune** 计数，中文安全（`"你好世界"[0:2]` → `"你好"`） |
+| 结果 | 是**副本**，改原数组不影响已切出的切片 |
+| 边界 | 必须是整数，否则报错 |
+
+**旧写法仍然可用**：`s.slice(1, 3)` 是等价的（`slice` 是字符串/数组**方法**）。
+
+实现：`ast.IndexExpression` 增加 `Upper Expression` 和 `IsSlice bool` 字段；
+`parser.parseIndexExpression` 处理冒号；`interpreter.evalSliceExpression` 求值。
+
+
+### 6.2.2 整数除法
+
+`/` 是**整数除法**，`7 / 2 == 3`（不是 2.5）。
+需要浮点结果时显式转换：`make f = float(7) / 2`。
+
+### 6.2.3 其它实测确认的细节
+
+| 写法 | 行为 |
+|------|------|
+| `s[0]` | 取单个字符（字符串下标） |
+| `s.indexOf("C")` | 找不到返回 `-1` |
+| `str(x)` | 唯一的数字→字符串转换 |
+| `s.trim()` / `s.upper()` | 链式调用可行：`s.trim().upper()` |
+| `make s = "abc" print(s[1:3])` | **解析错误**，见 §6.2.1 |
+
 
 ### 6.3 交互式 UI
 
@@ -737,16 +885,16 @@ cd android
 
 | 文件 | 位置 |
 |------|------|
-| `Makefile` | `VERSION := 2.1.0` |
-| `main.go` | `var version = "2.1.0"` |
-| `wasm_main.go` | `var version = "2.1.0"` |
-| `scripts/install.sh` | `VERSION="2.1.0"` |
-| `scripts/install.ps1` | `$Version = "2.1.0"` |
+| `Makefile` | `VERSION := 2.2.0` |
+| `main.go` | `var version = "2.2.0"` |
+| `wasm_main.go` | `var version = "2.2.0"` |
+| `scripts/install.sh` | `VERSION="2.2.0"` |
+| `scripts/install.ps1` | `$Version = "2.2.0"` |
 
 外加 Android：
 | `android/app/src/main/AndroidManifest.xml` | `android:versionCode="201"` / `android:versionName="2.1.0"` |
 
-> **versionCode 必须与版本号对应**。2.1.0 对应 201。
+> **versionCode 必须与版本号对应**。2.2.0 对应 202。
 > 漏改会让用户装不上覆盖升级（versionCode 不递增会被系统拒绝）。
 
 ### 9.5 CI（`.github/workflows/release.yml`）
@@ -881,7 +1029,7 @@ CI 里还要**清掉 apksigner.jar 的 META-INF** 再喂给 D8。
 
 ## 11. Android IDE
 
-- 包名 `com.chronos.ide`，当前 versionCode 201 / versionName 2.1.0
+- 包名 `com.chronos.ide`，当前 versionCode 202 / versionName 2.2.0
 - **WebView + WASM** 架构：`assets/index.html` + `assets/chronos.wasm` + `assets/wasm_exec.js`
 - 支持 SAF 导入/导出、编译成 APK、编译成 SH、仅运行时模式
 - `MainActivity.rewriteTemplate` 复制 `assets/template.apk`，
@@ -892,6 +1040,80 @@ CI 里还要**清掉 apksigner.jar 的 META-INF** 再喂给 D8。
 
 **语法检查**：WASM 侧 `chronosCheck` 只做 parse；
 IDE 的 `syntaxCheck()` 在有语法错误时**拒绝**构建 APK / SH。
+
+### 11.1 WASM 运行时的同步性约束（**改 WASM 代码前必读**）
+
+这三条是实测出来的硬约束，**违反了会直接死锁**：
+
+| 约束 | 说明 |
+|------|------|
+| JS 调 Go 是**同步**的 | `chronosRun(script)` 会阻塞 JS 直到 Go 返回 |
+| Go 调 JS 也是**同步**的 | `js.Global().Call(...)` 直接拿返回值 |
+| **Go 侧不能挂起等待** | Go 一旦阻塞在 channel 上，JS 事件循环被冻结 → 用户输入框的按键事件永远派发不到 → Go 运行时判定 `all goroutines are asleep - deadlock!` 并退出 |
+
+**最终方案：脚本在后台 goroutine 里跑，网页内输入框**（2.2.0）
+
+关键认识（实测得出）：
+
+| 事实 | 后果 |
+|------|------|
+| JS 调 Go 是**同步**的 | `chronosRun` 返回前 JS 栈冻结 |
+| Go 在 `chronosRun` 栈里挂起 | JS 事件循环冻结 → 按键事件派发不到 → Go 判定 `all goroutines are asleep - deadlock!` |
+| Go 在**后台 goroutine** 里挂起 | JS 事件循环自由，Go 运行时不死锁 |
+
+所以架构是：
+
+```
+JS: chronosRun(src)  →  立即返回（"{}"）
+        ↓ 后台 goroutine
+Go: 执行脚本 → 调 askInput(prompt)  →  挂起在 channel 上
+        ↓
+JS: 显示输入栏（用户打字）
+        ↓ 用户点「发送」
+JS: chronosInputReady(value)  →  值进 channel
+        ↓
+Go: 恢复执行 → chronosFinished(json) 通知结束
+```
+
+配套的三件事：
+
+1. **`runJS` 立即返回**，真正的执行放 `go func()`。
+2. **`main()` 里注册 `setInterval` 心跳**（200ms 空回调），
+   否则 Go 运行时在所有 goroutine 阻塞时会误判死锁。
+3. **输出流式推送**：`streamWriter` 每次 `Write` 调 JS 的 `chronosStream(text)`，
+   前端实时追加到输出区。
+   原来 `execute()` 用 `bytes.Buffer` 收集全部 `print`，脚本跑完才返回，
+   导致 `input()` 等待时**用户看不到任何提示字**。
+
+`input()` 的提示字走 `chronosStream` 推给输出区
+（`ReadInput` 在 `inputFunc != nil` 时不会自己打印 prompt）。
+用户输入的内容由前端回显到输出区（`sendInput` 里 `streamPush(v + '\n')`），
+若提示字末尾没换行，先补一个换行再回显。
+
+改动涉及三个文件，**要一起改**：
+
+| 文件 | 职责 |
+|------|------|
+| `wasm_main.go` | `runJS` 异步化；`chronosInputReady` 接收输入；`setInput` 挂起等 channel；`streamWriter` 输出流 |
+| `android/app/src/main/assets/index.html` | `chronosStream` / `askInput` / `chronosFinished`；输入栏 DOM + CSS；`sendInput` 回显 |
+| `android/app/src/main/assets/runtime-index.html` | 同上（编译成 APK 后的运行时页面） |
+
+**前端没有 `askInput` 时降级**到浏览器原生 `prompt()`
+（Android 里由 `MainActivity.onJsPrompt` 弹原生对话框）。
+
+**验证方法**（不用真机也能测）：
+
+```bash
+GOOS=js GOARCH=wasm /root/gosdk/bin/go build -o /tmp/chronos.wasm .
+# 用 node + assets/wasm_exec.js 模拟 WebView：
+#   覆盖 globalThis.chronosStream / globalThis.askInput
+#   覆盖 globalThis.chronosInputReady 模拟用户输入
+# 注意：go.run(instance) 必须放在脚本最末尾，它是 async 且不会 resolve
+```
+
+> ⚠️ Node 里测 WASM 的坑：`go.run(instance)` 会占住主线程，
+> 所以它**必须放在文件最后**；在它之前注册的 `setTimeout` / `setInterval` 才会被执行。
+
 
 ---
 
@@ -987,6 +1209,13 @@ x86_64-w64-mingw32-g++ -O2 -municode -mwindows -static -static-libgcc -static-li
 | 缺 `}` 报错 | `line N: expected } but reached end of input` |
 | 箭头函数优先级 | `ARROWFN` 仅高于 LOWEST |
 | 大数 | `BigIntLiteral` 只用于超 int64 字面量 |
+| **字符串方法是方法不是全局函数** | `upper(trim(x))` 报 `identifier not found`；必须 `x.trim().upper()` |
+| **`{}` 是空数组不是空哈希** | `make d = {}` → ARRAY；`d["k"]=v` 报 `array index must be integer`。要空哈希用 `make dict d = {}` |
+| **`has` 是哈希方法不是全局函数** | `has(h, k)` 报 `identifier not found`；用 `h.has(k)` |
+| **`from` 是保留字** | 不能当参数名/变量名；`fn pay(from, to, ...)` 解析失败，改用 `src` |
+| **切片有原生语法了** | `s[1:3]` 现在可用（2.2.0 新增）；`s.slice(1,3)` 仍然可用 |
+| **整数除法** | `7 / 2 == 3`；要小数用 `float(7) / 2` |
+| `indexOf` 找不到 | 返回 `-1`，不抛错 |
 
 ### 构建 / 平台
 
@@ -1179,5 +1408,5 @@ aapt dump badging <apk> | grep -E "targetSdkVersion|launchable-activity"
 
 ---
 
-*文档最后更新：2026-12-06，对应 Chronospp 2.1.0。*
+*文档最后更新：2026-12-06，对应 Chronospp 2.2.0。*
 *改动语言实现或构建流程后，请同步更新这份文档。*

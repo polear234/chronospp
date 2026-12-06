@@ -101,7 +101,10 @@ var builtins = map[string]*object.Builtin{
 			case *object.Array:
 				return &object.Integer{Value: int64(len(arg.Elements))}
 			case *object.Hash:
-				return &object.Integer{Value: int64(len(arg.Pairs))}
+				arg.RLock()
+				n := len(arg.Pairs)
+				arg.RUnlock()
+				return &object.Integer{Value: int64(n)}
 			case *object.Range:
 				return &object.Integer{Value: arg.Len()}
 			default:
@@ -134,8 +137,10 @@ var builtins = map[string]*object.Builtin{
 			if len(arr.Elements) == 0 {
 				return NIL
 			}
+			arr.Lock()
 			last := arr.Elements[len(arr.Elements)-1]
 			arr.Elements = arr.Elements[:len(arr.Elements)-1]
+			arr.Unlock()
 			return last
 		},
 	},
@@ -151,8 +156,10 @@ var builtins = map[string]*object.Builtin{
 			if len(arr.Elements) == 0 {
 				return NIL
 			}
+			arr.Lock()
 			first := arr.Elements[0]
 			arr.Elements = arr.Elements[1:]
+			arr.Unlock()
 			return first
 		},
 	},
@@ -178,6 +185,8 @@ var builtins = map[string]*object.Builtin{
 			if !ok {
 				return newError("keys requires hash, got %s", args[0].Type())
 			}
+			hash.RLock()
+			defer hash.RUnlock()
 			keys := make([]object.Object, 0, len(hash.Pairs))
 			for _, pair := range hash.Pairs {
 				keys = append(keys, pair.Key)
@@ -194,6 +203,8 @@ var builtins = map[string]*object.Builtin{
 			if !ok {
 				return newError("values requires hash, got %s", args[0].Type())
 			}
+			hash.RLock()
+			defer hash.RUnlock()
 			values := make([]object.Object, 0, len(hash.Pairs))
 			for _, pair := range hash.Pairs {
 				values = append(values, pair.Value)
@@ -288,7 +299,10 @@ var builtins = map[string]*object.Builtin{
 			case *object.Array:
 				return &object.Boolean{Value: len(v.Elements) > 0}
 			case *object.Hash:
-				return &object.Boolean{Value: len(v.Pairs) > 0}
+				v.RLock()
+				empty := len(v.Pairs) == 0
+				v.RUnlock()
+				return &object.Boolean{Value: !empty}
 			case *object.Nil:
 				return FALSE
 			default:
@@ -381,7 +395,9 @@ var builtins = map[string]*object.Builtin{
 			for i := 0; i < minLen; i++ {
 				row := make([]object.Object, 0, len(arrs))
 				for _, a := range arrs {
+					a.RLock()
 					row = append(row, a.Elements[i])
+					a.RUnlock()
 				}
 				out = append(out, &object.Array{Elements: row})
 			}
@@ -702,7 +718,14 @@ var builtins = map[string]*object.Builtin{
 			if sec < 0 {
 				return newError("sleep: 秒数不能为负")
 			}
+			// 阻塞期间释放 GIL：别的任务可以继续推进。
+			// 这是 start() 并行的主要来源——一个任务在睡，别的任务在跑。
+			// 只有确实持有 GIL 时才让出再拿回，避免无 GIL 场景锁住。
+			held := object.TryReleaseGIL()
 			time.Sleep(time.Duration(sec * float64(time.Second)))
+			if held {
+				object.AcquireGIL()
+			}
 			return NIL
 		},
 	},
@@ -980,8 +1003,10 @@ var arrayMethods = map[string]*object.Builtin{
 			if len(a.Elements) == 0 {
 				return NIL
 			}
+			a.Lock()
 			last := a.Elements[len(a.Elements)-1]
 			a.Elements = a.Elements[:len(a.Elements)-1]
+			a.Unlock()
 			return last
 		},
 	},
@@ -991,8 +1016,10 @@ var arrayMethods = map[string]*object.Builtin{
 			if len(a.Elements) == 0 {
 				return NIL
 			}
+			a.Lock()
 			first := a.Elements[0]
 			a.Elements = a.Elements[1:]
+			a.Unlock()
 			return first
 		},
 	},
@@ -1021,8 +1048,10 @@ var arrayMethods = map[string]*object.Builtin{
 				i = int64(len(a.Elements))
 			}
 			a.Elements = append(a.Elements, NIL)
+			a.Lock()
 			copy(a.Elements[i+1:], a.Elements[i:])
 			a.Elements[i] = args[2]
+			a.Unlock()
 			return a
 		},
 	},
@@ -1040,8 +1069,10 @@ var arrayMethods = map[string]*object.Builtin{
 			if i < 0 || i >= int64(len(a.Elements)) {
 				return NIL
 			}
+			a.Lock()
 			removed := a.Elements[i]
 			a.Elements = append(a.Elements[:i], a.Elements[i+1:]...)
+			a.Unlock()
 			return removed
 		},
 	},
@@ -1097,7 +1128,11 @@ var arrayMethods = map[string]*object.Builtin{
 			if start > end {
 				start = end
 			}
-			return &object.Array{Elements: a.Elements[start:end]}
+			a.RLock()
+			elems := make([]object.Object, end-start)
+			copy(elems, a.Elements[start:end])
+			a.RUnlock()
+			return &object.Array{Elements: elems}
 		},
 	},
 	"concat": {
@@ -1142,7 +1177,9 @@ var arrayMethods = map[string]*object.Builtin{
 		Fn: func(args ...object.Object) object.Object {
 			a := args[0].(*object.Array)
 			for i, j := 0, len(a.Elements)-1; i < j; i, j = i+1, j-1 {
+				a.Lock()
 				a.Elements[i], a.Elements[j] = a.Elements[j], a.Elements[i]
+				a.Unlock()
 			}
 			return a
 		},
@@ -1154,12 +1191,17 @@ var hashMethods = map[string]*object.Builtin{
 	"length": {
 		Fn: func(args ...object.Object) object.Object {
 			h := args[0].(*object.Hash)
-			return &object.Integer{Value: int64(len(h.Pairs))}
+			h.RLock()
+			n := len(h.Pairs)
+			h.RUnlock()
+			return &object.Integer{Value: int64(n)}
 		},
 	},
 	"keys": {
 		Fn: func(args ...object.Object) object.Object {
 			h := args[0].(*object.Hash)
+			h.RLock()
+			defer h.RUnlock()
 			keys := make([]object.Object, 0, len(h.Pairs))
 			for _, pair := range h.Pairs {
 				keys = append(keys, pair.Key)
@@ -1170,6 +1212,8 @@ var hashMethods = map[string]*object.Builtin{
 	"values": {
 		Fn: func(args ...object.Object) object.Object {
 			h := args[0].(*object.Hash)
+			h.RLock()
+			defer h.RUnlock()
 			values := make([]object.Object, 0, len(h.Pairs))
 			for _, pair := range h.Pairs {
 				values = append(values, pair.Value)
@@ -1187,8 +1231,55 @@ var hashMethods = map[string]*object.Builtin{
 			if !ok {
 				return newError("unusable as hash key: %s", args[1].Type())
 			}
+			h.RLock()
 			_, exists := h.Pairs[key.HashKey()]
+			h.RUnlock()
 			return nativeBoolToBooleanObject(exists)
+		},
+	},
+	// remove(key) 删除一个键，返回是否真的删掉了
+	"remove": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) != 2 {
+				return newError("remove expects 1 argument")
+			}
+			h := args[0].(*object.Hash)
+			key, ok := args[1].(object.Hashable)
+			if !ok {
+				return newError("unusable as hash key: %s", args[1].Type())
+			}
+			hk := key.HashKey()
+			h.RLock()
+			_, exists := h.Pairs[hk]
+			h.RUnlock()
+			if !exists {
+				return nativeBoolToBooleanObject(false)
+			}
+			delete(h.Pairs, hk)
+			return nativeBoolToBooleanObject(true)
+		},
+	},
+	// get(key, default) 取键值，不存在时返回默认值（默认 nil）
+	"get": {
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) < 2 {
+				return newError("get expects at least 1 argument")
+			}
+			h := args[0].(*object.Hash)
+			key, ok := args[1].(object.Hashable)
+			if !ok {
+				return newError("unusable as hash key: %s", args[1].Type())
+			}
+			h.RLock()
+			pair, ok := h.Pairs[key.HashKey()]
+			h.RUnlock()
+			if ok {
+				return pair.Value
+			}
+			if len(args) > 2 {
+				return args[2]
+			}
+			return NIL
 		},
 	},
 }

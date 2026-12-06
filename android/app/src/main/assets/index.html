@@ -77,6 +77,25 @@
   #out .err{color:var(--err)}
   #out .ok{color:var(--ok)}
   #out .dim{color:var(--dim)}
+  /* 交互输入栏：脚本 input() 时显示提示，用户在这里打字 */
+  #inbar{
+    display:none;align-items:center;gap:8px;
+    padding:7px 12px;background:var(--panel);border-top:1px solid var(--border);
+    flex:0 0 auto;
+  }
+  #inbar.on{display:flex}
+  #inTip{font-size:12px;white-space:nowrap;max-width:38%;overflow:hidden;text-overflow:ellipsis}
+  #inBox{
+    flex:1;min-width:0;background:var(--bg);color:var(--fg);
+    border:1px solid var(--border);border-radius:7px;padding:7px 9px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;
+  }
+  #inBox:focus{outline:none;border-color:var(--accent-dim)}
+  #inSend{
+    background:transparent;color:var(--accent);border:1px solid var(--accent-dim);
+    border-radius:7px;padding:7px 14px;font-size:13px;white-space:nowrap;cursor:pointer;
+  }
+  #inSend:active{background:var(--accent-dim);color:var(--bg)}
   footer{
     display:flex;gap:8px;padding:8px 12px;background:var(--panel);
     border-top:1px solid var(--border);flex:0 0 auto;overflow-x:auto;
@@ -148,6 +167,12 @@
       <span id="timing"></span>
     </div>
     <pre id="out"><span class="dim">按「运行」执行代码</span></pre>
+    <div id="inbar">
+      <span id="inTip" class="dim"></span>
+      <input id="inBox" spellcheck="false" autocapitalize="off" autocorrect="off"
+             placeholder="输入内容…" autocomplete="off">
+      <button id="inSend">发送</button>
+    </div>
   </section>
 </main>
 
@@ -520,35 +545,119 @@ window.onChronosReady = function(version){
 })();
 
 // ---- 运行 ----
-function runCode(){
-  if (!ready) return;
-  const t0 = performance.now();
-  let res;
-  try {
-    res = JSON.parse(chronosRun(codeEl.value));
-  } catch (e) {
-    outEl.innerHTML = '<span class="err">运行时异常: ' + e + '</span>';
-    return;
+// ---- 流式输出 & 交互式输入 ----
+// WASM 侧脚本边跑边通过 chronosStream(text) 推输出；
+// 脚本的 input() 调用 JS 的 askInput(prompt)，这里显示输入栏等用户输入，
+// 用户点「发送」后调 chronosInputReady(value) 把值送回 WASM。
+//
+// 关键：WASM 侧的 chronosRun 立即返回，脚本在后台 goroutine 里跑。
+// 所以等待输入期间 JS 事件循环完全自由，输入框能真正响应用户按键。
+let streamBuf = '';
+let streamActive = false;
+let awaitingInput = false;
+
+const inbar = document.getElementById('inbar');
+const inBox = document.getElementById('inBox');
+const inTip = document.getElementById('inTip');
+
+function streamStart() {
+  streamBuf = '';
+  streamActive = true;
+  outEl.textContent = '';
+}
+
+function streamPush(text) {
+  if (!streamActive) return;
+  streamBuf += text;
+  outEl.textContent = streamBuf;
+  outEl.scrollTop = outEl.scrollHeight;
+}
+
+function streamEnd() {
+  streamActive = false;
+}
+
+window.chronosStream = function(text) {
+  streamPush(String(text));
+};
+
+// WASM 侧请求输入：显示输入栏
+window.askInput = function(prompt) {
+  awaitingInput = true;
+  inTip.textContent = prompt || '请输入：';
+  inBarShow();
+  inBox.value = '';
+  inBox.focus();
+  return 'pending';
+};
+
+function inBarShow() {
+  inbar.classList.add('on');
+}
+function inBarHide() {
+  inbar.classList.remove('on');
+  awaitingInput = false;
+}
+
+// 用户点发送 → 把值送回 WASM，并把输入内容回显到输出区
+function sendInput() {
+  if (!awaitingInput) return;
+  const v = inBox.value;
+  inBarHide();
+  // 回显：像终端一样，用户输入的内容显示在输出区。
+  // 若当前输出不是以换行结尾（提示字后面直接跟输入），补一个换行再回显。
+  let tail = streamBuf;
+  if (tail.length && !tail.endsWith('\n')) {
+    streamPush('\n');
   }
-  const ms = (performance.now() - t0).toFixed(1);
-  timingEl.textContent = ms + ' ms';
+  streamPush(v + '\n');
+  if (typeof window.chronosInputReady === 'function') {
+    window.chronosInputReady(v);
+  }
+}
+document.getElementById('inSend').addEventListener('click', sendInput);
+inBox.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); sendInput(); }
+});
+
+// WASM 侧脚本执行完毕
+window.chronosFinished = function(json) {
+  streamEnd();
+  inBarHide();
+  let res = {};
+  try { res = JSON.parse(json); } catch (e) { res = {}; }
 
   // 检测是否是 UI HTML 输出
   if (res.ui && res.ui.length > 0) {
     showUiScreen(res.ui);
-    outEl.innerHTML = '<span class="dim">UI 已渲染（点右下角 ✕ 关闭）</span>';
+    outEl.textContent = 'UI 已渲染（点右下角 ✕ 关闭）';
     return;
   }
-
-  let html = '';
-  if (res.output) html += escapeHtml(res.output);
   if (res.error) {
-    if (html && !html.endsWith('\n')) html += '\n';
-    html += '<span class="err">' + escapeHtml(res.error) + '</span>';
+    outEl.textContent += (outEl.textContent && !outEl.textContent.endsWith('\n') ? '\n' : '')
+      + res.error;
   }
-  if (!html) html = '<span class="dim">（无输出）</span>';
-  outEl.innerHTML = html;
+  if (!outEl.textContent) {
+    outEl.innerHTML = '<span class="dim">（无输出）</span>';
+  }
   outEl.scrollTop = outEl.scrollHeight;
+};
+
+function runCode(){
+  if (!ready) return;
+  const t0 = performance.now();
+  streamStart();
+  inBarHide();
+  try {
+    // chronosRun 立即返回，脚本在后台跑，结果走 chronosFinished 回调
+    chronosRun(codeEl.value);
+  } catch (e) {
+    streamEnd();
+    outEl.textContent += '运行时异常: ' + e;
+    return;
+  }
+  const ms = (performance.now() - t0).toFixed(1);
+  timingEl.textContent = ms + ' ms';
 }
 
 // 显示全屏 UI（用 iframe 隔离）

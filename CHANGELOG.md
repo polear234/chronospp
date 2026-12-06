@@ -1,5 +1,168 @@
 # 更新日志
 
+## 2.3.0 —— 并发安全（GIL）+ 手机端交互输入
+
+这一版把解释器从"能跑"推到"能上生产后端"的关键一步：
+用 GIL 彻底消除并发数据竞争，手机端 `input()` 改成网页内输入框。
+
+### 并发安全：GIL（全局解释器锁）
+
+`start()` 的多个任务共享全局变量和哈希，之前会直接触发
+Go 运行时的 `fatal error: concurrent map writes` 让进程崩溃
+（脚本层 try/catch 救不了 runtime 级 fatal）。
+
+现在采用和 CPython 同思路的 GIL：
+
+- 同一时刻只有一个任务执行脚本代码 → 共享状态天然安全
+- 阻塞操作（`sleep` / 网络 / 文件）让出 GIL → IO 并行保留
+- CPU 密集循环每 1000 轮让出一次 → `close()` 能及时插入取消
+
+实测：
+
+```
+8 任务 × 200 次并发写：counter = 1600（精确，无丢更新）
+4 × sleep(0.5) 并行：总耗时 0.50s（非 2.0s）
+单任务性能：0.30s（无回归）
+```
+
+走过的弯路（记录在 AI_Agent.md，避免重走）：
+语句级全局锁因取 goroutine ID（runtime.Stack ~7µs）慢 580 倍；
+细粒度锁挡不住 `counter = counter + 1` 的读-改-写丢失更新。
+最终 GIL 兼顾安全与并行。
+
+### 手机端：网页内输入框
+
+IDE 和打包 APK 的 `input()` 不再弹原生对话框，改成网页内输入框
+（像电脑一样在下方打字、点发送），输入内容回显到输出区。
+
+- `runJS` 异步化：立即返回，脚本在后台 goroutine 跑，
+  等输入时 JS 事件循环自由
+- `chronosInputReady` 把输入值送回 WASM
+- 流式输出 `chronosStream`：提示字实时显示
+- 修复全屏"正在启动"遮罩不消失的问题
+- **修复打包产物不更新 WASM**：`rewriteTemplate` 现在会用当前
+  `chronos.wasm` / `wasm_exec.js` 替换 template.apk 里的旧版
+
+### 哈希新增方法
+
+- `h.remove(k)`：删键，返回是否删掉了
+- `h.get(k, default)`：取值，不存在返回默认值
+
+### Bug 修复
+
+- `if/elif/else` 分支不互斥（parser 漏了 `elif`，导致 else 独立执行）
+
+## 2.2.0 —— 切片语法 + 两个 bug 修复
+
+给语言加上原生的切片表达式 `a[lower:upper]`，语义与 Python 一致。
+同时修掉两个真实 bug：`if/elif/else` 分支不互斥，以及 Android IDE 里
+交互式脚本看不到输入提示。
+
+### 新增：切片表达式
+
+字符串和数组都支持：
+
+```chronos
+make s = "abcdef"
+print(s[1:3])      // bc      下界 1，上界 3（不含）
+print(s[1:])       // bcdef   上界省略 → 到末尾
+print(s[:3])       // abc     下界省略 → 从开头
+print(s[:])        // abcdef  全部
+print(s[-2:])      // ef      负数从末尾算
+print(s[1:100])    // bcdef   越界自动收敛，不报错
+
+make a = [1, 2, 3, 4, 5]
+print(a[1:3])      // [2, 3]
+print(a[-2:])      // [4, 5]
+```
+
+规则：
+
+- 下界缺省为 `0`，上界缺省为长度
+- 负数从末尾算
+- 越界自动收敛到合法范围，不报错
+- 字符串按 **rune** 计数，中文安全（`"你好世界"[0:2]` → `"你好"`）
+- 切片结果是副本，修改原数组不影响已切出的切片
+- 边界必须是整数，否则报错
+
+`s.slice(1, 3)` 方法写法仍然可用，两种写法等价。
+
+### 修复：`if` / `elif` / `else` 分支不互斥（重要）
+
+**症状**：
+
+```chronos
+make c = "1"
+if c == "1" { print("匹配1") }
+elif c == "2" { print("匹配2") }
+else { print("无效选择") }
+```
+
+会**同时**打印「匹配1」和「无效选择」。
+
+**根因**：`parser.parseIfExpression` 只检查 `peekTokenIs(token.ELSE)`，
+没检查 `token.ELIF`。于是 `if/elif/else` 链里的 `elif` 没被挂到同一个
+`IfExpression` 上——它变成了独立的第二个 `if`，`else` 变成了独立的第三个语句。
+
+**修复**：`parseIfExpression` 改为同时处理 `elif` 和 `else` 两个平级分支，
+`elif` 走递归，整条链最多只有一个最终 `else`。
+
+新增 `interpreter/elif_test.go`（14 个用例）覆盖多级 elif、`else if`、
+嵌套 if、无 else 等情况。
+
+### 修复：Android IDE 里交互式脚本看不到输入提示
+
+**症状**：在 IDE 里运行带 `input()` 的交互脚本（如菜单程序），
+输出区一片空白或反复打印「无效选择」，看不到任何提示字。
+
+**根因**（两个叠加）：
+
+1. `wasm_main.go` 的 `execute()` 用 `bytes.Buffer` 收集**全部** `print`，
+   脚本跑完才一次性返回。脚本卡在 `input()` 时，提示字躺在没 flush 的
+   buffer 里，用户根本看不到。
+2. `input()` 在 WASM 端走浏览器原生 `prompt()`，WebView 里表现不稳定。
+
+**修复**：
+
+- 输出改为**流式推送**：新增 `streamWriter`，每次 `Write` 调 JS 的
+  `chronosStream(text)`，前端实时追加到输出区。
+- `input()` 的提示字也经 `chronosStream` 推给输出区
+  （`ReadInput` 在 `inputFunc != nil` 时不会自己打印 prompt）。
+- `index.html` 与 `runtime-index.html` 都定义了 `window.chronosStream`。
+
+> **技术约束**：JS 调 Go 是同步的，Go 内部再调 JS 也是同步的。
+> Go 侧一旦挂起等待（channel），JS 事件循环会被冻结，
+> 用户输入的按键事件永远派发不到，Go 运行时判定死锁并退出。
+> 所以 WASM 端的 `input()` **必须**用同步返回的 `prompt()`，
+> 不能改成「Go 挂起 + JS 异步送值」。详见 `AI_Agent.md` §11.1。
+
+### 修复：文档里的方法误分类
+
+`upper` / `trim` / `indexOf` / `slice` 等是**字符串方法**而非全局函数，
+按全局函数写会报 `identifier not found`。已在 README 与
+`AI_Agent.md` 中明确区分「全局内置函数」与「字符串/数组方法」。
+
+同样，`has` 是**哈希方法**，要写 `accounts.has(name)` 而不是 `has(accounts, name)`。
+
+### 文档：补上三个隐性语言规则
+
+在 README 与 `AI_Agent.md` 中明确标注：
+
+- **`{}` 是空数组不是空哈希** —— 要空字典必须写 `make dict d = {}`，
+  否则 `d["k"] = v` 会报 `array index must be integer`
+- **`from` 是保留字** —— 不能当参数名（`import "x" from "y"` 用到它）
+- **`has` 是哈希方法** —— 不是全局函数
+
+并新增 `interpreter/dict_literal_test.go`（12 个用例）把这些规则固化成回归测试，
+含一个完整的「模拟支付系统」流程测试。
+
+### 其它
+
+- 新增 `AI_Agent.md`：面向 AI 代理的项目交接手册，
+  汇总架构、语法、工具链、构建发布流程与踩坑清单。
+
+---
+
 ## 2.0.0 —— 正式成熟
 
 这是 Chronospp 的第一个「能用在工作里」的版本。语言本身补完，工具链从

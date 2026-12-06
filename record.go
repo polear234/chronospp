@@ -282,7 +282,9 @@ func evalScriptQuiet(src, dir string, stdout, stderr io.Writer) string {
 
 	env := object.NewEnvironment()
 	env.ImportDir = dir
+	object.AcquireGIL()
 	res := interpreter.Eval(program, env)
+	object.ReleaseGIL()
 	if res != nil && res.Type() == object.ERROR_OBJ {
 		return res.Inspect()
 	}

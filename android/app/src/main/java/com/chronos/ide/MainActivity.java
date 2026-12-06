@@ -519,6 +519,20 @@ public class MainActivity extends Activity {
         } catch (IOException e) {
             // 找不到运行时页面时保持原样（兼容旧 template）
         }
+        // 关键：用当前 WASM 替换 template.apk 里的旧版。
+        // 旧版没有 chronosInputReady/chronosFinished/askInput，
+        // input() 会走浏览器 prompt() 弹原生对话框而不是网页输入框。
+        try (InputStream win = getAssets().open("chronos.wasm")) {
+            entries.put("assets/chronos.wasm", readAllBytes(win));
+        } catch (IOException e) {
+            // 找不到时保持模板里的旧版
+        }
+        // wasm_exec.js 也同步替换（Go 版本升级时会变）
+        try (InputStream wjs = getAssets().open("wasm_exec.js")) {
+            entries.put("assets/wasm_exec.js", readAllBytes(wjs));
+        } catch (IOException e) {
+            // 找不到时保持模板里的旧版
+        }
         entries.put("assets/script.chpp", script.getBytes(StandardCharsets.UTF_8));
 
         // 2) 写出：resources.arsc 优先且 STORED

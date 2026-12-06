@@ -20,7 +20,7 @@ import (
 )
 
 // version 由 ldflags 在编译期注入（-X main.version=...），必须是 var 不能是 const
-var version = "2.1.0"
+var version = "2.3.0"
 
 //                   _ooOoo_
 //                  o8888888o
@@ -369,7 +369,9 @@ func runFileDebug(path string, stdin io.Reader, stdout, stderr io.Writer, breaks
 
 	env := object.NewEnvironment()
 	env.ImportDir = filepath.Dir(path)
+	object.AcquireGIL()
 	result := interpreter.Eval(program, env)
+	object.ReleaseGIL()
 	if result != nil && result.Type() == object.ERROR_OBJ {
 		if dbg.Stopped() {
 			fmt.Fprintln(stdout, "\n调试已中止")
@@ -405,7 +407,9 @@ func runSource(src string, out io.Writer, importDirs ...string) error {
 	if len(importDirs) > 0 && importDirs[0] != "" {
 		env.ImportDir = importDirs[0]
 	}
+	object.AcquireGIL()
 	result := interpreter.Eval(program, env)
+	object.ReleaseGIL()
 	if result != nil && result.Type() == object.ERROR_OBJ {
 		fmt.Fprintf(out, "%s\n", result.Inspect())
 		return fmt.Errorf("runtime error")

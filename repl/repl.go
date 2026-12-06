@@ -254,7 +254,9 @@ func evalAndPrint(input string, env *object.Environment, out io.Writer) bool {
 		return false
 	}
 
+	object.AcquireGIL()
 	result := interpreter.Eval(program, env)
+	object.ReleaseGIL()
 	if result != nil && result.Type() != object.NIL_OBJ {
 		fmt.Fprintf(out, "%s\n", result.Inspect())
 	}

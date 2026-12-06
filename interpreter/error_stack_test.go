@@ -16,6 +16,8 @@ func evalErrSrc(t *testing.T, src string) object.Object {
 	if len(p.Errors()) > 0 {
 		t.Fatalf("parse: %v", p.Errors())
 	}
+	object.AcquireGIL()
+	defer object.ReleaseGIL()
 	return Eval(prog, object.NewEnvironment())
 }
 

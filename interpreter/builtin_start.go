@@ -111,6 +111,16 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 
 	overallStart := time.Now()
 
+	// 只有调用方持有 GIL 时才让出，否则不需要释放。
+	// 子任务在 goroutine 里各自 AcquireGIL/ReleaseGIL，天然互斥。
+	// 让出后所有子任务跑完再恢复 GIL（仅在让出过的情况下）。
+	released := object.TryReleaseGIL()
+	defer func() {
+		if released {
+			object.AcquireGIL()
+		}
+	}()
+
 	for i, task := range tasks {
 		go func(idx int, t startTask) {
 			defer wg.Done()
@@ -148,15 +158,21 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 			}
 
 			if t.fn != nil {
+				object.AcquireGIL()
 				results[idx] = applyFunction(t.fn, nil, childEnv)
+				object.ReleaseGIL()
 			} else {
 				// 调用表达式在这里才求值——这是并行的关键
+				object.AcquireGIL()
 				results[idx] = Eval(t.expr, childEnv)
+				object.ReleaseGIL()
 			}
 
 			// 该任务自己的 else：完成后立刻执行
 			if t.perTaskElse != nil {
+				object.AcquireGIL()
 				Eval(t.perTaskElse, childEnv)
+				object.ReleaseGIL()
 			}
 		}(i, task)
 	}

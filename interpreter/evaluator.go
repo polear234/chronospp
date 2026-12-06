@@ -75,6 +75,16 @@ func isTruthy(obj object.Object) bool {
 // Eval 求值入口
 // Eval 求值入口：出错时自动补上出错行号
 func Eval(node ast.Node, env *object.Environment) object.Object {
+	// 并发保护说明：
+	//
+	// 早期版本在语句级加一把全局锁，能消除 "concurrent map writes"，
+	// 但代价是取 goroutine ID（解析 runtime.Stack，约 7µs/次）
+	// 出现在每条语句的热路径上 —— 单任务 0.29s 变成 169s，慢 580 倍。
+	//
+	// 现在改为**细粒度锁**：锁挂在共享数据对象（Hash / Array / Environment）
+	// 自己身上，只有真正读写共享状态时才加锁。
+	// 纯计算（循环、算术、函数调用）完全不碰锁，并行度得以保留。
+	//
 	// 调试钩子：只在挂了调试器时有开销（一次 nil 判断）。
 	// 只对语句级节点触发，避免同一个表达式的嵌套求值导致断点重复命中。
 	if activeDebugger != nil && isStatementNode(node) {
@@ -313,6 +323,14 @@ func evalInner(node ast.Node, env *object.Environment) object.Object {
 }
 
 func evalProgram(program *ast.Program, env *object.Environment) object.Object {
+	// 注意：这里**不**加 GIL。
+	//
+	// 原因：import 也会走到 evalProgram（模块的 Program 节点），
+	// 如果这里加锁，import 会重复获取非重入的 sync.Mutex → 死锁。
+	// GIL 的获取由「任务边界」负责：
+	//   - 主脚本入口（main.go / wasm_main.go / repl.go）
+	//   - start() 的每个子任务（builtin_start.go 的 runParallel）
+	// 阻塞操作（sleep / 网络 / 文件 / 子进程）在内部让出 GIL。
 	var result object.Object
 	for _, stmt := range program.Statements {
 		result = Eval(stmt, env)
@@ -571,10 +589,23 @@ func evalIfExpression(ie *ast.IfExpression, env *object.Environment) object.Obje
 }
 
 func evalWhileExpression(we *ast.WhileExpression, env *object.Environment) object.Object {
+	gilYieldCounter := 0
 	for {
 		// 每轮检查取消信号（close(fn) 后尽快退出）
 		if env.Canceled() {
 			return CANCELED
+		}
+		// 周期性让出 GIL（类似 Python 的 sys.setswitchinterval）：
+		// CPU 密集循环全程持 GIL 会让 start() 的其它任务永远拿不到锁，
+		// 导致 close() 之类的操作无法插入。每 1000 轮让出一次。
+		gilYieldCounter++
+		if gilYieldCounter >= 1000 {
+			gilYieldCounter = 0
+			// 只有确实持有 GIL 时才让出再拿回；
+			// 否则（如测试直接调 Eval 的场景）不要偷偷锁住。
+			if object.TryReleaseGIL() {
+				object.AcquireGIL()
+			}
 		}
 		condition := Eval(we.Condition, env)
 		if isError(condition) {
@@ -700,6 +731,7 @@ func evalForRange(fe *ast.ForExpression, env *object.Environment, r *object.Rang
 }
 
 func evalForExpression(fe *ast.ForExpression, env *object.Environment) object.Object {
+	gilYieldCounter := 0
 	iterable := Eval(fe.Iterable, env)
 	if isError(iterable) {
 		return iterable
@@ -732,6 +764,14 @@ func evalForExpression(fe *ast.ForExpression, env *object.Environment) object.Ob
 		// 每轮检查取消信号
 		if env.Canceled() {
 			return CANCELED
+		}
+		// 周期性让出 GIL（同 while），避免 CPU 密集循环霸占锁
+		gilYieldCounter++
+		if gilYieldCounter >= 1000 {
+			gilYieldCounter = 0
+			if object.TryReleaseGIL() {
+				object.AcquireGIL()
+			}
 		}
 		// 必须每轮新建环境（同上，闭包语义）
 		loopEnv := object.NewEnclosedEnvironment(env)
@@ -1777,6 +1817,12 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 	if isError(left) {
 		return left
 	}
+
+	// 切片：arr[lower:upper]
+	if ie.IsSlice {
+		return evalSliceExpression(ie, left, env)
+	}
+
 	index := Eval(ie.Index, env)
 	if isError(index) {
 		return index
@@ -1796,6 +1842,8 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		if actualIdx < 0 || actualIdx >= int64(len(l.Elements)) {
 			return NIL
 		}
+		l.RLock()
+		defer l.RUnlock()
 		return l.Elements[actualIdx]
 	case *object.String:
 		idx, ok := index.(*object.Integer)
@@ -1816,7 +1864,10 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		if !ok {
 			return newError("unusable as hash key: %s", index.Type())
 		}
-		if pair, ok := l.Pairs[key.HashKey()]; ok {
+		l.RLock()
+		pair, ok := l.Pairs[key.HashKey()]
+		l.RUnlock()
+		if ok {
 			return pair.Value
 		}
 		return NIL
@@ -1835,6 +1886,86 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 	default:
 		return newError("index operator not supported: %s", left.Type())
 	}
+}
+
+// evalSliceExpression 处理 arr[lower:upper] 切片
+//
+// 语义与 Python 一致：
+//   - 下界缺省为 0，上界缺省为长度
+//   - 负下界/负上界从末尾算
+//   - 越界自动收敛到合法范围，不报错
+//   - 字符串按 rune 计数（中文安全），数组按元素计数
+func evalSliceExpression(ie *ast.IndexExpression, left object.Object, env *object.Environment) object.Object {
+	length := int64(0)
+	switch l := left.(type) {
+	case *object.Array:
+		length = int64(len(l.Elements))
+	case *object.String:
+		length = int64(len([]rune(l.Value)))
+	default:
+		return newError("slice operator not supported: %s", left.Type())
+	}
+
+	// 求下界，缺省为 0
+	var lower int64 = 0
+	if ie.Index != nil {
+		v := Eval(ie.Index, env)
+		if isError(v) {
+			return v
+		}
+		idx, ok := v.(*object.Integer)
+		if !ok {
+			return newError("slice lower bound must be integer, got %s", v.Type())
+		}
+		lower = idx.Value
+	}
+
+	// 求上界，缺省为 length
+	var upper int64 = length
+	if ie.Upper != nil {
+		v := Eval(ie.Upper, env)
+		if isError(v) {
+			return v
+		}
+		idx, ok := v.(*object.Integer)
+		if !ok {
+			return newError("slice upper bound must be integer, got %s", v.Type())
+		}
+		upper = idx.Value
+	}
+
+	// 负数从末尾算
+	if lower < 0 {
+		lower += length
+	}
+	if upper < 0 {
+		upper += length
+	}
+	// 收敛到合法范围
+	if lower < 0 {
+		lower = 0
+	}
+	if upper > length {
+		upper = length
+	}
+	if lower > upper {
+		lower = upper
+	}
+
+	switch l := left.(type) {
+	case *object.Array:
+		out := &object.Array{Elements: make([]object.Object, 0, upper-lower)}
+		for i := lower; i < upper; i++ {
+			l.RLock()
+			out.Elements = append(out.Elements, l.Elements[i])
+			l.RUnlock()
+		}
+		return out
+	case *object.String:
+		runes := []rune(l.Value)
+		return &object.String{Value: string(runes[lower:upper])}
+	}
+	return NIL
 }
 
 func evalHashLiteral(hl *ast.HashLiteral, env *object.Environment) object.Object {
@@ -2018,9 +2149,13 @@ func evalAssignTarget(left ast.Expression, env *object.Environment, newVals ...o
 				return newError("index out of bounds")
 			}
 			if assigning {
+				o.Lock()
 				o.Elements[idx.Value] = newVal
+				o.Unlock()
 				return newVal
 			}
+			o.RLock()
+			defer o.RUnlock()
 			return o.Elements[idx.Value]
 		case *object.Hash:
 			key, ok := index.(object.Hashable)
@@ -2028,10 +2163,15 @@ func evalAssignTarget(left ast.Expression, env *object.Environment, newVals ...o
 				return newError("unusable as hash key")
 			}
 			if assigning {
+				o.Lock()
 				o.Pairs[key.HashKey()] = object.HashPair{Key: index, Value: newVal}
+				o.Unlock()
 				return newVal
 			}
-			if pair, ok := o.Pairs[key.HashKey()]; ok {
+			o.RLock()
+			pair, ok := o.Pairs[key.HashKey()]
+			o.RUnlock()
+			if ok {
 				return pair.Value
 			}
 			return NIL
@@ -2119,7 +2259,10 @@ func evalPropertyExpression(pe *ast.PropertyExpression, env *object.Environment)
 		return NIL
 	case *object.Hash:
 		key := &object.String{Value: pe.Property}
-		if pair, ok := o.Pairs[key.HashKey()]; ok {
+		o.RLock()
+		pair, ok := o.Pairs[key.HashKey()]
+		o.RUnlock()
+		if ok {
 			return pair.Value
 		}
 		return NIL
@@ -2152,7 +2295,10 @@ func propertyOfValue(obj object.Object, prop string) object.Object {
 	switch o := obj.(type) {
 	case *object.Hash:
 		key := &object.String{Value: prop}
-		if pair, ok := o.Pairs[key.HashKey()]; ok {
+		o.RLock()
+		pair, ok := o.Pairs[key.HashKey()]
+		o.RUnlock()
+		if ok {
 			return pair.Value
 		}
 		return NIL

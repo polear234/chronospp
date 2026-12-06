@@ -1007,19 +1007,38 @@ func (p *Parser) parseIfExpression() ast.Expression {
 	}
 	exp.Consequence = p.parseBlockStatement()
 
-	if p.peekTokenIs(token.ELSE) {
+	// elif / else 分支
+	//
+	// 注意：elif 和 else 是**平级**的续接分支，都挂到当前 IfExpression 的
+	// Alternative 上。elif 走递归（parseIfExpression 会把 elif 当作 if 处理，
+	// 并继续吃掉它后面的 else），所以整条链最多只有一个最终 else。
+	switch {
+	case p.peekTokenIs(token.ELIF):
+		// if c {} elif c2 {} else {}
+		p.nextToken() // curToken: elif
+		alt := p.parseIfExpression()
+		if alt == nil {
+			return nil
+		}
+		exp.Alternative = &ast.BlockStatement{
+			Statements: []ast.Statement{
+				&ast.ExpressionStatement{Token: p.curToken, Expression: alt},
+			},
+		}
+	case p.peekTokenIs(token.ELSE):
 		p.nextToken() // curToken: } → else
 		p.nextToken() // curToken: else → { 或 if 或 elif
 		switch {
 		case p.curTokenIs(token.IF), p.curTokenIs(token.ELIF):
-			// 当前 token 就是 if/elif，直接递归
+			// else if / else elif：当前 token 就是 if/elif，直接递归
 			alt := p.parseIfExpression()
-			if alt != nil {
-				exp.Alternative = &ast.BlockStatement{
-					Statements: []ast.Statement{
-						&ast.ExpressionStatement{Token: alt.(*ast.IfExpression).Token, Expression: alt},
-					},
-				}
+			if alt == nil {
+				return nil
+			}
+			exp.Alternative = &ast.BlockStatement{
+				Statements: []ast.Statement{
+					&ast.ExpressionStatement{Token: alt.(*ast.IfExpression).Token, Expression: alt},
+				},
 			}
 		case p.curTokenIs(token.LBRACE):
 			exp.Alternative = p.parseBlockStatement()
@@ -1859,10 +1878,62 @@ func (p *Parser) parseListElement() ast.Expression {
 	return expr
 }
 
+// parseIndexExpression 处理 arr[index] 与切片 arr[lower:upper]
+//
+// 切片支持四种写法：
+//
+//	a[1:3]  从 1 到 3（不含 3）
+//	a[1:]   从 1 到末尾
+//	a[:3]   从开头到 3（不含 3）
+//	a[:]    整个复制一份
+//
+// 下标与上界都允许省略一端，省略的那端按"到末尾"或"从开头"处理。
 func (p *Parser) parseIndexExpression(left ast.Expression) ast.Expression {
 	exp := &ast.IndexExpression{Token: p.curToken, Left: left}
 	p.nextToken()
+
+	// 形如 a[:n] 或 a[:] —— 下标省略
+	if p.curTokenIs(token.COLON) {
+		exp.IsSlice = true
+		p.nextToken() // 消费 ':'，curToken 落在上界或 ']'
+		// 上界省略（a[:]）：curToken 已经是 ']'，直接收尾
+		if p.curTokenIs(token.RBRACKET) {
+			return exp
+		}
+		exp.Upper = p.parseExpression(LOWEST)
+		if exp.Upper == nil {
+			return nil
+		}
+		if !p.expectPeek(token.RBRACKET) {
+			return nil
+		}
+		return exp
+	}
+
 	exp.Index = p.parseExpression(LOWEST)
+	if exp.Index == nil {
+		return nil
+	}
+
+	// 形如 a[n:m] 或 a[n:] —— 上界存在则是切片
+	if p.peekTokenIs(token.COLON) {
+		exp.IsSlice = true
+		p.nextToken() // 消费 ':'，curToken 落在 ']'
+		p.nextToken() // curToken 落在上界或 ']'
+		// 上界省略（a[n:]）：curToken 已经是 ']'，直接收尾
+		if p.curTokenIs(token.RBRACKET) {
+			return exp
+		}
+		exp.Upper = p.parseExpression(LOWEST)
+		if exp.Upper == nil {
+			return nil
+		}
+		if !p.expectPeek(token.RBRACKET) {
+			return nil
+		}
+		return exp
+	}
+
 	if !p.expectPeek(token.RBRACKET) {
 		return nil
 	}

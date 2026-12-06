@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"sync"
 
 	"chronospp/ast"
 )
@@ -244,12 +245,100 @@ func (b *Builtin) Type() ObjectType { return BUILTIN_OBJ }
 func (b *Builtin) Inspect() string  { return "builtin function" }
 
 // Array 数组对象
+// Array 数组对象
+//
+// 并发保护：Elements 是 slice，多个 start() 任务同时写同一个数组会
+// 触发 "fatal error: concurrent map writes" 或 slice 越界 panic。
+// 这里给每个 Array 自带一把读写锁。
 type Array struct {
 	Elements []Object
+
+	mu sync.RWMutex
+}
+
+// Lock 加写锁。
+func (a *Array) Lock() { a.mu.Lock() }
+
+// Unlock 解写锁。
+func (a *Array) Unlock() { a.mu.Unlock() }
+
+// RLock 加读锁。
+func (a *Array) RLock() { a.mu.RLock() }
+
+// RUnlock 解读锁。
+func (a *Array) RUnlock() { a.mu.RUnlock() }
+
+// Len 返回元素个数。
+func (a *Array) Len() int { return len(a.Elements) }
+
+// At 取第 i 个元素。
+func (a *Array) At(i int) Object { return a.Elements[i] }
+
+// SetAt 设置第 i 个元素。
+func (a *Array) SetAt(i int, v Object) { a.Elements[i] = v }
+
+// Append 追加元素。
+func (a *Array) Append(v Object) { a.Elements = append(a.Elements, v) }
+
+// Pop 弹出最后一个元素，返回它（空数组返回 nil）。
+func (a *Array) Pop() Object {
+	if len(a.Elements) == 0 {
+		return nil
+	}
+	v := a.Elements[len(a.Elements)-1]
+	a.Elements = a.Elements[:len(a.Elements)-1]
+	return v
+}
+
+// Shift 弹出第一个元素，返回它（空数组返回 nil）。
+func (a *Array) Shift() Object {
+	if len(a.Elements) == 0 {
+		return nil
+	}
+	v := a.Elements[0]
+	a.Elements = a.Elements[1:]
+	return v
+}
+
+// Unshift 在头部插入元素。
+func (a *Array) Unshift(v Object) {
+	a.Elements = append([]Object{v}, a.Elements...)
+}
+
+// InsertAt 在第 i 个位置插入元素。
+func (a *Array) InsertAt(i int, v Object) {
+	a.Elements = append(a.Elements, nil)
+	copy(a.Elements[i+1:], a.Elements[i:])
+	a.Elements[i] = v
+}
+
+// RemoveAt 删除第 i 个元素。
+func (a *Array) RemoveAt(i int) {
+	if i < 0 || i >= len(a.Elements) {
+		return
+	}
+	a.Elements = append(a.Elements[:i], a.Elements[i+1:]...)
+}
+
+// Clear 清空数组。
+func (a *Array) Clear() { a.Elements = []Object{} }
+
+// Slice 取子切片（副本）。
+func (a *Array) Slice(start, end int) []Object {
+	return a.Elements[start:end]
+}
+
+// ElementsCopy 返回元素副本。
+func (a *Array) ElementsCopy() []Object {
+	out := make([]Object, len(a.Elements))
+	copy(out, a.Elements)
+	return out
 }
 
 func (a *Array) Type() ObjectType { return ARRAY_OBJ }
 func (a *Array) Inspect() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	elems := make([]string, 0, len(a.Elements))
 	for _, e := range a.Elements {
 		elems = append(elems, e.Inspect())
@@ -264,12 +353,68 @@ type HashPair struct {
 }
 
 // Hash 哈希/字典对象
+//
+// 并发保护：Pairs 是 map，多个 start() 任务同时写同一个哈希会触发
+// Go 运行时的 "fatal error: concurrent map writes"（runtime 级 fatal，
+// 脚本的 try/catch 救不回来）。所以这里给每个 Hash 自带一把读写锁，
+// 读写一律走下面的方法，不要直接摸 Pairs。
 type Hash struct {
 	Pairs map[HashKey]HashPair
+
+	mu sync.RWMutex
 }
+
+// Lock 加写锁。修改 Pairs 前调用。
+func (h *Hash) Lock() { h.mu.Lock() }
+
+// Unlock 解写锁。
+func (h *Hash) Unlock() { h.mu.Unlock() }
+
+// RLock 加读锁。读取 Pairs 前调用。
+func (h *Hash) RLock() { h.mu.RLock() }
+
+// RUnlock 解读锁。
+func (h *Hash) RUnlock() { h.mu.RUnlock() }
+
+// Set 写一个键（调用方需自行保证不与其它操作并发，或已持有锁）。
+func (h *Hash) Set(key HashKey, pair HashPair) {
+	h.Pairs[key] = pair
+}
+
+// Get 读一个键。
+func (h *Hash) Get(key HashKey) (HashPair, bool) {
+	pair, ok := h.Pairs[key]
+	return pair, ok
+}
+
+// Delete 删一个键，返回是否真的删掉了。
+func (h *Hash) Delete(key HashKey) bool {
+	if _, ok := h.Pairs[key]; !ok {
+		return false
+	}
+	delete(h.Pairs, key)
+	return true
+}
+
+// Len 返回键数量。
+func (h *Hash) Len() int { return len(h.Pairs) }
+
+// Keys 返回所有键（顺序不保证）。
+func (h *Hash) Keys() []HashPair {
+	pairs := make([]HashPair, 0, len(h.Pairs))
+	for _, pair := range h.Pairs {
+		pairs = append(pairs, pair)
+	}
+	return pairs
+}
+
+// Clear 清空哈希。
+func (h *Hash) Clear() { h.Pairs = make(map[HashKey]HashPair) }
 
 func (h *Hash) Type() ObjectType { return HASH_OBJ }
 func (h *Hash) Inspect() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	pairs := make([]string, 0, len(h.Pairs))
 	for _, pair := range h.Pairs {
 		pairs = append(pairs, pair.Key.Inspect()+": "+pair.Value.Inspect())
@@ -423,12 +568,21 @@ func RestoreSnapshot(target Object, snap *Snapshot) {
 }
 
 // Environment 变量作用域环境
+//
+// 并发保护：store / consts / history / varTypes 都是 map，
+// start() 的并行任务如果共享同一个环境（写同一个全局变量），
+// 会触发 Go 运行时的 "fatal error: concurrent map writes"。
+// 所以这里给每个 Environment 自带一把读写锁。
 type Environment struct {
 	store    map[string]Object
 	consts   map[string]bool     // 标记常量，赋值时拒绝
 	history  map[string][]Object // 变量历史旧值栈，用于 rollback
 	varTypes map[string]string   // 变量类型约束（"int"/"string"/"dict"/"array"），空串无约束
 	outer    *Environment
+
+	// mu 保护上面四个 map。读写 map 时必须持有。
+	// 注意：findScope 会递归到 outer，outer 有自己的锁，不会自锁。
+	mu sync.RWMutex
 
 	// overloads 函数重载表：函数名 → 签名 → 函数
 	// 签名格式："int,int"、"string"、"any,any"（无类型参数记作 any）
@@ -494,8 +648,14 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 }
 
 // findScope 定位变量实际所在的作用域（沿外层链查找），不存在返回 nil
+//
+// 注意：调用方通常已经持有 e 的读锁，这里读 e.store 不再加锁；
+// 递归到 outer 时加 outer 的读锁（不同 Environment 是不同的锁，不会自锁）。
 func (e *Environment) findScope(name string) *Environment {
-	if _, ok := e.store[name]; ok {
+	e.mu.RLock()
+	_, ok := e.store[name]
+	e.mu.RUnlock()
+	if ok {
 		return e
 	}
 	if e.outer != nil {
@@ -526,7 +686,9 @@ func (e *Environment) Canceled() bool {
 }
 
 func (e *Environment) Get(name string) (Object, bool) {
+	e.mu.RLock()
 	obj, ok := e.store[name]
+	e.mu.RUnlock()
 	if !ok && e.outer != nil {
 		return e.outer.Get(name)
 	}
@@ -671,6 +833,8 @@ func canConvertTo(o Object, target string) bool {
 func (e *Environment) Set(name string, val Object) Object {
 	scope := e.findScope(name)
 	if scope != nil {
+		scope.mu.Lock()
+		defer scope.mu.Unlock()
 		if scope.isConst(name) {
 			return &Error{Message: "cannot reassign to constant: " + name}
 		}
@@ -683,6 +847,8 @@ func (e *Environment) Set(name string, val Object) Object {
 		return val
 	}
 	// 变量不存在：在当前作用域新建（不记录历史）
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.store[name] = val
 	return val
 }
@@ -690,6 +856,8 @@ func (e *Environment) Set(name string, val Object) Object {
 // Define 在当前作用域强制定义（用于函数参数、let 局部变量）
 // 重新声明会重置该变量的历史栈
 func (e *Environment) Define(name string, val Object) Object {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.store[name] = val
 	delete(e.history, name)
 	delete(e.varTypes, name)
@@ -698,6 +866,8 @@ func (e *Environment) Define(name string, val Object) Object {
 
 // DefineTyped 定义带类型约束的变量
 func (e *Environment) DefineTyped(name string, val Object, varType string) Object {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.store[name] = val
 	delete(e.history, name)
 	if varType != "" {
@@ -717,11 +887,15 @@ func (e *Environment) GetVarType(name string) string {
 	if scope == nil {
 		return ""
 	}
+	scope.mu.RLock()
+	defer scope.mu.RUnlock()
 	return scope.varTypes[name]
 }
 
 // DefineVarType 为已存在变量单独设置类型约束（不覆盖值）
 func (e *Environment) DefineVarType(name string, varType string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if varType != "" {
 		if e.varTypes == nil {
 			e.varTypes = make(map[string]string)
@@ -734,6 +908,8 @@ func (e *Environment) DefineVarType(name string, varType string) {
 
 // DefineConst 在当前作用域定义常量（不可重新赋值）
 func (e *Environment) DefineConst(name string, val Object) Object {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.store[name] = val
 	if e.consts == nil {
 		e.consts = make(map[string]bool)
@@ -750,9 +926,12 @@ func (e *Environment) DefineConst(name string, val Object) Object {
 func (e *Environment) SetChecked(name string, val Object) (Object, *Environment, *Error) {
 	scope := e
 	for scope != nil {
-		if old, ok := scope.store[name]; ok {
+		scope.mu.Lock()
+		old, ok := scope.store[name]
+		if ok {
 			// 找到变量所在作用域
 			if scope.consts[name] {
+				scope.mu.Unlock()
 				return nil, nil, &Error{Message: "cannot reassign to constant: " + name}
 			}
 			if scope.history == nil {
@@ -760,8 +939,10 @@ func (e *Environment) SetChecked(name string, val Object) (Object, *Environment,
 			}
 			scope.history[name] = append(scope.history[name], old)
 			scope.store[name] = val
+			scope.mu.Unlock()
 			return old, scope, nil
 		}
+		scope.mu.Unlock()
 		scope = scope.outer
 	}
 	return nil, nil, nil
@@ -770,13 +951,17 @@ func (e *Environment) SetChecked(name string, val Object) (Object, *Environment,
 // LookupVar 一次查找同时返回「值」和「类型约束」，避免 Get + GetVarType 两次遍历
 func (e *Environment) LookupVar(name string) (Object, string, bool) {
 	for scope := e; scope != nil; scope = scope.outer {
-		if obj, ok := scope.store[name]; ok {
+		scope.mu.RLock()
+		obj, ok := scope.store[name]
+		if ok {
 			var vt string
 			if scope.varTypes != nil {
 				vt = scope.varTypes[name]
 			}
+			scope.mu.RUnlock()
 			return obj, vt, true
 		}
+		scope.mu.RUnlock()
 	}
 	return nil, "", false
 }
@@ -788,6 +973,8 @@ func (e *Environment) Rollback(name string) (Object, bool) {
 	if scope == nil {
 		return nil, false
 	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
 	hist := scope.history[name]
 	if len(hist) == 0 {
 		return nil, false
@@ -798,6 +985,7 @@ func (e *Environment) Rollback(name string) (Object, bool) {
 	return oldVal, true
 }
 
+// isConst 判断变量是否是常量。调用方必须已持有 e 的锁。
 func (e *Environment) isConst(name string) bool {
 	return e.consts[name]
 }
@@ -808,18 +996,22 @@ func (e *Environment) Names() []string {
 	seen := map[string]bool{}
 	var out []string
 	for scope := e; scope != nil; scope = scope.outer {
+		scope.mu.RLock()
 		for name := range scope.store {
 			if !seen[name] {
 				seen[name] = true
 				out = append(out, name)
 			}
 		}
+		scope.mu.RUnlock()
 	}
 	return out
 }
 
 // Snapshot 返回当前作用域所有变量的只读副本（用于模块导出）
 func (e *Environment) Snapshot() map[string]Object {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
 	out := make(map[string]Object, len(e.store))
 	for k, v := range e.store {
 		out[k] = v
@@ -850,6 +1042,8 @@ func (e *Environment) SnapshotMark(name string) *MarkPoint {
 // RestoreMark 把环境恢复到某个时间点（只恢复快照里有的变量）
 func (e *Environment) RestoreMark(m *MarkPoint) int {
 	count := 0
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	for name, val := range m.Vars {
 		if e.consts[name] {
 			continue // 常量不恢复
@@ -865,6 +1059,7 @@ func (e *Environment) DiffMark(m *MarkPoint) []string {
 	changed := []string{}
 	seen := make(map[string]bool)
 
+	e.mu.RLock()
 	for name, oldVal := range m.Vars {
 		seen[name] = true
 		cur, ok := e.store[name]
@@ -881,5 +1076,6 @@ func (e *Environment) DiffMark(m *MarkPoint) []string {
 			changed = append(changed, name)
 		}
 	}
+	e.mu.RUnlock()
 	return changed
 }
