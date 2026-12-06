@@ -12,15 +12,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
 )
 
 // standAloneBundle 打包进可执行文件的完整内容
 type standAloneBundle struct {
-	Main   string            `json:"main"`   // 主脚本
-	Files  map[string]string `json:"files"`  // 相对路径 → 内容
-	Entry  string            `json:"entry"`  // 入口路径（给解释器做 import 解析）
-	Version string           `json:"version"`
+	Main    string            `json:"main"`  // 主脚本
+	Files   map[string]string `json:"files"` // 相对路径 → 内容
+	Entry   string            `json:"entry"` // 入口路径（给解释器做 import 解析）
+	Version string            `json:"version"`
 }
 
 // cmdPackStandalone 把脚本及其依赖打包成单文件可执行程序
@@ -111,7 +110,7 @@ func cmdPackStandalone(args []string, stdout, stderr io.Writer) int {
 
 	magic := magicPlainBundle
 	if !plain {
-		payload, err = encryptPayload(jsonData)
+		payload, err = legacyEncryptPayload(jsonData)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: 加密失败: %v\n", err)
 			return 1
@@ -221,7 +220,7 @@ func collectDeps(src, baseDir string, bundle *standAloneBundle, visited map[stri
 				continue
 			}
 			visited[c] = true
-			rel, _ := filepath.Rel(filepath.Dir(baseDir), c)
+			rel, _ := filepath.Rel(baseDir, c)
 			if rel == "" {
 				rel = filepath.Base(c)
 			}

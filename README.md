@@ -15,7 +15,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/polear234/chronospp/release.yml?branch=main)](https://github.com/polear234/chronospp/actions)
 [![Go Report Card](https://goreportcard.com/badge/github.com/polear234/chronospp)](https://goreportcard.com/report/github.com/polear234/chronospp)
-[![Version](https://img.shields.io/badge/version-1.6.0-3ddcae.svg)]()
+[![Version](https://img.shields.io/badge/version-2.0.0-3ddcae.svg)]()
 [![Go Version](https://img.shields.io/badge/go-1.21%2B-00ADD8.svg)](https://go.dev/)
 [![Platform](https://img.shields.io/badge/platform-android%20%7C%20linux%20%7C%20macos%20%7C%20windows-lightgrey.svg)]()
 
@@ -31,7 +31,7 @@
 这是 Chronospp 与其他脚本语言最大的不同 —— **每一次赋值都会被记录，你可以随时回到过去**。
 
 ```chronos
-let traveller int hp = 100
+make traveller int hp = 100
 
 hp = 80        // 受伤
 hp = 30        // 重伤
@@ -53,7 +53,7 @@ print(hp)      // 100
 改坏了不怕，`withSnapshot` 在回调结束后自动还原：
 
 ```chronos
-let arr = [1, 2, 3]
+make arr = [1, 2, 3]
 
 withSnapshot([arr], fn() {
     arr.push(99)
@@ -67,7 +67,7 @@ print(arr)       // [1, 2, 3]  ← 自动恢复
 需要手动控制提交时机时，用 `Timeline`：
 
 ```chronos
-let t = Timeline(arr)
+make t = Timeline(arr)
 arr.push(4)
 t.commit()       // 提交，丢弃历史
 ```
@@ -80,10 +80,10 @@ t.commit()       // 提交，丢弃历史
 
 ```chronos
 // 传统写法
-let evens = filter(map([1,2,3,4,5], fn(x){ x * 2 }), fn(x){ x % 4 == 0 })
+make evens = filter(map([1,2,3,4,5], fn(x){ x * 2 }), fn(x){ x % 4 == 0 })
 
 // Chronospp
-let evens = [1,2,3,4,5]
+make evens = [1,2,3,4,5]
     |> map(fn(x) { x * 2 })
     |> filter(fn(x) { x % 4 == 0 })
 ```
@@ -216,10 +216,10 @@ chpp run hello.chpp
 ### 变量与类型
 
 ```chronos
-let x = 10                    // 动态类型
-let int n = 42                // 类型标注，赋值时会校验
-let string s = "你好"
-let traveller int hp = 100    // 带历史栈的变量
+make x = 10                    // 动态类型
+make int n = 42                // 类型标注，赋值时会校验
+make string s = "你好"
+make traveller int hp = 100    // 带历史栈的变量
 ```
 
 ### 控制流
@@ -237,7 +237,7 @@ for i in range(0, 3) {
     print(i)
 }
 
-let i = 0
+make i = 0
 while i < 3 {
     i += 1
 }
@@ -246,9 +246,9 @@ while i < 3 {
 ### 箭头函数
 
 ```chronos
-let double = x => x * 2
-let add = (a, b) => a + b
-let greet = () => "hi"
+make double = x => x * 2
+make add = (a, b) => a + b
+make greet = () => "hi"
 
 print(double(5))     // 10
 print(add(3, 4))     // 7
@@ -258,7 +258,7 @@ print(greet())       // hi
 箭头函数体可以是单个表达式，也可以是代码块：
 
 ```chronos
-let abs = x => {
+make abs = x => {
     if x < 0 { return -x }
     return x
 }
@@ -267,7 +267,7 @@ let abs = x => {
 配合高阶函数和管道用起来最顺手：
 
 ```chronos
-let nums = [1, 2, 3, 4, 5]
+make nums = [1, 2, 3, 4, 5]
 map(nums, x => x * x)                    // [1, 4, 9, 16, 25]
 filter(nums, x => x > 2)                 // [3, 4, 5]
 nums |> map(x => x + 10) |> filter(x => x > 12)   // [13, 14, 15]
@@ -287,8 +287,8 @@ x => x * 2                   // 单参数箭头
 双引号字符串里的 `${表达式}` 会被求值并转成字符串：
 
 ```chronos
-let name = "世界"
-let n = 42
+make name = "世界"
+make n = 42
 
 print("你好，${name}！")        // 你好，世界！
 print("计算：${n * 2 + 8}")     // 计算：92
@@ -303,7 +303,7 @@ print("嵌套：${str(n) + "!"}")  // 嵌套：42!
 - 插值表达式求值结果用 `str()` 转换，所以数字、数组、布尔都能直接放
 
 ```chronos
-let arr = [1, 2, 3]
+make arr = [1, 2, 3]
 print("数组：${arr}")           // 数组：[1, 2, 3]
 print("转义：\${不插值}")        // 转义：${不插值}
 print('单引号：${name}')         // 单引号：${name}
@@ -351,7 +351,7 @@ len(range(10))                     // 10
 
 ```chronos
 fn a() { b() }
-fn b() { let x = 1 / 0 }
+fn b() { make x = 1 / 0 }
 a()
 ```
 
@@ -366,7 +366,7 @@ ERROR: division by zero (line 2)
 ```chronos
 fn add(a, b) { return a + b }
 
-let mul = fn(a, b) { a * b }   // 匿名函数
+make mul = fn(a, b) { a * b }   // 匿名函数
 print(add(1, 2))               // 3
 print(mul(3, 4))               // 12
 ```
@@ -405,7 +405,7 @@ class Dog extends Animal {
     info() { return super.speak() }   // 调用父类
 }
 
-let d = new Dog("Buddy")
+make d = new Dog("Buddy")
 print(d.speak())   // "Buddy barks!"
 ```
 
@@ -437,7 +437,7 @@ ui.select("选择颜色", ["红","绿","蓝"], fn(c) {
 ui.list(["任务1", "任务2"])
 ui.progress(75)
 
-let html = ui.show()    // 生成 HTML（含交互回调）
+make html = ui.show()    // 生成 HTML（含交互回调）
 ```
 
 | 组件 | 交互 |
@@ -454,8 +454,8 @@ let html = ui.show()    // 生成 HTML（含交互回调）
 **响应式更新**：每个组件返回元素引用，可以随时更新：
 
 ```chronos
-let count = 0
-let label = ui.text("计数: 0")
+make count = 0
+make label = ui.text("计数: 0")
 
 ui.button("+1", fn() {
     count = count + 1
@@ -475,10 +475,10 @@ ui.button("+1", fn() {
 import "ffi"
 
 // 加载共享库
-let libm = ffi.load("libm.so.6")
+make libm = ffi.load("libm.so.6")
 
 // 整数函数（自动检测 ABI）
-let libc = ffi.load("libc.so.6")
+make libc = ffi.load("libc.so.6")
 print(libc.call("strlen", "hello"))      // 5
 
 // 浮点函数（声明签名后调用）
@@ -493,7 +493,7 @@ print(libm.call("pow", 2.0, 10.0))       // 1024.0
 
 ```chronos
 import "ffi"
-let user32 = ffi.load("user32.dll")
+make user32 = ffi.load("user32.dll")
 // user32.call("MessageBoxA", 0, ffi.ptr("Hello"), ffi.ptr("FFI"), 0)
 ```
 
@@ -515,7 +515,7 @@ Chronospp 最独特的特性——**变量可以记住自己的历史，随时�
 
 ```chronos
 // traveller 变量：每次赋值都记录历史
-let traveller int hp = 100
+make traveller int hp = 100
 hp = 80
 hp = 60
 hp = 40
@@ -532,10 +532,10 @@ hp.reset()       // 清空历史
 **全局时间点**：
 
 ```chronos
-let hp = 100
-let gold = 50
+make hp = 100
+make gold = 50
 
-let t = mark("冒险前")     // 记录所有变量
+make t = mark("冒险前")     // 记录所有变量
 
 hp = 20; gold = 0
 
@@ -584,8 +584,8 @@ class Cat implements Speaker {
 ### 指针
 
 ```chronos
-let x = 42
-let p = &x          // 取地址
+make x = 42
+make p = &x          // 取地址
 print(*p)           // 解引用 → 42
 *p = 100            // 通过指针修改
 print(x)            // 100
@@ -595,7 +595,7 @@ int increment(int *ptr) {
     return *ptr
 }
 
-let n = 10
+make n = 10
 increment(&n)
 print(n)            // 11（原变量被改了）
 ```
@@ -623,7 +623,7 @@ prints << "Hello" << endl        // 输出并换行
 prints << "不换行"
 prints << 42 << endl
 
-let n = 0
+make n = 0
 inputs >> n                      // 读入到已声明类型的变量
 ```
 
@@ -635,7 +635,7 @@ inputs >> n                      // 读入到已声明类型的变量
 fn slow_a() { /* ... */ }
 fn slow_b() { /* ... */ }
 
-let results = start(slow_a, slow_b)   // 并行执行
+make results = start(slow_a, slow_b)   // 并行执行
 print(results[0], results[1])
 
 // 带参数
@@ -677,7 +677,7 @@ start(
 
 ```chronos
 fn longTask() {
-    let i = 0
+    make i = 0
     while i < 1000000000 { i = i + 1 }
     return i
 }
@@ -687,7 +687,7 @@ fn killer() {
     return close(longTask)   // 取消 longTask，返回 1
 }
 
-let r = start(longTask(), killer()) else {
+make r = start(longTask(), killer()) else {
     print("结束了")
 }
 ```
@@ -698,7 +698,7 @@ let r = start(longTask(), killer()) else {
 #### 计时
 
 ```chronos
-let r = start(compute(1000000), timer(1.5))
+make r = start(compute(1000000), timer(1.5))
 
 print("总耗时:", startTime(), "秒")   // 整体（≈ 最慢的那个）
 print("任务1:", startTime(1), "秒")    // 单个任务
@@ -716,7 +716,7 @@ print("任务1:", startTime(1), "秒")    // 单个任务
 
 ```chronos
 fn timer(sec) {
-    let t0 = now()
+    make t0 = now()
     sleep(sec)
     return elapsed(t0)
 }
@@ -752,13 +752,13 @@ chpp uninstall json            # 卸载
 
 ```chronos
 // C++ 风格强制转换
-let n = static_cast<int>("42")      // 42
-let f = static_cast<float>(3)       // 3.0
-let s = static_cast<str>(100)       // "100"
-let t = static_cast<int>(3.99)      // 3（截断）
+make n = static_cast<int>("42")      // 42
+make f = static_cast<float>(3)       // 3.0
+make s = static_cast<str>(100)       // "100"
+make t = static_cast<int>(3.99)      // 3（截断）
 
 // 也支持函数式写法（完全等价）
-let m = int("42")
+make m = int("42")
 ```
 
 类型别名：`int`/`integer`/`int64`、`float`/`double`/`float64`、`str`/`string`。
@@ -767,14 +767,14 @@ let m = int("42")
 
 ```chronos
 // 推荐：先声明类型，input 赋值时自动转换
-let int age = 0
+make int age = 0
 age = input("年龄: ")          // "25" → 25
 print("明年 " + str(age + 1) + " 岁")
 
-let float pi = 0.0
+make float pi = 0.0
 pi = input("圆周率: ")         // "3.14" → 3.14
 
-let string name = ""
+make string name = ""
 name = input("名字: ")
 print("你好，" + name)
 ```
@@ -788,13 +788,13 @@ print("你好，" + name)
 声明了类型的变量，赋值时会把**字符串自动转成数字**：
 
 ```chronos
-let int n = 0
+make int n = 0
 n = "42"        // ✓ 自动转成 42
 
-let float f = 0
+make float f = 0
 f = "3.14"      // ✓ 自动转成 3.14
 
-let string s = "a"
+make string s = "a"
 s = 42          // ✗ 报错：数字不会隐式转成字符串
 ```
 
@@ -810,7 +810,7 @@ print(math.add(1, 2))
 ### 中文标识符
 
 ```chronos
-let 名字 = "世界"
+make 名字 = "世界"
 fn 打招呼(谁) {
     return "你好，" + 谁
 }
@@ -860,23 +860,107 @@ make dict m = {"a": 1} // HASH
 
 ```bash
 chpp run app.chpp          # 运行脚本
-chpp build app.chpp        # 编译成独立可执行文件
-chpp build app.chpp -p     # 明文模式（默认加密混淆）
+chpp run -                 # 从 stdin 读源码运行
+chpp build app.chpp        # 编译成独立可执行文件（默认加密）
+chpp build app.chpp -p     # 明文模式（便于调试）
 chpp build app.chpp -o out # 指定输出名
-chronos repl                # 交互式 REPL
-chpp version             # 查看版本
-chronos help                # 帮助
+chpp unpack app K7QM-...   # 用还原密钥取回 .chpp 源码
+chpp serve [dir] -p 8080   # 起一个 HTTP 静态服务
+chpp upgrade [--check]     # 升级到最新版
+chpp repl                  # 交互式 REPL
+chpp version               # 查看版本
+chpp help                  # 帮助
 ```
+
+### 编译与还原
+
+`chpp build` 默认加密源码，产物**只能运行、不能还原**：
+
+```bash
+$ chpp build app.chpp
+✓ 已编译: app
+  源文件: app.chpp (49 字节)
+  模式:   加密混淆 (AES-256-CTR，每次随机密钥)
+  产物:   /tmp/ct/app (10837539 字节)
+  运行:   ./app
+
+$ ./app
+hi world
+
+$ chpp unpack app
+error: 该产物已封存，不支持还原源码
+       需要还原能力时，编译请加 --can-unpack
+```
+
+需要保留还原能力时，加 `--can-unpack`，编译会打印一个**还原密钥**：
+
+```bash
+$ chpp build app.chpp --can-unpack
+✓ 已编译: app
+  ...
+  还原密钥（请妥善保存，unpack 时需要）:
+    LM2N-SN6W-FLGB-FMFK-FOJ6-IAY7-O7ZJ-ZJHY
+```
+
+之后凭这个密钥取回源码：
+
+```bash
+$ chpp unpack app LM2N-SN6W-FLGB-FMFK-FOJ6-IAY7-O7ZJ-ZJHY
+✓ 已还原: app.chpp (49 字节，加密)
+
+$ chpp unpack app AAAA-BBBB-CCCC-DDDD
+error: 密钥不正确，无法还原源码
+
+$ chpp unpack app          # 不给密钥
+error: 这是加密产物，需要提供还原密钥
+```
+
+密钥输入容错：连字符可省、大小写不敏感、空格会被忽略。
+
+| 编译方式 | 能运行 | 能还原 | 打印密钥 |
+|---------|-------|-------|---------|
+| `chpp build app.chpp`（默认） | ✓ | ✗ 封存 | 否 |
+| `chpp build app.chpp --can-unpack` | ✓ | ✓ 需密钥 | 是 |
+| `chpp build app.chpp -p` | ✓ | ✓ 直接可读 | 否 |
+
+> ⚠️ 运行密钥内嵌在产物里（程序要能自解密），所以这层加密是**防 strings / hexdump 直接读出源码**的混淆，不是抵抗针对性逆向的密码学保护。
+
+### 交叉编译
+
+`--target <平台> [架构]`，架构省略时**沿用本机架构**：
+
+```bash
+chpp build app.chpp --target windows          # Windows，架构同本机
+chpp build app.chpp --target windows arm64    # Windows ARM64
+chpp build app.chpp --target windows amd64    # Windows x86_64
+chpp build app.chpp --target linux            # Linux，架构同本机
+chpp build app.chpp --target darwin arm64     # macOS Apple Silicon
+chpp build app.chpp --target android arm64    # Android
+```
+
+例如在 arm64 Linux 上执行 `--target windows`，得到的是 **Windows ARM64** 产物。
+
+支持平台：`linux` / `windows` / `darwin` / `android`
+支持架构：`amd64`（别名 x86/x86_64/64）、`arm64`（别名 aarch64）
+
+交叉编译需要本机装有 Go 工具链，并设置 `CHPP_SRC` 指向 Chronospp 源码根目录：
+
+```bash
+export CHPP_SRC=/path/to/chronospp
+```
+
+首次编译某平台时会现场构建解释器（较慢），之后缓存在 `~/.chronos/targets/`，再编译同一平台直接复用。
 
 ### 工程化工具
 
-除了运行和编译，`chpp` 还内置了九个面向日常开发的工具：
+面向「改代码时」的九个工具：
 
 ```bash
 chpp impact <file:line>      # 改这行会影响哪些地方
-chpp record / replay         # 录制运行，复现偶发 bug
-chpp run --profile           # 看看哪个函数最慢
-chpp migrate --check         # 数据库迁移脚本风险检查
+chpp record <file.chpp>      # 录制一次运行
+chpp replay <file.chpprec>   # 回放录制的运行
+chpp run --profile <file>    # 看看哪个函数最慢
+chpp migrate --check <f.sql> # 数据库迁移脚本风险检查
 chpp deps --health           # 依赖健康度
 chpp explain <file>          # 把代码讲成人话
 chpp diff <old> <new>        # 两个版本的语义对比
@@ -885,6 +969,122 @@ chpp stats <dir>             # 代码统计与复杂度
 ```
 
 完整说明见 **[工程化工具链](TOOLS.md)**。
+
+### 开发工具（2.0.0 新增）
+
+写代码、查代码、交付代码时用：
+
+```bash
+chpp test <file|dir>         # 跑测试（脚本内 import "test"）
+chpp lint <file|dir>         # 静态检查，6 条规则
+chpp fmt <file|dir> [-w]     # 格式化，-w 直接改写
+chpp doc <file|dir>          # 从 /// 注释生成 API 文档
+chpp bench <a> <b> [-n N]    # 基准测试 / 两段代码对比
+chpp check-upgrade <dir>     # 检查旧语法升级兼容性
+chpp pack-standalone <f>     # 脚本 + 依赖打包成单文件
+```
+
+**`chpp test`** —— `test.run(名称, 函数)` 定义一个用例，断言用内建 `assert`：
+
+```python
+import "test"
+
+fn add(a, b) {
+    return a + b
+}
+
+test.run("加法", fn() {
+    assert add(2, 2) == 4
+})
+```
+
+```
+$ chpp test demo.chpp
+✓ 加法（0.01ms）
+
+1 个通过（共 0.01ms）
+
+总计：1 通过 ✓
+```
+
+断言失败会指出具体原因：
+
+```
+✗ 加法
+  断言失败: 4 != 5
+```
+
+**`chpp lint`** —— 六条规则，包括递归无出口、未使用变量、可疑比较等：
+
+```
+$ chpp lint app.chpp
+  ⚠ 第 6 行：变量 tmp 定义了但没有使用
+     → 删掉它，或者检查是不是拼错了变量名
+  ✗ 第 1 行：函数 loop 递归调用自己，但没看到明确的退出条件
+     → 加一个 if 判断直接返回，否则会无限递归
+
+检查了 1 个文件：1 个错误，1 个警告
+```
+
+**`chpp fmt`** —— 幂等格式化，压缩的代码能展开成规范格式。
+
+**`chpp doc`** —— 把 `///` 注释抽成 Markdown 或 JSON。
+
+**`chpp bench`** —— 对比两段实现的性能差距：
+
+```
+$ chpp bench slow.chpp fast.chpp -n 5
+基准对比（每个 5 轮）
+
+脚本                            平均耗时      最快       倍数
+────                          ────────    ────      ────
+fast.chpp                       10.4µs     3.1µs   1.00×（基准）
+slow.chpp                       1.64ms    1.06ms   157.12× 慢
+
+fast.chpp 比 slow.chpp 快 157.1 倍 ✓
+```
+
+**`chpp check-upgrade`** —— 检出 `.px` 后缀、`let` 声明、无类型变量等旧写法。
+
+**`chpp pack-standalone`** —— 把脚本和它 import 的本地文件打成单文件，拷到任意目录都能跑：
+
+```bash
+$ chpp pack-standalone main.chpp -o bundle
+✓ 已打包: bundle
+  入口:   main.chpp
+  依赖:   1 个文件
+          lib.chpp
+  模式:   加密混淆 (AES-256-CTR)
+  产物:   10757603 字节
+  运行:   ./bundle
+```
+
+注意 `import` 的模块要用命名空间调用：
+
+```python
+import "lib"
+print(lib.greet("world"))    # 不是 greet("world")
+```
+
+### 包管理
+
+```bash
+chpp install <pkg.chm | name>  # 安装包（本地 .chm 或仓库名）
+chpp uninstall <name>          # 卸载
+chpp list                      # 列出已安装
+chpp search [keyword]          # 搜索可用包
+chpp info <name>               # 包详情
+chpp freeze                    # 列出版本，便于锁定
+chpp pack <dir> -o out.chm     # 把目录打成 .chm
+```
+
+### 测试与 REPL
+
+```bash
+chpp test ./tests              # 跑整个目录
+chpp repl                      # 进入交互模式
+chpp repl --save session.chpp  # 会话保存成脚本，可直接 chpp run
+```
 
 ### 编译产物
 
@@ -925,12 +1125,12 @@ chronos/
 
 ## ⚠️ 已知限制
 
-- **标准库较薄**：无文件 IO / 网络 / 正则 / 数学库
+- **无正则库**：`regex` 尚未实现，需要时请用 `ffi` 或外部命令
 - **`import` 无缓存**：每次导入都会重新执行模块
 - **`match` 仅值匹配**：不支持解构或守卫
-- **无调试器**：只有 `print` 和错误堆栈
-- **编译产物 ≈ 解释器体积**：打包而非 AOT 编译
+- **编译产物 ≈ 解释器体积**：打包而非 AOT 编译（约 10 MB）
 - **快照是浅拷贝**：`withSnapshot` 的数组快照只记录长度，元素覆写不会恢复
+- **加密是混淆而非保护**：`build` 默认 AES-256-CTR 加密脚本，但密钥在二进制内，有能力的逆向者仍可提取
 
 ---
 
@@ -1000,7 +1200,7 @@ make test          # 同上
 ```chronos
 import "json"
 
-let obj = json.parse("{\"a\":1,\"b\":[2,3]}")
+make obj = json.parse("{\"a\":1,\"b\":[2,3]}")
 print(obj["a"])              // 1
 print(obj["b"][1])           // 3
 

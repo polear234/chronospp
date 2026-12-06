@@ -149,6 +149,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "pack-standalone", "-pack-standalone", "--pack-standalone":
 		return cmdPackStandalone(args[1:], stdout, stderr)
 
+	case "unpack", "-unpack", "--unpack":
+		return cmdUnpack(args[1:], stdout, stderr)
+
 	case "repl", "-repl", "--repl":
 		return cmdRepl(args[1:], stdin, stdout, stderr)
 
@@ -278,6 +281,7 @@ Development:
   chpp bench <a> <b> [-n N]         Benchmark / compare
   chpp check-upgrade <dir>          Check upgrade compatibility
   chpp pack-standalone <f> [-o]     Bundle script + deps into one file
+  chpp unpack <binary> [-o]         Restore source from a build output
 
 Packages:
   chpp install <pkg.chm | name>     Install a package
