@@ -257,6 +257,7 @@ Usage:
   chpp run <file.chpp>              Run a script file
   chpp run -                        Read and run source from stdin
   chpp build <file.chpp>            Compile into a standalone executable
+  chpp build <f.chpp> -p <path>     Compile to a given path (file or dir)
   chpp build <file.chpp> -o <name>  Compile with a custom output name
   chpp serve [dir] [-p port]        Serve a directory over HTTP
   chpp upgrade [--check]            Update to the latest release
@@ -299,6 +300,8 @@ Examples:
   chpp
   chpp run examples/hello.chpp
   chpp build examples/hello.chpp             # 产出 ./hello 可执行文件
+  chpp build app.chpp -p /usr/local/bin/app  # 编译到指定路径
+  chpp build app.chpp -p dist/               # 编译到指定目录
   chpp build app.chpp -o /usr/local/bin/app
   chpp serve ./public -p 8080               # 静态网站服务器
   chpp install json                         # 装第三方包

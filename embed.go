@@ -395,6 +395,17 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case a == "-p" || a == "--path":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: -p/--path 需要跟输出路径")
+				return 2
+			}
+			i++
+			outPath = args[i]
+		case strings.HasPrefix(a, "-p="):
+			outPath = strings.TrimPrefix(a, "-p=")
+		case strings.HasPrefix(a, "--path="):
+			outPath = strings.TrimPrefix(a, "--path=")
 		case a == "-o" || a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "error: -o 需要跟输出文件名")
@@ -432,19 +443,21 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 			}
 		case a == "--can-unpack" || a == "--can_unpack":
 			canUnpack = true
-		case a == "--plain" || a == "--no-encrypt" || a == "-p":
+		case a == "--plain" || a == "--no-encrypt" || a == "-P":
 			encrypt = false
 		case a == "--encrypt" || a == "-e":
 			encrypt = true
 		case a == "-h" || a == "--help":
-			fmt.Fprintln(stdout, `用法: chpp build <file.chpp> [-o 输出名] [--target <os> [架构]] [--can-unpack] [--plain]
+			fmt.Fprintln(stdout, `用法: chpp build <file.chpp> [-p 输出路径] [-o 输出名] [--target <os> [架构]] [--can-unpack] [--plain]
 
+  -p, --path <path>     指定输出路径（可以是文件，也可以是目录；
+                        目录不存在会自动创建）
   -o, --output <name>   指定输出文件名（默认取脚本名）
   --target, -t <os> [架构]
                         交叉编译到目标平台；架构省略时沿用本机架构
   --can-unpack          允许用还原密钥取回源码（会打印密钥）
                         不加此项时产物封存，只能运行、无法还原
-  --plain, -p           不做加密混淆，直接嵌入明文脚本（便于调试）
+  --plain, -P           不做加密混淆，直接嵌入明文脚本（便于调试）
   --encrypt, -e         加密混淆（默认）
 
 交叉编译：
@@ -552,6 +565,30 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 		}
 		if outOS == "windows" && !strings.HasSuffix(strings.ToLower(outPath), ".exe") {
 			outPath += ".exe"
+		}
+	}
+
+	// -p/--path 指向的是目录时，自动拼上默认文件名
+	if fi, statErr := os.Stat(outPath); statErr == nil && fi.IsDir() {
+		name := strings.TrimSuffix(filepath.Base(srcPath), filepath.Ext(srcPath))
+		if name == "" {
+			name = "a.out"
+		}
+		oOS := targetOS
+		if oOS == "" {
+			oOS = runtime.GOOS
+		}
+		if oOS == "windows" && !strings.HasSuffix(strings.ToLower(name), ".exe") {
+			name += ".exe"
+		}
+		outPath = filepath.Join(outPath, name)
+	}
+
+	// 输出到不存在的目录时自动创建
+	if dir := filepath.Dir(outPath); dir != "" && dir != "." {
+		if statErr := os.MkdirAll(dir, 0o755); statErr != nil {
+			fmt.Fprintf(stderr, "error: 创建输出目录 %s 失败: %v\n", dir, statErr)
+			return 1
 		}
 	}
 
