@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chronospp 下载</title>
+<style>
+  :root {
+    --bg: #0d1117; --fg: #e6edf3; --dim: #8b949e;
+    --card: #161b22; --border: #30363d; --accent: #3ddcae;
+    --accent-dim: #2a9d78; --warn: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 48px 20px 80px; }
+  header { text-align: center; margin-bottom: 40px; }
+  h1 { font-size: 2.2rem; margin: 0 0 8px; letter-spacing: -0.5px; }
+  h1 .ver {
+    font-size: 0.9rem; font-weight: 400; color: var(--accent);
+    background: rgba(61,220,174,.12); padding: 3px 10px;
+    border-radius: 20px; vertical-align: middle; margin-left: 10px;
+  }
+  .tagline { color: var(--dim); font-size: 1.02rem; margin: 0; }
+  .tagline b { color: var(--fg); font-weight: 600; }
+
+  h2 {
+    font-size: 1.05rem; margin: 40px 0 14px; color: var(--dim);
+    text-transform: uppercase; letter-spacing: 1.2px; font-weight: 600;
+  }
+
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 18px 20px;
+    transition: border-color .15s, transform .15s;
+  }
+  .card:hover { border-color: var(--accent-dim); transform: translateY(-2px); }
+  .card .os { font-weight: 600; font-size: 1.05rem; margin-bottom: 4px; }
+  .card .arch { color: var(--dim); font-size: 0.85rem; margin-bottom: 12px; }
+  .card a {
+    display: inline-block; margin: 3px 6px 3px 0;
+    padding: 7px 14px; border-radius: 6px; text-decoration: none;
+    font-size: 0.9rem; font-weight: 500;
+    background: var(--accent-dim); color: #04140f;
+    transition: background .15s;
+  }
+  .card a:hover { background: var(--accent); }
+  .card a.alt {
+    background: transparent; color: var(--accent);
+    border: 1px solid var(--border);
+  }
+  .card a.alt:hover { border-color: var(--accent); background: rgba(61,220,174,.08); }
+
+  .mirror {
+    background: rgba(210,153,34,.08); border: 1px solid rgba(210,153,34,.3);
+    border-radius: 8px; padding: 14px 18px; margin: 24px 0;
+    font-size: 0.9rem; color: var(--dim);
+  }
+  .mirror b { color: var(--warn); }
+  .mirror code {
+    background: rgba(0,0,0,.35); padding: 2px 7px; border-radius: 4px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 0.85em;
+    color: var(--fg); word-break: break-all;
+  }
+
+  pre {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 8px; padding: 16px 18px; overflow-x: auto;
+    font-family: ui-monospace, Consolas, "Courier New", monospace;
+    font-size: 0.87rem; line-height: 1.55;
+  }
+  pre .c { color: var(--dim); }
+  pre .k { color: var(--accent); }
+
+  footer {
+    margin-top: 60px; padding-top: 24px; border-top: 1px solid var(--border);
+    text-align: center; color: var(--dim); font-size: 0.85rem;
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  .langs { text-align: right; margin-bottom: 20px; font-size: .85rem; }
+  .langs a { color: var(--dim); text-decoration: none; margin-left: 10px; }
+  .langs a.on { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="langs">
+    <a href="#" class="on">中文</a>
+    <a href="en.html">English</a>
+  </div>
+
+  <header>
+    <h1>Chronospp <span class="ver" id="ver">v2.3.0</span></h1>
+    <p class="tagline">
+      <b>一门能回退时间的编程语言</b><br>
+      变量记住自己的历史 · 事务自动回滚 · 时间点快照
+    </p>
+  </header>
+
+  <div class="mirror">
+    <b>国内下载慢？</b> 在下面的链接前加 <code>https://gh-proxy.com/</code> 即可加速。<br>
+    例：<code id="mirror-demo">https://gh-proxy.com/https://github.com/…</code>
+  </div>
+
+  <h2>Windows</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="os">Windows x64</div>
+      <div class="arch">绝大多数电脑</div>
+      <a data-asset="chpp-windows-amd64.exe">直接运行 .exe</a>
+      <a data-asset="chpp-2.3.0-windows-amd64.zip" class="alt">ZIP</a>
+      <a data-asset="chpp-2.3.0-windows-amd64.msi" class="alt">MSI</a>
+    </div>
+    <div class="card">
+      <div class="os">Windows ARM64</div>
+      <div class="arch">骁龙本 / Surface Pro X</div>
+      <a data-asset="chpp-windows-arm64.exe">直接运行 .exe</a>
+      <a data-asset="chpp-2.3.0-windows-arm64.zip" class="alt">ZIP</a>
+      <a data-asset="chpp-2.3.0-windows-arm64.msi" class="alt">MSI</a>
+    </div>
+  </div>
+
+  <h2>Linux</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="os">Linux x64</div>
+      <div class="arch">amd64</div>
+      <a data-asset="chpp-linux-amd64">二进制</a>
+      <a data-asset="chpp_2.3.0_amd64.deb" class="alt">.deb</a>
+    </div>
+    <div class="card">
+      <div class="os">Linux ARM64</div>
+      <div class="arch">aarch64</div>
+      <a data-asset="chpp-linux-arm64">二进制</a>
+      <a data-asset="chpp_2.3.0_arm64.deb" class="alt">.deb</a>
+    </div>
+  </div>
+
+  <h2>macOS</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="os">macOS Intel</div>
+      <div class="arch">x86_64</div>
+      <a data-asset="chpp-darwin-amd64">二进制</a>
+    </div>
+    <div class="card">
+      <div class="os">macOS Apple Silicon</div>
+      <div class="arch">M1 / M2 / M3 / M4</div>
+      <a data-asset="chpp-darwin-arm64">二进制</a>
+    </div>
+  </div>
+
+  <h2>Android</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="os">Chronospp IDE</div>
+      <div class="arch">手机上的编辑器，可把脚本编译成 APK</div>
+      <a data-asset="chronos-ide-2.3.0.apk">下载 APK</a>
+      <a data-asset="chpp-android-arm64" class="alt">命令行版</a>
+      <a data-asset="chpp-android-2.3.0.tar.gz" class="alt">完整包</a>
+    </div>
+  </div>
+
+  <h2>安装后</h2>
+  <pre><span class="c"># 看看版本</span>
+chpp version
+
+<span class="c"># 跑第一个脚本</span>
+<span class="k">echo</span> 'print("hello")' > hello.chpp
+chpp run hello.chpp
+
+<span class="c"># 交互式 REPL</span>
+chpp
+
+<span class="c"># 编译成独立可执行文件</span>
+chpp build hello.chpp -p ./hello</pre>
+
+  <h2>校验下载</h2>
+  <p style="color:var(--dim);font-size:.9rem">
+    每个文件的 SHA256 都在
+    <a id="sums" style="color:var(--accent)">SHA256SUMS.txt</a> 里。
+  </p>
+  <pre><span class="c"># Windows</span>
+certutil -hashfile chpp-windows-amd64.exe SHA256
+
+<span class="c"># Linux / macOS</span>
+sha256sum -c SHA256SUMS.txt</pre>
+
+  <footer>
+    <p>
+      <a href="https://github.com/polear234/chronospp">GitHub 仓库</a> ·
+      <a href="https://github.com/polear234/chronospp/releases">全部发布</a> ·
+      <a href="https://github.com/polear234/chronospp/blob/master/README.md">文档</a>
+    </p>
+    <p style="margin-top:12px">MIT License · 用 Go 实现</p>
+  </footer>
+</div>
+
+<script>
+// 从 GitHub API 拿最新版本，失败就用页面里写死的版本号。
+// 这样发新版不用改这个页面。
+(function () {
+  var OWNER = 'polear234', REPO = 'chronospp';
+  var TAG = 'v2.3.0';           // 兜底
+  var BASE = 'https://github.com/' + OWNER + '/' + REPO + '/releases/download/';
+
+  function apply(tag) {
+    TAG = tag || TAG;
+    document.getElementById('ver').textContent = TAG;
+
+    document.querySelectorAll('[data-asset]').forEach(function (a) {
+      var name = a.getAttribute('data-asset');
+      a.href = BASE + TAG + '/' + name;
+      a.rel = 'noopener';
+    });
+    document.getElementById('sums').href = BASE + TAG + '/SHA256SUMS.txt';
+    document.getElementById('mirror-demo').textContent =
+      'https://gh-proxy.com/' + BASE + TAG + '/chpp-windows-amd64.exe';
+  }
+
+  apply(TAG);
+
+  fetch('https://api.github.com/repos/' + OWNER + '/' + REPO + '/releases/latest')
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) { if (j && j.tag_name) apply(j.tag_name); })
+    .catch(function () { /* 离线就用兜底版本 */ });
+})();
+</script>
+</body>
+</html>

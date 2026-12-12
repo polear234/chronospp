@@ -20,7 +20,7 @@ import (
 )
 
 // version 由 ldflags 在编译期注入（-X main.version=...），必须是 var 不能是 const
-var version = "2.3.0"
+var version = "2.4.0"
 
 //                   _ooOoo_
 //                  o8888888o
@@ -250,79 +250,80 @@ func isScriptArg(arg string) bool {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintf(w, `Chronospp %s — a lightweight scripting language
+	// 文字来自 i18n.go，按 CHPP_LANG / 系统语言自动选中文或英文。
+	// 命令名、参数、代码示例里的标识符一律不翻译。
+	fmt.Fprintf(w, T("usage.title")+"\n\n", version)
 
-Usage:
-  chpp                              Start the interactive REPL
-  chpp run <file.chpp>              Run a script file
-  chpp run -                        Read and run source from stdin
-  chpp build <file.chpp>            Compile into a standalone executable
-  chpp build <f.chpp> -p <path>     Compile to a given path (file or dir)
-  chpp build <file.chpp> -o <name>  Compile with a custom output name
-  chpp serve [dir] [-p port]        Serve a directory over HTTP
-  chpp upgrade [--check]            Update to the latest release
+	fmt.Fprintf(w, "%s\n", T("usage.section.basic"))
+	fmt.Fprintf(w, "  chpp                              %s\n", T("usage.repl"))
+	fmt.Fprintf(w, "  chpp run <file.chpp>              %s\n", T("usage.run"))
+	fmt.Fprintf(w, "  chpp run -                        %s\n", T("usage.stdin"))
+	fmt.Fprintf(w, "  chpp build <file.chpp>            %s\n", T("usage.build"))
+	fmt.Fprintf(w, "  chpp build <f.chpp> -p <path>     %s\n", T("usage.buildp"))
+	fmt.Fprintf(w, "  chpp build <file.chpp> -o <name>  %s\n", T("usage.buildo"))
+	fmt.Fprintf(w, "  chpp serve [dir] [-p port]        %s\n", T("usage.serve"))
+	fmt.Fprintf(w, "  chpp upgrade [--check]            %s\n", T("usage.upgrade"))
 
-Engineering:
-  chpp impact <file:line>           Analyze change impact (callers + tests)
-  chpp record <file.chpp>           Record a run (deterministic replay)
-  chpp replay <file.chpprec>        Replay a recorded run
-  chpp run --profile <file.chpp>    Profile function timings
-  chpp migrate --check <file.sql>   Check SQL migration risks
-  chpp deps --health                Dependency health report
-  chpp explain <file.chpp>          Explain what the script does
-  chpp diff <old> <new>             Semantic diff between two versions
-  chpp watch <file.chpp>            Re-run on file changes
-  chpp stats <dir>                  Code statistics & complexity
+	fmt.Fprintf(w, "\n%s\n", T("usage.section.eng"))
+	fmt.Fprintf(w, "  chpp impact <file:line>           %s\n", T("usage.impact"))
+	fmt.Fprintf(w, "  chpp record <file.chpp>           %s\n", T("usage.record"))
+	fmt.Fprintf(w, "  chpp replay <file.chpprec>        %s\n", T("usage.replay"))
+	fmt.Fprintf(w, "  chpp run --profile <file.chpp>    %s\n", T("usage.profile"))
+	fmt.Fprintf(w, "  chpp migrate --check <file.sql>   %s\n", T("usage.migrate"))
+	fmt.Fprintf(w, "  chpp deps --health                %s\n", T("usage.deps"))
+	fmt.Fprintf(w, "  chpp explain <file.chpp>          %s\n", T("usage.explain"))
+	fmt.Fprintf(w, "  chpp diff <old> <new>             %s\n", T("usage.diff"))
+	fmt.Fprintf(w, "  chpp watch <file.chpp>            %s\n", T("usage.watch"))
+	fmt.Fprintf(w, "  chpp stats <dir>                  %s\n", T("usage.stats"))
 
-Development:
-  chpp test <file|dir>              Run tests (import "test")
-  chpp lint <file|dir>              Static checks
-  chpp fmt <file|dir> [-w]          Format code
-  chpp doc <file|dir>               Generate API docs from /// comments
-  chpp bench <a> <b> [-n N]         Benchmark / compare
-  chpp check-upgrade <dir>          Check upgrade compatibility
-  chpp pack-standalone <f> [-o]     Bundle script + deps into one file
-  chpp unpack <binary> [-o]         Restore source from a build output
+	fmt.Fprintf(w, "\n%s\n", T("usage.section.dev"))
+	fmt.Fprintf(w, "  chpp test <file|dir>              %s\n", T("usage.test"))
+	fmt.Fprintf(w, "  chpp lint <file|dir>              %s\n", T("usage.lint"))
+	fmt.Fprintf(w, "  chpp fmt <file|dir> [-w]          %s\n", T("usage.fmt"))
+	fmt.Fprintf(w, "  chpp doc <file|dir>               %s\n", T("usage.doc"))
+	fmt.Fprintf(w, "  chpp bench <a> <b> [-n N]         %s\n", T("usage.bench"))
+	fmt.Fprintf(w, "  chpp check-upgrade <dir>          %s\n", T("usage.checkupg"))
+	fmt.Fprintf(w, "  chpp pack-standalone <f> [-o]     %s\n", T("usage.packstand"))
+	fmt.Fprintf(w, "  chpp unpack <binary> [-o]         %s\n", T("usage.unpack"))
 
-Packages:
-  chpp install <pkg.chm | name>     Install a package
-  chpp uninstall <name>             Remove an installed package
-  chpp list                         List installed packages
-  chpp search [keyword]             Search available packages
-  chpp info <name>                  Show package details
-  chpp freeze                       List installed versions
-  chpp pack <dir> [-o out.chm]      Build a .chm from a directory
+	fmt.Fprintf(w, "\n%s\n", T("usage.section.pkg"))
+	fmt.Fprintf(w, "  chpp install <pkg.chm | name>     %s\n", T("usage.install"))
+	fmt.Fprintf(w, "  chpp uninstall <name>             %s\n", T("usage.uninstall"))
+	fmt.Fprintf(w, "  chpp list                         %s\n", T("usage.list"))
+	fmt.Fprintf(w, "  chpp search [keyword]             %s\n", T("usage.search"))
+	fmt.Fprintf(w, "  chpp info <name>                  %s\n", T("usage.info"))
+	fmt.Fprintf(w, "  chpp freeze                       %s\n", T("usage.freeze"))
+	fmt.Fprintf(w, "  chpp pack <dir> [-o out.chm]      %s\n", T("usage.pack"))
 
-  chpp version                      Print version
-  chpp help                         Show this help
+	fmt.Fprintf(w, "\n  chpp version                      %s\n", T("usage.version"))
+	fmt.Fprintf(w, "  chpp help                         %s\n", T("usage.help"))
 
-Examples:
-  chpp
-  chpp run examples/hello.chpp
-  chpp build examples/hello.chpp             # 产出 ./hello 可执行文件
-  chpp build app.chpp -p /usr/local/bin/app  # 编译到指定路径
-  chpp build app.chpp -p dist/               # 编译到指定目录
-  chpp build app.chpp -o /usr/local/bin/app
-  chpp serve ./public -p 8080               # 静态网站服务器
-  chpp install json                         # 装第三方包
-  chpp search                               # 看看有哪些包
-  chpp impact parser/parser.go:125          # 改动会影响哪些地方
-  chpp run --profile app.chpp               # 性能剖析
-  chpp record app.chpp                      # 录制运行以便复现 bug
-  chpp migrate --check 001.sql              # 数据库迁移风险检查
-  chpp deps --health                        # 依赖健康度
-  chpp explain app.chpp                     # 把代码翻译成人话
-  chpp diff v1/app.chpp v2/app.chpp         # 两个版本语义对比
-  chpp watch app.chpp                       # 保存即执行
-  chpp stats examples/                      # 代码统计
-  chpp test src/                            # 跑测试
-  chpp lint src/                            # 静态检查
-  chpp fmt src/ -w                          # 格式化
-  chpp doc src/ > API.md                    # 生成文档
-  chpp bench a.chpp b.chpp                  # 性能对比
-  chpp pack-standalone app.chpp -o app      # 打包单文件
-  echo 'print("hi")' | chpp run -
-`, version)
+	fmt.Fprintf(w, "\n%s\n", T("usage.section.examples"))
+	fmt.Fprintf(w, "  chpp\n")
+	fmt.Fprintf(w, "  chpp run examples/hello.chpp\n")
+	fmt.Fprintf(w, "  chpp build examples/hello.chpp             %s\n", T("usage.example.build"))
+	fmt.Fprintf(w, "  chpp build app.chpp -p /usr/local/bin/app  %s\n", T("usage.example.buildp"))
+	fmt.Fprintf(w, "  chpp build app.chpp -p dist/               %s\n", T("usage.example.buildpd"))
+	fmt.Fprintf(w, "  chpp build app.chpp -o /usr/local/bin/app\n")
+	fmt.Fprintf(w, "  chpp serve ./public -p 8080               %s\n", T("usage.example.serve"))
+	fmt.Fprintf(w, "  chpp install json                         %s\n", T("usage.example.install"))
+	fmt.Fprintf(w, "  chpp search                               %s\n", T("usage.example.search"))
+	fmt.Fprintf(w, "  chpp impact parser/parser.go:125          %s\n", T("usage.example.impact"))
+	fmt.Fprintf(w, "  chpp run --profile app.chpp               %s\n", T("usage.example.profile"))
+	fmt.Fprintf(w, "  chpp record app.chpp                      %s\n", T("usage.example.record"))
+	fmt.Fprintf(w, "  chpp migrate --check 001.sql              %s\n", T("usage.example.migrate"))
+	fmt.Fprintf(w, "  chpp deps --health                        %s\n", T("usage.example.deps"))
+	fmt.Fprintf(w, "  chpp explain app.chpp                     %s\n", T("usage.example.explain"))
+	fmt.Fprintf(w, "  chpp diff v1/app.chpp v2/app.chpp         %s\n", T("usage.example.diff"))
+	fmt.Fprintf(w, "  chpp watch app.chpp                       %s\n", T("usage.example.watch"))
+	fmt.Fprintf(w, "  chpp stats examples/                      %s\n", T("usage.example.stats"))
+	fmt.Fprintf(w, "  chpp test src/                            %s\n", T("usage.example.test"))
+	fmt.Fprintf(w, "  chpp lint src/                            %s\n", T("usage.example.lint"))
+	fmt.Fprintf(w, "  chpp fmt src/ -w                          %s\n", T("usage.example.fmt"))
+	fmt.Fprintf(w, "  chpp doc src/ > API.md                    %s\n", T("usage.example.doc"))
+	fmt.Fprintf(w, "  chpp bench a.chpp b.chpp                  %s\n", T("usage.example.bench"))
+	fmt.Fprintf(w, "  chpp pack-standalone app.chpp -o app      %s\n", T("usage.example.pack"))
+	fmt.Fprintf(w, "  echo 'print(\"hi\")' | chpp run -\n")
 }
 
 func runFile(path string, out io.Writer) error {

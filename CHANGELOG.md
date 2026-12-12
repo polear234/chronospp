@@ -1,5 +1,69 @@
 # 更新日志
 
+## 2.4.0 —— 多国语言 + 下载站 + Studio 联网能力
+
+这一版主要补"给用户用的那一层"：命令行会说中英两种语言，有了正式的下载页，
+Studio 缺东西能自己下载，第一次打开有引导。
+
+### 命令行多国语言
+
+`chpp` 的界面文字现在按系统语言自动选中文或英文，也可以用环境变量强制指定：
+
+```bash
+CHPP_LANG=zh chpp help     # 中文
+CHPP_LANG=en chpp help     # 英文
+```
+
+- 新增 `i18n.go`，翻译表集中管理，加语言只需加一个 map
+- 探测顺序：`CHPP_LANG` → `LANG` / `LC_ALL` / `LC_MESSAGES` → 兜底 `en`
+- 命令名、参数、代码示例里的标识符一律不翻译
+
+### README 双语
+
+- 新增 `README.en.md`，覆盖核心特性、安装、语法速览、CLI、内置模块、已知限制
+- 中文 `README.md` 顶部加语言切换
+- 顺手修正版本徽章长期停留在 `2.0.0` 的问题
+
+### GitHub Pages 下载站
+
+- `docs/index.html`（中文）与 `docs/en.html`（英文）
+- 覆盖 15 个平台产物：Windows x64/ARM64（exe/zip/msi）、Linux x64/ARM64（二进制/deb）、
+  macOS Intel/Apple Silicon、Android（APK / CLI / 完整包）
+- 版本号由前端调 GitHub API 动态读取，发新版不用改页面
+- 页面内提示国内用户加 `https://gh-proxy.com/` 前缀加速
+
+### Studio：缺 chpp.exe 时自动下载
+
+- 运行 / 调试 / 编译前检查同目录有没有 `chpp.exe`，没有就自动取
+- 版本号查 GitHub Releases API，下载走 gh-proxy 加速
+- 下载后校验 PE 头（`MZ`），防止代理返回错误页被当成可执行文件
+- 自动识别 arm64 / amd64
+
+### Studio：更新下载加速
+
+- 「检查更新」的二进制下载改为先走 `gh-proxy.com`，失败再回退直连
+- 新增 `DownloadFileAccel()`，对 github.com / raw.githubusercontent.com 生效
+
+### Studio：首启初始化向导
+
+- 第一次打开时引导选择主题、字体、语言，走完写进 `settings.ini`，之后不再打扰
+- 设置项新增 `theme`（深色 / 浅色）与 `firstRun`
+
+### 修复
+
+- **Windows 下两个测试失败**：`TestFsReadWrite` 把含反斜杠的 Windows 路径直接嵌进
+  Chronospp 源码，`\U` `\A` 等被当转义序列；`TestFsPathOps` 期望的 POSIX 路径分隔符
+  在 Windows 上不成立。改为平台无关写法，实现未动。
+- **Studio `ShowPreferences` 控件数写错**：声明 17 个，实际只有 16 个，Windows 会多解析
+  一个不存在的控件。
+- **Studio `fontFamily` 保存被截断**：`fwprintf` 用 `%s` 写 `std::wstring`，MinGW 下
+  按单字节读取，`"Consolas"` 存成 `"C"`。改用 `%ls`。
+
+### 已知限制
+
+- `studio_gtk.cpp`（Linux / GTK3 版）**尚未同步**上面三项 Studio 新功能，
+  因为开发机上没有 GTK3 环境，无法编译验证。
+
 ## 2.3.0 —— 并发安全（GIL）+ 手机端交互输入
 
 这一版把解释器从"能跑"推到"能上生产后端"的关键一步：

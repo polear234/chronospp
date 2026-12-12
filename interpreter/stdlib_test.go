@@ -147,9 +147,11 @@ func TestFsReadWrite(t *testing.T) {
 	env.ImportDir = tmp
 	target := filepath.Join(tmp, "test.txt")
 
+	// Windows 路径含反斜杠，直接嵌进源码会被当成转义序列（\U \A \L \T 等），
+	// 所以一律转成 / 再嵌入。Chronospp 的 fs.* 用的是 filepath，Windows 认 /。
 	src := `import "fs"
-fs.write("` + target + `", "你好")
-fs.read("` + target + `")`
+fs.write("` + filepath.ToSlash(target) + `", "你好")
+fs.read("` + filepath.ToSlash(target) + `")`
 	res := evalErrSrc(t, src)
 	if isError(res) {
 		t.Fatalf("fs 读写失败: %s", res.Inspect())
@@ -164,13 +166,19 @@ func TestFsPathOps(t *testing.T) {
 	env := object.NewEnvironment()
 	env.ImportDir = tmp
 
+	// 期望值与平台相关：fs.base/dir/ext 直接映射到 filepath.*，
+	// Windows 的分隔符是 \，不把 / 当分隔符，所以 dir("/a/b/c.chpp") 得到 "\a\b"。
+	// 这里用 filepath 自己算期望值，保证在 Linux / macOS / Windows 上都成立。
+	p := filepath.Join(string(filepath.Separator), "a", "b", "c.chpp")
+	want := filepath.Base(p) + "|" + filepath.Dir(p) + "|" + filepath.Ext(p)
+
 	src := `import "fs"
-fs.base("/a/b/c.chpp") + "|" + fs.dir("/a/b/c.chpp") + "|" + fs.ext("/a/b/c.chpp")`
+fs.base("` + filepath.ToSlash(p) + `") + "|" + fs.dir("` + filepath.ToSlash(p) + `") + "|" + fs.ext("` + filepath.ToSlash(p) + `")`
 	res := evalErrSrc(t, src)
 	if isError(res) {
 		t.Fatalf("fs 路径操作失败: %s", res.Inspect())
 	}
-	if res.Inspect() != "c.chpp|/a/b|.chpp" {
-		t.Errorf("路径操作结果不对: %s", res.Inspect())
+	if res.Inspect() != want {
+		t.Errorf("路径操作结果不对: got %s, want %s", res.Inspect(), want)
 	}
 }

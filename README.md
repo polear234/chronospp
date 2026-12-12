@@ -15,16 +15,21 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/polear234/chronospp/release.yml?branch=main)](https://github.com/polear234/chronospp/actions)
 [![Go Report Card](https://goreportcard.com/badge/github.com/polear234/chronospp)](https://goreportcard.com/report/github.com/polear234/chronospp)
-[![Version](https://img.shields.io/badge/version-2.0.0-3ddcae.svg)]()
+[![Version](https://img.shields.io/badge/version-2.4.0-3ddcae.svg)]()
 [![Go Version](https://img.shields.io/badge/go-1.21%2B-00ADD8.svg)](https://go.dev/)
 [![Platform](https://img.shields.io/badge/platform-android%20%7C%20linux%20%7C%20macos%20%7C%20windows-lightgrey.svg)]()
 
 [![Lines](https://img.shields.io/badge/code-11k%20lines-informational.svg)]()
 [![Deps](https://img.shields.io/badge/dependencies-zero-success.svg)]()
 
+**中文** ｜ [English](README.en.md)
+
 </div>
 
 ---
+
+> 完整的英文文档见 [README.en.md](README.en.md)。
+> `chpp` 命令行的界面文字会自动跟随系统语言，也可以用 `CHPP_LANG=zh` 或 `CHPP_LANG=en` 强制指定。
 
 ## 🕐 核心：变量时间旅行
 
