@@ -1,0 +1,24 @@
+// 压力测试：FFI 字符串参数的生命周期是否可靠
+//
+// 如果 cstr 在 Go 侧被 GC 回收，大量调用后会出现乱码或崩溃。
+// sqlite3_open 的路径参数、sqlite3_exec 的 SQL 都依赖它。
+
+import "ffi"
+
+make lib = ffi.load("winsqlite3.dll")
+lib.declare("sqlite3_libversion", "ptr")
+lib.declare("sqlite3_open", "int", "str", "ptr")
+
+// 反复调用，观察是否稳定
+make i = 0
+make bad = 0
+while i < 2000 {
+    make p = lib.call("sqlite3_libversion")
+    make s = ffi.str(p)
+    if s != "3.51.1" {
+        bad = bad + 1
+    }
+    i = i + 1
+}
+print("2000 次调用，异常次数: " + str(bad))
+print("最后一次版本: " + ffi.str(lib.call("sqlite3_libversion")))

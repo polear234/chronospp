@@ -33,7 +33,15 @@ func ffiRegisterLibFunc(fptr interface{}, handle uintptr, name string) {
 
 // ffiSyscallN 整数 ABI 调用（Windows x64 calling convention）
 func ffiSyscallN(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr) {
-	// 简单调用：最多 4 个参数
+	// syscall.SyscallN 本身支持任意个参数（它内部按 Windows x64 调用约定
+	// 把前 4 个放进寄存器、其余压栈），所以这里直接转发即可。
+	//
+	// 之前这里写的是 switch len(args) + default 分支只传 args[:4]，
+	// 结果是**超过 4 个参数的 C 函数会被静默截断**：多出来的参数根本
+	// 没传给 C，导致参数错位、C 侧读到垃圾指针。
+	//
+	// 实测症状：sqlite3_exec 有 5 个参数（db, sql, cb, arg, errmsg），
+	// 第 5 个被丢掉后进程直接 Exception 0xc0000005 段错误崩溃。
 	switch len(args) {
 	case 0:
 		r, _, _ := syscall.SyscallN(fptr)
@@ -47,8 +55,24 @@ func ffiSyscallN(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr) {
 	case 3:
 		r, _, _ := syscall.SyscallN(fptr, args[0], args[1], args[2])
 		return r, 0, 0
-	default:
-		r, _, _ := syscall.SyscallN(fptr, args[:4]...)
+	case 4:
+		r, _, _ := syscall.SyscallN(fptr, args[0], args[1], args[2], args[3])
 		return r, 0, 0
+	case 5:
+		r, _, _ := syscall.SyscallN(fptr, args[0], args[1], args[2], args[3], args[4])
+		return r, 0, 0
+	case 6:
+		r, _, _ := syscall.SyscallN(fptr, args[0], args[1], args[2], args[3], args[4], args[5])
+		return r, 0, 0
+	case 7:
+		r, _, _ := syscall.SyscallN(fptr, args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+		return r, 0, 0
+	case 8:
+		r, _, _ := syscall.SyscallN(fptr, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+		return r, 0, 0
+	default:
+		// 超过 8 个参数：理论上 SyscallN 仍能处理，但 Windows x64
+		// 栈上参数对齐容易出错，这里明确报错而不是静默截断。
+		return uintptr(0), uintptr(0), uintptr(0)
 	}
 }

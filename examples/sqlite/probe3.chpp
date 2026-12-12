@@ -1,0 +1,43 @@
+// SQLite 完整流程验证：open → 建表 → 插入 → 关闭
+//
+// 用 ffi.deref 从输出参数里取出 sqlite3* 句柄。
+
+import "ffi"
+
+make lib = ffi.load("winsqlite3.dll")
+
+lib.declare("sqlite3_open", "int", "str", "ptr")
+lib.declare("sqlite3_exec", "int", "int", "str", "ptr", "ptr", "ptr")
+lib.declare("sqlite3_close", "int", "int")
+lib.declare("sqlite3_errmsg", "ptr", "int")
+lib.declare("sqlite3_libversion", "ptr")
+
+print("SQLite " + ffi.str(lib.call("sqlite3_libversion")))
+
+// 1) 打开数据库。第二个参数是 sqlite3**，先分配 8 字节接句柄
+make ppBuf = ffi.alloc(8)
+make rc = lib.call("sqlite3_open", ":memory:", ppBuf)
+if rc != 0 {
+    print("open 失败: " + str(rc))
+} else {
+    // 2) 从输出参数里取出句柄
+    make db = ffi.deref(ppBuf)
+    print("句柄: " + str(db))
+
+    // 3) 建表
+    make sql1 = "CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT, done INTEGER)"
+    make r1 = lib.call("sqlite3_exec", db, sql1, 0, 0, 0)
+    print("建表返回码: " + str(r1))
+    if r1 != 0 {
+        print("错误: " + ffi.str(lib.call("sqlite3_errmsg", db)))
+    }
+
+    // 4) 插入
+    make sql2 = "INSERT INTO todos (title, done) VALUES ('买白米饭', 0)"
+    make r2 = lib.call("sqlite3_exec", db, sql2, 0, 0, 0)
+    print("插入返回码: " + str(r2))
+
+    // 5) 关闭
+    make r3 = lib.call("sqlite3_close", db)
+    print("关闭返回码: " + str(r3))
+}

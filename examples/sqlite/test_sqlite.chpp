@@ -1,0 +1,47 @@
+// 测试 sqlite 模块：建表、插入、查询、跨连接可见
+
+import "sqlite"
+import "fs"
+
+make dbFile = "test.db"
+if fs.exists(dbFile) {
+    fs.remove(dbFile)
+}
+
+print("SQLite " + sqlite.version())
+
+make db = sqlite.openWal(dbFile)
+if db == 0 {
+    print("打开失败")
+} else {
+    print("句柄: " + str(db))
+
+    make r1 = sqlite.exec(db, "CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER DEFAULT 0)")
+    print("建表: " + str(r1[0]))
+
+    make r2 = sqlite.exec(db, "INSERT INTO todos (title) VALUES ('买白米饭')")
+    print("插入1: " + str(r2[0]) + "  id=" + str(sqlite.lastId(db)))
+
+    make r3 = sqlite.exec(db, "INSERT INTO todos (title) VALUES ('写文档')")
+    print("插入2: " + str(r3[0]) + "  id=" + str(sqlite.lastId(db)))
+
+    make rows = sqlite.query(db, "SELECT id, title, done FROM todos ORDER BY id")
+    print("查到 " + str(len(rows)) + " 行")
+    for row in rows {
+        print("  [" + row["id"] + "] " + row["title"] + "  done=" + row["done"])
+    }
+
+    sqlite.close(db)
+    print("已关闭")
+}
+
+// 重新打开，验证数据持久化
+print("")
+print("=== 重新打开验证持久化 ===")
+make db2 = sqlite.openWal(dbFile)
+make rows2 = sqlite.query(db2, "SELECT COUNT(*) AS n FROM todos")
+print("总数: " + rows2[0]["n"])
+sqlite.close(db2)
+
+fs.remove(dbFile)
+print("已清理")

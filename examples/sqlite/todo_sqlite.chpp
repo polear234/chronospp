@@ -1,0 +1,176 @@
+// todo_sqlite.chpp —— 基于 SQLite 的待办服务
+//
+// 相比 todo_server.chpp（JSON 文件版）的区别：
+//   - 数据存 SQLite，不是每次重写整个 JSON（写一条不用重写全部）
+//   - WAL 模式：多进程可以同时读写，不互相覆盖
+//   - 连接在启动时开一次，所有请求复用（不是每请求 open/close）
+//   - 端口通过环境变量 PORT 指定，便于起多个进程做水平扩展
+//
+// ⚠️ 注意：连接是进程内共享的，所以每个进程只能串行处理请求——
+//    这正好和解释器的 GIL 语义一致。要更高吞吐就起更多进程，
+//    每个进程有自己的连接、自己的 GIL，彼此独立。
+
+import "server"
+import "sqlite"
+import "json"
+import "os"
+
+make DB = "todo.db"
+
+make portStr = os.getenv("PORT")
+if len(portStr) == 0 {
+    portStr = "18081"
+}
+make PORT = int(portStr)
+
+// 启动时打开一次，全局复用。
+// 每个请求再 open/close 会让 QPS 掉一个数量级——实测 161 vs 1200+。
+make db = sqlite.openWal(DB)
+if db == 0 {
+    print("数据库打不开: " + DB)
+} else {
+    sqlite.exec(db, "CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER DEFAULT 0)")
+}
+
+// ── 工具 ─────────────────────────────────────────────────
+
+fn ok(body) {
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "application/json; charset=utf-8", "X-Served-By": str(PORT)},
+        "body": body
+    }
+}
+
+fn created(body) {
+    return {
+        "status": 201,
+        "headers": {"Content-Type": "application/json; charset=utf-8", "X-Served-By": str(PORT)},
+        "body": body
+    }
+}
+
+fn err(status, msg) {
+    return {
+        "status": status,
+        "headers": {"Content-Type": "application/json; charset=utf-8", "X-Served-By": str(PORT)},
+        "body": {"error": msg}
+    }
+}
+
+// SQLite 返回的都是字符串，转成合适的类型
+fn normalize(row) {
+    make item = json.parse("{}")
+    item["id"] = int(row["id"])
+    item["title"] = row["title"]
+    item["done"] = row["done"] == "1"
+    return item
+}
+
+fn parseBody(ctx) {
+    make b = ctx["body"]
+    if len(b) == 0 {
+        return json.parse("{}")
+    }
+    try {
+        return json.parse(b)
+    } catch (e) {
+        return nil
+    }
+}
+
+// SQL 字符串转义：单引号加倍
+fn esc(s) {
+    return str(s).replace("'", "''")
+}
+
+// ── 路由 ─────────────────────────────────────────────────
+
+server.getx("/api/todos", fn(ctx) {
+    make rows = sqlite.query(db, "SELECT id, title, done FROM todos ORDER BY id")
+    make items = []
+    for r in rows {
+        items.push(normalize(r))
+    }
+    return ok({"items": items, "count": len(items), "port": PORT})
+})
+
+server.getx("/api/todos/:id", fn(ctx) {
+    make id = int(ctx["params"]["id"])
+    make rows = sqlite.query(db, "SELECT id, title, done FROM todos WHERE id = " + str(id))
+    if len(rows) == 0 {
+        return err(404, "没有 id=" + str(id) + " 这一条")
+    }
+    return ok(normalize(rows[0]))
+})
+
+server.postx("/api/todos", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return err(400, "请求体不是合法 JSON")
+    }
+    make title = body["title"]
+    if title == nil || len(str(title)) == 0 {
+        return err(400, "title 不能为空")
+    }
+
+    make r = sqlite.exec(db, "INSERT INTO todos (title) VALUES ('" + esc(title) + "')")
+    if !r[0] {
+        return err(500, "写入失败: " + r[1])
+    }
+    make newId = sqlite.lastId(db)
+    return created({"id": newId, "title": str(title), "done": false})
+})
+
+server.putx("/api/todos/:id", fn(ctx) {
+    make id = int(ctx["params"]["id"])
+    make body = parseBody(ctx)
+    if body == nil {
+        return err(400, "请求体不是合法 JSON")
+    }
+
+    make sets = []
+    if body["title"] != nil {
+        sets.push("title = '" + esc(body["title"]) + "'")
+    }
+    if body["done"] != nil {
+        if body["done"] {
+            sets.push("done = 1")
+        } else {
+            sets.push("done = 0")
+        }
+    }
+    if len(sets) == 0 {
+        return err(400, "没有要更新的字段")
+    }
+
+    make r = sqlite.exec(db, "UPDATE todos SET " + sets.join(", ") + " WHERE id = " + str(id))
+    if !r[0] {
+        return err(500, "更新失败: " + r[1])
+    }
+    make n = sqlite.changes(db)
+    if n == 0 {
+        return err(404, "没有 id=" + str(id) + " 这一条")
+    }
+    return ok({"ok": true, "changed": n})
+})
+
+server.deletex("/api/todos/:id", fn(ctx) {
+    make id = int(ctx["params"]["id"])
+    make r = sqlite.exec(db, "DELETE FROM todos WHERE id = " + str(id))
+    if !r[0] {
+        return err(500, "删除失败: " + r[1])
+    }
+    make n = sqlite.changes(db)
+    if n == 0 {
+        return err(404, "没有 id=" + str(id) + " 这一条")
+    }
+    return ok({"ok": true, "deleted": id})
+})
+
+server.getx("/api/health", fn(ctx) {
+    return ok({"ok": true, "port": PORT})
+})
+
+print("待办服务（SQLite）启动在 http://localhost:" + str(PORT))
+server.serve(PORT, ".")

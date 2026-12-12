@@ -1,0 +1,45 @@
+// 多进程并发写测试
+//
+// 用法（每个进程设不同的环境变量）：
+//   $env:WRITER_ID="1"; $env:WRITER_COUNT="200"; chpp run concurrent_writer.chpp
+//
+// 多个进程同时往同一个 SQLite 文件写，验证 WAL 模式下不会丢数据、不会报错。
+// 这是「多进程扩展」方案能否成立的前提。
+
+import "sqlite"
+import "os"
+
+make dbFile = "concurrent.db"
+
+make writerId = os.getenv("WRITER_ID")
+if len(writerId) == 0 {
+    writerId = "0"
+}
+make countStr = os.getenv("WRITER_COUNT")
+if len(countStr) == 0 {
+    countStr = "100"
+}
+make n = int(countStr)
+
+make db = sqlite.openWal(dbFile)
+if db == 0 {
+    print("[" + writerId + "] 打开失败")
+} else {
+    make okCount = 0
+    make failCount = 0
+    make lastErr = ""
+    make i = 0
+    while i < n {
+        make sql = "INSERT INTO logs (writer, seq) VALUES ('" + writerId + "', " + str(i) + ")"
+        make r = sqlite.exec(db, sql)
+        if r[0] {
+            okCount = okCount + 1
+        } else {
+            failCount = failCount + 1
+            lastErr = r[1]
+        }
+        i = i + 1
+    }
+    sqlite.close(db)
+    print("[" + writerId + "] 成功 " + str(okCount) + " / 失败 " + str(failCount) + " -> " + lastErr)
+}

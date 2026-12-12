@@ -1,0 +1,24 @@
+// 最小验证：能否通过 FFI 调通 Windows 自带的 SQLite
+//
+// winsqlite3.dll 是 Windows 10/11 系统自带的 SQLite，不需要额外安装。
+//
+// 注意 FFI 的返回值类型只有 int / float / double / ptr，
+// 没有 string —— C 函数返回的 char* 要当成 ptr 接，再用 ffi.str() 读。
+
+import "ffi"
+
+make lib = ffi.load("winsqlite3.dll")
+
+// 返回 const char* → 按 ptr 接，再用 ffi.str 读字符串
+lib.declare("sqlite3_libversion", "ptr")
+make versionPtr = lib.call("sqlite3_libversion")
+print("SQLite 版本: " + ffi.str(versionPtr))
+
+// open: 第一个参数是输出参数（sqlite3**），需要传一个"指针的指针"
+// 用 ffi.alloc 分一块内存放指针
+lib.declare("sqlite3_open", "int", "string", "ptr")
+lib.declare("sqlite3_exec", "int", "ptr", "str", "ptr", "ptr", "ptr")
+lib.declare("sqlite3_close", "int", "ptr")
+lib.declare("sqlite3_errmsg", "str", "ptr")
+
+print("FFI 调用链就绪")

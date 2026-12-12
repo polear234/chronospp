@@ -1,0 +1,157 @@
+// sqlite.chpp —— Chronospp 的 SQLite 封装
+//
+// 直接通过 FFI 调 Windows 自带的 winsqlite3.dll，不需要装任何东西。
+// Linux 改成 libsqlite3.so.0，macOS 改成 libsqlite3.dylib。
+//
+// 用法：
+//   import "sqlite"
+//   make db = sqlite.open("app.db")
+//   sqlite.exec(db, "CREATE TABLE ...")
+//   make rows = sqlite.query(db, "SELECT ...")
+//   sqlite.close(db)
+
+import "ffi"
+import "json"
+
+make lib = ffi.load("winsqlite3.dll")
+
+// ── 函数签名声明（只需一次）────────────────────────────────
+lib.declare("sqlite3_open", "int", "str", "ptr")
+lib.declare("sqlite3_close", "int", "int")
+lib.declare("sqlite3_exec", "int", "int", "str", "ptr", "ptr", "ptr")
+lib.declare("sqlite3_errmsg", "ptr", "int")
+lib.declare("sqlite3_libversion", "ptr")
+lib.declare("sqlite3_prepare_v2", "int", "int", "str", "int", "ptr", "ptr")
+lib.declare("sqlite3_step", "int", "int")
+lib.declare("sqlite3_finalize", "int", "int")
+lib.declare("sqlite3_column_count", "int", "int")
+lib.declare("sqlite3_column_name", "ptr", "int", "int")
+lib.declare("sqlite3_column_text", "ptr", "int", "int")
+lib.declare("sqlite3_column_int", "int", "int", "int")
+lib.declare("sqlite3_changes", "int", "int")
+lib.declare("sqlite3_last_insert_rowid", "int", "int")
+
+// SQLite 返回值常量
+const OK = 0
+const ROW = 100
+const DONE = 101
+
+// ── 基础操作 ───────────────────────────────────────────
+
+// 打开数据库，返回句柄（整数）。失败返回 0。
+fn open(path) {
+    make pp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_open", str(path), pp)
+    if rc != 0 {
+        return 0
+    }
+    return ffi.deref(pp)
+}
+
+// 关闭
+fn close(db) {
+    lib.call("sqlite3_close", db)
+}
+
+// 错误信息
+fn errmsg(db) {
+    return ffi.str(lib.call("sqlite3_errmsg", db))
+}
+
+// 版本
+fn version() {
+    return ffi.str(lib.call("sqlite3_libversion"))
+}
+
+// 执行不返回结果的语句（CREATE / INSERT / UPDATE / DELETE）
+fn exec(db, sql) {
+    make rc = lib.call("sqlite3_exec", db, str(sql), 0, 0, 0)
+    if rc != 0 {
+        return [false, errmsg(db)]
+    }
+    return [true, ""]
+}
+
+// 最近一次 INSERT 的自增 id
+fn lastId(db) {
+    return lib.call("sqlite3_last_insert_rowid", db)
+}
+
+// 最近一次语句影响的行数
+fn changes(db) {
+    return lib.call("sqlite3_changes", db)
+}
+
+// ── 查询 ───────────────────────────────────────────────
+//
+// 返回数组，每行是一个字典 {列名: 值}。
+// SQLite 是动态类型，这里统一按 TEXT 读，数字用 int() 转。
+//
+// ⚠️ 注意第 112 行用 json.parse("{}") 而不是 {} 来建空字典：
+//    Chronospp 目前把空字面量 {} 解析成空列表（见 parser.parseBraceLiteral，
+//    那是为兼容旧代码「用 {} 表示空列表」的有意设计），所以 {} 拿到的是
+//    ARRAY 而不是 HASH，往里写字符串键会报 "array index must be integer"。
+//    在语言层修掉这个歧义之前，建空字典要用 json.parse("{}") 或非空字面量。
+
+fn query(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    if rc != 0 {
+        return []
+    }
+    make stmt = ffi.deref(stmtPp)
+    if stmt == 0 {
+        return []
+    }
+
+    make ncol = lib.call("sqlite3_column_count", stmt)
+    make rows = []
+
+    while true {
+        make stepRc = lib.call("sqlite3_step", stmt)
+        if stepRc == DONE {
+            break
+        }
+        if stepRc != ROW {
+            break
+        }
+
+        // 用 json.parse("{}") 建真正的空字典，{} 会得到 ARRAY
+        make row = json.parse("{}")
+        make i = 0
+        while i < ncol {
+            make namePtr = lib.call("sqlite3_column_name", stmt, i)
+            make colName = ffi.str(namePtr)
+            make valPtr = lib.call("sqlite3_column_text", stmt, i)
+            if valPtr != 0 {
+                row[colName] = ffi.str(valPtr)
+            } else {
+                row[colName] = ""
+            }
+            i = i + 1
+        }
+        rows.push(row)
+    }
+
+    lib.call("sqlite3_finalize", stmt)
+    return rows
+}
+
+// ── 便利函数 ───────────────────────────────────────────
+
+// 打开并确保 WAL 模式（多进程并发读写的关键）
+fn openWal(path) {
+    make db = open(path)
+    if db == 0 {
+        return 0
+    }
+    // WAL 让读不阻塞写、写不阻塞读，是多进程共享的前提
+    exec(db, "PRAGMA journal_mode=WAL")
+    // 忙等 5 秒，避免多进程抢锁时立刻失败
+    exec(db, "PRAGMA busy_timeout=5000")
+    exec(db, "PRAGMA synchronous=NORMAL")
+    return db
+}
+
+// 注：Chronospp 的模块不需要显式 export，顶层定义自动可被 import 读到。
+// （对照 examples/math.chpp，它也没有 export 语句。）

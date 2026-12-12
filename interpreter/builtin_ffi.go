@@ -28,10 +28,35 @@ func (l *FfiLib) Inspect() string         { return "<ffi lib " + l.Name + ">" }
 type FfiPtr struct {
 	Addr   uint64
 	Length int   // 字节数（0 表示未知）
+	// keepAlive 持有底层 buffer 的引用，防止 Go 的 GC 把被指针指向的内存回收。
+	//
+	// 为什么必须有它：之前 ffi.ptr 和 ffiCallInt 都是在函数内 make 一个 []byte，
+	// 把 &buf[0] 交给 C 之后就撒手不管了。函数返回后这块内存随时可能被回收，
+	// C 那边持有的就是悬空指针——压力够大就会读到乱码或直接崩。
+	// 把 buffer 挂在 FfiPtr 上，只要脚本还拿着这个指针，内存就活着。
+	keepAlive []byte
 }
 
 func (p *FfiPtr) Type() object.ObjectType { return "FFI_PTR" }
 func (p *FfiPtr) Inspect() string         { return fmt.Sprintf("<ptr 0x%x>", p.Addr) }
+
+// ffiKeepAlive 保存所有交给 C 的临时 buffer。
+//
+// 有些调用点拿不到 FfiPtr（比如 lib.call 的字符串参数是当场转换的），
+// 那些 buffer 没有地方挂，就统一塞进这个全局表。
+// 代价是内存只增不减，但 FFI 调用本身不是热路径，而且每次分配都很小；
+// 比起悬空指针导致随机崩溃，这个取舍是值得的。
+var (
+	ffiKeepMu   sync.Mutex
+	ffiKeepList [][]byte
+)
+
+// ffiRetain 把一个 buffer 记到全局保活表里
+func ffiRetain(b []byte) {
+	ffiKeepMu.Lock()
+	ffiKeepList = append(ffiKeepList, b)
+	ffiKeepMu.Unlock()
+}
 
 // ffiDlopen 加载动态库（平台相关，见 builtin_ffi_unix.go / _windows.go）
 // ffiDlsym 查找符号（平台相关）
@@ -71,7 +96,12 @@ func newFfiModule() *object.Module {
 			s := args[0].Inspect()
 			cstr := make([]byte, len(s)+1)
 			copy(cstr, s)
-			return &FfiPtr{Addr: uint64(uintptr(unsafe.Pointer(&cstr[0])))}
+			// buffer 挂在 FfiPtr 上，脚本只要还拿着这个指针，底层内存就不会被回收
+			return &FfiPtr{
+				Addr:      uint64(uintptr(unsafe.Pointer(&cstr[0]))),
+				Length:    len(cstr),
+				keepAlive: cstr,
+			}
 		},
 	})
 
@@ -109,6 +139,39 @@ func newFfiModule() *object.Module {
 		},
 	})
 
+	// ffi.deref(ptr) → 从指针读一个机器字（64 位），返回整数
+	//
+	// 为什么需要它：很多 C API 用「输出参数」返回句柄，
+	// 例如 sqlite3_open 签名是 int sqlite3_open(const char*, sqlite3**)——
+	// 第二个参数是**指针的指针**，调用方先分配 8 字节，函数把 sqlite3*
+	// 写进去，之后再把这个值读出来当句柄用。
+	// 没有 ffi.deref 就拿不到这个句柄，整个 SQLite 就没法往下做。
+	env.Define("deref", &object.Builtin{
+		Fn: func(args ...object.Object) object.Object {
+			if len(args) < 1 {
+				return newError("ffi.deref 需要一个指针")
+			}
+			var addr uint64
+			switch p := args[0].(type) {
+			case *FfiPtr:
+				addr = p.Addr
+			case *object.Integer:
+				addr = uint64(p.Value)
+			default:
+				return newError("ffi.deref 参数要是指针或整数地址")
+			}
+			if addr == 0 {
+				return newError("ffi.deref 收到空指针")
+			}
+			// 按机器字读（Windows x64 指针 8 字节）。
+			// 沿用 ffi.str 的写法：用 unsafe.Add(unsafe.Pointer(nil), addr) 构造目标地址，
+			// 避免 vet 报 "possible misuse of unsafe.Pointer"——
+			// 直接把 uintptr 转 unsafe.Pointer 会被判定不安全，因为 GC 可能在转换间隙移动对象。
+			word := *(*uint64)(unsafe.Add(unsafe.Pointer(nil), addr))
+			return &object.Integer{Value: int64(word)}
+		},
+	})
+
 	// ffi.alloc(size) 分配内存
 	env.Define("alloc", &object.Builtin{
 		Fn: func(args ...object.Object) object.Object {
@@ -121,8 +184,9 @@ func newFfiModule() *object.Module {
 			}
 			buf := make([]byte, size)
 			return &FfiPtr{
-				Addr:   uint64(uintptr(unsafe.Pointer(&buf[0]))),
-				Length: int(size),
+				Addr:      uint64(uintptr(unsafe.Pointer(&buf[0]))),
+				Length:    int(size),
+				keepAlive: buf, // buffer 挂在这里，脚本拿着指针期间内存不会被回收
 			}
 		},
 	})
@@ -259,6 +323,9 @@ func ffiCallInt(sym uintptr, name string, args []object.Object) object.Object {
 			// 字符串 → C 字符串指针
 			cstr := make([]byte, len(v.Value)+1)
 			copy(cstr, v.Value)
+			// 必须保活：C 函数可能保存这个指针（例如 sqlite3_open 会记住路径），
+			// 如果只放在栈上，函数返回后随时会被 GC 回收，变成悬空指针。
+			ffiRetain(cstr)
 			rawArgs[i] = uintptr(unsafe.Pointer(&cstr[0]))
 		case *FfiPtr:
 			rawArgs[i] = uintptr(v.Addr)
