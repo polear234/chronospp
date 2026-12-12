@@ -1,0 +1,192 @@
+// todo_server.chpp —— Chronospp 全栈示例：后端
+//
+// 一个完整的 CRUD 服务：
+//   GET    /api/todos          列出全部
+//   GET    /api/todos/:id      取一条
+//   POST   /api/todos          新建
+//   PUT    /api/todos/:id      改一条
+//   DELETE /api/todos/:id      删一条
+//
+// 持久化用 json 文件，前端由 server.serve 的静态目录提供。
+//
+// 这个例子存在的意义：验证 Chronospp 能不能写一个真正可用的 Web 后端。
+// 性能数据见 docs/FULLSTACK.md。
+
+import "server"
+import "json"
+import "fs"
+
+const DB = "todos.json"
+const PORT = 18081
+
+// ── 存储层 ────────────────────────────────────────────────
+
+// 读全部。文件不存在时返回空数组。
+fn loadAll() {
+    if !fs.exists(DB) {
+        return []
+    }
+    make raw = fs.read(DB)
+    if len(raw) == 0 {
+        return []
+    }
+    return json.parse(raw)
+}
+
+// 写全部
+fn saveAll(items) {
+    fs.write(DB, json.stringify(items))
+    return nil
+}
+
+// 下一个 id：现有最大值 + 1
+fn nextId(items) {
+    make maxId = 0
+    for t in items {
+        if t["id"] > maxId {
+            maxId = t["id"]
+        }
+    }
+    return maxId + 1
+}
+
+// ── 工具函数 ──────────────────────────────────────────────
+
+// 统一 JSON 响应
+fn ok(body) {
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "application/json; charset=utf-8"},
+        "body": body
+    }
+}
+
+fn created(body) {
+    return {
+        "status": 201,
+        "headers": {"Content-Type": "application/json; charset=utf-8"},
+        "body": body
+    }
+}
+
+fn err(status, msg) {
+    return {
+        "status": status,
+        "headers": {"Content-Type": "application/json; charset=utf-8"},
+        "body": {"error": msg}
+    }
+}
+
+// 把 body 字符串当 JSON 解析；失败返回空对象
+fn parseBody(ctx) {
+    make b = ctx["body"]
+    if len(b) == 0 {
+        return {}
+    }
+    try {
+        return json.parse(b)
+    } catch (e) {
+        return nil
+    }
+}
+
+// ── 路由 ──────────────────────────────────────────────────
+
+// 列表
+server.getx("/api/todos", fn(ctx) {
+    make items = loadAll()
+    return ok({"items": items, "count": len(items)})
+})
+
+// 单条
+server.getx("/api/todos/:id", fn(ctx) {
+    make id = int(ctx["params"]["id"])
+    make items = loadAll()
+    for t in items {
+        if t["id"] == id {
+            return ok(t)
+        }
+    }
+    return err(404, "没有 id=" + str(id) + " 这一条")
+})
+
+// 新建
+server.postx("/api/todos", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return err(400, "请求体不是合法 JSON")
+    }
+    make title = body["title"]
+    if title == nil || len(str(title)) == 0 {
+        return err(400, "title 不能为空")
+    }
+
+    make items = loadAll()
+    make item = {
+        "id": nextId(items),
+        "title": str(title),
+        "done": false
+    }
+    items.push(item)
+    saveAll(items)
+    return created(item)
+})
+
+// 更新
+server.putx("/api/todos/:id", fn(ctx) {
+    make id = int(ctx["params"]["id"])
+    make body = parseBody(ctx)
+    if body == nil {
+        return err(400, "请求体不是合法 JSON")
+    }
+
+    make items = loadAll()
+    make found = false
+    for i in range(0, len(items)) {
+        if items[i]["id"] == id {
+            if body["title"] != nil {
+                items[i]["title"] = str(body["title"])
+            }
+            if body["done"] != nil {
+                items[i]["done"] = body["done"]
+            }
+            found = true
+        }
+    }
+    if !found {
+        return err(404, "没有 id=" + str(id) + " 这一条")
+    }
+    saveAll(items)
+    return ok({"ok": true})
+})
+
+// 删除
+server.deletex("/api/todos/:id", fn(ctx) {
+    make id = int(ctx["params"]["id"])
+    make items = loadAll()
+    make kept = []
+    make found = false
+    for t in items {
+        if t["id"] == id {
+            found = true
+        } else {
+            kept.push(t)
+        }
+    }
+    if !found {
+        return err(404, "没有 id=" + str(id) + " 这一条")
+    }
+    saveAll(kept)
+    return ok({"ok": true, "deleted": id})
+})
+
+// 健康检查
+server.getx("/api/health", fn(ctx) {
+    return ok({"ok": true, "version": "1.0.0"})
+})
+
+print("待办清单服务启动在 http://localhost:" + str(PORT))
+print("前端页面: http://localhost:" + str(PORT) + "/")
+print("API 列表: http://localhost:" + str(PORT) + "/api/todos")
+
+server.serve(PORT, ".")

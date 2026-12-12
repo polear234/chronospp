@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待办清单 — Chronospp 全栈示例</title>
+<style>
+  :root {
+    --bg: #0d1117; --fg: #e6edf3; --dim: #8b949e;
+    --card: #161b22; --border: #30363d; --accent: #3ddcae;
+    --danger: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 16px;
+    background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: var(--dim); font-size: .85rem; margin-bottom: 24px; }
+  .sub code { background: var(--card); padding: 1px 6px; border-radius: 4px; }
+
+  .add {
+    display: flex; gap: 8px; margin-bottom: 20px;
+  }
+  .add input {
+    flex: 1; padding: 11px 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--card);
+    color: var(--fg); font-size: .95rem; font-family: inherit;
+  }
+  .add input:focus { outline: none; border-color: var(--accent); }
+  .add button {
+    padding: 11px 22px; border-radius: 8px; border: none;
+    background: var(--accent); color: #04140f;
+    font-size: .95rem; font-weight: 600; cursor: pointer;
+    font-family: inherit;
+  }
+  .add button:hover { background: #4ff0bf; }
+  .add button:disabled { opacity: .5; cursor: not-allowed; }
+
+  ul { list-style: none; padding: 0; margin: 0; }
+  li {
+    display: flex; align-items: center; gap: 12px;
+    padding: 13px 16px; margin-bottom: 8px;
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 9px;
+    transition: border-color .15s, opacity .2s;
+  }
+  li:hover { border-color: #3d444d; }
+  li.done .title { text-decoration: line-through; color: var(--dim); }
+  li input[type=checkbox] {
+    width: 19px; height: 19px; accent-color: var(--accent);
+    cursor: pointer; flex-shrink: 0;
+  }
+  .title { flex: 1; font-size: .95rem; word-break: break-word; }
+  .del {
+    border: none; background: transparent; color: var(--dim);
+    font-size: 1.2rem; cursor: pointer; padding: 0 6px;
+    line-height: 1; flex-shrink: 0;
+  }
+  .del:hover { color: var(--danger); }
+
+  .empty { color: var(--dim); text-align: center; padding: 40px 0; font-size: .9rem; }
+  .msg {
+    margin-top: 16px; padding: 10px 14px; border-radius: 7px;
+    font-size: .85rem; display: none;
+  }
+  .msg.err { background: rgba(248,81,73,.12); color: var(--danger); display: block; }
+  .msg.info { background: rgba(61,220,174,.1); color: var(--accent); display: block; }
+
+  .perf {
+    margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--border);
+    color: var(--dim); font-size: .8rem;
+  }
+  .perf b { color: var(--fg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>待办清单</h1>
+  <div class="sub">
+    Chronospp 全栈示例 · 后端 <code>server</code> 模块 · 数据存 <code>todos.json</code>
+  </div>
+
+  <div class="add">
+    <input id="input" type="text" placeholder="要做点什么…" autocomplete="off">
+    <button id="add">添加</button>
+  </div>
+
+  <ul id="list"></ul>
+  <div class="empty" id="empty" style="display:none">还没有待办，加一条试试。</div>
+  <div class="msg" id="msg"></div>
+
+  <div class="perf">
+    上次请求耗时：<b id="cost">—</b>
+    · 全部接口都在本机，数字是真实往返时间
+  </div>
+</div>
+
+<script>
+(function () {
+  var listEl = document.getElementById('list');
+  var emptyEl = document.getElementById('empty');
+  var inputEl = document.getElementById('input');
+  var addBtn = document.getElementById('add');
+  var msgEl = document.getElementById('msg');
+  var costEl = document.getElementById('cost');
+
+  function showMsg(text, kind) {
+    msgEl.textContent = text;
+    msgEl.className = 'msg ' + (kind || 'info');
+    if (kind !== 'err') {
+      setTimeout(function () { msgEl.className = 'msg'; }, 2200);
+    }
+  }
+
+  // 包一层：记录往返耗时，顺便统一错误处理
+  function api(method, path, body) {
+    var t0 = performance.now();
+    var opt = { method: method, headers: {} };
+    if (body !== undefined) {
+      opt.headers['Content-Type'] = 'application/json; charset=utf-8';
+      opt.body = JSON.stringify(body);
+    }
+    return fetch(path, opt)
+      .then(function (r) {
+        var ms = performance.now() - t0;
+        costEl.textContent = ms.toFixed(1) + ' ms';
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+          return j;
+        });
+      })
+      .catch(function (e) {
+        costEl.textContent = '失败';
+        throw e;
+      });
+  }
+
+  function render(items) {
+    listEl.innerHTML = '';
+    emptyEl.style.display = items.length === 0 ? 'block' : 'none';
+
+    items.forEach(function (t) {
+      var li = document.createElement('li');
+      if (t.done) li.className = 'done';
+
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!t.done;
+      cb.addEventListener('change', function () {
+        api('PUT', '/api/todos/' + t.id, { done: cb.checked })
+          .then(refresh)
+          .catch(function (e) { showMsg('更新失败：' + e.message, 'err'); });
+      });
+
+      var span = document.createElement('span');
+      span.className = 'title';
+      span.textContent = t.title;
+
+      var del = document.createElement('button');
+      del.className = 'del';
+      del.textContent = '×';
+      del.title = '删除';
+      del.addEventListener('click', function () {
+        api('DELETE', '/api/todos/' + t.id)
+          .then(refresh)
+          .catch(function (e) { showMsg('删除失败：' + e.message, 'err'); });
+      });
+
+      li.appendChild(cb);
+      li.appendChild(span);
+      li.appendChild(del);
+      listEl.appendChild(li);
+    });
+  }
+
+  function refresh() {
+    return api('GET', '/api/todos').then(function (j) {
+      render(j.items || []);
+    });
+  }
+
+  function add() {
+    var title = inputEl.value.trim();
+    if (!title) return;
+    addBtn.disabled = true;
+    api('POST', '/api/todos', { title: title })
+      .then(function () {
+        inputEl.value = '';
+        return refresh();
+      })
+      .catch(function (e) { showMsg('添加失败：' + e.message, 'err'); })
+      .then(function () { addBtn.disabled = false; });
+  }
+
+  addBtn.addEventListener('click', add);
+  inputEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') add();
+  });
+
+  refresh().catch(function (e) {
+    showMsg('加载失败：' + e.message, 'err');
+  });
+})();
+</script>
+</body>
+</html>
