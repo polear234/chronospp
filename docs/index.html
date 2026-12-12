@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Chronospp 下载</title>
+<title>下载 Chronospp</title>
 <style>
   :root {
     --bg: #0d1117; --fg: #e6edf3; --dim: #8b949e;
@@ -17,8 +17,8 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
     line-height: 1.6;
   }
-  .wrap { max-width: 900px; margin: 0 auto; padding: 48px 20px 80px; }
-  header { text-align: center; margin-bottom: 40px; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 48px 20px 80px; }
+  header { text-align: center; margin-bottom: 36px; }
   h1 { font-size: 2.2rem; margin: 0 0 8px; letter-spacing: -0.5px; }
   h1 .ver {
     font-size: 0.9rem; font-weight: 400; color: var(--accent);
@@ -33,7 +33,7 @@
     text-transform: uppercase; letter-spacing: 1.2px; font-weight: 600;
   }
 
-  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 
   .card {
     background: var(--card); border: 1px solid var(--border);
@@ -43,31 +43,46 @@
   .card:hover { border-color: var(--accent-dim); transform: translateY(-2px); }
   .card .os { font-weight: 600; font-size: 1.05rem; margin-bottom: 4px; }
   .card .arch { color: var(--dim); font-size: 0.85rem; margin-bottom: 12px; }
-  .card a {
-    display: inline-block; margin: 3px 6px 3px 0;
-    padding: 7px 14px; border-radius: 6px; text-decoration: none;
-    font-size: 0.9rem; font-weight: 500;
-    background: var(--accent-dim); color: #04140f;
+
+  /* 推荐项：大按钮，单独一行 */
+  .card a.rec {
+    display: block; width: 100%; text-align: center;
+    padding: 11px 16px; border-radius: 8px; text-decoration: none;
+    font-size: 0.98rem; font-weight: 600; margin-bottom: 8px;
+    background: var(--accent); color: #04140f;
     transition: background .15s;
   }
-  .card a:hover { background: var(--accent); }
+  .card a.rec:hover { background: #4ff0bf; }
+  .card a.rec .sub { display: block; font-size: .76rem; font-weight: 400; opacity: .7; margin-top: 2px; }
+
+  /* 次要项：小按钮 */
+  .alts { display: flex; flex-wrap: wrap; gap: 6px; }
   .card a.alt {
+    padding: 6px 12px; border-radius: 6px; text-decoration: none;
+    font-size: 0.85rem; font-weight: 500;
     background: transparent; color: var(--accent);
     border: 1px solid var(--border);
+    transition: border-color .15s, background .15s;
   }
   .card a.alt:hover { border-color: var(--accent); background: rgba(61,220,174,.08); }
 
   .mirror {
-    background: rgba(210,153,34,.08); border: 1px solid rgba(210,153,34,.3);
+    background: rgba(61,220,174,.06); border: 1px solid rgba(61,220,174,.25);
     border-radius: 8px; padding: 14px 18px; margin: 24px 0;
     font-size: 0.9rem; color: var(--dim);
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   }
-  .mirror b { color: var(--warn); }
+  .mirror b { color: var(--accent); }
   .mirror code {
     background: rgba(0,0,0,.35); padding: 2px 7px; border-radius: 4px;
     font-family: ui-monospace, Consolas, monospace; font-size: 0.85em;
-    color: var(--fg); word-break: break-all;
+    color: var(--fg);
   }
+  .switch {
+    display: inline-flex; align-items: center; gap: 8px;
+    cursor: pointer; user-select: none; font-size: .85rem;
+  }
+  .switch input { accent-color: var(--accent); cursor: pointer; }
 
   pre {
     background: var(--card); border: 1px solid var(--border);
@@ -99,7 +114,7 @@
   </div>
 
   <header>
-    <h1>Chronospp <span class="ver" id="ver">v2.3.0</span></h1>
+    <h1>Chronospp <span class="ver" id="ver">v2.4.0</span></h1>
     <p class="tagline">
       <b>一门能回退时间的编程语言</b><br>
       变量记住自己的历史 · 事务自动回滚 · 时间点快照
@@ -107,66 +122,83 @@
   </header>
 
   <div class="mirror">
-    <b>国内下载慢？</b> 在下面的链接前加 <code>https://gh-proxy.com/</code> 即可加速。<br>
-    例：<code id="mirror-demo">https://gh-proxy.com/https://github.com/…</code>
+    <div>
+      <b>已默认走 gh-proxy 加速</b>，无需手动处理。
+    </div>
+    <label class="switch">
+      <input type="checkbox" id="accel" checked>
+      使用加速（国内推荐）
+    </label>
   </div>
 
-  <h2>Windows</h2>
+  <h2>推荐安装</h2>
   <div class="grid">
     <div class="card">
-      <div class="os">Windows x64</div>
-      <div class="arch">绝大多数电脑</div>
-      <a data-asset="chpp-windows-amd64.exe">直接运行 .exe</a>
-      <a data-asset="chpp-2.3.0-windows-amd64.zip" class="alt">ZIP</a>
-      <a data-asset="chpp-2.3.0-windows-amd64.msi" class="alt">MSI</a>
+      <div class="os">Windows</div>
+      <div class="arch">x64 · 绝大多数电脑</div>
+      <a class="rec" data-asset="chpp-{ver}-windows-amd64.msi">
+        Windows 安装包（MSI）
+        <span class="sub">双击安装，自动加入 PATH</span>
+      </a>
+      <div class="alts">
+        <a class="alt" data-asset="chpp-windows-amd64.exe">免安装 exe</a>
+        <a class="alt" data-asset="chpp-{ver}-windows-amd64.zip">ZIP</a>
+      </div>
     </div>
+    <div class="card">
+      <div class="os">Linux</div>
+      <div class="arch">amd64 · Debian / Ubuntu</div>
+      <a class="rec" data-asset="chpp_{ver}_amd64.deb">
+        Debian 安装包（.deb）
+        <span class="sub">sudo dpkg -i 即可安装</span>
+      </a>
+      <div class="alts">
+        <a class="alt" data-asset="chpp-linux-amd64">单文件二进制</a>
+      </div>
+    </div>
+  </div>
+
+  <h2>其他平台与架构</h2>
+  <div class="grid">
     <div class="card">
       <div class="os">Windows ARM64</div>
       <div class="arch">骁龙本 / Surface Pro X</div>
-      <a data-asset="chpp-windows-arm64.exe">直接运行 .exe</a>
-      <a data-asset="chpp-2.3.0-windows-arm64.zip" class="alt">ZIP</a>
-      <a data-asset="chpp-2.3.0-windows-arm64.msi" class="alt">MSI</a>
-    </div>
-  </div>
-
-  <h2>Linux</h2>
-  <div class="grid">
-    <div class="card">
-      <div class="os">Linux x64</div>
-      <div class="arch">amd64</div>
-      <a data-asset="chpp-linux-amd64">二进制</a>
-      <a data-asset="chpp_2.3.0_amd64.deb" class="alt">.deb</a>
+      <a class="rec" data-asset="chpp-{ver}-windows-arm64.msi">
+        Windows 安装包（MSI）
+        <span class="sub">ARM64 专用</span>
+      </a>
+      <div class="alts">
+        <a class="alt" data-asset="chpp-windows-arm64.exe">免安装 exe</a>
+        <a class="alt" data-asset="chpp-{ver}-windows-arm64.zip">ZIP</a>
+      </div>
     </div>
     <div class="card">
       <div class="os">Linux ARM64</div>
-      <div class="arch">aarch64</div>
-      <a data-asset="chpp-linux-arm64">二进制</a>
-      <a data-asset="chpp_2.3.0_arm64.deb" class="alt">.deb</a>
-    </div>
-  </div>
-
-  <h2>macOS</h2>
-  <div class="grid">
-    <div class="card">
-      <div class="os">macOS Intel</div>
-      <div class="arch">x86_64</div>
-      <a data-asset="chpp-darwin-amd64">二进制</a>
+      <div class="arch">aarch64 · 树莓派等</div>
+      <a class="rec" data-asset="chpp_{ver}_arm64.deb">
+        Debian 安装包（.deb）
+        <span class="sub">ARM64 专用</span>
+      </a>
+      <div class="alts">
+        <a class="alt" data-asset="chpp-linux-arm64">单文件二进制</a>
+      </div>
     </div>
     <div class="card">
-      <div class="os">macOS Apple Silicon</div>
-      <div class="arch">M1 / M2 / M3 / M4</div>
-      <a data-asset="chpp-darwin-arm64">二进制</a>
+      <div class="os">macOS</div>
+      <div class="arch">Apple Silicon / Intel</div>
+      <div class="alts" style="margin-top:4px">
+        <a class="alt" data-asset="chpp-darwin-arm64">Apple Silicon</a>
+        <a class="alt" data-asset="chpp-darwin-amd64">Intel</a>
+      </div>
     </div>
-  </div>
-
-  <h2>Android</h2>
-  <div class="grid">
     <div class="card">
-      <div class="os">Chronospp IDE</div>
-      <div class="arch">手机上的编辑器，可把脚本编译成 APK</div>
-      <a data-asset="chronos-ide-2.3.0.apk">下载 APK</a>
-      <a data-asset="chpp-android-arm64" class="alt">命令行版</a>
-      <a data-asset="chpp-android-2.3.0.tar.gz" class="alt">完整包</a>
+      <div class="os">Android</div>
+      <div class="arch">手机上写代码，可直接编译 APK</div>
+      <div class="alts" style="margin-top:4px">
+        <a class="alt" data-asset="chronos-ide-{ver}.apk">IDE（APK）</a>
+        <a class="alt" data-asset="chpp-android-arm64">命令行版</a>
+        <a class="alt" data-asset="chpp-android-{ver}.tar.gz">完整包</a>
+      </div>
     </div>
   </div>
 
@@ -206,33 +238,39 @@ sha256sum -c SHA256SUMS.txt</pre>
 </div>
 
 <script>
-// 从 GitHub API 拿最新版本，失败就用页面里写死的版本号。
-// 这样发新版不用改这个页面。
 (function () {
   var OWNER = 'polear234', REPO = 'chronospp';
-  var TAG = 'v2.3.0';           // 兜底
-  var BASE = 'https://github.com/' + OWNER + '/' + REPO + '/releases/download/';
+  var TAG = 'v2.4.0';                    // 兜底（发新版时同步改这里）
+  var GH  = 'https://github.com/' + OWNER + '/' + REPO + '/releases/download/';
+  var PROXY = 'https://gh-proxy.com/';
+  var accelBox = document.getElementById('accel');
+
+  function base() {
+    // 勾选加速时，把 gh-proxy 前缀加在整个 GitHub URL 前面
+    return (accelBox && accelBox.checked ? PROXY : '') + GH;
+  }
 
   function apply(tag) {
     TAG = tag || TAG;
+    var ver = TAG.replace(/^v/, '');
     document.getElementById('ver').textContent = TAG;
 
     document.querySelectorAll('[data-asset]').forEach(function (a) {
-      var name = a.getAttribute('data-asset');
-      a.href = BASE + TAG + '/' + name;
+      var name = a.getAttribute('data-asset').replace(/\{ver\}/g, ver);
+      a.href = base() + TAG + '/' + name;
       a.rel = 'noopener';
     });
-    document.getElementById('sums').href = BASE + TAG + '/SHA256SUMS.txt';
-    document.getElementById('mirror-demo').textContent =
-      'https://gh-proxy.com/' + BASE + TAG + '/chpp-windows-amd64.exe';
+    document.getElementById('sums').href = base() + TAG + '/SHA256SUMS.txt';
   }
 
   apply(TAG);
+  if (accelBox) accelBox.addEventListener('change', function () { apply(TAG); });
 
+  // 从 GitHub API 取最新 tag；失败就沿用兜底版本，不影响页面可用
   fetch('https://api.github.com/repos/' + OWNER + '/' + REPO + '/releases/latest')
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (j) { if (j && j.tag_name) apply(j.tag_name); })
-    .catch(function () { /* 离线就用兜底版本 */ });
+    .catch(function () { /* 离线时保持兜底 */ });
 })();
 </script>
 </body>
