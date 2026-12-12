@@ -1,2 +1,5 @@
 ﻿todos.json
+todos_go.json
 bench.exe
+*.exe
+_goserver/goserver

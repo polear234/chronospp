@@ -41,6 +41,27 @@ var gil sync.Mutex
 // 防止「入口点没加锁但 runParallel 尝试释放」的 panic。
 var gilHeld atomic.Bool
 
+// parallelDepth 记录当前有多少个并行任务在跑（start() 派生的）。
+//
+// 用途：解读器在 GIL 下**本来就是串行**的，普通脚本根本不会有两个 goroutine
+// 同时摸同一个 Environment。但 start() 会派生真正的 goroutine，此时环境锁必须生效。
+//
+// 所以 Environment 的读写锁按这个标志决定是否真的加：
+//   - 单线程（绝大多数情况）：parallelDepth == 0，跳过锁，省掉 RWMutex 的全部开销
+//   - 有并行任务：锁照常工作，语义不变
+//
+// 注意这是「全局」标志而不是 per-goroutine：它偏保守——只要有任何并行任务存在，
+// 所有环境都加锁。宁可多加点锁，也不能在并行时漏锁。
+var parallelDepth atomic.Int32
+
+// EnterParallel / ExitParallel 由 start() 的并行分支成对调用。
+// Enter 之后环境锁才开始真正加锁，Exit 之后恢复无锁快路径。
+func EnterParallel() { parallelDepth.Add(1) }
+func ExitParallel()  { parallelDepth.Add(-1) }
+
+// InParallel 报告当前是否存在并行任务。环境锁据此决定走不加锁的快路径。
+func InParallel() bool { return parallelDepth.Load() > 0 }
+
 // AcquireGIL 获取解释器锁。任务开始执行脚本前调用。
 func AcquireGIL() {
 	gil.Lock()

@@ -134,7 +134,17 @@ func listenServer(args []object.Object, staticDir *string) object.Object {
 	handler := buildMux(routes, staticDir)
 
 	fmt.Printf("监听 http://localhost:%d（%d 个路由）\n", port.Value, len(routes))
-	if err := http.ListenAndServe(fmt.Sprintf(":%d", port.Value), handler); err != nil {
+
+	// ListenAndServe 会一直阻塞。它必须**在释放 GIL 的状态下**运行：
+	//   - 否则整个解释器被一个阻塞调用占住，请求处理函数永远取不到 GIL（死锁）；
+	//   - 请求处理函数自己会 AcquireGIL（见 server_hook_nojs.go），
+	//     所以脚本层的并发语义仍然是串行的，不会出现两个请求同时改同一个全局变量。
+	released := object.TryReleaseGIL()
+	err := http.ListenAndServe(fmt.Sprintf(":%d", port.Value), handler)
+	if released {
+		object.AcquireGIL()
+	}
+	if err != nil {
 		return newError("server.listen 失败: %v", err)
 	}
 	return NIL

@@ -121,6 +121,13 @@ func runParallel(tasks []startTask, env *object.Environment) object.Object {
 		}
 	}()
 
+	// 告诉 Environment：从现在起是真并发。
+	// 环境锁（envMutex）平时是空操作，这里置位后才真正生效——
+	// 否则多个任务同时写共享的全局变量会触发 runtime 级 fatal。
+	// 放在 goroutine 启动之前，确保每个任务跑起来时锁已经在工作。
+	object.EnterParallel()
+	defer object.ExitParallel()
+
 	for i, task := range tasks {
 		go func(idx int, t startTask) {
 			defer wg.Done()

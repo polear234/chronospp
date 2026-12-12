@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"chronospp/ast"
 )
@@ -573,6 +574,53 @@ func RestoreSnapshot(target Object, snap *Snapshot) {
 // start() 的并行任务如果共享同一个环境（写同一个全局变量），
 // 会触发 Go 运行时的 "fatal error: concurrent map writes"。
 // 所以这里给每个 Environment 自带一把读写锁。
+
+// maxEnvHistory 是 Environment.history 每个变量最多保留的步数。
+//
+// 与 Traveller 的 DefaultMaxHistory 保持一致：回滚超过 100 步的用法基本不存在，
+// 而循环里反复赋值会让历史无限增长，长时间运行会把内存吃光。
+const maxEnvHistory = 100
+
+// envMutex 是 Environment 用的锁。
+//
+// 为什么不是直接用 sync.RWMutex：
+// 解释器在 GIL 下本来就是串行执行的，普通脚本不可能有两个 goroutine
+// 同时摸同一个 Environment。只有 start() 派生的并行任务才是真并发。
+//
+// 所以这里按 InParallel 决定是否真的加锁：
+// 单线程（绝大多情况）完全跳过锁，省掉 RWMutex 的全部开销
+// （pprof 上 SetChecked 里的 RWMutex.Lock 占了约 9 个百分点）。
+// 有并行任务时内部照常用 sync.RWMutex，语义与改动前完全一致。
+//
+// 偏保守：只要任何并行任务存在，所有环境都加锁。宁可多加点，不能在并行时漏锁。
+type envMutex struct {
+	mu sync.RWMutex
+}
+
+func (m *envMutex) Lock() {
+	if InParallel() {
+		m.mu.Lock()
+	}
+}
+
+func (m *envMutex) Unlock() {
+	if InParallel() {
+		m.mu.Unlock()
+	}
+}
+
+func (m *envMutex) RLock() {
+	if InParallel() {
+		m.mu.RLock()
+	}
+}
+
+func (m *envMutex) RUnlock() {
+	if InParallel() {
+		m.mu.RUnlock()
+	}
+}
+
 type Environment struct {
 	store    map[string]Object
 	consts   map[string]bool     // 标记常量，赋值时拒绝
@@ -582,7 +630,8 @@ type Environment struct {
 
 	// mu 保护上面四个 map。读写 map 时必须持有。
 	// 注意：findScope 会递归到 outer，outer 有自己的锁，不会自锁。
-	mu sync.RWMutex
+	// 单线程执行时 envMutex 是空操作（见其定义），并行任务时才真正加锁。
+	mu envMutex
 
 	// overloads 函数重载表：函数名 → 签名 → 函数
 	// 签名格式："int,int"、"string"、"any,any"（无类型参数记作 any）
@@ -593,6 +642,13 @@ type Environment struct {
 
 	// cancelCheck 非空时，循环体每轮检查一次；返回 true 表示该任务已被取消
 	cancelCheck func() bool
+	// hasCancel 表示这条环境链（含 outer）上有没有挂过 cancelCheck。
+	// 用来让 Canceled() 在普通脚本里一次判断就返回，不用递归整条链。
+	//
+	// 用 atomic.Bool 而不是裸 bool：并行任务里 SetCancelCheck / NewEnclosedEnvironment
+	// 会在不同 goroutine 上读写它，裸 bool 会被 race detector 判定为数据竞争
+	// （实测确实报了 DATA RACE）。
+	hasCancel atomic.Bool
 
 	// out 非空时，这个环境的 print 输出写到它而不是全局 outputWriter。
 	// start() 给每个任务挂一个独立的 bytes.Buffer，任务结束后按顺序整段输出，
@@ -643,6 +699,8 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 	if outer != nil {
 		env.ImportDir = outer.ImportDir
 		env.ImportChain = outer.ImportChain
+		// 继承「链上是否挂了取消检查」，让 Canceled() 的快速路径不会漏判。
+		env.hasCancel.Store(outer.hasCancel.Load())
 	}
 	return env
 }
@@ -665,22 +723,38 @@ func (e *Environment) findScope(name string) *Environment {
 }
 
 // SetCancelCheck 给环境挂上取消检查（由 start() 的并行任务设置）
-func (e *Environment) SetCancelCheck(f func() bool) { e.cancelCheck = f }
+func (e *Environment) SetCancelCheck(f func() bool) {
+	e.cancelCheck = f
+	// 把自己和所有子环境标记为「需要检查」。
+	// 子环境是后创建的，创建时从父环境继承 hasCancel（见 NewEnclosedEnvironment），
+	// 所以这里只需要往上标，往下会在创建时自动带上。
+	for scope := e; scope != nil; scope = scope.outer {
+		scope.hasCancel.Store(true)
+	}
+}
 
 // CopyCancelCheckTo 把取消检查复制到另一个环境（闭包扩展时用）
 func (e *Environment) CopyCancelCheckTo(dst *Environment) {
 	if e.cancelCheck != nil {
-		dst.cancelCheck = e.cancelCheck
+		dst.SetCancelCheck(e.cancelCheck)
+	} else if e.hasCancel.Load() {
+		// 自己没有 check，但链上有——把标志也传过去，避免漏判
+		dst.hasCancel.Store(true)
 	}
 }
 
 // Canceled 检查当前环境是否已被取消（会向父环境查找）
 func (e *Environment) Canceled() bool {
-	if e.cancelCheck != nil && e.cancelCheck() {
-		return true
+	// 快速路径：hasCancel 是一个预先算好的标志，表示这条环境链上有没有
+	// 任何一层挂了 cancelCheck。绝大多数脚本从不调用 start()，此时
+	// hasCancel 恒为 false，一次指针比较就能返回，不用递归整条 outer 链。
+	if !e.hasCancel.Load() {
+		return false
 	}
-	if e.outer != nil {
-		return e.outer.Canceled()
+	for scope := e; scope != nil; scope = scope.outer {
+		if scope.cancelCheck != nil && scope.cancelCheck() {
+			return true
+		}
 	}
 	return false
 }
@@ -838,12 +912,19 @@ func (e *Environment) Set(name string, val Object) Object {
 		if scope.isConst(name) {
 			return &Error{Message: "cannot reassign to constant: " + name}
 		}
-		// 记录历史：把旧值压栈，供 rollback 使用
-		if scope.history == nil {
-			scope.history = make(map[string][]Object)
-		}
-		scope.history[name] = append(scope.history[name], scope.store[name])
-		scope.store[name] = val
+			// 记录历史：把旧值压栈，供 rollback 使用
+			if scope.history == nil {
+				scope.history = make(map[string][]Object)
+			}
+			h := append(scope.history[name], scope.store[name])
+			// 与 Traveller.DefaultMaxHistory 保持一致的上限：
+			// 无限增长会让长时间运行的循环把内存吃光，而语义上
+			// 回滚超过 100 步的需求几乎不存在。
+			if len(h) > maxEnvHistory {
+				h = h[len(h)-maxEnvHistory:]
+			}
+			scope.history[name] = h
+			scope.store[name] = val
 		return val
 	}
 	// 变量不存在：在当前作用域新建（不记录历史）
@@ -937,7 +1018,11 @@ func (e *Environment) SetChecked(name string, val Object) (Object, *Environment,
 			if scope.history == nil {
 				scope.history = make(map[string][]Object)
 			}
-			scope.history[name] = append(scope.history[name], old)
+			h := append(scope.history[name], old)
+			if len(h) > maxEnvHistory {
+				h = h[len(h)-maxEnvHistory:]
+			}
+			scope.history[name] = h
 			scope.store[name] = val
 			scope.mu.Unlock()
 			return old, scope, nil
