@@ -1,0 +1,70 @@
+// test_page.chpp —— 分页查询正确性与内存验证
+import "sqlite"
+
+make db = sqlite.open(":memory:")
+sqlite.exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+
+// 灌 10000 行
+make n = 0
+while n < 10000 {
+    sqlite.exec(db, "INSERT INTO t (name) VALUES ('row" + str(n) + "')")
+    n = n + 1
+}
+
+print("total rows: " + str(sqlite.count(db, "SELECT id, name FROM t")))
+
+// ── queryPage ──
+print("")
+print("=== queryPage (page size 1000) ===")
+make p0 = sqlite.queryPage(db, "SELECT id, name FROM t ORDER BY id", 0, 1000)
+print("  page 0: " + str(len(p0)) + " rows, first id=" + str(p0[0]["id"]) + " last id=" + str(p0[999]["id"]))
+
+make p1 = sqlite.queryPage(db, "SELECT id, name FROM t ORDER BY id", 1, 1000)
+print("  page 1: " + str(len(p1)) + " rows, first id=" + str(p1[0]["id"]) + " last id=" + str(p1[999]["id"]))
+
+make p9 = sqlite.queryPage(db, "SELECT id, name FROM t ORDER BY id", 9, 1000)
+print("  page 9: " + str(len(p9)) + " rows, first id=" + str(p9[0]["id"]) + " last id=" + str(p9[999]["id"]))
+
+// 越界页
+make pOut = sqlite.queryPage(db, "SELECT id, name FROM t ORDER BY id", 20, 1000)
+print("  page 20 (out of range): " + str(len(pOut)) + " rows")
+
+// ── queryAfter 游标式 ──
+print("")
+print("=== queryAfter (cursor, limit 3000) ===")
+make all = []
+make cursor = 0
+make batches = 0
+while true {
+    make batch = sqlite.queryAfter(db, "t", "id", cursor, 3000)
+    if len(batch) == 0 {
+        break
+    }
+    make i = 0
+    while i < len(batch) {
+        all.push(batch[i]["id"])
+        i = i + 1
+    }
+    cursor = int(batch[len(batch) - 1]["id"])
+    batches = batches + 1
+    print("  batch " + str(batches) + ": " + str(len(batch)) + " rows, cursor now " + str(cursor))
+}
+print("  total collected: " + str(len(all)) + " ids")
+print("  first=" + str(all[0]) + " last=" + str(all[len(all)-1]))
+
+// 校验无重复无遗漏（注意：无标注的 {} 是数组，这里必须用 dict 标注）
+make dict seen = {}
+make i2 = 0
+make dup = 0
+while i2 < len(all) {
+    make k = str(all[i2])
+    if seen[k] == 1 {
+        dup = dup + 1
+    }
+    seen[k] = 1
+    i2 = i2 + 1
+}
+print("  duplicates: " + str(dup))
+print("  coverage complete: " + str(len(seen) == 10000))
+
+sqlite.close(db)

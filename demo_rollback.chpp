@@ -1,0 +1,11 @@
+make traveller int hp = 100
+
+hp = 80
+hp = 30
+print(hp)
+
+hp.rollback()
+print(hp)
+
+hp.rollback()
+print(hp)

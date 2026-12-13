@@ -1,0 +1,9 @@
+make arr = [1, 2, 3]
+
+withSnapshot([arr], fn() {
+    arr.push(99)
+    arr.push(100)
+    print(arr)
+})
+
+print(arr)

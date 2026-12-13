@@ -1,0 +1,91 @@
+// dbg_json.chpp —— 排查 JSON1 与长字符串读取
+import "ffi"
+import "json"
+
+make lib = ffi.load("winsqlite3.dll")
+lib.declare("sqlite3_open", "int", "str", "ptr")
+lib.declare("sqlite3_close", "int", "int")
+lib.declare("sqlite3_exec", "int", "int", "str", "ptr", "ptr", "ptr")
+lib.declare("sqlite3_errmsg", "ptr", "int")
+lib.declare("sqlite3_libversion", "ptr")
+lib.declare("sqlite3_prepare_v2", "int", "int", "str", "int", "ptr", "ptr")
+lib.declare("sqlite3_step", "int", "int")
+lib.declare("sqlite3_finalize", "int", "int")
+lib.declare("sqlite3_column_count", "int", "int")
+lib.declare("sqlite3_column_text", "ptr", "int", "int")
+
+const ROW = 100
+const DONE = 101
+
+fn openDb(path) {
+    make pp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_open", str(path), pp)
+    if rc != 0 { return 0 }
+    return ffi.deref(pp)
+}
+
+make db = openDb(":memory:")
+print("SQLite: " + ffi.str(lib.call("sqlite3_libversion")))
+
+// 1) JSON1 是否存在
+make rc1 = lib.call("sqlite3_exec", db, str("SELECT json_object('a',1)"), 0, 0, 0)
+print("json_object rc=" + str(rc1) + "  (0 = 可用)")
+
+make rc2 = lib.call("sqlite3_exec", db, str("SELECT json_group_array(1)"), 0, 0, 0)
+print("json_group_array rc=" + str(rc2))
+
+// 2) 建表
+lib.call("sqlite3_exec", db, str("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, note TEXT)"), 0, 0, 0)
+make n = 0
+while n < 3 {
+    lib.call("sqlite3_exec", db, str("INSERT INTO t (name, note) VALUES ('item" + str(n) + "', 'note" + str(n) + "')"), 0, 0, 0)
+    n = n + 1
+}
+
+// 3) 小结果集取 JSON
+fn oneCell(db, sql) {
+    make pp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_prepare_v2", db, str(sql), -1, pp, 0)
+    if rc != 0 {
+        print("  prepare failed rc=" + str(rc) + " err=" + ffi.str(lib.call("sqlite3_errmsg", db)))
+        return ""
+    }
+    make stmt = ffi.deref(pp)
+    if stmt == 0 {
+        print("  stmt is null")
+        return ""
+    }
+    make s = lib.call("sqlite3_step", stmt)
+    print("  step rc=" + str(s) + " (100=ROW, 101=DONE)")
+    make out = ""
+    if s == ROW {
+        make vp = lib.call("sqlite3_column_text", stmt, 0)
+        print("  ptr=" + str(vp))
+        if vp != 0 {
+            out = ffi.str(vp)
+        }
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return out
+}
+
+print("--- 3 rows JSON ---")
+make small = oneCell(db, "SELECT json_group_array(json_object('id', id, 'name', name, 'note', note)) FROM t")
+print("  len=" + str(len(small)))
+print("  text=" + small)
+
+print("--- 200 rows JSON ---")
+make m = 0
+while m < 200 {
+    lib.call("sqlite3_exec", db, str("INSERT INTO t (name, note) VALUES ('item" + str(m) + "', 'note" + str(m) + "')"), 0, 0, 0)
+    m = m + 1
+}
+make big = oneCell(db, "SELECT json_group_array(json_object('id', id, 'name', name, 'note', note)) FROM t")
+print("  len=" + str(len(big)))
+if len(big) > 120 {
+    print("  head=" + substr(big, 0, 100))
+} else {
+    print("  text=" + big)
+}
+
+lib.call("sqlite3_close", db)

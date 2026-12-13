@@ -120,22 +120,53 @@ func newFfiModule() *object.Module {
 			default:
 				return newError("ffi.str 参数要是指针或整数地址")
 			}
-			maxLen := 4096
+			// 显式给了 maxLen 就按它读；没给则渐进扩容读到 NUL 为止。
+			//
+			// 之前这里是 maxLen := 4096 一刀切：超过 4KB 的 C 字符串会被
+			// 悄悄砍断且不报错。SQLite 的 json_group_array 一聚合就轻松越过
+			// 这个数，json.parse 于是拿到半截文本报 "unexpected end of JSON"，
+			// 排查时完全看不出是 FFI 这边截的。改成渐进扫描后不再有隐形上限。
 			if len(args) > 1 {
+				maxLen := 4096
 				if n, ok := args[1].(*object.Integer); ok {
 					maxLen = int(n.Value)
 				}
-			}
-			// 用 unsafe.Slice 构造切片访问内存（避免 vet 的 uintptr→Pointer 警告）
-			slice := unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(nil), addr)), maxLen)
-			out := make([]byte, 0, 32)
-			for i := 0; i < maxLen; i++ {
-				if slice[i] == 0 {
-					break
+				if maxLen < 0 {
+					maxLen = 0
 				}
-				out = append(out, slice[i])
+				slice := unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(nil), addr)), maxLen)
+				out := make([]byte, 0, 32)
+				for i := 0; i < maxLen; i++ {
+					if slice[i] == 0 {
+						break
+					}
+					out = append(out, slice[i])
+				}
+				return &object.String{Value: string(out)}
 			}
-			return &object.String{Value: string(out)}
+
+			// 无显式长度：按 64 字节起步翻倍扫描，已读部分不重复扫，
+			// 整体是 O(n)。maxCStrLen 只是防呆上限，防止无效指针把
+			// 进程拖死在一块永远读不到 NUL 的内存上。
+			const maxCStrLen = 64 << 20 // 64MB
+			out := make([]byte, 0, 256)
+			scanned := 0
+			size := 64
+			for {
+				slice := unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(nil), addr)), size)
+				for i := scanned; i < size; i++ {
+					if slice[i] == 0 {
+						out = append(out, slice[scanned:i]...)
+						return &object.String{Value: string(out)}
+					}
+				}
+				out = append(out, slice[scanned:size]...)
+				scanned = size
+				if size >= maxCStrLen {
+					return newError("ffi.str: 字符串超过 64MB 仍未见 NUL 结尾，指针可能无效")
+				}
+				size *= 2
+			}
 		},
 	})
 

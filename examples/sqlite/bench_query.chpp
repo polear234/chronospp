@@ -1,0 +1,136 @@
+// bench_query.chpp —— 量化 query 的 FFI 调用次数与耗时
+import "ffi"
+import "json"
+
+make lib = ffi.load("winsqlite3.dll")
+lib.declare("sqlite3_open", "int", "str", "ptr")
+lib.declare("sqlite3_close", "int", "int")
+lib.declare("sqlite3_exec", "int", "int", "str", "ptr", "ptr", "ptr")
+lib.declare("sqlite3_errmsg", "ptr", "int")
+lib.declare("sqlite3_libversion", "ptr")
+lib.declare("sqlite3_prepare_v2", "int", "int", "str", "int", "ptr", "ptr")
+lib.declare("sqlite3_step", "int", "int")
+lib.declare("sqlite3_finalize", "int", "int")
+lib.declare("sqlite3_column_count", "int", "int")
+lib.declare("sqlite3_column_name", "ptr", "int", "int")
+lib.declare("sqlite3_column_text", "ptr", "int", "int")
+
+const OK = 0
+const ROW = 100
+const DONE = 101
+
+fn openDb(path) {
+    make pp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_open", str(path), pp)
+    if rc != 0 { return 0 }
+    return ffi.deref(pp)
+}
+
+fn ex(db, sql) {
+    return lib.call("sqlite3_exec", db, str(sql), 0, 0, 0)
+}
+
+// 旧实现：每行每列都调 column_name
+fn queryOld(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    if rc != 0 { return [] }
+    make stmt = ffi.deref(stmtPp)
+    if stmt == 0 { return [] }
+    make ncol = lib.call("sqlite3_column_count", stmt)
+    make rows = []
+    while true {
+        make s = lib.call("sqlite3_step", stmt)
+        if s == DONE { break }
+        if s != ROW { break }
+        make row = json.parse("{}")
+        make i = 0
+        while i < ncol {
+            make nm = ffi.str(lib.call("sqlite3_column_name", stmt, i))
+            make vp = lib.call("sqlite3_column_text", stmt, i)
+            if vp != 0 { row[nm] = ffi.str(vp) } else { row[nm] = "" }
+            i = i + 1
+        }
+        rows.push(row)
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return rows
+}
+
+// 新实现：列名只在循环外取一次
+fn queryNew(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    if rc != 0 { return [] }
+    make stmt = ffi.deref(stmtPp)
+    if stmt == 0 { return [] }
+    make ncol = lib.call("sqlite3_column_count", stmt)
+
+    make names = []
+    make i = 0
+    while i < ncol {
+        names.push(ffi.str(lib.call("sqlite3_column_name", stmt, i)))
+        i = i + 1
+    }
+
+    make rows = []
+    while true {
+        make s = lib.call("sqlite3_step", stmt)
+        if s == DONE { break }
+        if s != ROW { break }
+        make row = json.parse("{}")
+        make j = 0
+        while j < ncol {
+            make vp = lib.call("sqlite3_column_text", stmt, j)
+            if vp != 0 { row[names[j]] = ffi.str(vp) } else { row[names[j]] = "" }
+            j = j + 1
+        }
+        rows.push(row)
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return rows
+}
+
+// 主流程
+make db = openDb(":memory:")
+if db == 0 {
+    print("open failed")
+    return
+}
+
+print("SQLite: " + ffi.str(lib.call("sqlite3_libversion")))
+
+ex(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, note TEXT)")
+make n = 0
+while n < 200 {
+    ex(db, "INSERT INTO t (name, note) VALUES ('item" + str(n) + "', 'note" + str(n) + "')")
+    n = n + 1
+}
+
+make sql = "SELECT id, name, note FROM t"
+
+make w = queryOld(db, sql)
+print("rows: " + str(len(w)) + "  cols: 3")
+
+make t0 = now()
+make k = 0
+while k < 5 {
+    make r = queryOld(db, sql)
+    k = k + 1
+}
+make t1 = now()
+make oldMs = (t1 - t0) * 1000.0 / 5.0
+print("OLD: " + str(oldMs) + " ms/call")
+
+make t2 = now()
+make k2 = 0
+while k2 < 5 {
+    make r2 = queryNew(db, sql)
+    k2 = k2 + 1
+}
+make t3 = now()
+make newMs = (t3 - t2) * 1000.0 / 5.0
+print("NEW: " + str(newMs) + " ms/call")
+print("SPEEDUP: " + str(oldMs / newMs) + "x")
+
+lib.call("sqlite3_close", db)

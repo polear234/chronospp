@@ -1,0 +1,32 @@
+// test_dict.chpp —— 验证空字典的几种写法
+print("=== 无标注 ===")
+make a = {}
+print("type({}) = " + type(a))
+
+print("")
+print("=== dict 标注 ===")
+make dict b = {}
+print("type(make dict b = {}) = " + type(b))
+b["key"] = "hello"
+print("b[key] = " + str(b["key"]))
+print("b = " + str(b))
+
+print("")
+print("=== array 标注 ===")
+make array c = {}
+print("type(make array c = {}) = " + type(c))
+c.push(1)
+c.push(2)
+print("c = " + str(c))
+
+print("")
+print("=== 字面量对比 ===")
+make e = []
+print("type([]) = " + type(e))
+
+print("")
+print("=== 嵌套场景 ===")
+make dict cfg = {}
+cfg["name"] = "test"
+cfg["nested"] = {}
+print("cfg = " + str(cfg))

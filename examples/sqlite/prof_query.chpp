@@ -1,0 +1,148 @@
+// prof_query.chpp —— 拆解 query 各环节的成本占比
+import "ffi"
+import "json"
+
+make lib = ffi.load("winsqlite3.dll")
+lib.declare("sqlite3_open", "int", "str", "ptr")
+lib.declare("sqlite3_close", "int", "int")
+lib.declare("sqlite3_exec", "int", "int", "str", "ptr", "ptr", "ptr")
+lib.declare("sqlite3_libversion", "ptr")
+lib.declare("sqlite3_prepare_v2", "int", "int", "str", "int", "ptr", "ptr")
+lib.declare("sqlite3_step", "int", "int")
+lib.declare("sqlite3_finalize", "int", "int")
+lib.declare("sqlite3_column_count", "int", "int")
+lib.declare("sqlite3_column_name", "ptr", "int", "int")
+lib.declare("sqlite3_column_text", "ptr", "int", "int")
+
+const ROW = 100
+const DONE = 101
+
+fn openDb(path) {
+    make pp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_open", str(path), pp)
+    if rc != 0 { return 0 }
+    return ffi.deref(pp)
+}
+fn ex(db, sql) {
+    return lib.call("sqlite3_exec", db, str(sql), 0, 0, 0)
+}
+
+make db = openDb(":memory:")
+ex(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, note TEXT)")
+make n = 0
+while n < 200 {
+    ex(db, "INSERT INTO t (name, note) VALUES ('item" + str(n) + "', 'note" + str(n) + "')")
+    n = n + 1
+}
+make sql = "SELECT id, name, note FROM t"
+
+// ── A: 纯 sqlite3_step，不做任何转换 ──
+fn onlyStep(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    make stmt = ffi.deref(stmtPp)
+    make cnt = 0
+    while true {
+        make s = lib.call("sqlite3_step", stmt)
+        if s != ROW { break }
+        cnt = cnt + 1
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return cnt
+}
+
+// ── B: step + column_text 调用，但不转字符串 ──
+fn stepTextPtr(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    make stmt = ffi.deref(stmtPp)
+    make ncol = lib.call("sqlite3_column_count", stmt)
+    make acc = 0
+    while true {
+        make s = lib.call("sqlite3_step", stmt)
+        if s != ROW { break }
+        make j = 0
+        while j < ncol {
+            acc = acc + lib.call("sqlite3_column_text", stmt, j)
+            j = j + 1
+        }
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return acc
+}
+
+// ── C: 加 ffi.str 转换 ──
+fn stepTextStr(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    make stmt = ffi.deref(stmtPp)
+    make ncol = lib.call("sqlite3_column_count", stmt)
+    make acc = 0
+    while true {
+        make s = lib.call("sqlite3_step", stmt)
+        if s != ROW { break }
+        make j = 0
+        while j < ncol {
+            make vp = lib.call("sqlite3_column_text", stmt, j)
+            if vp != 0 { acc = acc + len(ffi.str(vp)) }
+            j = j + 1
+        }
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return acc
+}
+
+// ── D: 加 json.parse("{}") 建字典 ──
+fn stepDict(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    make stmt = ffi.deref(stmtPp)
+    make ncol = lib.call("sqlite3_column_count", stmt)
+    make rows = []
+    while true {
+        make s = lib.call("sqlite3_step", stmt)
+        if s != ROW { break }
+        make row = json.parse("{}")
+        make j = 0
+        while j < ncol {
+            make vp = lib.call("sqlite3_column_text", stmt, j)
+            if vp != 0 { row["c" + str(j)] = ffi.str(vp) }
+            j = j + 1
+        }
+        rows.push(row)
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return len(rows)
+}
+
+// ── 计时工具 ──
+fn bench(name, fnref, db, sql) {
+    make t0 = now()
+    make r = 0
+    make k = 0
+    while k < 5 {
+        r = fnref(db, sql)
+        k = k + 1
+    }
+    make t1 = now()
+    print("  " + name + ": " + str((t1 - t0) * 1000.0 / 5.0) + " ms")
+}
+
+print("SQLite: " + ffi.str(lib.call("sqlite3_libversion")))
+print("200 rows x 3 cols, 5 rounds avg:")
+bench("A only step      ", onlyStep, db, sql)
+bench("B +column_text   ", stepTextPtr, db, sql)
+bench("C +ffi.str       ", stepTextStr, db, sql)
+bench("D +json.parse {} ", stepDict, db, sql)
+
+// 单独测 json.parse("{}") 本身
+make t2 = now()
+make q = 0
+while q < 1000 {
+    make dummy = json.parse("{}")
+    q = q + 1
+}
+make t3 = now()
+print("  json.parse(\"{}\") x1000: " + str((t3 - t2) * 1000.0) + " ms")
+
+lib.call("sqlite3_close", db)

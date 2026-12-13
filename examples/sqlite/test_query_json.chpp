@@ -1,0 +1,70 @@
+// test_query_json.chpp —— 验证 queryJson 的正确性与性能
+import "sqlite"
+
+make db = sqlite.open(":memory:")
+sqlite.exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, note TEXT)")
+make n = 0
+while n < 200 {
+    sqlite.exec(db, "INSERT INTO t (name, note) VALUES ('item" + str(n) + "', 'note" + str(n) + "')")
+    n = n + 1
+}
+
+print("SQLite: " + sqlite.version())
+print("JSON1: " + str(sqlite.jsonOk(db)))
+
+make sql = "SELECT id, name, note FROM t"
+
+// 正确性：两边行数与首行
+make a = sqlite.query(db, sql)
+make b = sqlite.queryJson(db, sql)
+print("rows: old=" + str(len(a)) + "  new=" + str(len(b)))
+print("  old[0]: " + str(a[0]))
+print("  new[0]: " + str(b[0]))
+
+// 逐行逐列比对
+make same = true
+make i = 0
+while i < len(a) {
+    if str(a[i]["id"]) != str(b[i]["id"]) { same = false }
+    if a[i]["name"] != b[i]["name"] { same = false }
+    if a[i]["note"] != b[i]["note"] { same = false }
+    i = i + 1
+}
+print("all rows identical: " + str(same))
+
+// 性能
+make t0 = now()
+make k = 0
+while k < 10 {
+    make r = sqlite.query(db, sql)
+    k = k + 1
+}
+make t1 = now()
+make oldMs = (t1 - t0) * 1000.0 / 10.0
+
+make t2 = now()
+make k2 = 0
+while k2 < 10 {
+    make r2 = sqlite.queryJson(db, sql)
+    k2 = k2 + 1
+}
+make t3 = now()
+make newMs = (t3 - t2) * 1000.0 / 10.0
+
+print("query    : " + str(oldMs) + " ms")
+print("queryJson: " + str(newMs) + " ms")
+print("speedup  : " + str(oldMs / newMs) + "x")
+
+// 边界：空结果
+make empty = sqlite.queryJson(db, "SELECT id, name FROM t WHERE id > 99999")
+print("empty rows: " + str(len(empty)))
+
+// 边界：单行
+make one = sqlite.queryJson(db, "SELECT id, name FROM t WHERE id = 1")
+print("one row: " + str(one))
+
+// 边界：带引号的列别名
+make q = sqlite.queryJson(db, "SELECT id AS \"weird col\", name AS 'it''s' FROM t WHERE id = 1")
+print("quoted cols: " + str(q))
+
+sqlite.close(db)

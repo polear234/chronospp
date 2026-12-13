@@ -1,0 +1,129 @@
+// bench_json.chpp —— 用 SQLite 的 JSON 函数把结果集一次性取出
+import "ffi"
+import "json"
+
+make lib = ffi.load("winsqlite3.dll")
+lib.declare("sqlite3_open", "int", "str", "ptr")
+lib.declare("sqlite3_close", "int", "int")
+lib.declare("sqlite3_exec", "int", "int", "str", "ptr", "ptr", "ptr")
+lib.declare("sqlite3_libversion", "ptr")
+lib.declare("sqlite3_prepare_v2", "int", "int", "str", "int", "ptr", "ptr")
+lib.declare("sqlite3_step", "int", "int")
+lib.declare("sqlite3_finalize", "int", "int")
+lib.declare("sqlite3_column_count", "int", "int")
+lib.declare("sqlite3_column_text", "ptr", "int", "int")
+
+const ROW = 100
+const DONE = 101
+
+fn openDb(path) {
+    make pp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_open", str(path), pp)
+    if rc != 0 { return 0 }
+    return ffi.deref(pp)
+}
+fn ex(db, sql) {
+    return lib.call("sqlite3_exec", db, str(sql), 0, 0, 0)
+}
+
+// 逐行逐列：老办法
+fn queryPerCell(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    if rc != 0 { return [] }
+    make stmt = ffi.deref(stmtPp)
+    if stmt == 0 { return [] }
+    make ncol = lib.call("sqlite3_column_count", stmt)
+    make rows = []
+    while true {
+        make s = lib.call("sqlite3_step", stmt)
+        if s == DONE { break }
+        if s != ROW { break }
+        make row = json.parse("{}")
+        make j = 0
+        while j < ncol {
+            make vp = lib.call("sqlite3_column_text", stmt, j)
+            if vp != 0 { row[str(j)] = ffi.str(vp) } else { row[str(j)] = "" }
+            j = j + 1
+        }
+        rows.push(row)
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return rows
+}
+
+// 一次性取回：整个结果集只有一个字符串
+fn queryAsJson(db, sql) {
+    make stmtPp = ffi.alloc(8)
+    make rc = lib.call("sqlite3_prepare_v2", db, str(sql), -1, stmtPp, 0)
+    if rc != 0 { return [] }
+    make stmt = ffi.deref(stmtPp)
+    if stmt == 0 { return [] }
+    make s = lib.call("sqlite3_step", stmt)
+    make out = []
+    if s == ROW {
+        make vp = lib.call("sqlite3_column_text", stmt, 0)
+        if vp != 0 {
+            make txt = ffi.str(vp)
+            if len(txt) > 0 {
+                out = json.parse(txt)
+            }
+        }
+    }
+    lib.call("sqlite3_finalize", stmt)
+    return out
+}
+
+make db = openDb(":memory:")
+ex(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, note TEXT)")
+make n = 0
+while n < 200 {
+    ex(db, "INSERT INTO t (name, note) VALUES ('item" + str(n) + "', 'note" + str(n) + "')")
+    n = n + 1
+}
+
+print("SQLite: " + ffi.str(lib.call("sqlite3_libversion")))
+
+// 检查 JSON1 是否可用
+make probe = queryAsJson(db, "SELECT json_group_array(json_object('id', id, 'name', name, 'note', note)) FROM t")
+print("JSON1 rows: " + str(len(probe)))
+if len(probe) > 0 {
+    print("first: " + str(probe[0]))
+}
+
+make plainSql = "SELECT id, name, note FROM t"
+make jsonSql = "SELECT json_group_array(json_object('id', id, 'name', name, 'note', note)) FROM t"
+
+// 老办法
+make t0 = now()
+make k = 0
+while k < 5 {
+    make r = queryPerCell(db, plainSql)
+    k = k + 1
+}
+make t1 = now()
+make oldMs = (t1 - t0) * 1000.0 / 5.0
+print("PER-CELL: " + str(oldMs) + " ms")
+
+// JSON 办法
+make t2 = now()
+make k2 = 0
+while k2 < 5 {
+    make r2 = queryAsJson(db, jsonSql)
+    k2 = k2 + 1
+}
+make t3 = now()
+make newMs = (t3 - t2) * 1000.0 / 5.0
+print("JSON-ONE: " + str(newMs) + " ms")
+print("SPEEDUP: " + str(oldMs / newMs) + "x")
+
+// 结果正确性核对
+make a = queryPerCell(db, plainSql)
+make b = queryAsJson(db, jsonSql)
+print("same row count: " + str(len(a) == len(b)))
+if len(a) > 0 && len(b) > 0 {
+    print("  old[0]: " + str(a[0]))
+    print("  new[0]: " + str(b[0]))
+}
+
+lib.call("sqlite3_close", db)
