@@ -227,10 +227,43 @@ certutil -hashfile chpp-windows-amd64.exe SHA256
 <span class="c"># Linux / macOS</span>
 sha256sum -c SHA256SUMS.txt</pre>
 
+  <h2>技术文档</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="os">全栈能力与性能边界</div>
+      <div class="arch">能做 CRUD 吗？多慢算不能接受？</div>
+      <div class="alts" style="margin-top:4px">
+        <a class="alt" href="https://github.com/polear234/chronospp/blob/master/docs/FULLSTACK.md">FULLSTACK.md</a>
+      </div>
+    </div>
+    <div class="card">
+      <div class="os">多进程 + SQLite</div>
+      <div class="arch">水平扩展方案验证报告</div>
+      <div class="alts" style="margin-top:4px">
+        <a class="alt" href="https://github.com/polear234/chronospp/blob/master/docs/MULTIPROCESS.md">MULTIPROCESS.md</a>
+      </div>
+    </div>
+    <div class="card">
+      <div class="os">模块系统</div>
+      <div class="arch">server / fs / json / ffi / os</div>
+      <div class="alts" style="margin-top:4px">
+        <a class="alt" href="https://github.com/polear234/chronospp/blob/master/docs/MODULES.md">MODULES.md</a>
+      </div>
+    </div>
+    <div class="card">
+      <div class="os">工具链</div>
+      <div class="arch">chpp 命令行、Studio、调试器</div>
+      <div class="alts" style="margin-top:4px">
+        <a class="alt" href="https://github.com/polear234/chronospp/blob/master/docs/TOOLING.md">TOOLING.md</a>
+      </div>
+    </div>
+  </div>
+
   <footer>
     <p>
       <a href="https://github.com/polear234/chronospp">GitHub 仓库</a> ·
       <a href="https://github.com/polear234/chronospp/releases">全部发布</a> ·
+      <a href="https://github.com/polear234/chronospp/blob/master/docs/README.md">文档索引</a> ·
       <a href="https://github.com/polear234/chronospp/blob/master/README.md">文档</a>
     </p>
     <p style="margin-top:12px">MIT License · 用 Go 实现</p>
