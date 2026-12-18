@@ -2,7 +2,9 @@ name: Release
 
 on:
   push:
-    tags: [ 'v*' ]
+    tags:
+      - 'v*'
+      - '*-preview*'
   workflow_dispatch:
 
 permissions:
@@ -106,9 +108,13 @@ jobs:
           $wix = "${{ steps.wix.outputs.bin }}"
           $src = "$PWD\dist\chpp-windows-${{ matrix.arch }}.exe"
           New-Item -ItemType Directory -Force -Path obj | Out-Null
+          # MSI 的 Product Version 只能是数字段（如 2.5.1 / 2.5.1.0），
+          # preview tag 的 2.5.1-preview1 不能直接传给 WiX，否则 candle 直接报错。
+          # 这里只对 MSI 去掉 -previewN 后缀；产物文件名仍保留完整 tag 版本。
+          $MSI_VERSION = ($VERSION -split '-')[0]
           # WiX v3 的 -d 变量名区分大小写，需与 .wxs 中的 $(var.source)/$(var.version) 一致
           $lic = "$PWD\scripts\msi\LICENSE.rtf"
-          & "$wix\candle.exe" -dsource="$src" -dversion="$VERSION" `
+          & "$wix\candle.exe" -dsource="$src" -dversion="$MSI_VERSION" `
             -darch="${{ matrix.arch }}" -dlicense="$lic" `
             -out "obj\chronos-${{ matrix.arch }}.wixobj" scripts/msi/chronos.wxs
           if ($LASTEXITCODE -ne 0) { throw "candle 失败" }
@@ -412,7 +418,7 @@ jobs:
   release:
     needs: [ build, package-windows, package-deb, build-android-bin, package-android ]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || contains(github.ref_name, '-preview')
     steps:
       - uses: actions/checkout@v4
 
@@ -454,12 +460,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          PREVIEW_FLAG=""
+          case "$GITHUB_REF_NAME" in
+            *-preview*) PREVIEW_FLAG="--prerelease" ;;
+          esac
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file NOTES.md
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file NOTES.md $PREVIEW_FLAG
           else
             gh release create "$GITHUB_REF_NAME" dist/* \
               --repo "$GITHUB_REPOSITORY" \
               --title "Chronospp $GITHUB_REF_NAME" \
-              --notes-file NOTES.md
+              --notes-file NOTES.md \
+              $PREVIEW_FLAG
           fi
