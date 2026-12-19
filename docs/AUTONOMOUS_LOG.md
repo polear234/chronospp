@@ -51,9 +51,11 @@
    或者加一个测试解析 markdown 里的 chronos 代码块并运行。
 2. 数组越界报错只有 `index out of bounds`，没说是哪个数组、下标多少。
    可以加上下标值和长度，方便定位。
-3. preview tag 流程仍被阻塞：`.github/workflows/release.yml` 的 preview 改动
-   在本地分支 `preview-workflow`，需要 gh token 有 `workflow` scope 才能推送；
-   当前 token 只有 `gist`/`read:org`/`repo`。等用户授权后推送并验证 preview 构建。
+3. ~~preview tag 流程被阻塞~~ —— **已解决（2026-12-19 15:30）**：用户授权了
+   `workflow` scope，`.github/workflows/release.yml` 的 preview 改动已
+   cherry-pick 到 master（`d56c95b`）并推送。打了 `v2.5.1-preview1` tag，
+   run 50460099031 的 14 个 job 全部成功，release 已标记为 prerelease，
+   16 个产物齐全。验证通过，preview 发布链路可用。
 
 ---
 
