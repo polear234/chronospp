@@ -1,0 +1,78 @@
+// 时间旅行演示：变量历史 rollback、traveller、mark/restore/diff、const 只读、withSnapshot、Timeline
+// 同一份脚本用 chpp run 与 chpp aot 产物运行，输出应一致。
+
+let x = 1
+x = 2
+x = 3
+print(x.rollback(), x)
+print(x.rollback(), x)
+try { print(x.rollback(), x) } catch (e) { print("rb:", e) }
+
+make traveller int hp = 100
+hp = 80
+hp = 30
+print(hp, hp.step, hp.history, hp.changes)
+print(hp.at(0), hp.at(1))
+print(hp.current, hp.value)
+print(hp.rollback(), hp)
+print(hp.history, hp.step)
+hp = 5
+hp = 6
+hp.reset()
+print(hp.history, hp.step)
+try { hp.rollback() } catch (e) { print("trav rb:", e) }
+
+fn f() {
+    let traveller int y = 1
+    y = 2
+    y = 3
+    return y.rollback() + y
+}
+print(f())
+
+make traveller dict d = {"a": 5}
+d = {"a": 7}
+print(d.a, d.rollback(), d)
+d = {"a": 9}
+print(d.a)
+
+let a = 1
+let b = 2
+let m = mark("init")
+a = 10
+let c = 3
+print(sort(diff(m)))
+print(restore(m))
+print(a, b)
+print(type(m), m)
+
+const K = 1
+try { K = 2 } catch (e) { print("const:", e) }
+
+let arr = [1, 2, 3]
+let h = {"k": 1}
+let r = withSnapshot([arr, h], fn() {
+    push(arr, 4)
+    arr[0] = 99
+    h["k"] = 42
+    h["new"] = 1
+    return "inside"
+})
+print(r, arr, h)
+
+let arr2 = [1, 2]
+try {
+    withSnapshot([arr2], fn() { push(arr2, 3); throw "boom" })
+} catch (e) { print("ws err:", e, arr2) }
+
+let tl = Timeline(arr)
+tl.commit()
+push(arr, 100)
+tl.commit()
+push(arr, 200)
+print(arr)
+tl.undo()
+print(arr)
+tl.undo()
+print(arr)
+try { tl.undo() } catch (e) { print("tl:", e) }

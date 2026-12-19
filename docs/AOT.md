@@ -3,7 +3,7 @@
 `chpp aot` 把一个**受限子集**的 Chronospp 脚本转译成 Go 源码，再用本机 `go build` 编译成原生可执行文件。
 产物运行时**不需要 chpp 解释器**，也不再逐 AST 节点解释执行。
 
-> 这不是完整的 AOT。完整语言里的类、模块、事务、时间旅行（`traveller` / `hp.rollback()` / `withSnapshot`）等
+> 这不是完整的 AOT。完整语言里的类、模块、事务、并发（`start/close`）等
 > 仍然只有解释器支持。遇到子集之外的构造会在**编译期**报错并给出行号，不会静默降级。
 
 ## 用法
@@ -23,7 +23,7 @@ chpp aot --help
 | 类别 | 支持 |
 |---|---|
 | 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]`、字典 `{...}`、**大整数字面量（超出 int64 的整数，BIGINT）**；大浮点无独立字面量，经类型标注/运算产生 |
-| 变量 | `let` / `make` / `const`，支持类型标注（int/float/string/bool/array/dict/**big int/big float**，含隐式转换与零值声明 `make int x`） |
+| 变量 | `let` / `make` / `const`（const 只读，重新赋值报 `cannot reassign to constant`）、`let/make traveller ...` 时间旅行变量；支持类型标注（int/float/string/bool/array/dict/**big int/big float**，含隐式转换与零值声明 `make int x`） |
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
 | 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、`while/for ... else`；函数 `else` ❌ |
 | 异常 | **`try/catch/finally`、`throw`**：catch 变量是错误消息字符串；运行时错误（如除零、类型不匹配）也能被捕获；finally 总执行、其错误优先、finally 里的 `return` 被忽略；`break`/`continue`/`return` 穿过 try 时 finally 先执行 |
@@ -32,8 +32,9 @@ chpp aot --help
 | 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；重载/泛型/返回类型标注 ❌ |
 | 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）、高阶方法 `map/filter/forEach/reduce/find`（方法形式与全局函数形式）；切片表达式已支持（见上） |
 | 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
-| 内置 | **全部全局内置（2026-12-19 补齐）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`prints`/`start/close/withSnapshot/mark/restore/diff/Timeline` ❌ |
-| 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等，2026-12-19 新增）；高阶方法和 traveller/UI/FFI 方法 ❌ |
+| 内置 | **全部全局内置（2026-12-19 补齐）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`withSnapshot`/`mark`/`restore`/`diff`/`Timeline`；`prints`/`start`/`close` ❌ |
+| 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等）、数组高阶方法、traveller 方法（`rollback/history/at/changes/step/reset`）、`Timeline.commit/undo`；UI/FFI 方法 ❌ |
+| 时间旅行 | `x.rollback()`（traveller 走自身历史，普通变量走环境历史）、`x.step/history/changes/current/value` 属性、`mark/restore/diff`、`withSnapshot(targets, callback)`、`Timeline(target)` |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
 
 **不支持**（编译期报错）：
@@ -43,8 +44,8 @@ chpp aot --help
 - 重载、泛型、函数返回类型标注、参数类型标注、表达式位置的命名函数
 - `transaction`
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
-- `traveller`、时间旅行、`start()` 并发、`withSnapshot`、`mark/restore/diff`、`Timeline`
-- `rollback()` 等 traveller 方法
+- `start()` / `close()` 并发与取消、`prints <<` / `inputs >>` 流运算符（需要 `import "stream"`）
+- 类 / 接口 / 实例 / 模块 `import` / UI / FFI（尚未实现）
 - `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
 - 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
 
@@ -84,7 +85,19 @@ chpp aot --help
 - **隐式返回值**：解释器里函数返回「函数体最后一个表达式的值」（如 `fn f() { 42 }` 返回 42）。
   AOT 里函数体最后一条语句如果是表达式语句，会返回它的值；但如果最后是 `while`/`if` 之类控制结构，
   其隐式返回值与解释器可能存在差异，建议显式写 `return`。
-- `const` 在 AOT 里与 `let` 等价（不强制只读）。
+- `const` 只读在 AOT 里通过运行时 env 的 const 标记强制（`cannot reassign to constant: X`，可被 try/catch 捕获）；
+  re-define 同一名字（let）按解释器语义保留常量标记。
+- 每个 Go 函数/闭包/for 循环体/catch 体在运行时创建对应的 `aotEnv`（`aotMainEnv` 为顶层 env）：
+  `let/const/参数/循环变量/catch 变量/嵌套函数` 在声明时 `aotEnvDefine` 登记，给变量赋值走 `aotEnvAssign`
+  （常量检查 + 旧值压入历史栈，上限 100 步）。因此 `x.rollback()`、`mark/restore/diff`、`withSnapshot`、
+  traveller 都按解释器的 env 语义工作；`mark()` 快照的是当前（最内层）env 的变量，`restore(m)` 写回快照里
+  存在的变量（常量跳过），`diff(m)` 用 Inspect/类型比较并包含快照后新定义的变量名。
+- traveller 变量的当前值仍存放在原来的 Go 变量里，历史栈按 `&变量` 登记在运行时 map；
+  `let traveller` 的值类型检查/隐式转换与普通 `let` 相同。
+- Snapshot 语义对齐解释器 `object.CaptureSnapshot/RestoreSnapshot`：**数组只记录长度，恢复时仅截断**；
+  字典保存/恢复全部键值对（浅拷贝）。`withSnapshot` 回调无论正常返回还是抛错都恢复目标，返回值保留；
+  回调 panic（aotThrown）在恢复后继续传播。
+- `Timeline(target)` 的 `commit()` 记录快照、`undo()` 恢复最近一次（同样遵循上述数组截断语义）。
 - 运行时报错信息和解释器不完全一致（AOT 是 `ERROR: ...` 后 exit 1）。
 - 内存管理交给 Go。
 

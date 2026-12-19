@@ -356,6 +356,10 @@ func aotTypeName(v any) string {
 		return "FUNCTION"
 	case *aotBuiltinFn:
 		return "BUILTIN"
+	case *aotMark:
+		return "MARK"
+	case *aotTimeline:
+		return "TIMELINE"
 	case *aotRange:
 		return "RANGE"
 	}
@@ -397,6 +401,10 @@ func aotInspect(v any) string {
 		return x.sig
 	case *aotBuiltinFn:
 		return "builtin function"
+	case *aotMark:
+		return "<mark " + x.name + ">"
+	case *aotTimeline:
+		return "<timeline>"
 	case *aotRange:
 		n := x.Len()
 		if n > 1000 {
@@ -1677,6 +1685,28 @@ func aotMethod(obj any, name string, args ...any) any {
 			return nil
 		}
 		aotFail("method not found: " + name)
+	case *aotTimeline:
+		if len(args) != 0 {
+			aotFail(name + " takes no arguments")
+		}
+		switch name {
+		case "commit":
+			s, ok := aotCaptureSnap(o.target)
+			if !ok {
+				aotFail("timeline target is no longer array or hash")
+			}
+			o.snaps = append(o.snaps, s)
+			return nil
+		case "undo":
+			if len(o.snaps) == 0 {
+				aotFail("timeline undo: no committed state to restore")
+			}
+			last := o.snaps[len(o.snaps)-1]
+			o.snaps = o.snaps[:len(o.snaps)-1]
+			aotRestoreSnap(o.target, last)
+			return o.target
+		}
+		aotFail("unknown timeline method: " + name)
 	default:
 		aotFail("method call not supported on " + aotTypeName(obj))
 	}
@@ -2201,5 +2231,357 @@ func aotBuiltinValue(name string) any {
 		aotFail("identifier not found: " + name)
 	}
 	return &aotBuiltinFn{fn: fn}
+}
+
+// ── 时间旅行：环境历史 / traveller / mark-restore-diff / withSnapshot / Timeline ──
+
+type aotEnv struct {
+	vars   map[string]*any
+	hist   map[string][]any
+	consts map[string]bool
+}
+
+func aotNewEnv() *aotEnv {
+	return &aotEnv{vars: map[string]*any{}, hist: map[string][]any{}, consts: map[string]bool{}}
+}
+
+// aotEnvDefine 对齐 Environment.Define：覆盖绑定并清空历史
+func aotEnvDefine(env *aotEnv, name string, p *any) {
+	env.vars[name] = p
+	delete(env.hist, name)
+}
+
+// aotEnvDefineConst 对齐 Environment.DefineConst：定义常量，后续赋值报错
+func aotEnvDefineConst(env *aotEnv, name string, p *any) {
+	env.vars[name] = p
+	env.consts[name] = true
+	delete(env.hist, name)
+}
+
+// aotEnvAssign 对齐 Environment.Set：常量检查 + 历史栈（最多 100 步）+ 写入
+func aotEnvAssign(env *aotEnv, name string, p *any, val any) any {
+	if env == nil {
+		*p = val
+		return val
+	}
+	if env.consts[name] {
+		aotFail("cannot reassign to constant: " + name)
+	}
+	if _, ok := env.vars[name]; !ok {
+		env.vars[name] = p
+	}
+	h := append(env.hist[name], *p)
+	if len(h) > 100 {
+		h = h[len(h)-100:]
+	}
+	env.hist[name] = h
+	*p = val
+	return val
+}
+
+// aotEnvRollback 对齐 evalMethodCallExpression 里的普通变量 x.rollback()
+func aotEnvRollback(env *aotEnv, name string, p *any, args ...any) any {
+	if len(args) > 0 {
+		aotFail("rollback takes no arguments")
+	}
+	if env == nil {
+		aotFail("cannot rollback " + name + ": no previous value")
+	}
+	h := env.hist[name]
+	if len(h) == 0 {
+		aotFail("cannot rollback " + name + ": no previous value")
+	}
+	old := h[len(h)-1]
+	env.hist[name] = h[:len(h)-1]
+	*p = old
+	return old
+}
+
+// ── traveller 变量（按变量地址登记，当前值仍存在原 Go 变量里）──
+
+type aotTrav struct {
+	hist []any
+}
+
+var aotTravMap = map[*any]*aotTrav{}
+
+func aotTravInit(p *any, v any) any {
+	aotTravMap[p] = &aotTrav{hist: []any{}}
+	*p = v
+	return v
+}
+
+func aotTravSet(p *any, v any) any {
+	t := aotTravMap[p]
+	if t == nil {
+		*p = v
+		return v
+	}
+	h := append(t.hist, *p)
+	if len(h) > 100 {
+		h = h[len(h)-100:]
+	}
+	t.hist = h
+	*p = v
+	return v
+}
+
+func aotTravRollback(p *any, args ...any) any {
+	if len(args) > 0 {
+		aotFail("rollback takes no arguments")
+	}
+	t := aotTravMap[p]
+	if t == nil || len(t.hist) == 0 {
+		aotFail("Traveller history is empty")
+	}
+	old := t.hist[len(t.hist)-1]
+	t.hist = t.hist[:len(t.hist)-1]
+	*p = old
+	return old
+}
+
+func aotTravHistoryList(p *any) []any {
+	t := aotTravMap[p]
+	if t == nil {
+		return []any{}
+	}
+	out := make([]any, len(t.hist))
+	copy(out, t.hist)
+	return out
+}
+
+func aotTravHistoryArr(p *any) any { return &aotArray{elems: aotTravHistoryList(p)} }
+
+func aotTravAt(p *any, args ...any) any {
+	if len(args) != 1 {
+		aotFail("at() 需要一个索引")
+	}
+	n, ok := args[0].(int64)
+	if !ok {
+		aotFail("at() 的索引要是整数")
+	}
+	t := aotTravMap[p]
+	total := 0
+	if t != nil {
+		total = len(t.hist)
+	}
+	if t == nil || n < 0 || int(n) >= len(t.hist) {
+		aotFail(fmt.Sprintf("历史索引 %d 超出范围（共 %d 步）", n, total))
+	}
+	return t.hist[n]
+}
+
+func aotTravChangesArr(p *any) any {
+	t := aotTravMap[p]
+	out := []any{}
+	if t == nil {
+		return &aotArray{elems: out}
+	}
+	for i, old := range t.hist {
+		var next any
+		if i+1 < len(t.hist) {
+			next = t.hist[i+1]
+		} else {
+			next = *p
+		}
+		out = append(out, &aotArray{elems: []any{old, next}})
+	}
+	return &aotArray{elems: out}
+}
+
+func aotTravStep(p *any) any {
+	t := aotTravMap[p]
+	if t == nil {
+		return int64(0)
+	}
+	return int64(len(t.hist))
+}
+
+func aotTravReset(p *any) any {
+	if t := aotTravMap[p]; t != nil {
+		t.hist = t.hist[:0]
+	}
+	return nil
+}
+
+func aotTravProperty(p *any, prop string) any {
+	switch prop {
+	case "current", "value":
+		return *p
+	case "history":
+		return aotTravHistoryArr(p)
+	case "changes":
+		return aotTravChangesArr(p)
+	case "step":
+		return aotTravStep(p)
+	}
+	return aotProperty(*p, prop)
+}
+
+func aotProperty(v any, prop string) any {
+	if h, ok := v.(*aotHash); ok {
+		k, ok := aotHashKeyOf(prop)
+		if ok {
+			if p, found := h.m[k]; found {
+				return p.Value
+			}
+		}
+		return nil
+	}
+	aotFail("property access not supported on " + aotTypeName(v))
+	return nil
+}
+
+// ── mark / restore / diff ──
+
+type aotMark struct {
+	vars map[string]any
+	name string
+}
+
+func aotMakeMark(env *aotEnv, args ...any) *aotMark {
+	name := "t" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if len(args) > 0 {
+		name = aotInspect(args[0])
+	}
+	m := &aotMark{vars: map[string]any{}, name: name}
+	for k, p := range env.vars {
+		m.vars[k] = *p
+	}
+	return m
+}
+
+func aotMakeMarkRestore(env *aotEnv, args ...any) any {
+	if len(args) != 1 {
+		aotFail("restore 需要一个时间点参数")
+	}
+	m, ok := args[0].(*aotMark)
+	if !ok {
+		aotFail("restore 的参数要是 mark() 返回的时间点")
+	}
+	count := int64(0)
+	for name, val := range m.vars {
+		if env.consts[name] {
+			continue
+		}
+		if p, ok := env.vars[name]; ok {
+			*p = val
+			count++
+		}
+	}
+	return count
+}
+
+func aotMakeMarkDiff(env *aotEnv, args ...any) any {
+	if len(args) != 1 {
+		aotFail("diff 需要一个时间点参数")
+	}
+	m, ok := args[0].(*aotMark)
+	if !ok {
+		aotFail("diff 的参数要是 mark() 返回的时间点")
+	}
+	changed := []any{}
+	seen := map[string]bool{}
+	for name, old := range m.vars {
+		seen[name] = true
+		p, ok := env.vars[name]
+		if !ok {
+			changed = append(changed, name)
+			continue
+		}
+		if aotInspect(old) != aotInspect(*p) || aotTypeName(old) != aotTypeName(*p) {
+			changed = append(changed, name)
+		}
+	}
+	for name := range env.vars {
+		if !seen[name] {
+			changed = append(changed, name)
+		}
+	}
+	return &aotArray{elems: changed}
+}
+
+// ── withSnapshot / Timeline（数组与字典的快照）──
+
+type aotSnap struct {
+	arrLen int
+	pairs  []aotHashPair
+	isArr  bool
+}
+
+// aotCaptureSnap 对齐解释器 object.CaptureSnapshot：数组只记录长度（元素值不保存），
+// 字典复制全部键值对。恢复时数组只做截断，字典原地重建（与解释器一致）。
+func aotCaptureSnap(t any) (*aotSnap, bool) {
+	switch v := t.(type) {
+	case *aotArray:
+		return &aotSnap{arrLen: len(v.elems), isArr: true}, true
+	case *aotHash:
+		ps := make([]aotHashPair, 0, len(v.m))
+		for _, p := range v.m {
+			ps = append(ps, p)
+		}
+		return &aotSnap{pairs: ps}, true
+	}
+	return nil, false
+}
+
+func aotRestoreSnap(t any, s *aotSnap) {
+	switch v := t.(type) {
+	case *aotArray:
+		if s.arrLen <= len(v.elems) {
+			v.elems = v.elems[:s.arrLen]
+		}
+	case *aotHash:
+		m := make(map[aotHashKey]aotHashPair, len(s.pairs))
+		for _, p := range s.pairs {
+			if k, ok := aotHashKeyOf(p.Key); ok {
+				m[k] = p
+			}
+		}
+		v.m = m
+	}
+}
+
+func aotWithSnapshot(args ...any) any {
+	if len(args) != 2 {
+		aotFail(fmt.Sprintf("withSnapshot expects 2 arguments (targets, callback), got %d", len(args)))
+	}
+	targets, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("withSnapshot first argument must be an array of targets, got " + aotTypeName(args[0]))
+	}
+	type entry struct {
+		target any
+		snap   *aotSnap
+	}
+	entries := make([]entry, 0, len(targets.elems))
+	for _, t := range targets.elems {
+		sn, ok := aotCaptureSnap(t)
+		if !ok {
+			aotFail("withSnapshot target must be array or hash, got " + aotTypeName(t))
+		}
+		entries = append(entries, entry{target: t, snap: sn})
+	}
+	defer func() {
+		for _, e := range entries {
+			aotRestoreSnap(e.target, e.snap)
+		}
+	}()
+	return aotCall(args[1])
+}
+
+type aotTimeline struct {
+	target any
+	snaps  []*aotSnap
+}
+
+func aotTimelineCtor(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("Timeline expects 1 argument (target), got %d", len(args)))
+	}
+	if _, ok := aotCaptureSnap(args[0]); !ok {
+		aotFail("Timeline target must be array or hash, got " + aotTypeName(args[0]))
+	}
+	return &aotTimeline{target: args[0]}
 }
 

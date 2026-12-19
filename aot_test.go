@@ -32,7 +32,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 	}{
 		{"命名函数作表达式值", "let f = fn g() { return 1 }", "命名函数"},
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
-		{"traveller", `let traveller x = 1`, "traveller"},
+		{"transaction", `transaction { let x = 1 }`, "不支持"},
 		{"import", `import "json"`, "不支持"},
 		{"class", `class A { foo() { return 1 } }`, "class"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
@@ -274,4 +274,10 @@ func TestAOTParityTryThrowMatch(t *testing.T) {
 // TestAOTParityClosures 对比闭包/匿名函数/嵌套函数/函数值/高阶方法/函数 else 分支。
 func TestAOTParityClosures(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_closures_demo.chpp"))
+}
+
+// TestAOTParityTimeTravel 对比时间旅行：环境历史 rollback、traveller、mark/restore/diff、
+// const 只读、withSnapshot、Timeline commit/undo。
+func TestAOTParityTimeTravel(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_time_travel_demo.chpp"))
 }

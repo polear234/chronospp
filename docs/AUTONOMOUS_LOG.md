@@ -6,6 +6,48 @@
 
 ---
 
+## 2026-12-20（第八轮）AOT 功能对齐：时间旅行 + const 只读
+
+**做了什么**
+
+- 运行时（aot_runtime.txt）：
+  - `aotEnv{vars,hist,consts}` + `aotNewEnv/aotEnvDefine/aotEnvDefineConst/aotEnvAssign/aotEnvRollback`
+    （历史上限 100，错误文案对齐 Environment.Set / evalMethodCallExpression 的 rollback）
+  - traveller：`aotTrav` 按变量地址登记在 `aotTravMap`；`aotTravInit/aotTravSet/aotTravRollback/aotTravHistoryArr/
+    aotTravAt/aotTravChangesArr/aotTravStep/aotTravReset/aotTravProperty`；`aotProperty`（字典属性代理）
+  - mark：`aotMark`（MARK，`<mark name>`）与 `aotMakeMark/aotMakeMarkRestore/aotMakeMarkDiff`
+  - 快照：`aotSnap` + `aotCaptureSnap/aotRestoreSnap`（对齐解释器：数组只记长度、恢复仅截断；字典全量恢复）、
+    `aotWithSnapshot`（defer 恢复，回调抛错也恢复）、`aotTimeline`/`aotTimelineCtor` 与 `aotMethod` 的 timeline 分支
+  - aotTypeName/aotInspect 支持 MARK / TIMELINE
+- 生成器（aot.go）：
+  - aotGen 新增 `envs`（变量→所属 env）、`travs`（是否 traveller）、`envStack`、`mainEnv`；
+    pushScope/popScope 同步维护；`setVar/envOwner/currentEnv/isTrav/markTravellers` 辅助
+  - 顶层 `aotMainEnv` 包级变量；genFunction/genClosureBody 创建 `__env` 并把参数 `aotEnvDefine`；
+    emitFor 每轮创建 loopEnv 并登记循环变量与循环体局部变量；catch 创建 catchEnv 并登记 catch 变量/局部变量
+  - LetStatement：支持 traveller（`aotTravInit`），所有 let 声明 `aotEnvDefine`；ConstStatement `aotEnvDefineConst`；
+    嵌套函数声明 `aotEnvDefine`；顶层函数在 main 里执行位置 `aotEnvDefine(&aotFnValN)`（aotFnValN 改为 any）
+  - emitAssign：普通变量走 `aotEnvAssign`（所有者 env），traveller 走 `aotTravSet`；复合赋值同理
+  - MethodCallExpression：traveller 的方法与普通变量的 `rollback()` 编译期特判；其余走 aotMethod；
+    PropertyExpression：traveller 属性 / aotProperty
+  - emitCall 特判 `mark/restore/diff/withSnapshot/Timeline`（传当前 env）；aotUnsupportedMethods 只剩 UI/FFI 方法
+  - usage 文案更新
+- 测试/示例：`examples/aot_time_travel_demo.chpp`、`TestAOTParityTimeTravel`；
+  `TestAOTRejectsUnsupported` 的 traveller 用例改为 transaction
+- 文档：docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG 同步
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` / `go test ./...` 全绿
+- timetravel_probe.chpp（含 rollback、traveller 方法/属性/字典代理、mark/restore/diff、const、withSnapshot、
+  抛错回调恢复、Timeline commit/undo）解释器与 AOT 输出逐行一致
+- 发现并复刻解释器快照语义：数组只保存长度、恢复时截断（最初实现成全量恢复导致差异）
+
+**下轮建议**
+
+继续用户要求的「把其他都做了」：模块 import、类/接口、start/close 并发、transaction、prints 等。
+
+---
+
 ## 2026-12-20（第七轮）AOT 功能对齐：闭包 / 匿名函数 / 嵌套函数 / 函数值 / 高阶方法 / 函数 else
 
 **做了什么**

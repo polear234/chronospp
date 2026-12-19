@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 5 轮：闭包 / 函数值 / 高阶方法 / 函数 else）
+最后更新：2026-12-20（AOT 第 6 轮：时间旅行 —— traveller / rollback / mark-restore-diff / withSnapshot / Timeline / const 只读）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -23,8 +23,8 @@
 | `let` / `make` 变量声明（含无类型标注） | ✅ | |
 | 类型标注 `int/float/string/bool/array/dict/big int/big float`（含隐式转换、零值声明 `make int x`） | ✅ | `TestAOTParityDictTypesMethods`、`TestAOTParityBigNumbers` |
 | `let` 变量重新声明（同环境覆盖） | ✅ | Go 赋值 |
-| `const` 只读约束（重复赋值报错） | 🚧 | 声明可用，但未强制只读 |
-| `traveller` 变量声明 / 时间旅行值 | ❌ | 需要变量历史栈运行时 |
+| `const` 只读约束（重复赋值报错 `cannot reassign to constant: X`，可被 catch） | ✅ | `TestAOTParityTimeTravel` |
+| `traveller` 变量声明（`let/make traveller ...`，含 `traveller int`/`traveller dict`）与 traveller 值 | ✅ | `TestAOTParityTimeTravel`；按变量登记历史栈（上限 100 步） |
 | 算术 `+ - * / % **` | ✅ | 语义对齐（int/float/string/bool 混合规则） |
 | 比较 `< <= > >= == !=` | ✅ | |
 | 逻辑 `&& \|\| and or !`、一元 `-` | ✅ | 不短路、真值规则对齐解释器 |
@@ -61,10 +61,11 @@
 | 字典 / 数组 `Inspect` 格式（打印形式） | ✅ | 元素顺序按 Go map 随机，解释器同样随机 |
 | `bool(x)` / `!` / `if` 真值规则（0 为真、空字符串为真） | ✅ | 与解释器 isTruthy/logicalTruthy 对齐 |
 | 环境作用域：块与函数同一 env、for 循环每轮 loopEnv | ✅ | 循环体 let 在 Go 每轮重新声明 |
-| 变量历史栈 / `hp.rollback()` | ❌ | |
-| `withSnapshot(fn)` | ❌ | |
-| `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ❌ | 编译期报错 |
-| `timeline.commit()` / `undo()` | ❌ | |
+| 变量历史栈 / `hp.rollback()`（环境级 `x.rollback()`，普通变量每次赋值记历史，上限 100 步） | ✅ | `TestAOTParityTimeTravel`（错误文案 `cannot rollback x: no previous value`） |
+| `withSnapshot(fn)` | ✅ | `TestAOTParityTimeTravel`（回调成功/抛错都恢复；数组按解释器语义只截断长度，字典全量恢复；回调返回值保留） |
+| `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ✅ | `TestAOTParityTimeTravel`（属性 `.current/.value/.history/.changes/.step` 与字典属性代理也支持） |
+| `timeline.commit()` / `undo()` | ✅ | `TestAOTParityTimeTravel`（`Timeline(target)` 构造） |
+| `mark()` / `mark(name)` / `restore(mark)` / `diff(mark)`（当前 env 变量快照，含函数绑定） | ✅ | `TestAOTParityTimeTravel`（`MARK` 类型、`<mark name>` Inspect） |
 | `start()` 并发 / `close()` / 取消 | ❌ | |
 | `pp/`（如存在）等其他顶层语法 | ❓ | 待盘点（以 ast/parser 为准） |
 
@@ -80,7 +81,8 @@
 | `sort(arr, cmp)` 比较器 | ✅ `TestAOTParityClosures` |
 | `map` `filter` `forEach` `reduce` `find`（全局函数形式，evalCall 特判） | ✅ `TestAOTParityClosures` |
 | `prints`（无换行输出，evalCall 特判） | ❌ |
-| `start` `close` `withSnapshot` `mark` `restore` `diff` `Timeline`（evalCall 特判） | ❌ |
+| `withSnapshot` `mark` `restore` `diff` `Timeline`（evalCall 特判） | ✅ `TestAOTParityTimeTravel` |
+| `start` `close`（evalCall 特判） | ❌ |
 | 其他内置（以 interpreter/builtins.go 为准） | ✅ 全部覆盖（builtins.go 30 个全局内置已全支持） |
 
 ## 3. 内置方法
@@ -91,7 +93,8 @@
 | array：`length push pop shift unshift insert removeAt indexOf contains slice concat clear join reverse` | ✅ 全部（Go 语义对齐解释器，包括负索引行为差异） |
 | array 高阶方法：`map filter forEach reduce find` | ✅ `TestAOTParityClosures` |
 | hash：`length keys values has remove get` | ✅ 全部 |
-| traveller / UI / FFI / timeline 的方法 | ❌ |
+| traveller 的方法（rollback/history/at/changes/step/reset）、timeline 的 commit/undo | ✅ `TestAOTParityTimeTravel` |
+| UI / FFI 的方法 | ❌ |
 
 ## 4. 标准库模块（import）
 
@@ -122,8 +125,8 @@
 
 1. **类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载**
 2. **模块 import**（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
-3. **时间旅行**（`traveller`、`hp.rollback()`、`withSnapshot`、mark/restore/diff、方法、`timeline`）
-4. **并发**（`start/close`）
-5. 其它边界语义（`transaction`、const 只读、函数隐式返回、`prints`、类型标注/重载/泛型函数、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
+3. **并发**（`start/close`）
+4. 其它边界语义（`transaction`、函数隐式返回、`prints`、类型标注/重载/泛型函数、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

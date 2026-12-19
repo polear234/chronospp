@@ -86,9 +86,7 @@ var aotSupportedTypes = map[string]bool{
 
 // aotUnsupportedMethods 有些方法名依赖函数值/实例/时间旅行/UI/FFI，编译期直接拒绝。
 var aotUnsupportedMethods = map[string]bool{
-	"rollback": true, "history": true, "at": true, "changes": true, "step": true, "reset": true,
 	"update": true, "set": true, "id": true, "call": true, "declare": true,
-	"commit": true, "undo": true,
 }
 
 const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输出.go>]
@@ -98,8 +96,9 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
 
 支持的子集（v1，实验性）：
   - 类型：int64、float64、string、bool、nil、数组（[]）、字典（hash）、大整数（big int）、高精度小数（big float）
-  - 变量：let/make/const，支持类型标注（int/float/string/bool/array/dict/big int/big float）与零值声明
+  - 变量：let/make/const（const 只读强制）、let/make traveller、类型标注（int/float/string/bool/array/dict/big int/big float）与零值声明
   - 控制流：if/else if/else、while、for x in range(...) / 数组 / 字符串 / 字典键、break、continue、while/for ... else
+  - 时间旅行：x.rollback()、traveller 方法/属性、mark/restore/diff、withSnapshot、Timeline commit/undo
   - 异常：try/catch/finally、throw（运行时错误也能被 catch 捕获）
   - 匹配：match (v) { case x: { ... } default: { ... } }，可作语句或表达式
   - 切片：a[low:upper]（数组/字符串，负索引，与 evalSliceExpression 语义一致）
@@ -107,7 +106,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 内置：全部全局内置（print/println/str/int/float/bool/len/abs/min/max/floor/ceil/round/sqrt/pow/type/push/pop/shift/unshift/range/keys/values/unique/flatten/zip/enumerate/sum/product/random/sleep/now/elapsed/input/inputInt/inputFloat/sort 单参数形式）
   - 方法：string/array/hash 的内置方法（upper/lower/trim/split/.../keys/get/has/...）
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
-  - 不支持：import、类、事务、traveller/时间旅行、match 表达式分支里的 return/break/continue/let 等
+  - 不支持：import、类、事务、start/close、prints、match 表达式分支里的 return/break/continue/let 等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -304,6 +303,10 @@ type aotGen struct {
 	funcVal   map[string]string
 	topStmts  map[ast.Statement]bool
 	scopes    []map[string]string
+	envs      []map[string]string
+	travs     []map[string]bool
+	envStack  []string
+	mainEnv   string
 	fresh     int
 	out       strings.Builder
 	indent    int
@@ -339,10 +342,14 @@ func (g *aotGen) newName(prefix string) string {
 
 func (g *aotGen) pushScope() {
 	g.scopes = append(g.scopes, map[string]string{})
+	g.envs = append(g.envs, map[string]string{})
+	g.travs = append(g.travs, map[string]bool{})
 }
 
 func (g *aotGen) popScope() {
 	g.scopes = g.scopes[:len(g.scopes)-1]
+	g.envs = g.envs[:len(g.envs)-1]
+	g.travs = g.travs[:len(g.travs)-1]
 }
 
 func (g *aotGen) currentScope() map[string]string {
@@ -358,9 +365,103 @@ func (g *aotGen) lookupVar(name string) (string, bool) {
 	return "", false
 }
 
+// currentEnv 返回当前词法位置对应的运行时 env 变量名（用于 mark/restore/define）。
+func (g *aotGen) currentEnv() string {
+	if len(g.envStack) == 0 {
+		return g.mainEnv
+	}
+	return g.envStack[len(g.envStack)-1]
+}
+
+// setVar 登记变量：Go 变量名 + 所属 env + 清除 traveller 标记。
+func (g *aotGen) setVar(name, goVar string) {
+	g.currentScope()[name] = goVar
+	g.envs[len(g.envs)-1][name] = g.currentEnv()
+	delete(g.travs[len(g.travs)-1], name)
+}
+
+// envOwner 返回声明该变量的 env 变量名（静态决定，对齐解释器的 findScope）。
+func (g *aotGen) envOwner(name string) string {
+	for i := len(g.scopes) - 1; i >= 0; i-- {
+		if _, ok := g.scopes[i][name]; ok {
+			if e := g.envs[i][name]; e != "" {
+				return e
+			}
+			return g.mainEnv
+		}
+	}
+	return g.mainEnv
+}
+
+// isTrav 判断标识符当前绑定是否为 traveller 变量。
+func (g *aotGen) isTrav(name string) bool {
+	for i := len(g.scopes) - 1; i >= 0; i-- {
+		if _, ok := g.scopes[i][name]; ok {
+			return g.travs[i][name]
+		}
+	}
+	return false
+}
+
+// markTravellers 预标记当前环境里的 traveller 声明（含 if/while/match/try 同一 env 内的）。
+func (g *aotGen) markTravellers(stmts []ast.Statement) {
+	if len(g.travs) == 0 {
+		return
+	}
+	cur := g.travs[len(g.travs)-1]
+	for _, s := range stmts {
+		switch st := s.(type) {
+		case *ast.LetStatement:
+			if st.IsTraveller && st.Name != nil {
+				cur[st.Name.Value] = true
+			}
+		case *ast.ExpressionStatement:
+			if st.Expression == nil {
+				continue
+			}
+			switch e := st.Expression.(type) {
+			case *ast.IfExpression:
+				if e.Consequence != nil {
+					g.markTravellers(e.Consequence.Statements)
+				}
+				if e.Alternative != nil {
+					g.markTravellers(e.Alternative.Statements)
+				}
+			case *ast.WhileExpression:
+				if e.Body != nil {
+					g.markTravellers(e.Body.Statements)
+				}
+				if e.Alternative != nil {
+					g.markTravellers(e.Alternative.Statements)
+				}
+			case *ast.ForExpression:
+				if e.Alternative != nil {
+					g.markTravellers(e.Alternative.Statements)
+				}
+			case *ast.MatchExpression:
+				for _, c := range e.Cases {
+					if c.Body != nil {
+						g.markTravellers(c.Body.Statements)
+					}
+				}
+				if e.Default != nil {
+					g.markTravellers(e.Default.Statements)
+				}
+			}
+		case *ast.TryStatement:
+			if st.Body != nil {
+				g.markTravellers(st.Body.Statements)
+			}
+			if st.FinallyBody != nil {
+				g.markTravellers(st.FinallyBody.Statements)
+			}
+		}
+	}
+}
+
 func (g *aotGen) defineVar(name string) string {
 	n := g.newName("v")
-	g.currentScope()[name] = n
+	g.setVar(name, n)
 	return n
 }
 
@@ -469,6 +570,8 @@ func aotCompile(prog *ast.Program) (string, error) {
 		funcGo:   make(map[string]string),
 		funcVal:  make(map[string]string),
 		topStmts: make(map[ast.Statement]bool),
+		mainEnv:  "aotMainEnv",
+		envStack: []string{"aotMainEnv"},
 	}
 	for _, st := range prog.Statements {
 		g.topStmts[st] = true
@@ -535,8 +638,10 @@ func aotCompile(prog *ast.Program) (string, error) {
 	for _, n := range globalNames {
 		goVar := g.newName("g")
 		g.scopes[0][n] = goVar
+		g.envs[0][n] = g.mainEnv
 		globalGo = append(globalGo, goVar)
 	}
+	g.markTravellers(prog.Statements)
 
 	// 3) 生成函数
 	for _, name := range names {
@@ -563,7 +668,7 @@ func aotCompile(prog *ast.Program) (string, error) {
 	out.WriteString("package main\n\n")
 	out.WriteString("import (\n\t\"bufio\"\n\t\"fmt\"\n\t\"math\"\n\t\"math/big\"\n\t\"math/rand\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"time\"\n\t\"unicode/utf8\"\n)\n\n")
 	out.WriteString(aotRuntimeSrc)
-	out.WriteString("\n")
+	out.WriteString("\nvar aotMainEnv = aotNewEnv()\n")
 	for _, gv := range globalGo {
 		fmt.Fprintf(&out, "var %s any\n", gv)
 	}
@@ -575,7 +680,7 @@ func aotCompile(prog *ast.Program) (string, error) {
 			callArgs = append(callArgs, fmt.Sprintf("args[%d]", i))
 		}
 		fmt.Fprintf(&out,
-			"var %s = aotNewClosure(%s, func(args ...any) any { aotArity(%s, %d, args...); return %s(%s) })\n",
+			"var %s any = aotNewClosure(%s, func(args ...any) any { aotArity(%s, %d, args...); return %s(%s) })\n",
 			g.funcVal[name], strconv.Quote(aotFuncInspect(fl)), strconv.Quote(aotFuncMsgName(fl)),
 			len(fl.Parameters), g.funcGo[name], strings.Join(callArgs, ", "))
 	}
@@ -604,7 +709,12 @@ func aotFuncMsgName(fl *ast.FunctionLiteral) string {
 func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	goName := g.funcGo[fl.Name]
 	g.pushScope()
-	defer g.popScope()
+	envGo := g.newName("__env")
+	g.envStack = append(g.envStack, envGo)
+	defer func() {
+		g.envStack = g.envStack[:len(g.envStack)-1]
+		g.popScope()
+	}()
 
 	seenParam := map[string]bool{}
 	paramGos := make([]string, 0, len(fl.Parameters))
@@ -623,7 +733,7 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
-		g.currentScope()[p.Value] = goP
+		g.setVar(p.Value, goP)
 		paramGos = append(paramGos, goP)
 	}
 
@@ -658,6 +768,10 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	for _, n := range localNames {
 		localGos = append(localGos, g.defineVar(n))
 	}
+	g.markTravellers(fl.Body.Statements)
+	if fl.Alternative != nil {
+		g.markTravellers(fl.Alternative.Statements)
+	}
 
 	sigParts := make([]string, 0, len(paramGos))
 	for _, pg := range paramGos {
@@ -667,6 +781,11 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	g.indent++
 	g.line("var _res any = nil")
 	g.line("_ = _res")
+	g.line("%s := aotNewEnv()", envGo)
+	g.line("_ = %s", envGo)
+	for i, p := range fl.Parameters {
+		g.line("aotEnvDefine(%s, %q, &%s)", envGo, p.Value, paramGos[i])
+	}
 	for _, lv := range localGos {
 		g.line("var %s any", lv)
 		g.line("_ = %s", lv)
@@ -722,7 +841,12 @@ func (g *aotGen) emitClosureExpr(fl *ast.FunctionLiteral) (string, error) {
 
 func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	g.pushScope()
-	defer g.popScope()
+	envGo := g.newName("__env")
+	g.envStack = append(g.envStack, envGo)
+	defer func() {
+		g.envStack = g.envStack[:len(g.envStack)-1]
+		g.popScope()
+	}()
 	seenParam := map[string]bool{}
 	paramGos := make([]string, 0, len(fl.Parameters))
 	for _, p := range fl.Parameters {
@@ -740,7 +864,7 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
-		g.currentScope()[p.Value] = goP
+		g.setVar(p.Value, goP)
 		paramGos = append(paramGos, goP)
 	}
 	var localNames []string
@@ -774,12 +898,19 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	for _, n := range localNames {
 		localGos = append(localGos, g.defineVar(n))
 	}
+	g.markTravellers(fl.Body.Statements)
+	if fl.Alternative != nil {
+		g.markTravellers(fl.Alternative.Statements)
+	}
 
 	g.line("aotNewClosure(%s, func(vargs ...any) any {", strconv.Quote(aotFuncInspect(fl)))
 	g.indent++
 	g.line("aotArity(%s, %d, vargs...)", strconv.Quote(aotFuncMsgName(fl)), len(fl.Parameters))
+	g.line("%s := aotNewEnv()", envGo)
+	g.line("_ = %s", envGo)
 	for i, pg := range paramGos {
 		g.line("%s := vargs[%d]", pg, i)
+		g.line("aotEnvDefine(%s, %q, &%s)", envGo, fl.Parameters[i].Value, pg)
 	}
 	g.line("var _res any = nil")
 	g.line("_ = _res")
@@ -811,8 +942,8 @@ func (g *aotGen) emitStmts(stmts []ast.Statement, inFunc bool, topLevel bool) er
 func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 	switch st := s.(type) {
 	case *ast.LetStatement:
-		if st.IsTraveller {
-			return &aotError{line: aotNodeLine(st), msg: "AOT 不支持 traveller 变量"}
+		if st.Name == nil {
+			return &aotError{line: aotNodeLine(st), msg: "AOT: let 缺少变量名"}
 		}
 		if st.VarType != "" && !aotSupportedTypes[st.VarType] {
 			return &aotError{line: aotNodeLine(st), msg: "AOT 暂不支持类型标注（" + st.VarType + "）"}
@@ -821,23 +952,29 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		if !ok {
 			return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的变量 " + st.Name.Value}
 		}
+		var valExpr string
 		if st.Value == nil {
 			if st.VarType == "" {
 				return &aotError{line: aotNodeLine(st), msg: "AOT 不支持无初值且无类型标注的声明（" + st.Name.Value + "）"}
 			}
-			g.line("%s = aotZeroValue(%q)", goVar, st.VarType)
-			g.line("_res = nil")
-			return nil
-		}
-		val, err := g.emitExpr(st.Value)
-		if err != nil {
-			return err
+			valExpr = "aotZeroValue(" + strconv.Quote(st.VarType) + ")"
+		} else {
+			v, err := g.emitExpr(st.Value)
+			if err != nil {
+				return err
+			}
+			valExpr = v
 		}
 		if st.VarType != "" {
-			g.line("%s = aotCheckType(%q, %s)", goVar, st.VarType, val)
-		} else {
-			g.line("%s = %s", goVar, val)
+			valExpr = "aotCheckType(" + strconv.Quote(st.VarType) + ", " + valExpr + ")"
 		}
+		if st.IsTraveller {
+			g.line("aotTravInit(&%s, %s)", goVar, valExpr)
+			g.travs[len(g.travs)-1][st.Name.Value] = true
+		} else {
+			g.line("%s = %s", goVar, valExpr)
+		}
+		g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), st.Name.Value, goVar)
 		g.line("_res = nil")
 		return nil
 	case *ast.ConstStatement:
@@ -853,6 +990,7 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 			return err
 		}
 		g.line("%s = %s", goVar, val)
+		g.line("aotEnvDefineConst(%s, %q, &%s)", g.currentEnv(), st.Name.Value, goVar)
 		g.line("_res = nil")
 		return nil
 	case *ast.ReturnStatement:
@@ -905,7 +1043,9 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 			if fl.Name == "" {
 				// 匿名函数字面量作表达式语句：走下面的通用表达式路径（生成闭包并赋给 _res）
 			} else if topLevel {
-				return nil // 顶层命名函数，已经单独生成
+				// 顶层命名函数已经生成为 Go 函数；这里把函数值绑定进顶层 env（对齐解释器 env.Define）
+				g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, g.funcVal[fl.Name])
+				return nil
 			} else {
 				// 嵌套命名函数声明：绑定到当前 env 的变量，支持递归（闭包内按名字引用同一变量）
 				goVar, ok := g.lookupVar(fl.Name)
@@ -917,6 +1057,7 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 					return err
 				}
 				g.line("%s = %s", goVar, closure)
+				g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, goVar)
 				g.line("_res = %s", goVar)
 				return nil
 			}
@@ -1043,8 +1184,10 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	}
 
 	g.pushScope()
+	envGo := g.newName("__env")
+	g.envStack = append(g.envStack, envGo)
 	loopGo := g.newName("v")
-	g.currentScope()[fe.Variable.Value] = loopGo
+	g.setVar(fe.Variable.Value, loopGo)
 	var bodyLocals []string
 	seen := map[string]bool{}
 	err = g.scanEnvDecls(fe.Body.Statements, func(name string) error {
@@ -1075,6 +1218,7 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	for _, n := range bodyLocals {
 		bodyGo = append(bodyGo, g.defineVar(n))
 	}
+	g.markTravellers(fe.Body.Statements)
 
 	if fin == "" {
 		g.line("for %s := int64(0); %s < %s; %s++ {", iVar, iVar, nVar, iVar)
@@ -1093,9 +1237,13 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	}
 	g.line("%s := aotSeqAt(%s, %s)", loopGo, seqVar, iVar)
 	g.line("_ = %s", loopGo)
-	for _, bv := range bodyGo {
+	g.line("%s := aotNewEnv()", envGo)
+	g.line("_ = %s", envGo)
+	g.line("aotEnvDefine(%s, %q, &%s)", envGo, fe.Variable.Value, loopGo)
+	for i, bv := range bodyGo {
 		g.line("var %s any", bv)
 		g.line("_ = %s", bv)
+		g.line("aotEnvDefine(%s, %q, &%s)", envGo, bodyLocals[i], bv)
 	}
 	g.loopDepth++
 	if err := g.emitStmts(fe.Body.Statements, inFunc, false); err != nil {
@@ -1105,6 +1253,7 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	g.indent--
 	g.line("}")
 	g.popScope()
+	g.envStack = g.envStack[:len(g.envStack)-1]
 	if fin != "" {
 		g.line("if %s {", fin)
 		g.indent++
@@ -1301,10 +1450,14 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 		g.line("_res = nil")
 
 		g.pushScope()
+		catchEnv := g.newName("__env")
+		g.envStack = append(g.envStack, catchEnv)
+		g.line("%s := aotNewEnv()", catchEnv)
+		g.line("_ = %s", catchEnv)
 		catchGo := ""
 		if ts.CatchVar != nil {
 			catchGo = g.newName("v")
-			g.currentScope()[ts.CatchVar.Value] = catchGo
+			g.setVar(ts.CatchVar.Value, catchGo)
 		}
 		var catchLocals []string
 		seen := map[string]bool{}
@@ -1330,20 +1483,24 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 			return err
 		}
 		if catchGo != "" {
-			g.line("%s := %s", catchGo, errMsg)
+			g.line("var %s any = %s", catchGo, errMsg)
 			g.line("_ = %s", catchGo)
+			g.line("aotEnvDefine(%s, %q, &%s)", catchEnv, ts.CatchVar.Value, catchGo)
 		}
 		for _, n := range catchLocals {
 			gv := g.defineVar(n)
 			g.line("var %s any", gv)
 			g.line("_ = %s", gv)
+			g.line("aotEnvDefine(%s, %q, &%s)", catchEnv, n, gv)
 		}
+		g.markTravellers(ts.CatchBody.Statements)
 		g.flows = append(g.flows, &aotFlow{kind: "catch", loopBase: g.loopDepth, ctrlKind: kindVar, ctrlVal: valVar})
 		if err := g.emitStmts(ts.CatchBody.Statements, inFunc, false); err != nil {
 			return err
 		}
 		g.flows = g.flows[:len(g.flows)-1]
 		g.popScope()
+		g.envStack = g.envStack[:len(g.envStack)-1]
 		g.indent--
 		g.line("}()")
 		g.indent--
@@ -1643,8 +1800,13 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		if !ok {
 			return &aotError{line: aotNodeLine(ae), msg: "identifier not found: " + target.Value}
 		}
+		trav := g.isTrav(target.Value)
 		if ae.Token.Type == token.ASSIGN {
-			g.line("%s = %s", goVar, rhs)
+			if trav {
+				g.line("aotTravSet(&%s, %s)", goVar, rhs)
+			} else {
+				g.line("aotEnvAssign(%s, %q, &%s, %s)", g.envOwner(target.Value), target.Value, goVar, rhs)
+			}
 			g.line("_res = %s", goVar)
 			return nil
 		}
@@ -1652,7 +1814,11 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		if op == "" {
 			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
 		}
-		g.line("%s = %s(%s, %s)", goVar, op, goVar, rhs)
+		if trav {
+			g.line("aotTravSet(&%s, %s(%s, %s))", goVar, op, goVar, rhs)
+		} else {
+			g.line("aotEnvAssign(%s, %q, &%s, %s(%s, %s))", g.envOwner(target.Value), target.Value, goVar, op, goVar, rhs)
+		}
 		g.line("_res = %s", goVar)
 		return nil
 	case *ast.IndexExpression:
@@ -1812,25 +1978,62 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		}
 		return g.emitClosureExpr(x)
 	case *ast.MethodCallExpression:
-		if aotUnsupportedMethods[x.Method] {
-			return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持方法 " + x.Method + "()（依赖函数值/时间旅行/UI/FFI）"}
-		}
-		obj, err := g.emitExpr(x.Object)
-		if err != nil {
-			return "", err
-		}
-		parts := make([]string, 0, len(x.Arguments)+2)
-		parts = append(parts, obj, strconv.Quote(x.Method))
+		argParts := make([]string, 0, len(x.Arguments))
 		for _, a := range x.Arguments {
 			v, err := g.emitExpr(a)
 			if err != nil {
 				return "", err
 			}
-			parts = append(parts, v)
+			argParts = append(argParts, v)
 		}
+		argSuffix := ""
+		if len(argParts) > 0 {
+			argSuffix = ", " + strings.Join(argParts, ", ")
+		}
+		if id, ok := x.Object.(*ast.Identifier); ok {
+			if goVar, exists := g.lookupVar(id.Value); exists {
+				if g.isTrav(id.Value) {
+					switch x.Method {
+					case "rollback":
+						return "aotTravRollback(&" + goVar + argSuffix + ")", nil
+					case "history":
+						return "aotTravHistoryArr(&" + goVar + ")", nil
+					case "at":
+						return "aotTravAt(&" + goVar + argSuffix + ")", nil
+					case "changes":
+						return "aotTravChangesArr(&" + goVar + ")", nil
+					case "step":
+						return "aotTravStep(&" + goVar + ")", nil
+					case "reset":
+						return "aotTravReset(&" + goVar + ")", nil
+					}
+				} else if x.Method == "rollback" {
+					return "aotEnvRollback(" + g.envOwner(id.Value) + ", " + strconv.Quote(id.Value) + ", &" + goVar + argSuffix + ")", nil
+				}
+			}
+		}
+		if aotUnsupportedMethods[x.Method] {
+			return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持方法 " + x.Method + "()（依赖 UI/FFI）"}
+		}
+		obj, err := g.emitExpr(x.Object)
+		if err != nil {
+			return "", err
+		}
+		parts := make([]string, 0, len(argParts)+2)
+		parts = append(parts, obj, strconv.Quote(x.Method))
+		parts = append(parts, argParts...)
 		return "aotMethod(" + strings.Join(parts, ", ") + ")", nil
 	case *ast.PropertyExpression:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持属性访问"}
+		if id, ok := x.Object.(*ast.Identifier); ok {
+			if goVar, exists := g.lookupVar(id.Value); exists && g.isTrav(id.Value) {
+				return "aotTravProperty(&" + goVar + ", " + strconv.Quote(x.Property) + ")", nil
+			}
+		}
+		obj, err := g.emitExpr(x.Object)
+		if err != nil {
+			return "", err
+		}
+		return "aotProperty(" + obj + ", " + strconv.Quote(x.Property) + ")", nil
 	case *ast.ClassLiteral:
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 class"}
 	case *ast.NewExpression:
@@ -1929,6 +2132,28 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 				msg: fmt.Sprintf("函数 %s 期望 %d 个参数，实际给了 %d 个", name, len(fl.Parameters), len(ce.Arguments))}
 		}
 		return g.funcGo[name] + "(" + args + ")", nil
+	}
+	// 求值器特判的时间旅行 API（不是 builtins.go 里的内置对象，不能当值）
+	switch name {
+	case "mark":
+		if args == "" {
+			return "aotMakeMark(" + g.currentEnv() + ")", nil
+		}
+		return "aotMakeMark(" + g.currentEnv() + ", " + args + ")", nil
+	case "restore":
+		if args == "" {
+			return "aotMakeMarkRestore(" + g.currentEnv() + ")", nil
+		}
+		return "aotMakeMarkRestore(" + g.currentEnv() + ", " + args + ")", nil
+	case "diff":
+		if args == "" {
+			return "aotMakeMarkDiff(" + g.currentEnv() + ")", nil
+		}
+		return "aotMakeMarkDiff(" + g.currentEnv() + ", " + args + ")", nil
+	case "withSnapshot":
+		return "aotWithSnapshot(" + args + ")", nil
+	case "Timeline":
+		return "aotTimelineCtor(" + args + ")", nil
 	}
 	if helper, ok := aotBuiltinHelpers[name]; ok {
 		return helper + "(" + args + ")", nil

@@ -1,5 +1,26 @@
 # 更新日志
 
+## 未发布 —— AOT 第 6 轮：时间旅行（traveller / rollback / mark-restore-diff / withSnapshot / Timeline）+ const 只读
+
+`chpp aot` 功能对齐第 6 步：
+
+- 运行时 `aotEnv`（vars/hist/consts）：`aotEnvDefine` / `aotEnvDefineConst` / `aotEnvAssign`（常量检查 + 旧值历史，
+  上限 100 步）/ `aotEnvRollback`（`x.rollback()` 的错误文案对齐解释器）
+- 生成器为每个函数/闭包/for 循环体/catch 体生成运行时 env（顶层为 `aotMainEnv`），声明登记变量指针、
+  赋值走历史记录；嵌套函数绑定与顶层函数值也登记进 env，使 mark/restore/diff 与解释器一致
+- `const` 重新赋值运行时检查 `cannot reassign to constant: X`（可被 catch）
+- **traveller**：`let/make traveller ...`；历史按变量地址登记 `aotTravInit/aotTravSet/aotTravRollback`，
+  上限 100；方法 `rollback/history/at/changes/step/reset` 与属性 `.current/.value/.history/.changes/.step`、
+  字典属性代理 `d.a`；`x.rollback()` 对普通变量走环境历史
+- **mark / restore / diff**：`mark([name])` → MARK（`<mark name>`），`restore(mark)`、`diff(mark)`；
+  按当前 env 的已定义变量快照（数组/字典按解释器 Inspect 比较）
+- **withSnapshot(targets, callback)**：数组/字典快照，回调成功或抛错都恢复；**数组快照只记长度（恢复仅截断）**、
+  字典恢复全部键值对，对齐 `object.CaptureSnapshot/RestoreSnapshot`；返回值保留
+- **Timeline(target)** + `commit()/undo()`（同一快照语义）
+- 新增 `examples/aot_time_travel_demo.chpp`、`TestAOTParityTimeTravel`；
+  `TestAOTRejectsUnsupported` 的 traveller 用例改为 transaction
+- `docs/AOT.md`、`docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步
+
 ## 未发布 —— AOT 第 5 轮：闭包 / 匿名函数 / 嵌套函数 / 函数值 / 高阶方法 / 函数 else
 
 `chpp aot` 功能对齐第 4 步：
