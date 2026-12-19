@@ -24,8 +24,11 @@ fn fibIterative(n) {
 }
 
 // 备忘录/动态规划实现
+// 注意：无标注的 {} 是空数组（ARRAY），空字典要写 let dict memo = {}。
+// 这里用数组下标也行（k 是整数），但显式标 dict 更清楚，也不会因为
+// 以后改成字符串键而踩到 array index must be integer。
 fn fibMemo(n) {
-    let memo = {}
+    let dict memo = {}
     fn fibInner(k) {
         if k <= 1 {
             return k

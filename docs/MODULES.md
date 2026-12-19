@@ -363,14 +363,16 @@ let data = os.readFile("config.txt")
 // config.chpp
 import "os"
 
-let CACHE = {}
+// 注意：无标注的 {} 是空数组（ARRAY），要空字典必须写 dict 标注。
+// 下面三处都是当字典用的，所以都写成 dict。
+let dict CACHE = {}
 
 fn load(path) {
+    let dict result = {}
     if !os.exists(path) {
-        return {}
+        return result
     }
     let text = os.readFile(path)
-    let result = {}
     for line in text.split("\n") {
         let t = line.trim()
         if t == "" || t[0] == "#" {
