@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— AOT 第 5 轮：闭包 / 匿名函数 / 嵌套函数 / 函数值 / 高阶方法 / 函数 else
+
+`chpp aot` 功能对齐第 4 步：
+
+- **闭包与函数值**：
+  - 新运行时 `aotClosure`（sig/name/fn）与 `aotBuiltinFn`、`aotNewClosure`、`aotArity`、`aotCall`；
+    参数个数错误文案对齐 `checkFunctionArgs`；`type()` 返回 FUNCTION / BUILTIN；`str()` 输出对齐 Inspect
+  - 匿名函数 `fn(x) {...}`、嵌套命名函数（支持递归与捕获外层参数/变量）、闭包按 Go 词法捕获；
+    循环体内的闭包每轮独立（对应解释器 loopEnv）
+  - 顶层命名函数生成 `aotFnValN` 函数值包装；内置函数可当值（`aotBuiltinValue` → BUILTIN）
+  - 函数值可存入变量、作为实参、作为返回值、被任意表达式调用
+  - `fn f() {...} else {...}`：函数体（含提前 return）执行完后运行 else，不影响返回值
+- **高阶方法**：数组 `map/filter/forEach/reduce/find`（方法形式）+ 全局 `map/filter/forEach/reduce/find(arr, fn)`
+  + `sort(arr, cmp)` 比较器；运行时 `aotHOF` / `aotHOFGlobal` 对齐解释器实现
+  - 修正：`aotCall` 错误 `not a function: TYPE`；比较器必须返回数字校验
+- 新增 `examples/aot_closures_demo.chpp`、`TestAOTParityClosures`
+- `TestAOTRejectsUnsupported`：移除已支持的「嵌套函数」「高阶方法」用例，改为
+  「命名函数作表达式值」与「class」
+- `docs/AOT.md`、`docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步
+
 ## 未发布 —— AOT 第 4 轮：大整数/大浮点、try/catch/finally/throw、match
 
 `chpp aot` 功能对齐第 3 步：

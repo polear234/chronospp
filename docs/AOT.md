@@ -3,7 +3,7 @@
 `chpp aot` 把一个**受限子集**的 Chronospp 脚本转译成 Go 源码，再用本机 `go build` 编译成原生可执行文件。
 产物运行时**不需要 chpp 解释器**，也不再逐 AST 节点解释执行。
 
-> 这不是完整的 AOT。完整语言里的类、闭包、模块、事务、时间旅行（`traveller` / `hp.rollback()` / `withSnapshot`）等
+> 这不是完整的 AOT。完整语言里的类、模块、事务、时间旅行（`traveller` / `hp.rollback()` / `withSnapshot`）等
 > 仍然只有解释器支持。遇到子集之外的构造会在**编译期**报错并给出行号，不会静默降级。
 
 ## 用法
@@ -29,10 +29,10 @@ chpp aot --help
 | 异常 | **`try/catch/finally`、`throw`**：catch 变量是错误消息字符串；运行时错误（如除零、类型不匹配）也能被捕获；finally 总执行、其错误优先、finally 里的 `return` 被忽略；`break`/`continue`/`return` 穿过 try 时 finally 先执行 |
 | 匹配 | **`match (v) { case x: { ... } default: { ... } }`**：按解释器的 `objectsEqual` 严格匹配（int 与 float 不相等）；可作语句或表达式；表达式形式里分支内的 `return`/`break`/`continue`/`let` 暂编译期拒绝（语句形式完整支持） |
 | 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛；切片赋值不支持） |
-| 函数 | 顶层命名 `fn name(...) {...}`、递归；**不支持匿名函数/闭包/嵌套函数/重载/泛型/返回类型标注** |
-| 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）；高阶方法 map/filter/... ❌；切片表达式已支持（见上） |
+| 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；重载/泛型/返回类型标注 ❌ |
+| 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）、高阶方法 `map/filter/forEach/reduce/find`（方法形式与全局函数形式）；切片表达式已支持（见上） |
 | 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
-| 内置 | **全部全局内置（2026-12-19 补齐）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 单参数；`sort(arr, cmp)`/全局 `map/filter/forEach/reduce/find`/`prints`/`start/close/withSnapshot/mark/restore/diff/Timeline` ❌ |
+| 内置 | **全部全局内置（2026-12-19 补齐）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`prints`/`start/close/withSnapshot/mark/restore/diff/Timeline` ❌ |
 | 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等，2026-12-19 新增）；高阶方法和 traveller/UI/FFI 方法 ❌ |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
 
@@ -40,13 +40,12 @@ chpp aot --help
 
 - `import` / 模块 / `export`
 - 类、接口、`new`、`this`、`super`、属性访问、实例方法调用
-- 匿名函数、闭包、嵌套 `fn`、重载、泛型、函数返回类型标注、参数类型标注
+- 重载、泛型、函数返回类型标注、参数类型标注、表达式位置的命名函数
 - `transaction`
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
-- `traveller`、时间旅行、`start()` 并发、`withSnapshot`
-- 高阶方法 `map/filter/forEach/reduce/find`、`rollback()` 等方法、`sort(arr, cmp)`、函数 `else` 分支
+- `traveller`、时间旅行、`start()` 并发、`withSnapshot`、`mark/restore/diff`、`Timeline`
+- `rollback()` 等 traveller 方法
 - `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
-- 把函数当值传递
 - 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
 
 > 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。
@@ -73,6 +72,12 @@ chpp aot --help
   BigInt/BigFloat 的 `==` 走值比较，而 `objectsEqual`（match/`indexOf`/`contains`/`unique`）对它们是指针相等，
   与解释器一致。
 - 大整数/大浮点的一元 `-`、`**` 按解释器行为报 `unknown operator`（解释器同样不支持）。
+- 函数值用运行时 `*aotClosure` 承载（`sig` 用于 Inspect，`aotCall` 统一调用并检查参数个数，错误文案
+  「X 需要 N 个参数，收到 M 个」对齐 `checkFunctionArgs`）；内置函数当值时是 `*aotBuiltinFn`（type=BUILTIN，
+  Inspect=builtin function）。闭包按 Go 词法捕获变量：外层变量按引用共享（与解释器环境引用一致），
+  循环体内的局部变量每轮重新声明（对应解释器每轮新建 loopEnv），顶层函数另有 `aotFnValN` 函数值包装。
+- 函数 `else` 分支用 `defer` 在函数结束时运行（含提前 return）；else 里的 `return` 只中止 else 本身
+  （对齐解释器对 else 求值结果的忽略）。`match` 表达式分支内若含匿名函数，里面的 return 属于该函数自身，不受限制。
 
 ## 限制（v1 已知差异）
 

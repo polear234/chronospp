@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-19（AOT 第 4 轮：大整数/大浮点 + try/catch/finally/throw + match）
+最后更新：2026-12-20（AOT 第 5 轮：闭包 / 函数值 / 高阶方法 / 函数 else）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -37,12 +37,12 @@
 | `for` / `while` 的 `else` 分支 | ✅ | `TestAOTParityBuiltinsSlicesLoops`：自然结束（含零次）执行 else；break / return 跳过 |
 | `break` / `continue` | ✅ | |
 | 顶层命名 `fn` 声明与递归 | ✅ | |
-| 匿名函数 / 嵌套函数 / 闭包（含闭包捕获） | ❌ | 编译期报错（当前最大缺口之一） |
+| 匿名函数 / 嵌套命名函数 / 闭包（含闭包捕获、变量递归） | ✅ | `TestAOTParityClosures`（examples/aot_closures_demo.chpp）；按 Go 词法捕获，循环体内的闭包每轮独立 |
 | 函数隐式返回值 | 🚧 | 最后一条为表达式语句时可对齐；控制结构结尾可能与解释器不同 |
-| 函数 `else` 分支（`fn f() {...} else {...}`） | ❌ | |
+| 函数 `else` 分支（`fn f() {...} else {...}`） | ✅ | `TestAOTParityClosures`（函数体执行完后运行，含提前 return；返回值不受影响） |
 | 函数返回类型 / 参数类型标注、C 风格 typed 函数 | ❌ | |
 | 重载 / 泛型 | ❌ | |
-| 把函数当值传递 / 调用变量里的函数 | ❌ | |
+| 把函数当值传递 / 调用变量里的函数（命名函数、匿名函数、内置函数值） | ✅ | `TestAOTParityClosures`；内置函数值 type 为 BUILTIN、Inspect 为 builtin function；`sort`/`map` 等求值器特判名字不能当值（与解释器一致） |
 | 类 `class` / 继承 / 方法 / `this` / `super` / 接口 / 泛型特化 | ❌ | |
 | 实例属性访问、实例方法调用 | ❌ | |
 | `new` 实例化 | ❌ | |
@@ -77,8 +77,8 @@
 | `random` `sleep` `now` `elapsed` | ✅ `TestAOTParityBuiltinsSlicesLoops` |
 | `input` `inputInt` `inputFloat` | ✅ `TestAOTInputBuiltins`（提示语、读行、类型） |
 | `sort(arr)` 单参数（数字升序，其它按 Inspect 字符串比较） | ✅ `TestAOTParityBuiltinsSlicesLoops` |
-| `sort(arr, cmp)` 比较器 | ❌（需要函数值/闭包） |
-| `map` `filter` `forEach` `reduce` `find`（全局函数形式，evalCall 特判） | ❌（需要函数值） |
+| `sort(arr, cmp)` 比较器 | ✅ `TestAOTParityClosures` |
+| `map` `filter` `forEach` `reduce` `find`（全局函数形式，evalCall 特判） | ✅ `TestAOTParityClosures` |
 | `prints`（无换行输出，evalCall 特判） | ❌ |
 | `start` `close` `withSnapshot` `mark` `restore` `diff` `Timeline`（evalCall 特判） | ❌ |
 | 其他内置（以 interpreter/builtins.go 为准） | ✅ 全部覆盖（builtins.go 30 个全局内置已全支持） |
@@ -89,7 +89,7 @@
 |---|---|
 | string：`length upper lower trim contains split replace slice indexOf concat reverse join` | ✅ 全部 |
 | array：`length push pop shift unshift insert removeAt indexOf contains slice concat clear join reverse` | ✅ 全部（Go 语义对齐解释器，包括负索引行为差异） |
-| array 高阶方法：`map filter forEach reduce find` | ❌（需要函数值/闭包） |
+| array 高阶方法：`map filter forEach reduce find` | ✅ `TestAOTParityClosures` |
 | hash：`length keys values has remove get` | ✅ 全部 |
 | traveller / UI / FFI / timeline 的方法 | ❌ |
 
@@ -120,11 +120,10 @@
 
 ## 6. 当前优先顺序建议（每轮挑一个）
 
-1. **闭包 / 匿名函数 / 嵌套函数**（需要函数值与捕获环境，重构变量表示）→ 解锁 `map/filter/forEach/reduce/find`、`sort(arr, cmp)`、函数 else 分支
-2. **类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载**
-3. **模块 import**（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
-4. **时间旅行**（`traveller`、`hp.rollback()`、`withSnapshot`、mark/restore/diff、方法、`timeline`）
-5. **并发**（`start/close`）
-6. 其它边界语义（`transaction`、const 只读、函数隐式返回、全局函数形式的 map/filter/...、prints、类型标注/重载/泛型函数、match 表达式分支的逃逸控制流/let、变量遮蔽内置名等）
+1. **类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载**
+2. **模块 import**（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
+3. **时间旅行**（`traveller`、`hp.rollback()`、`withSnapshot`、mark/restore/diff、方法、`timeline`）
+4. **并发**（`start/close`）
+5. 其它边界语义（`transaction`、const 只读、函数隐式返回、`prints`、类型标注/重载/泛型函数、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

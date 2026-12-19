@@ -352,6 +352,10 @@ func aotTypeName(v any) string {
 		return "ARRAY"
 	case *aotHash:
 		return "HASH"
+	case *aotClosure:
+		return "FUNCTION"
+	case *aotBuiltinFn:
+		return "BUILTIN"
 	case *aotRange:
 		return "RANGE"
 	}
@@ -389,6 +393,10 @@ func aotInspect(v any) string {
 			pairs = append(pairs, aotInspect(p.Key)+": "+aotInspect(p.Value))
 		}
 		return "{" + strings.Join(pairs, ", ") + "}"
+	case *aotClosure:
+		return x.sig
+	case *aotBuiltinFn:
+		return "builtin function"
 	case *aotRange:
 		n := x.Len()
 		if n > 1000 {
@@ -775,6 +783,14 @@ func aotEqVal(a, b any) bool {
 		if bv, ok := b.(*aotBigFloat); ok {
 			return av == bv
 		}
+	case *aotClosure:
+		if bv, ok := b.(*aotClosure); ok {
+			return av == bv
+		}
+	case *aotBuiltinFn:
+		if bv, ok := b.(*aotBuiltinFn); ok {
+			return av == bv
+		}
 	}
 	return false
 }
@@ -821,6 +837,10 @@ func aotObjectsEqual(a, b any) bool {
 		return av == b.(*aotBigInt)
 	case *aotBigFloat:
 		return av == b.(*aotBigFloat)
+	case *aotClosure:
+		return av == b.(*aotClosure)
+	case *aotBuiltinFn:
+		return av == b.(*aotBuiltinFn)
 	}
 	return false
 }
@@ -1472,6 +1492,8 @@ func aotMethod(obj any, name string, args ...any) any {
 		aotFail("method not found: " + name)
 	case *aotArray:
 		switch name {
+		case "map", "filter", "forEach", "reduce", "find":
+			return aotHOF(o, name, args...)
 		case "length":
 			return int64(len(o.elems))
 		case "push":
@@ -2023,11 +2045,23 @@ func aotBSort(args ...any) any {
 	if !ok {
 		aotFail("sort 的第一个参数必须是数组，收到 " + aotTypeName(args[0]))
 	}
-	if len(args) == 2 {
-		aotFail("sort 的比较器函数（闭包）AOT 暂不支持")
-	}
 	out := make([]any, len(arr.elems))
 	copy(out, arr.elems)
+	if len(args) == 2 {
+		cmp, ok := args[1].(*aotClosure)
+		if !ok {
+			aotFail("sort 的第二个参数必须是函数，收到 " + aotTypeName(args[1]))
+		}
+		sort.SliceStable(out, func(i, j int) bool {
+			r := aotCall(cmp, out[i], out[j])
+			f, ok := aotNum(r)
+			if !ok {
+				aotFail("比较器必须返回数字，收到 " + aotTypeName(r))
+			}
+			return f < 0
+		})
+		return &aotArray{elems: out}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		af, aok := aotNum(out[i])
 		bf, bok := aotNum(out[j])
@@ -2037,5 +2071,135 @@ func aotBSort(args ...any) any {
 		return aotInspect(out[i]) < aotInspect(out[j])
 	})
 	return &aotArray{elems: out}
+}
+
+// ── 闭包 / 函数值 ─────────────────────────────────────────────
+
+type aotClosure struct {
+	name string
+	sig  string
+	fn   func(args ...any) any
+}
+
+// aotBuiltinFn 对应解释器的 *object.Builtin（类型名 BUILTIN）。
+type aotBuiltinFn struct {
+	fn func(args ...any) any
+}
+
+func aotNewClosure(sig string, fn func(args ...any) any) *aotClosure {
+	return &aotClosure{sig: sig, fn: fn}
+}
+
+func aotArity(name string, n int, args ...any) {
+	if len(args) != n {
+		aotFail(fmt.Sprintf("%s 需要 %d 个参数，收到 %d 个", name, n, len(args)))
+	}
+}
+
+func aotCall(fn any, args ...any) any {
+	switch f := fn.(type) {
+	case *aotClosure:
+		return f.fn(args...)
+	case *aotBuiltinFn:
+		return f.fn(args...)
+	}
+	aotFail("not a function: " + aotTypeName(fn))
+	return nil
+}
+
+// aotHOF 实现数组的高阶方法 map/filter/forEach/reduce/find（对齐 evalArrayHigherOrderMethod）
+func aotHOF(a *aotArray, method string, args ...any) any {
+	if len(args) == 0 {
+		aotFail(method + " expects a function argument")
+	}
+	callback := args[0]
+	switch method {
+	case "map":
+		result := make([]any, 0, len(a.elems))
+		for _, e := range a.elems {
+			result = append(result, aotCall(callback, e))
+		}
+		return &aotArray{elems: result}
+	case "filter":
+		result := []any{}
+		for _, e := range a.elems {
+			if aotTruthy(aotCall(callback, e)) {
+				result = append(result, e)
+			}
+		}
+		return &aotArray{elems: result}
+	case "forEach":
+		for _, e := range a.elems {
+			aotCall(callback, e)
+		}
+		return nil
+	case "find":
+		for _, e := range a.elems {
+			if aotTruthy(aotCall(callback, e)) {
+				return e
+			}
+		}
+		return nil
+	case "reduce":
+		if len(a.elems) == 0 {
+			if len(args) >= 2 {
+				return args[1]
+			}
+			aotFail("reduce of empty array with no initial value")
+		}
+		startIdx := 0
+		var acc any
+		if len(args) >= 2 {
+			acc = args[1]
+		} else {
+			acc = a.elems[0]
+			startIdx = 1
+		}
+		for i := startIdx; i < len(a.elems); i++ {
+			acc = aotCall(callback, acc, a.elems[i])
+		}
+		return acc
+	}
+	aotFail("unknown array method: " + method)
+	return nil
+}
+
+// aotHOFGlobal 实现全局形态 map(arr, fn) / filter(arr, fn) / ...
+func aotHOFGlobal(name string, args ...any) any {
+	if len(args) < 2 {
+		aotFail(fmt.Sprintf("%s expects at least 2 arguments (array, function), got %d", name, len(args)))
+	}
+	arr, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail(name + ": first argument must be array, got " + aotTypeName(args[0]))
+	}
+	return aotHOF(arr, name, args[1:]...)
+}
+
+func aotBMap(args ...any) any       { return aotHOFGlobal("map", args...) }
+func aotBFilter(args ...any) any    { return aotHOFGlobal("filter", args...) }
+func aotBForEach(args ...any) any   { return aotHOFGlobal("forEach", args...) }
+func aotBReduce(args ...any) any    { return aotHOFGlobal("reduce", args...) }
+func aotBFind(args ...any) any      { return aotHOFGlobal("find", args...) }
+
+// aotBuiltinValues 把内置函数当值传递时使用（对应解释器 builtins map）。
+var aotBuiltinValues = map[string]func(args ...any) any{
+	"print": aotBPrint, "println": aotBPrint, "str": aotBStr, "string": aotBStr,
+	"int": aotBInt, "float": aotBFloat, "bool": aotBBool, "type": aotBType, "len": aotBLen,
+	"abs": aotBAbs, "min": aotBMin, "max": aotBMax, "floor": aotBFloor, "ceil": aotBCeil,
+	"round": aotBRound, "sqrt": aotBSqrt, "pow": aotBPow, "push": aotBPush, "pop": aotBPop,
+	"shift": aotBShift, "unshift": aotBUnshift, "range": aotBRange, "keys": aotBKeys,
+	"values": aotBValues, "unique": aotBUnique, "flatten": aotBFlatten, "zip": aotBZip,
+	"enumerate": aotBEnumerate, "sum": aotBSum, "product": aotBProduct, "random": aotBRandom,
+	"sleep": aotBSleep, "now": aotBNow, "elapsed": aotBElapsed, "input": aotBInput,
+	"inputInt": aotBInputInt, "inputFloat": aotBInputFloat,
+}
+
+func aotBuiltinValue(name string) any {
+	fn, ok := aotBuiltinValues[name]
+	if !ok {
+		aotFail("identifier not found: " + name)
+	}
+	return &aotBuiltinFn{fn: fn}
 }
 

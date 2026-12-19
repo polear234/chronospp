@@ -6,6 +6,43 @@
 
 ---
 
+## 2026-12-20（第七轮）AOT 功能对齐：闭包 / 匿名函数 / 嵌套函数 / 函数值 / 高阶方法 / 函数 else
+
+**做了什么**
+
+- 运行时（aot_runtime.txt）：
+  - `aotClosure{name, sig, fn}`、`aotBuiltinFn`、`aotNewClosure`、`aotArity`、`aotCall`
+    （错误文案对齐 `checkFunctionArgs` / `applyFunction`）；`aotTypeName`/`aotInspect`/`aotEqVal`/`aotObjectsEqual` 支持
+  - `aotHOF` 实现数组 map/filter/forEach/reduce/find（对齐 evalArrayHigherOrderMethod），
+    `aotHOFGlobal` 实现全局形态 map(arr, fn) 等（对齐 evalGlobalArrayHOF），`aotBMap/Filter/ForEach/Reduce/Find` 包装
+  - `aotBSort` 支持 `sort(arr, cmp)` 比较器（回调返回数字校验，错误文案对齐 evalSortCall）
+  - `aotBuiltinValues` + `aotBuiltinValue(name)`：内置函数当值（type=BUILTIN，Inspect=builtin function）
+- 生成器（aot.go）：
+  - `emitClosureExpr` / `genClosureBody`：`capture` 输出缓冲生成 `aotNewClosure(...)`；匿名函数、嵌套命名函数、
+    参数绑定与 arity 检查、闭包局部变量扫描、`_res` 局部阴影；函数体隐式返回；函数 else 用 defer
+  - `emitFuncAlternative`：`fn ... {} else {...}` 生成 defer，flow=finally（else 内 return 只中止自身）
+  - genFunction 同样接入函数 else（扫描 else 声明、defer 生成）
+  - 顶层函数生成 `aotFnValN` 包级闭包值（含 arity 检查与参数转发）；`scanEnvDecls` 把嵌套命名函数作为声明收集
+    （`topStmts` 跳过顶层函数）；`emitStmt` 处理嵌套命名函数声明
+  - Identifiers：函数名 / 内置名可当值；`emitCall` 支持变量函数值与任意表达式被调用
+  - `aotBuiltinHelpers` 增加全局 map/filter/forEach/reduce/find；`aotSpecialBuiltins` 标记求值器特判名字不可当值
+  - `aotUnsupportedMethods` 移除 map/filter/forEach/reduce/find；usage 文案更新
+- 测试/示例：新增 `examples/aot_closures_demo.chpp` 与 `TestAOTParityClosures`；
+  `TestAOTRejectsUnsupported` 的「嵌套函数」「高阶方法」改为「命名函数作表达式值」「class」
+- 文档：docs/AOT.md、docs/AOT_PARITY.md（闭包/函数值/高阶方法/函数 else 全部 ✅；优先顺序更新）、CHANGELOG 同步
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` / `go test ./...` 全绿
+- 探针 closure_probe.chpp（闭包计数、每轮循环变量捕获、递归、函数值、内置值、高阶方法、函数 else、闭包作返回值）
+  解释器与 AOT 输出逐行一致
+
+**下轮建议**
+
+用户本轮要求做 1、3、4：1（闭包）已完成；剩余 3（模块 import）与 4（时间旅行）继续。
+
+---
+
 ## 2026-12-19（第六轮）AOT 功能对齐第 3 步（用户要求「先做两个」）：大整数/大浮点 + try/throw + match
 
 **做了什么**

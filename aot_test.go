@@ -30,11 +30,11 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"嵌套函数", "fn f(n) {\n  fn g() { return n }\n  return g()\n}", "嵌套函数"},
+		{"命名函数作表达式值", "let f = fn g() { return 1 }", "命名函数"},
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"traveller", `let traveller x = 1`, "traveller"},
 		{"import", `import "json"`, "不支持"},
-		{"高阶方法", `let x = [1].map(1)`, "map"},
+		{"class", `class A { foo() { return 1 } }`, "class"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
@@ -269,4 +269,9 @@ func TestAOTParityBigNumbers(t *testing.T) {
 // match 匹配严格相等与求值顺序、值形式与语句形式、分支里的 return。
 func TestAOTParityTryThrowMatch(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_try_match_demo.chpp"))
+}
+
+// TestAOTParityClosures 对比闭包/匿名函数/嵌套函数/函数值/高阶方法/函数 else 分支。
+func TestAOTParityClosures(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_closures_demo.chpp"))
 }

@@ -1,0 +1,68 @@
+// 闭包 / 匿名函数 / 嵌套函数 / 函数值 / 高阶方法 演示
+// 同一份脚本用 chpp run 与 chpp aot 产物运行，输出应一致。
+
+let counter = 0
+let inc = fn() { counter = counter + 1; return counter }
+print(inc(), inc(), counter)
+
+fn makeCounter() {
+    let n = 0
+    return fn() { n = n + 1; return n }
+}
+let c1 = makeCounter()
+let c2 = makeCounter()
+print(c1(), c1(), c2(), c1())
+
+fn outer(n) {
+    fn fact(k) { if k <= 1 { return 1 } return k * fact(k - 1) }
+    return fact(n)
+}
+print(outer(5))
+
+fn add(a, b) { return a + b }
+let f = add
+print(f(2, 3), type(f), str(f))
+let g = fn(x) { return x * x }
+print(g(7), type(g), str(g))
+print(type(print), str(print))
+let p = print
+p("via builtin value")
+
+let arr = [1, 2, 3, 4]
+print(arr.map(fn(x) { return x * 2 }))
+print(arr.filter(fn(x) { return x % 2 == 0 }))
+print(arr.reduce(fn(a, b) { return a + b }))
+print(arr.reduce(fn(a, b) { return a + b }, 100))
+print(arr.find(fn(x) { return x > 2 }))
+let s = 0
+arr.forEach(fn(x) { s = s + x })
+print("s =", s)
+print(map(arr, fn(x) { return x + 1 }), filter(arr, fn(x) { return x > 1 }))
+print(sort([3, 1, 2], fn(a, b) { return a - b }))
+print(sort([3, 1, 2], fn(a, b) { return b - a }))
+
+// 函数 else 分支：函数体执行完后运行（含提前 return），不影响返回值
+fn probe(x) {
+    if x == 1 { return "one" }
+    return "other"
+} else {
+    print("probe else", x)
+}
+print(probe(1))
+
+// 循环里创建的闭包捕获每轮独立的循环变量
+let fs = []
+for i in [1, 2, 3] {
+    push(fs, fn() { return i })
+}
+print(fs[0](), fs[1](), fs[2]())
+
+// 变量递归
+let fib = fn(n) { if n <= 1 { return n } return fib(n-1) + fib(n-2) }
+print(fib(10))
+print((fn(x) { return x + 1 })(41))
+
+// 闭包捕获外层参数
+fn scale(k) { return fn(x) { return x * k } }
+let triple = scale(3)
+print(triple(5), map([1, 2, 3], triple))
