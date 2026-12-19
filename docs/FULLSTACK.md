@@ -185,7 +185,7 @@ func (m *envMutex) Lock() {
 
 | 缺什么 | 影响 |
 |---|---|
-| 数据库驱动 | 只能用 JSON 文件，无事务、无索引 |
+| 数据库驱动 | 只能用 JSON 文件，无事务、无索引（注：SQLite 已通过 FFI 打通，见 docs/MULTIPROCESS.md） |
 | 连接池 | 每次请求重读文件 |
 | 中间件 | 鉴权、日志、限流全得手写 |
 | 模板引擎 | 前端只能静态 HTML + JS |
@@ -193,6 +193,36 @@ func (m *envMutex) Lock() {
 | 热重载 | 改代码要重启 |
 
 这些不是「优化一下就有」，是**还没做**。
+
+### 前端（WASM）也能用同一套标准库（2026-12-19）
+
+之前浏览器（WASM）构建里只有 `ui` / `stream` / `test` 等模块，
+`json` / `crypto` / `fs` / `requests` 全都 `import` 失败，
+等于前端只能用 HTML + JS 调后端接口，没法用 Chronospp 写前端逻辑。
+
+现在补齐了：
+
+| 模块 | 原生 | 浏览器/WASM | 实现方式 |
+|---|---|---|---|
+| `json` | ✅ | ✅ | Go 标准库，纯计算，共享同一份代码 |
+| `crypto` | ✅ | ✅ | Go 标准库，纯计算，共享同一份代码 |
+| `fs` | ✅ 真实磁盘 | ✅ 内存虚拟文件系统 | 接口对齐（read/write/append/exists/list/remove/rename/join…） |
+| `requests` | ✅ 原生 HTTP | ✅ 同步 XMLHttpRequest | `get/getJson/post/put/delete/head` |
+| 其余 | os/server/ffi | 不可用 | 依赖本机系统能力 |
+
+**浏览器里 `requests` 是同步的**：Chronospp 没有 async/await，
+用同步 XHR 才能在脚本里直接拿到响应（`let r = requests.get(url)` 后读 `r["text"]`）。
+
+验证（WASM 冒烟测试在 node 里跑，脚本里用假 XHR 模拟浏览器请求）：
+
+```bash
+GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
+node scripts/wasm-smoke.js /tmp/chronos.wasm scripts/wasm-smoke.chpp
+```
+
+脚本覆盖 json 往返、crypto 哈希、fs 读写/重命名/删除、requests 的 get/getJson/post。
+（原生的 `json`/`crypto`/`fs`/`requests` 回归由 `go test ./...` 覆盖。）
+
 
 ---
 

@@ -21,6 +21,9 @@ var builtinModules = map[string]func() *object.Module{
 	// 纯语言能力，不依赖文件系统/子进程，WASM 环境下同样可用
 	"stream":   newStreamModule,   // prints << / inputs >> 需要先导入
 	"test":     newTestModule,     // chpp test 的测试框架
+	"json":     newJsonModule,     // 前后端共用：解析/序列化 JSON
+	"crypto":   newCryptoModule,   // 前后端共用：哈希/编码（Go 标准库，纯计算）
+	"fs":       newFsModule,       // 浏览器端用内存虚拟文件系统，接口与原生版对齐
 }
 
 func lookupBuiltinModule(name string) *object.Module {

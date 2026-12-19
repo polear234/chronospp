@@ -149,6 +149,27 @@ os.exec("ls -l | head")    // 走 shell → 输出字符串
 ```
 
 > **注意**：`os` 在浏览器 / WASM 环境不可用，调用会报错。手机 IDE 里能用文件相关的函数，但子进程不行。
+> 浏览器里要读写「文件」请用 `fs`（内存虚拟文件系统，见下）。
+
+### 浏览器 / WASM 里也能用的模块
+
+同一份 `.chpp` 代码可以跑在命令行（原生）和浏览器（WASM）里，下面这些模块两边都有：
+
+| 模块 | 原生 | WASM | 说明 |
+|---|---|---|---|
+| `json` | ✅ | ✅ | 解析 / 序列化 / pretty / valid |
+| `crypto` | ✅ | ✅ | 哈希、HMAC、base64、hex、随机数 |
+| `fs` | ✅ 真实磁盘 | ✅ 内存虚拟文件系统 | 接口一致，刷新即清空 |
+| `requests` | ✅ 原生 HTTP | ✅ 同步 XMLHttpRequest | `get/getJson/post/put/delete/head` |
+| `stream` / `test` | ✅ | ✅ | 纯语言能力 |
+| `server` / `os.run` / `ffi` | ✅ | ❌ | 依赖本机系统能力 |
+
+`requests` 在浏览器里是**同步**的（Chronospp 没有 async/await），所以写法一样：
+`let r = requests.get(url)` 之后直接读 `r["text"]`。
+
+> 浏览器端的 `fs` 只有内存，刷新页面即清空；不要指望它持久化。
+
+### math —— 数学
 
 ### math —— 数学
 

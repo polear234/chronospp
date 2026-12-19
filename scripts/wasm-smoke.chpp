@@ -1,0 +1,62 @@
+// wasm-smoke.chpp —— 前端（WASM）标准库冒烟测试脚本
+// 用 scripts/wasm-smoke.js 在 node 里跑：
+//   GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
+//   node scripts/wasm-smoke.js /tmp/chronos.wasm scripts/wasm-smoke.chpp
+//
+// 覆盖：json / crypto / fs（内存虚拟文件系统）/ requests（同步 XHR）
+// 这些模块在原生构建和 WASM 构建里都能用 —— 前后端同一份代码。
+
+import "json"
+import "crypto"
+import "fs"
+import "requests"
+
+fn check(cond, label) {
+    if !cond {
+        throw "FAIL: " + label
+    }
+}
+
+// ── json ──
+let dict d = {}
+d["name"] = "chronos"
+d["nums"] = [1, 2, 3]
+d["ok"] = true
+let s = json.stringify(d)
+let back = json.parse(s)
+check(back["name"] == "chronos", "json roundtrip")
+check(json.valid(s) == true, "json.valid")
+check(json.valid("not json") == false, "json.valid false")
+
+// ── crypto ──
+check(crypto.sha256("hello") == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "sha256")
+check(crypto.base64Encode("hello") == "aGVsbG8=", "base64Encode")
+check(crypto.hexEncode("hi") == "6869", "hexEncode")
+
+// ── fs（内存虚拟文件系统）──
+fs.mkdir("/data")
+fs.write("/data/app.json", json.stringify({"count": 1}))
+check(fs.exists("/data/app.json"), "fs write then exists")
+check(fs.isDir("/data"), "fs isDir")
+check(fs.read("/data/app.json") == json.stringify({"count": 1}), "fs read back")
+let readBack = json.parse(fs.read("/data/app.json"))
+check(readBack["count"] == 1, "json parse of fs content")
+check(fs.list("/data")[0] == "app.json", "fs.list")
+fs.rename("/data/app.json", "/data/app2.json")
+check(!fs.exists("/data/app.json") && fs.exists("/data/app2.json"), "fs.rename")
+fs.remove("/data/app2.json")
+check(!fs.exists("/data/app2.json"), "fs.remove")
+
+// ── requests（同步 XMLHttpRequest；node 下由假 XHR 模拟）──
+let r = requests.get("https://example.test/api/json")
+check(r["status"] == 200, "requests.get status")
+check(r["ok"] == true, "requests.get ok")
+let j = requests.getJson("https://example.test/api/json")
+check(j["hello"] == "world", "requests.getJson")
+check(str(j["n"]) == "42", "requests.getJson n")
+let p = requests.post("https://example.test/api/echo", {"a": 1})
+let pb = json.parse(p["text"])
+check(pb["method"] == "POST", "requests.post method")
+check(pb["headers"]["Content-Type"] == "application/json", "requests.post content-type")
+
+print("wasm-smoke OK")

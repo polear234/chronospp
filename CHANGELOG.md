@@ -1,5 +1,31 @@
 # 更新日志
 
+## 未发布 —— 前端（WASM）也能用 json / crypto / fs / requests
+
+**让同一份 Chronospp 代码跑在命令行和浏览器里。**
+
+之前 WASM 构建的模块表只有 os / math / requests / process / ffi / ui / stream / test：
+`json`、`crypto`、`fs` 根本没有，浏览器里 `import "json"` 直接报
+`cannot resolve import path: json`；`requests` 是一排 unavailable 的存根。
+
+现在补齐：
+
+| 模块 | 原生 | 浏览器/WASM | 说明 |
+|---|---|---|---|
+| `json` | ✅ | ✅ | 同一份实现（Go 标准库，纯计算） |
+| `crypto` | ✅ | ✅ | 同一份实现 |
+| `fs` | ✅ 真实磁盘 | ✅ 内存虚拟文件系统 | 接口一致；刷新即清空 |
+| `requests` | ✅ 原生 HTTP | ✅ 同步 XMLHttpRequest | `get/getJson/post/put/delete/head` |
+
+- 拆文件：`builtin_json.go`、`builtin_crypto.go`、`builtin_fs.go`（`!js`）、
+  `builtin_json_helpers.go` 共享；原 `builtin_stdlib.go` 删除
+- 新 `builtin_fs_js.go`：浏览器内存 VFS
+- 重写 `builtin_requests_js.go`：同步 XHR，响应结构与原生一致
+- `builtin_os_js.go` 注册 `json`/`crypto`/`fs`
+- 新增 `scripts/wasm-smoke.chpp` + `scripts/wasm-smoke.js`（node 里跑 WASM 版冒烟）
+- 新增 `wasm_build_test.go`：`go test` 时验证 WASM 可编译，有 node 就跑冒烟
+- 文档：`docs/MODULES.md` 加浏览器/WASM 模块表，`docs/FULLSTACK.md` 加说明
+
 ## 2.5.0 —— 多进程验证 + 大结果集提速 4.5 倍
 
 这一版全是性能与正确性，没有新语法。三条实测数据、一个真 bug 修复，

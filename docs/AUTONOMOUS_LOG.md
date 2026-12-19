@@ -6,6 +6,82 @@
 
 ---
 
+## 2026-12-19（第二轮）前后端共用标准库：让 WASM 也能用 json / crypto / fs / requests
+
+**改了什么**
+
+用户问「有没有加功能，让语言前后端都可以用」。查了一圈发现：WASM 构建的
+模块表（`interpreter/builtin_os_js.go`）里只有 os / math / requests / process /
+ffi / ui / stream / test，**`json`、`crypto`、`fs` 全都不在**——
+实测浏览器里 `import "json"` 直接报 `cannot resolve import path: json`；
+`requests` 在 WASM 里是一排 unavailable 的存根。
+
+补齐：
+
+1. **`json` / `crypto` 前后端共用**
+   - 把 `objectToGo` / `jsonToObject` / `goToObject` 从 `builtin_requests.go` 抽到
+     `builtin_json_helpers.go`（无 build tag）
+   - 新建 `builtin_json.go`、`builtin_crypto.go`（无 build tag），
+     从 `builtin_stdlib.go` 拆出；WASM 和原生共用同一份实现
+   - 拆出 `builtin_fs.go`（`!js`，真实磁盘），原 `builtin_stdlib.go` 删除
+
+2. **`fs` 浏览器版**（`builtin_fs_js.go`）
+   - 内存虚拟文件系统，接口对齐原生版：read/write/append/exists/isDir/size/
+     list/mkdir/remove/rename/join/base/dir/ext/abs
+   - 写到 `/data/app.json` 后能 `fs.exists` / `fs.read` / `fs.list` / `fs.rename` / `fs.remove`
+   - 注意：内存，刷新即清空
+
+3. **`requests` 浏览器版**（重写 `builtin_requests_js.go`）
+   - 用**同步 XMLHttpRequest**（脚本没有 async/await，fetch 拿不到同步返回值）
+   - `get / getJson / post / put / delete / head / quote`，响应结构与原生版一致
+     （status/ok/text/url/headers），post 传哈希自动序列化+Content-Type: application/json
+   - 环境无 XMLHttpRequest 时返回明确错误
+
+4. **浏览器端模块表**：`builtin_os_js.go` 注册 `json`、`crypto`、`fs`
+
+5. **测试**
+   - `scripts/wasm-smoke.chpp` + `scripts/wasm-smoke.js`：node 里跑 WASM 版，
+     假 XHR 模拟浏览器请求，覆盖 json/crypto/fs/requests
+   - `wasm_build_test.go`：go test 时验证 GOOS=js GOARCH=wasm 能编译；
+     有 node 时自动跑冒烟脚本，没有就 skip
+   - 文档更新：`docs/MODULES.md` 加「浏览器 / WASM 里也能用的模块」表；
+     `docs/FULLSTACK.md` 加一节说明
+
+**怎么验证**
+
+- `go build -o chpp.exe .`、`go vet ./...`、`go test ./...` 全绿
+- WASM 构建 `GOOS=js GOARCH=wasm go build` 成功（约 2s）
+- node 里跑 `scripts/wasm-smoke.js` → `wasm-smoke OK`、`RESULT: PASS`
+- 逐个实测过：json 往返/persist、crypto sha256/base64/hex、fs 写读列删改、
+  requests get/getJson/post 状态码与 JSON body
+
+**涉及文件**
+
+- `interpreter/builtin_json_helpers.go`（新）
+- `interpreter/builtin_json.go`（新）
+- `interpreter/builtin_crypto.go`（新）
+- `interpreter/builtin_fs.go`（新，原 stdlib 拆出）
+- `interpreter/builtin_fs_js.go`（新，WASM 虚拟 fs）
+- `interpreter/builtin_requests_js.go`（重写：同步 XHR）
+- `interpreter/builtin_os_js.go`（WASM 模块表加 json/crypto/fs）
+- `interpreter/builtin_requests.go`（删重复 helper）
+- `interpreter/builtin_stdlib.go`（删除，内容拆分）
+- `scripts/wasm-smoke.chpp`、`scripts/wasm-smoke.js`（新）
+- `wasm_build_test.go`（新）
+- `docs/MODULES.md`、`docs/FULLSTACK.md`
+
+**下轮建议**
+
+1. `requests` 浏览器端用同步 XHR 是权宜之计（deprecated）；可以加 `ui` 的
+   fetch 桥（JS 注入回调）走异步，避免主线程阻塞。
+2. 浏览器 `fs` 目前只在内存，刷新即丢；可接 `localStorage` 或 IndexedDB 持久化。
+3. `crypto` 里 `randomBytes` 用的 `crypto/rand` 在 WASM 下依赖浏览器随机源，
+   还没在真实浏览器里验证，待测。
+4. `server` 在浏览器端仍不可用（合理），但可以把「前端页面」示例改成
+   用同一份 .chpp 写 ui + requests，再把后端换成 server，做成真正的同语言前后端示例。
+
+---
+
 ## 2026-12-19 修复示例与文档中的空字典误用
 
 **改了什么**
