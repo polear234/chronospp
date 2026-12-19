@@ -33,7 +33,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"命名函数作表达式值", "let f = fn g() { return 1 }", "命名函数"},
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"transaction", `transaction { let x = 1 }`, "不支持"},
-		{"import", `import "json"`, "不支持"},
+		{"import", `import "requests"`, "不支持"},
 		{"class", `class A { foo() { return 1 } }`, "class"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
@@ -280,4 +280,10 @@ func TestAOTParityClosures(t *testing.T) {
 // const 只读、withSnapshot、Timeline commit/undo。
 func TestAOTParityTimeTravel(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_time_travel_demo.chpp"))
+}
+
+// TestAOTParityModules 对比模块 import：json / crypto / math / fs / os（含别名 import）。
+func TestAOTParityModules(t *testing.T) {
+	// 放在独立目录：examples/ 下已有本地模块文件 math.chpp，会遮蔽内置 math 模块
+	aotCompareScript(t, filepath.Join("examples", "aot_modules", "demo.chpp"))
 }

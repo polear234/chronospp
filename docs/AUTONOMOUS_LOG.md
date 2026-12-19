@@ -6,6 +6,46 @@
 
 ---
 
+## 2026-12-20（第九轮）AOT 功能对齐：模块 import（json / crypto / math / fs / os）
+
+**做了什么**
+
+- 运行时（aot_runtime.txt）：
+  - `aotModule{name, members map[string]any}`、`aotNewModule`、`aotBuiltinModule(name)`（json/crypto/math/fs/os，
+    其余报 `cannot resolve import path`）；成员既可以是函数也可以是常量（math.PI 等）
+  - aotTypeName → MODULE、aotInspect → `<module name>`、aotProperty 模块成员（函数成员返回 aotBuiltinFn，常量直接返回值）、
+    aotMethod 模块成员调用（缺成员报 `module X has no member: Y`）
+  - json：aotObjectToGo/aotGoToValue + parse/stringify/pretty/valid（对齐 builtin_json.go & helpers）
+  - crypto：md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/hexEncode/hexDecode/randomBytes（crypto/rand 别名 crand）
+  - math：unary 13 个 + abs/pow/round/min/max/random/randInt 与 PI/E/inf；aotToFloat 对齐 toFloat（int/float/数字字符串）
+  - fs：15 个函数（read/write/append/exists/isDir/size/list/mkdir/remove/rename/join/base/dir/ext/abs）
+  - os：19 个函数（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/
+    getenv/setenv/cwd/chdir/run/exec），run 返回 {code,out,err}，exec 走 cmd /c 或 sh -c
+- 生成器（aot.go）：
+  - emitStmt 新增 ImportStatement：只接受内置模块集合，绑定名 = alias 或 basename 去扩展名；生成 `goVar = aotBuiltinModule("mod")`
+    + `aotEnvDefine(currentEnv, bindName, &goVar)`；其余模块报 compile error
+  - scanEnvDecls 新增 ImportStatement 分支收集绑定名；aotImportBindName/aotImportSupported 辅助
+  - 生成程序 import 列表增加 crypto/*、encoding/*、path/filepath、os/exec
+  - usage 文案更新
+- 测试/示例：`examples/aot_modules/demo.chpp`（单独目录，避免 examples/math.chpp 本地模块遮蔽内置 math）、
+  `TestAOTParityModules`；`TestAOTRejectsUnsupported` 的 import 用例改为 requests
+  - 注意：最初放 examples/aot_modules_demo.chpp 时解释器把 "math" 解析成 examples/math.chpp（本地文件优先），
+    导致与 AOT（内置 math）行为不同 → 移到独立子目录解决
+- 文档：docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG 同步
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` / `go test ./...` 全绿
+- modules_probe.chpp（json/crypto/math 别名/fs/os 读写目录/run/exec 等）解释器与 AOT 输出逐行一致
+
+**仍未完成（用户「把其他都做了」范围内）**
+
+- 类 / 接口 / 实例 / new / this / super / 泛型 / 重载
+- 模块 requests / process / stream / test / ui / server / ffi 与 export / 本地模块文件
+- start/close 并发、transaction、prints、match 表达式内逃逸控制流/let 等边界
+
+---
+
 ## 2026-12-20（第八轮）AOT 功能对齐：时间旅行 + const 只读
 
 **做了什么**

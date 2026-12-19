@@ -360,6 +360,8 @@ func aotTypeName(v any) string {
 		return "MARK"
 	case *aotTimeline:
 		return "TIMELINE"
+	case *aotModule:
+		return "MODULE"
 	case *aotRange:
 		return "RANGE"
 	}
@@ -405,6 +407,8 @@ func aotInspect(v any) string {
 		return "<mark " + x.name + ">"
 	case *aotTimeline:
 		return "<timeline>"
+	case *aotModule:
+		return "<module " + x.name + ">"
 	case *aotRange:
 		n := x.Len()
 		if n > 1000 {
@@ -1685,6 +1689,15 @@ func aotMethod(obj any, name string, args ...any) any {
 			return nil
 		}
 		aotFail("method not found: " + name)
+	case *aotModule:
+		val, ok := o.members[name]
+		if !ok {
+			aotFail("module " + o.name + " has no member: " + name)
+		}
+		if fn, ok := val.(func(args ...any) any); ok {
+			return fn(args...)
+		}
+		return aotCall(val, args...)
 	case *aotTimeline:
 		if len(args) != 0 {
 			aotFail(name + " takes no arguments")
@@ -2419,12 +2432,21 @@ func aotTravProperty(p *any, prop string) any {
 }
 
 func aotProperty(v any, prop string) any {
-	if h, ok := v.(*aotHash); ok {
+	switch o := v.(type) {
+	case *aotHash:
 		k, ok := aotHashKeyOf(prop)
 		if ok {
-			if p, found := h.m[k]; found {
+			if p, found := o.m[k]; found {
 				return p.Value
 			}
+		}
+		return nil
+	case *aotModule:
+		if val, ok := o.members[prop]; ok {
+			if fn, ok := val.(func(args ...any) any); ok {
+				return &aotBuiltinFn{fn: fn}
+			}
+			return val
 		}
 		return nil
 	}
@@ -2583,5 +2605,785 @@ func aotTimelineCtor(args ...any) any {
 		aotFail("Timeline target must be array or hash, got " + aotTypeName(args[0]))
 	}
 	return &aotTimeline{target: args[0]}
+}
+
+// ── 模块 import（json / crypto / math / fs / os）──────────────────
+
+type aotModule struct {
+	name    string
+	members map[string]any
+}
+
+func aotNewModule(name string, members map[string]any) *aotModule {
+	return &aotModule{name: name, members: members}
+}
+
+func aotBuiltinModule(name string) any {
+	switch name {
+	case "json":
+		return aotJsonModule()
+	case "crypto":
+		return aotCryptoModule()
+	case "math":
+		return aotMathModule()
+	case "fs":
+		return aotFsModule()
+	case "os":
+		return aotOsModule()
+	}
+	aotFail("cannot resolve import path: " + name)
+	return nil
+}
+
+// ── json 模块 ──
+
+func aotObjectToGo(o any) any {
+	switch v := o.(type) {
+	case int64:
+		return v
+	case float64:
+		return v
+	case string:
+		return v
+	case bool:
+		return v
+	case *aotArray:
+		out := make([]any, len(v.elems))
+		for i, e := range v.elems {
+			out[i] = aotObjectToGo(e)
+		}
+		return out
+	case *aotHash:
+		m := map[string]any{}
+		for _, pair := range v.m {
+			m[aotInspect(pair.Key)] = aotObjectToGo(pair.Value)
+		}
+		return m
+	}
+	return nil
+}
+
+func aotGoToValue(v any) any {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case bool:
+		return x
+	case float64:
+		if x == float64(int64(x)) {
+			return int64(x)
+		}
+		return x
+	case string:
+		return x
+	case []any:
+		elems := make([]any, len(x))
+		for i, e := range x {
+			elems[i] = aotGoToValue(e)
+		}
+		return &aotArray{elems: elems}
+	case map[string]any:
+		h := &aotHash{m: map[aotHashKey]aotHashPair{}}
+		for k, val := range x {
+			key := k
+			hk, _ := aotHashKeyOf(key)
+			h.m[hk] = aotHashPair{Key: key, Value: aotGoToValue(val)}
+		}
+		return h
+	}
+	return fmt.Sprint(v)
+}
+
+func aotJsonModule() *aotModule {
+	return aotNewModule("json", map[string]any{
+		"parse": func(args ...any) any {
+			if len(args) != 1 {
+				aotFail("json.parse 需要 1 个参数")
+			}
+			s, ok := args[0].(string)
+			if !ok {
+				aotFail("json.parse 的参数必须是字符串")
+			}
+			var v any
+			if err := json.Unmarshal([]byte(s), &v); err != nil {
+				aotFail(fmt.Sprintf("JSON 解析失败: %v", err))
+			}
+			return aotGoToValue(v)
+		},
+		"stringify": func(args ...any) any {
+			if len(args) != 1 {
+				aotFail("json.stringify 需要 1 个参数")
+			}
+			data, err := json.Marshal(aotObjectToGo(args[0]))
+			if err != nil {
+				aotFail(fmt.Sprintf("json.stringify 失败: %v", err))
+			}
+			return string(data)
+		},
+		"pretty": func(args ...any) any {
+			if len(args) != 1 {
+				aotFail("json.pretty 需要 1 个参数")
+			}
+			data, err := json.MarshalIndent(aotObjectToGo(args[0]), "", "  ")
+			if err != nil {
+				aotFail(fmt.Sprintf("json.pretty 失败: %v", err))
+			}
+			return string(data)
+		},
+		"valid": func(args ...any) any {
+			if len(args) != 1 {
+				aotFail("json.valid 需要 1 个参数")
+			}
+			s, ok := args[0].(string)
+			if !ok {
+				return false
+			}
+			var v any
+			return json.Unmarshal([]byte(s), &v) == nil
+		},
+	})
+}
+
+// ── crypto 模块 ──
+
+func aotCryptoModule() *aotModule {
+	strArg := func(args []any) string {
+		if len(args) != 1 {
+			aotFail("需要 1 个字符串参数")
+		}
+		s, ok := args[0].(string)
+		if !ok {
+			aotFail("参数必须是字符串")
+		}
+		return s
+	}
+	str2 := func(args []any, msg string) (string, string) {
+		if len(args) != 2 {
+			aotFail(msg)
+		}
+		a, ok1 := args[0].(string)
+		b, ok2 := args[1].(string)
+		if !ok1 || !ok2 {
+			aotFail("hmacSha256 的参数必须是字符串")
+		}
+		return a, b
+	}
+	return aotNewModule("crypto", map[string]any{
+		"md5": func(args ...any) any {
+			s := strArg(args)
+			sum := md5.Sum([]byte(s))
+			return hex.EncodeToString(sum[:])
+		},
+		"sha1": func(args ...any) any {
+			s := strArg(args)
+			sum := sha1.Sum([]byte(s))
+			return hex.EncodeToString(sum[:])
+		},
+		"sha256": func(args ...any) any {
+			s := strArg(args)
+			sum := sha256.Sum256([]byte(s))
+			return hex.EncodeToString(sum[:])
+		},
+		"sha512": func(args ...any) any {
+			s := strArg(args)
+			sum := sha512.Sum512([]byte(s))
+			return hex.EncodeToString(sum[:])
+		},
+		"hmacSha256": func(args ...any) any {
+			data, key := str2(args, "hmacSha256 需要 2 个参数（数据, 密钥）")
+			mac := hmac.New(sha256.New, []byte(key))
+			mac.Write([]byte(data))
+			return hex.EncodeToString(mac.Sum(nil))
+		},
+		"base64Encode": func(args ...any) any {
+			s := strArg(args)
+			return base64.StdEncoding.EncodeToString([]byte(s))
+		},
+		"base64Decode": func(args ...any) any {
+			s := strArg(args)
+			data, err := base64.StdEncoding.DecodeString(s)
+			if err != nil {
+				aotFail(fmt.Sprintf("base64 解码失败: %v", err))
+			}
+			return string(data)
+		},
+		"hexEncode": func(args ...any) any {
+			s := strArg(args)
+			return hex.EncodeToString([]byte(s))
+		},
+		"hexDecode": func(args ...any) any {
+			s := strArg(args)
+			data, err := hex.DecodeString(s)
+			if err != nil {
+				aotFail(fmt.Sprintf("hex 解码失败: %v", err))
+			}
+			return string(data)
+		},
+		"randomBytes": func(args ...any) any {
+			if len(args) != 1 {
+				aotFail("randomBytes 需要 1 个参数")
+			}
+			n, ok := args[0].(int64)
+			if !ok || n <= 0 {
+				aotFail("randomBytes 的参数必须是正整数")
+			}
+			if n > 65536 {
+				aotFail("randomBytes 最多 65536 字节")
+			}
+			buf := make([]byte, n)
+			if _, err := crand.Read(buf); err != nil {
+				aotFail(fmt.Sprintf("randomBytes 失败: %v", err))
+			}
+			return hex.EncodeToString(buf)
+		},
+	})
+}
+
+// ── math 模块 ──
+
+// aotToFloat 对齐解释器 builtin_math.go 的 toFloat：int/float/数字字符串
+func aotToFloat(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return float64(x), true
+	case float64:
+		return x, true
+	case string:
+		var f float64
+		if _, err := fmt.Sscanf(strings.TrimSpace(x), "%g", &f); err == nil {
+			return f, true
+		}
+	}
+	return 0, false
+}
+
+func aotMathModule() *aotModule {
+	unary := func(name string, f func(float64) float64) any {
+		return func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("math." + name + " 需要一个数字")
+			}
+			x, ok := aotToFloat(args[0])
+			if !ok {
+				aotFail("math." + name + " 需要数字，收到 " + aotTypeName(args[0]))
+			}
+			return f(x)
+		}
+	}
+	return aotNewModule("math", map[string]any{
+		"sqrt":  unary("sqrt", math.Sqrt),
+		"floor": unary("floor", math.Floor),
+		"ceil":  unary("ceil", math.Ceil),
+		"sin":   unary("sin", math.Sin),
+		"cos":   unary("cos", math.Cos),
+		"tan":   unary("tan", math.Tan),
+		"asin":  unary("asin", math.Asin),
+		"acos":  unary("acos", math.Acos),
+		"atan":  unary("atan", math.Atan),
+		"log":   unary("log", math.Log),
+		"log2":  unary("log2", math.Log2),
+		"log10": unary("log10", math.Log10),
+		"exp":   unary("exp", math.Exp),
+		"abs": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("math.abs 需要一个数字")
+			}
+			if i, ok := args[0].(int64); ok {
+				if i < 0 {
+					return -i
+				}
+				return i
+			}
+			x, ok := aotToFloat(args[0])
+			if !ok {
+				aotFail("math.abs 需要数字，收到 " + aotTypeName(args[0]))
+			}
+			return math.Abs(x)
+		},
+		"pow": func(args ...any) any {
+			if len(args) < 2 {
+				aotFail("math.pow 需要两个数字")
+			}
+			x, ok1 := aotToFloat(args[0])
+			y, ok2 := aotToFloat(args[1])
+			if !ok1 || !ok2 {
+				aotFail("math.pow 需要数字")
+			}
+			return math.Pow(x, y)
+		},
+		"round": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("math.round 需要一个数字")
+			}
+			x, ok := aotToFloat(args[0])
+			if !ok {
+				aotFail("math.round 需要数字")
+			}
+			return int64(math.Round(x))
+		},
+		"min": func(args ...any) any {
+			if len(args) == 0 {
+				aotFail("math.min 至少需要一个数字")
+			}
+			best, ok := aotToFloat(args[0])
+			if !ok {
+				aotFail("math.min 需要数字")
+			}
+			for _, a := range args[1:] {
+				x, ok := aotToFloat(a)
+				if !ok {
+					aotFail("math.min 需要数字")
+				}
+				if x < best {
+					best = x
+				}
+			}
+			return best
+		},
+		"max": func(args ...any) any {
+			if len(args) == 0 {
+				aotFail("math.max 至少需要一个数字")
+			}
+			best, ok := aotToFloat(args[0])
+			if !ok {
+				aotFail("math.max 需要数字")
+			}
+			for _, a := range args[1:] {
+				x, ok := aotToFloat(a)
+				if !ok {
+					aotFail("math.max 需要数字")
+				}
+				if x > best {
+					best = x
+				}
+			}
+			return best
+		},
+		"random": func(args ...any) any { return rand.Float64() },
+		"randInt": func(args ...any) any {
+			if len(args) < 2 {
+				aotFail("math.randInt 需要最小值和最大值")
+			}
+			lo, ok1 := aotToFloat(args[0])
+			hi, ok2 := aotToFloat(args[1])
+			if !ok1 || !ok2 {
+				aotFail("math.randInt 需要数字")
+			}
+			if hi <= lo {
+				aotFail("math.randInt 最大值必须大于最小值")
+			}
+			return int64(lo) + rand.Int63n(int64(hi-lo))
+		},
+		"PI":  math.Pi,
+		"E":   math.E,
+		"inf": math.Inf(1),
+	})
+}
+
+// ── fs 模块 ──
+
+func aotFsPathArg(args []any, n int, fn string) string {
+	if len(args) != n {
+		aotFail(fmt.Sprintf("%s 需要 %d 个参数", fn, n))
+	}
+	s, ok := args[0].(string)
+	if !ok {
+		aotFail(fn + " 的路径必须是字符串")
+	}
+	return s
+}
+
+func aotFsModule() *aotModule {
+	str2 := func(args []any, msg string) (string, string) {
+		if len(args) != 2 {
+			aotFail(msg)
+		}
+		a, ok1 := args[0].(string)
+		b, ok2 := args[1].(string)
+		if !ok1 || !ok2 {
+			aotFail("fs 参数必须是字符串")
+		}
+		return a, b
+	}
+	return aotNewModule("fs", map[string]any{
+		"read": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.read")
+			data, err := os.ReadFile(p)
+			if err != nil {
+				aotFail(fmt.Sprintf("fs.read 失败: %v", err))
+			}
+			return string(data)
+		},
+		"write": func(args ...any) any {
+			p, content := str2(args, "fs.write 需要 2 个参数（路径, 内容）")
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				aotFail(fmt.Sprintf("fs.write 失败: %v", err))
+			}
+			return int64(len(content))
+		},
+		"append": func(args ...any) any {
+			p, content := str2(args, "fs.append 需要 2 个参数（路径, 内容）")
+			f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err != nil {
+				aotFail(fmt.Sprintf("fs.append 失败: %v", err))
+			}
+			defer f.Close()
+			if _, err := f.WriteString(content); err != nil {
+				aotFail(fmt.Sprintf("fs.append 写入失败: %v", err))
+			}
+			return int64(len(content))
+		},
+		"exists": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.exists")
+			_, err := os.Stat(p)
+			return err == nil
+		},
+		"isDir": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.isDir")
+			info, err := os.Stat(p)
+			if err != nil {
+				return false
+			}
+			return info.IsDir()
+		},
+		"size": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.size")
+			info, err := os.Stat(p)
+			if err != nil {
+				aotFail(fmt.Sprintf("fs.size 失败: %v", err))
+			}
+			return info.Size()
+		},
+		"list": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.list")
+			entries, err := os.ReadDir(p)
+			if err != nil {
+				aotFail(fmt.Sprintf("fs.list 失败: %v", err))
+			}
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			sort.Strings(names)
+			out := make([]any, len(names))
+			for i, nn := range names {
+				out[i] = nn
+			}
+			return &aotArray{elems: out}
+		},
+		"mkdir": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.mkdir")
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				aotFail(fmt.Sprintf("fs.mkdir 失败: %v", err))
+			}
+			return nil
+		},
+		"remove": func(args ...any) any {
+			if len(args) < 1 || len(args) > 2 {
+				aotFail("fs.remove 需要 1-2 个参数")
+			}
+			p, ok := args[0].(string)
+			if !ok {
+				aotFail("fs.remove 的路径必须是字符串")
+			}
+			recursive := false
+			if len(args) == 2 {
+				if b, ok := args[1].(bool); ok {
+					recursive = b
+				}
+			}
+			var err error
+			if recursive {
+				err = os.RemoveAll(p)
+			} else {
+				err = os.Remove(p)
+			}
+			if err != nil {
+				aotFail(fmt.Sprintf("fs.remove 失败: %v", err))
+			}
+			return nil
+		},
+		"rename": func(args ...any) any {
+			a, b := str2(args, "fs.rename 需要 2 个参数（旧, 新）")
+			if err := os.Rename(a, b); err != nil {
+				aotFail(fmt.Sprintf("fs.rename 失败: %v", err))
+			}
+			return nil
+		},
+		"join": func(args ...any) any {
+			parts := make([]string, 0, len(args))
+			for _, a := range args {
+				s, ok := a.(string)
+				if !ok {
+					aotFail("fs.join 的参数必须是字符串")
+				}
+				parts = append(parts, s)
+			}
+			return filepath.Join(parts...)
+		},
+		"base": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.base")
+			return filepath.Base(p)
+		},
+		"dir": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.dir")
+			return filepath.Dir(p)
+		},
+		"ext": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.ext")
+			return filepath.Ext(p)
+		},
+		"abs": func(args ...any) any {
+			p := aotFsPathArg(args, 1, "fs.abs")
+			abs, err := filepath.Abs(p)
+			if err != nil {
+				aotFail(fmt.Sprintf("fs.abs 失败: %v", err))
+			}
+			return abs
+		},
+	})
+}
+
+// ── os 模块 ──
+
+func aotOsHash(pairs ...any) *aotHash {
+	h := &aotHash{m: map[aotHashKey]aotHashPair{}}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		k := pairs[i]
+		hk, _ := aotHashKeyOf(k)
+		h.m[hk] = aotHashPair{Key: k, Value: pairs[i+1]}
+	}
+	return h
+}
+
+func aotOsModule() *aotModule {
+	return aotNewModule("os", map[string]any{
+		"readFile": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.readFile 需要一个文件路径")
+			}
+			data, err := os.ReadFile(aotInspect(args[0]))
+			if err != nil {
+				aotFail(fmt.Sprintf("os.readFile: %v", err))
+			}
+			return string(data)
+		},
+		"writeFile": func(args ...any) any {
+			if len(args) < 2 {
+				aotFail("os.writeFile 需要路径和内容")
+			}
+			path := aotInspect(args[0])
+			content := aotInspect(args[1])
+			if dir := filepath.Dir(path); dir != "" && dir != "." {
+				os.MkdirAll(dir, 0o755)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				aotFail(fmt.Sprintf("os.writeFile: %v", err))
+			}
+			return nil
+		},
+		"appendFile": func(args ...any) any {
+			if len(args) < 2 {
+				aotFail("os.appendFile 需要路径和内容")
+			}
+			path := aotInspect(args[0])
+			content := aotInspect(args[1])
+			if dir := filepath.Dir(path); dir != "" && dir != "." {
+				os.MkdirAll(dir, 0o755)
+			}
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err != nil {
+				aotFail(fmt.Sprintf("os.appendFile: %v", err))
+			}
+			defer f.Close()
+			if _, err := f.WriteString(content); err != nil {
+				aotFail(fmt.Sprintf("os.appendFile: %v", err))
+			}
+			return nil
+		},
+		"readBinary": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.readBinary 需要一个文件路径")
+			}
+			data, err := os.ReadFile(aotInspect(args[0]))
+			if err != nil {
+				aotFail(fmt.Sprintf("os.readBinary: %v", err))
+			}
+			elems := make([]any, len(data))
+			for i, b := range data {
+				elems[i] = int64(b)
+			}
+			return &aotArray{elems: elems}
+		},
+		"writeBinary": func(args ...any) any {
+			if len(args) < 2 {
+				aotFail("os.writeBinary 需要路径和字节数组")
+			}
+			path := aotInspect(args[0])
+			arr, ok := args[1].(*aotArray)
+			if !ok {
+				aotFail("os.writeBinary 第二个参数要是字节数组")
+			}
+			data := make([]byte, len(arr.elems))
+			for i, e := range arr.elems {
+				n, ok := e.(int64)
+				if !ok {
+					aotFail(fmt.Sprintf("os.writeBinary 第 %d 个元素不是整数", i+1))
+				}
+				data[i] = byte(n)
+			}
+			if dir := filepath.Dir(path); dir != "" && dir != "." {
+				os.MkdirAll(dir, 0o755)
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				aotFail(fmt.Sprintf("os.writeBinary: %v", err))
+			}
+			return int64(len(data))
+		},
+		"exists": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.exists 需要一个路径")
+			}
+			_, err := os.Stat(aotInspect(args[0]))
+			return err == nil
+		},
+		"remove": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.remove 需要一个路径")
+			}
+			if err := os.Remove(aotInspect(args[0])); err != nil {
+				aotFail(fmt.Sprintf("os.remove: %v", err))
+			}
+			return nil
+		},
+		"mkdir": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.mkdir 需要一个路径")
+			}
+			if err := os.MkdirAll(aotInspect(args[0]), 0o755); err != nil {
+				aotFail(fmt.Sprintf("os.mkdir: %v", err))
+			}
+			return nil
+		},
+		"listDir": func(args ...any) any {
+			dir := "."
+			if len(args) > 0 {
+				dir = aotInspect(args[0])
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				aotFail(fmt.Sprintf("os.listDir: %v", err))
+			}
+			names := make([]any, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			return &aotArray{elems: names}
+		},
+		"join": func(args ...any) any {
+			parts := make([]string, 0, len(args))
+			for _, a := range args {
+				parts = append(parts, aotInspect(a))
+			}
+			return filepath.Join(parts...)
+		},
+		"abs": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.abs 需要一个路径")
+			}
+			p, err := filepath.Abs(aotInspect(args[0]))
+			if err != nil {
+				aotFail(fmt.Sprintf("os.abs: %v", err))
+			}
+			return p
+		},
+		"basename": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.basename 需要一个路径")
+			}
+			return filepath.Base(aotInspect(args[0]))
+		},
+		"dirname": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.dirname 需要一个路径")
+			}
+			return filepath.Dir(aotInspect(args[0]))
+		},
+		"getenv": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.getenv 需要一个变量名")
+			}
+			return os.Getenv(aotInspect(args[0]))
+		},
+		"setenv": func(args ...any) any {
+			if len(args) < 2 {
+				aotFail("os.setenv 需要变量名和值")
+			}
+			if err := os.Setenv(aotInspect(args[0]), aotInspect(args[1])); err != nil {
+				aotFail(fmt.Sprintf("os.setenv: %v", err))
+			}
+			return nil
+		},
+		"cwd": func(args ...any) any {
+			dir, err := os.Getwd()
+			if err != nil {
+				aotFail(fmt.Sprintf("os.cwd: %v", err))
+			}
+			return dir
+		},
+		"chdir": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.chdir 需要一个路径")
+			}
+			if err := os.Chdir(aotInspect(args[0])); err != nil {
+				aotFail(fmt.Sprintf("os.chdir: %v", err))
+			}
+			return nil
+		},
+		"run": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.run 需要命令名")
+			}
+			name := aotInspect(args[0])
+			cmdArgs := make([]string, 0, len(args)-1)
+			for _, a := range args[1:] {
+				cmdArgs = append(cmdArgs, aotInspect(a))
+			}
+			cmd := exec.Command(name, cmdArgs...)
+			var stdout, stderr strings.Builder
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			code := 0
+			if err != nil {
+				if ee, ok := err.(*exec.ExitError); ok {
+					code = ee.ExitCode()
+				} else {
+					aotFail(fmt.Sprintf("os.run: %v", err))
+				}
+			}
+			return aotOsHash("code", int64(code), "out", stdout.String(), "err", stderr.String())
+		},
+		"exec": func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("os.exec 需要一条命令")
+			}
+			command := aotInspect(args[0])
+			var cmd *exec.Cmd
+			if filepath.Separator == '\\' {
+				cmd = exec.Command("cmd", "/c", command)
+			} else {
+				cmd = exec.Command("sh", "-c", command)
+			}
+			out, err := cmd.Output()
+			if err != nil {
+				if ee, ok := err.(*exec.ExitError); ok {
+					return string(ee.Stderr)
+				}
+				aotFail(fmt.Sprintf("os.exec: %v", err))
+			}
+			return string(out)
+		},
+	})
 }
 

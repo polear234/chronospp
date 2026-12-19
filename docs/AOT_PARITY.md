@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 6 轮：时间旅行 —— traveller / rollback / mark-restore-diff / withSnapshot / Timeline / const 只读）
+最后更新：2026-12-20（AOT 第 7 轮：模块 import —— json / crypto / math / fs / os）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -51,7 +51,8 @@
 | `match` 表达式形式（作值/条件/参数） | 🚧 | 分支内 `return`/`break`/`continue`/`let` 编译期拒绝（可用语句形式）；其余对齐 |
 | `objectsEqual` 严格相等（match、`indexOf`/`contains`/`unique` 等类型严格相等，int 与 float 不相等） | ✅ | `TestAOTParityTryThrowMatch`（`[1,2].contains(1.0)`、`unique([1, 1.0, 1])`） |
 | `transaction` | ❌ | |
-| `import` / `export` / 本地模块 | ❌ | |
+| `import "json"/"crypto"/"math"/"fs"/"os"`（含 `as` 别名；模块对象/成员/常量/属性与调用） | ✅ | `TestAOTParityModules`（examples/aot_modules/demo.chpp） |
+| `export` / 本地模块文件 / 其余内置模块（requests process stream test ui server ffi） | ❌ | AOT 只解析内置模块，不读取本地 `.chpp` 模块文件 |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛；切片赋值仍编译期报错） |
 | 变量/参数与内置函数同名（解释器允许变量遮蔽内置） | ❌ | AOT 编译期拒绝（静态扫描限制） |
@@ -100,14 +101,14 @@
 
 | 模块 | 状态 | 说明 |
 |---|---|---|
-| `json` | ❌ | 需要生成程序嵌入 JSON 实现 |
-| `crypto` | ❌ | |
-| `fs` | ❌ | |
+| `json`（parse/stringify/pretty/valid） | ✅ | `TestAOTParityModules`（对齐 objectToGo/goToObject） |
+| `crypto`（md5/sha1/sha256/sha512/hmacSha256/base64*/hex*/randomBytes） | ✅ | `TestAOTParityModules` |
+| `fs`（read/write/append/exists/isDir/size/list/mkdir/remove/rename/join/base/dir/ext/abs） | ✅ | `TestAOTParityModules` |
+| `os`（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/getenv/setenv/cwd/chdir/run/exec） | ✅ | `TestAOTParityModules` |
+| `math`（sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt + PI/E/inf） | ✅ | `TestAOTParityModules` |
 | `requests` | ❌ | |
-| `os` | ❌ | |
-| `math` | ❌ | |
-| `process` | ❌ | |
 | `stream` | ❌ | 含 `<<` / `>>` |
+| `process` | ❌ | |
 | `test` | ❌ | |
 | `ui` | ❌ | |
 | `server` | ❌ | |

@@ -1,0 +1,65 @@
+// 模块 import 演示：json / crypto / math / fs / os（AOT 与解释器输出一致）
+// 用到的临时目录均在系统 TEMP 下，运行结束会清理。
+
+import "os"
+import "json"
+let data = json.parse("{\"a\": 1, \"b\": [true, 2.5, \"x\"], \"n\": null}")
+print(data["a"], data["b"], data["n"], type(data["a"]), type(data["b"][1]))
+print(json.stringify(data))
+let parsed = json.parse("[1, 2.5, \"hi\", false]")
+print(parsed, json.valid("[1]"), json.valid("nope"))
+print(type(json), str(json), type(json.parse), str(json.parse))
+let f = json.parse
+print(f("42"))
+
+import "crypto"
+print(crypto.md5("hello"))
+print(crypto.sha1("hello"))
+print(crypto.sha256("hello"))
+print(crypto.sha512("abc")[0:16])
+print(crypto.hmacSha256("data", "key"))
+print(crypto.base64Encode("hello 世界"), crypto.base64Decode("aGVsbG8="))
+print(crypto.hexEncode("AB"), crypto.hexDecode("4142"))
+print(len(crypto.randomBytes(8)))
+
+import "math" as M
+print(M.PI, M.E, type(M.inf))
+print(M.sqrt(16), M.floor(2.9), M.ceil(2.1), M.round(2.5), M.abs(-3), type(M.abs(-3)))
+print(M.pow(2, 10), M.min(3, 1, 2), M.max(3, 1, 2), type(M.min(3, 1)))
+print(M.log(M.E), M.log2(8), M.log10(100), M.sin(0), M.cos(0), M.exp(0))
+
+import "fs"
+let dir = os.getenv("TEMP") + "\\aot_fs_probe"
+print(type(fs), str(fs))
+fs.mkdir(dir)
+fs.write(fs.join(dir, "a.txt"), "alpha")
+print(fs.exists(fs.join(dir, "a.txt")), fs.read(fs.join(dir, "a.txt")), fs.size(fs.join(dir, "a.txt")))
+print(fs.append(fs.join(dir, "a.txt"), "!"), fs.read(fs.join(dir, "a.txt")))
+fs.write(fs.join(dir, "b.txt"), "beta")
+print(fs.list(dir), fs.isDir(dir), fs.isDir(fs.join(dir, "a.txt")))
+print(fs.base("a/b/c.txt"), fs.dir("a/b/c.txt"), fs.ext("a/b/c.txt"), fs.exists("no_such_file_xyz"))
+print(fs.join("a", "b", "c"), type(fs.abs(".")))
+fs.rename(fs.join(dir, "b.txt"), fs.join(dir, "c.txt"))
+print(fs.exists(fs.join(dir, "c.txt")))
+fs.remove(dir, true)
+print(fs.exists(dir))
+
+print(type(os), str(os))
+let od = os.join(os.getenv("TEMP"), "aot_os_probe")
+os.mkdir(od)
+os.writeFile(os.join(od, "x.txt"), "one")
+print(os.readFile(os.join(od, "x.txt")), os.exists(os.join(od, "x.txt")))
+os.appendFile(os.join(od, "x.txt"), "+two")
+print(os.readFile(os.join(od, "x.txt")))
+print(os.readBinary(os.join(od, "x.txt")))
+print(os.writeBinary(os.join(od, "y.bin"), [65, 66, 67]), os.readBinary(os.join(od, "y.bin")))
+print(os.basename("x/y/z.txt"), os.dirname("x/y/z.txt"), type(os.listDir(od)), len(os.listDir(od)))
+print(os.cwd() != "")
+let r = os.run("cmd", "/c", "echo hi")
+print(r["code"], type(r["out"]), type(r["err"]))
+print(len(os.exec("echo hi2")) > 0)
+os.remove(os.join(od, "y.bin"))
+print(os.exists(os.join(od, "y.bin")))
+os.remove(os.join(od, "x.txt"))
+os.remove(od)
+print(os.exists(od))

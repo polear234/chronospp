@@ -35,6 +35,7 @@ chpp aot --help
 | 内置 | **全部全局内置（2026-12-19 补齐）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`withSnapshot`/`mark`/`restore`/`diff`/`Timeline`；`prints`/`start`/`close` ❌ |
 | 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等）、数组高阶方法、traveller 方法（`rollback/history/at/changes/step/reset`）、`Timeline.commit/undo`；UI/FFI 方法 ❌ |
 | 时间旅行 | `x.rollback()`（traveller 走自身历史，普通变量走环境历史）、`x.step/history/changes/current/value` 属性、`mark/restore/diff`、`withSnapshot(targets, callback)`、`Timeline(target)` |
+| 模块 import | **`import "json"` / `"crypto"` / `"math"` / `"fs"` / `"os"`（支持 `as` 别名）**：模块值 type=MODULE、`<module 名>`；成员调用与属性读取、常量（如 `math.PI`、`math.inf`）；`json.parse/stringify/pretty/valid`、`crypto.md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/hexEncode/hexDecode/randomBytes`、`math` 全套 + PI/E/inf、`fs` 全套、`os` 全套（含 `os.run`/`os.exec`）；只解析内置模块，不读取本地 `.chpp` 模块文件 |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
 
 **不支持**（编译期报错）：
@@ -45,7 +46,7 @@ chpp aot --help
 - `transaction`
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - `start()` / `close()` 并发与取消、`prints <<` / `inputs >>` 流运算符（需要 `import "stream"`）
-- 类 / 接口 / 实例 / 模块 `import` / UI / FFI（尚未实现）
+- 类 / 接口 / 实例 / `export` / 本地模块文件 / `import` 其余模块（`requests` `process` `stream` `test` `ui` `server` `ffi`）/ UI / FFI（尚未实现）
 - `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
 - 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
 

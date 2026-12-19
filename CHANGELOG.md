@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— AOT 第 7 轮：模块 import（json / crypto / math / fs / os）
+
+`chpp aot` 功能对齐：模块 import（内置模块的一部分）
+
+- 运行时 `aotModule{name, members}`、`aotBuiltinModule(name)`；`aotTypeName` 返回 MODULE、Inspect 为 `<module 名>`；
+  `aotMethod` 模块成员调用（缺成员报 `module X has no member: Y`）、`aotProperty` 模块成员/常量（函数成员包成 BUILTIN 值）
+- 实现 5 个内置模块，逐条对齐解释器实现：
+  - `json`：parse / stringify / pretty / valid（含 objectToGo/goToObject：整数 JSON 数转 INTEGER、hash → 对象、布尔、null→nil）
+  - `crypto`：md5 / sha1 / sha256 / sha512 / hmacSha256 / base64Encode / base64Decode / hexEncode / hexDecode / randomBytes
+  - `math`：sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt
+    + 常量 PI / E / inf；`aotToFloat` 支持数字字符串（对齐 toFloat）
+  - `fs`：read/write/append/exists/isDir/size/list/mkdir/remove(递归可选)/rename/join/base/dir/ext/abs
+  - `os`：readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/
+    getenv/setenv/cwd/chdir/run/exec
+- 生成器：`emitStmt` 支持 ImportStatement（校验支持的内置模块、绑定变量+`aotEnvDefine`）；`scanEnvDecls` 收集 import 绑定名；
+  生成程序 import 列表增加 encoding/json、crypto/*、encoding/base64、encoding/hex、path/filepath、os/exec、crypto/rand（别名 crand）
+- 新增 `examples/aot_modules/demo.chpp`、`TestAOTParityModules`（放在独立目录避免 examples/math.chpp 本地模块遮蔽内置 math）
+- `TestAOTRejectsUnsupported` 的 import 用例改为 `import "requests"`
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 6 轮：时间旅行（traveller / rollback / mark-restore-diff / withSnapshot / Timeline）+ const 只读
 
 `chpp aot` 功能对齐第 6 步：
