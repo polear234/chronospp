@@ -1,0 +1,116 @@
+// try/catch/finally/throw 与 match 的 AOT 演示
+// 同一份脚本用 chpp run 与 chpp aot 产物运行，输出应一致。
+
+let conds = []
+fn side(n) {
+    push(conds, n)
+    return n
+}
+let v = 2
+let r = match (v) {
+    case side(1): { "one" }
+    case side(2): { "two" }
+    case side(3): { "three" }
+    default: { "other" }
+}
+print(r, conds)
+let r2 = match (9) { case 1: { "a" } default: { "d" } }
+print(r2, type(r2))
+let r3 = match (9) { case 1: { "a" } }
+print(r3, type(r3))
+print(match (1.0) { case 1: { "int-one" } case 1.0: { "float-one" } default: { "none" } })
+print([1, 2].contains(1.0), [1, 2].indexOf(1.0), unique([1, 1.0, 1]))
+
+match (2) { case 2: { print("stmt-case") } }
+
+let out = []
+try {
+    throw "boom"
+} catch (e) {
+    push(out, e)
+    push(out, type(e))
+} finally {
+    push(out, "fin")
+}
+print(out)
+
+// try 体/ finally 里 let 的变量按解释器语义留在外层 env
+try {
+    let inTry = 5
+    throw "e1"
+} catch (err) {
+    let inCatch = err + "-c"
+    print("catch:", inCatch, inTry)
+} finally {
+    let inFinally = "fin"
+    print("finally:", inFinally)
+}
+print("after:", inTry, inFinally)
+
+try {
+    let z = 1 / 0
+} catch (e) {
+    print("caught:", e)
+}
+try { throw 42 } catch (e) { print(e, type(e)) }
+try {
+    push(1, 2)
+} catch (e) { print("push:", e) }
+
+// 嵌套 try
+try {
+    try { throw "inner" } finally { print("inner-fin") }
+} catch (e) { print("outer caught:", e) }
+try {
+    try { throw "first" } finally { throw "second" }
+} catch (e) { print("override:", e) }
+
+// finally 中的 return 被忽略
+fn f() {
+    try {
+        return "from-try"
+    } finally {
+        print("fin-runs")
+    }
+}
+print(f())
+fn h() {
+    try { return "a" } finally { return "b" }
+}
+print(h())
+fn g() {
+    try { throw "x" } catch (e) { return "from-catch" } finally { print("g-fin") }
+}
+print(g())
+
+// break / continue 穿过 try/finally
+let acc = []
+for i in [1, 2, 3] {
+    try {
+        if i == 2 { break }
+        push(acc, i)
+    } finally {
+        push(acc, "f" + str(i))
+    }
+}
+print(acc)
+let acc2 = []
+for i in [1, 2, 3] {
+    try {
+        if i == 2 { continue }
+        push(acc2, i)
+    } finally {
+        push(acc2, "f" + str(i))
+    }
+}
+print(acc2)
+
+// match 里的 return（语句形式）
+fn classify(n) {
+    match (n) {
+        case 1: { return "one" }
+        case 2: { return "two" }
+        default: { return "many" }
+    }
+}
+print(classify(1), classify(2), classify(7))

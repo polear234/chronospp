@@ -3,7 +3,7 @@
 `chpp aot` 把一个**受限子集**的 Chronospp 脚本转译成 Go 源码，再用本机 `go build` 编译成原生可执行文件。
 产物运行时**不需要 chpp 解释器**，也不再逐 AST 节点解释执行。
 
-> 这不是完整的 AOT。完整语言里的类、闭包、字典、时间旅行（`traveller` / `hp.rollback()` / `withSnapshot`）等
+> 这不是完整的 AOT。完整语言里的类、闭包、模块、事务、时间旅行（`traveller` / `hp.rollback()` / `withSnapshot`）等
 > 仍然只有解释器支持。遇到子集之外的构造会在**编译期**报错并给出行号，不会静默降级。
 
 ## 用法
@@ -22,10 +22,12 @@ chpp aot --help
 
 | 类别 | 支持 |
 |---|---|
-| 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]`、**字典 `{...}`（2026-12-19 新增）**；大整数/大浮点 ❌ |
-| 变量 | `let` / `make` / `const`，**支持类型标注**（int/float/string/bool/array/dict，含隐式转换与零值声明 `make int x`，2026-12-19 新增） |
+| 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]`、字典 `{...}`、**大整数字面量（超出 int64 的整数，BIGINT）**；大浮点无独立字面量，经类型标注/运算产生 |
+| 变量 | `let` / `make` / `const`，支持类型标注（int/float/string/bool/array/dict/**big int/big float**，含隐式转换与零值声明 `make int x`） |
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
-| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、**`while/for ... else`（2026-12-19 新增）**；函数 `else` ❌ |
+| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、`while/for ... else`；函数 `else` ❌ |
+| 异常 | **`try/catch/finally`、`throw`**：catch 变量是错误消息字符串；运行时错误（如除零、类型不匹配）也能被捕获；finally 总执行、其错误优先、finally 里的 `return` 被忽略；`break`/`continue`/`return` 穿过 try 时 finally 先执行 |
+| 匹配 | **`match (v) { case x: { ... } default: { ... } }`**：按解释器的 `objectsEqual` 严格匹配（int 与 float 不相等）；可作语句或表达式；表达式形式里分支内的 `return`/`break`/`continue`/`let` 暂编译期拒绝（语句形式完整支持） |
 | 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛；切片赋值不支持） |
 | 函数 | 顶层命名 `fn name(...) {...}`、递归；**不支持匿名函数/闭包/嵌套函数/重载/泛型/返回类型标注** |
 | 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）；高阶方法 map/filter/... ❌；切片表达式已支持（见上） |
@@ -39,11 +41,11 @@ chpp aot --help
 - `import` / 模块 / `export`
 - 类、接口、`new`、`this`、`super`、属性访问、实例方法调用
 - 匿名函数、闭包、嵌套 `fn`、重载、泛型、函数返回类型标注、参数类型标注
-- `try/catch`、`throw`、`match`、`transaction`
+- `transaction`
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - `traveller`、时间旅行、`start()` 并发、`withSnapshot`
 - 高阶方法 `map/filter/forEach/reduce/find`、`rollback()` 等方法、`sort(arr, cmp)`、函数 `else` 分支
-- 大整数/大浮点（`big int`/`big float`/`long`/`double` 字面量与标注）
+- `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
 - 把函数当值传递
 - 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
 
@@ -61,7 +63,16 @@ chpp aot --help
   变量的动态类型不变，所以函数参数不加类型。
 - 变量作用域做了简化：`if/while` 块与函数共用作用域（与解释器一致），
   但 `for` 循环体里的 `let` 在 AOT 中按每轮循环重新声明（解释器里是每轮新建 loopEnv）。
-- 块内 `let` 变量在 AOT 里函数级可见（解释器也是同一 env）。
+- 块内 `let` 变量在 AOT 里函数级可见（解释器也是同一 env）。`catch` 分支里的 `let` 与 catch 变量属于
+  catch 的独立作用域（对应解释器的 `catchEnv`），不会泄漏到外层。
+- 运行时错误与 `throw` 用 `panic(aotThrown{msg})` 传播，`try/catch` 用 `recover` 接住并转成错误字符串；
+  未捕获时由 `main` 顶层的 `aotTopRecover` 打印 `ERROR: <msg>` 并以退出码 1 结束。
+  只有错误对象（aotThrown）可被捕获，Go 自身的运行时 panic（如切片越界）不捕获，与解释器的崩溃一致。
+- 大整数 / 高精度小数用 `math/big`：BigInt 精确整数、BigFloat 256 位精度；运算语义对齐
+  `evalBigNumberInfixExpression`（整数↔整数得 BIGINT，含 float/big float 得 BIGFLOAT）；
+  BigInt/BigFloat 的 `==` 走值比较，而 `objectsEqual`（match/`indexOf`/`contains`/`unique`）对它们是指针相等，
+  与解释器一致。
+- 大整数/大浮点的一元 `-`、`**` 按解释器行为报 `unknown operator`（解释器同样不支持）。
 
 ## 限制（v1 已知差异）
 

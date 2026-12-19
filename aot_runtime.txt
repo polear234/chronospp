@@ -100,12 +100,44 @@ func aotCheckType(target string, v any) any {
 		case int64:
 			return float64(x)
 		}
+	case "big int":
+		switch x := v.(type) {
+		case int64:
+			return &aotBigInt{v: big.NewInt(x)}
+		case float64:
+			return &aotBigInt{v: big.NewInt(int64(x))}
+		case string:
+			if n, ok := new(big.Int).SetString(strings.TrimSpace(x), 10); ok {
+				return &aotBigInt{v: n}
+			}
+		}
+	case "big float":
+		switch x := v.(type) {
+		case float64:
+			return &aotBigFloat{v: new(big.Float).SetPrec(256).SetFloat64(x)}
+		case int64:
+			return &aotBigFloat{v: new(big.Float).SetPrec(256).SetFloat64(float64(x))}
+		case *aotBigInt:
+			return &aotBigFloat{v: new(big.Float).SetPrec(256).SetInt(x.v)}
+		case string:
+			if f, ok := new(big.Float).SetPrec(256).SetString(strings.TrimSpace(x)); ok {
+				return &aotBigFloat{v: f}
+			}
+		}
 	}
 	got := aotTypeName(v)
 	switch target {
 	case "int":
 		if got != "INTEGER" {
 			aotFail("type mismatch: declared int, got " + got)
+		}
+	case "big int":
+		if got != "BIGINT" && got != "INTEGER" {
+			aotFail("type mismatch: declared big int, got " + got)
+		}
+	case "big float":
+		if got != "BIGFLOAT" && got != "FLOAT" && got != "INTEGER" && got != "BIGINT" {
+			aotFail("type mismatch: declared big float, got " + got)
 		}
 	case "float":
 		if got != "FLOAT" && got != "INTEGER" {
@@ -135,8 +167,12 @@ func aotZeroValue(target string) any {
 	switch target {
 	case "int":
 		return int64(0)
+	case "big int":
+		return &aotBigInt{v: big.NewInt(0)}
 	case "float":
 		return float64(0)
+	case "big float":
+		return &aotBigFloat{v: new(big.Float)}
 	case "string":
 		return ""
 	case "bool":
@@ -149,9 +185,151 @@ func aotZeroValue(target string) any {
 	return nil
 }
 
+// aotThrown 是可被 try/catch 捕获的错误；aotFail 通过 panic 传播它，
+// 顶层 main 用 aotTopRecover 兜底并保持与旧版一致的输出/退出码。
+type aotThrown struct{ msg string }
+
 func aotFail(msg string) {
-	fmt.Fprintln(os.Stderr, "ERROR: "+msg)
-	os.Exit(1)
+	panic(aotThrown{msg: msg})
+}
+
+func aotTopRecover() {
+	if r := recover(); r != nil {
+		if t, ok := r.(aotThrown); ok {
+			fmt.Fprintln(os.Stderr, "ERROR: "+t.msg)
+			os.Exit(1)
+		}
+		panic(r)
+	}
+}
+
+// ── 大整数 / 高精度小数（big int / big float）────────────────────────
+
+type aotBigInt struct {
+	v *big.Int
+}
+
+type aotBigFloat struct {
+	v *big.Float
+}
+
+func aotNewBigInt(s string) *aotBigInt {
+	n, ok := new(big.Int).SetString(s, 10)
+	if !ok {
+		aotFail("invalid big int literal: " + s)
+	}
+	return &aotBigInt{v: n}
+}
+
+func aotNewBigFloat(s string) *aotBigFloat {
+	f, ok := new(big.Float).SetPrec(256).SetString(s)
+	if !ok {
+		aotFail("invalid big float literal: " + s)
+	}
+	return &aotBigFloat{v: f}
+}
+
+func aotIsBig(v any) bool {
+	switch v.(type) {
+	case *aotBigInt, *aotBigFloat:
+		return true
+	}
+	return false
+}
+
+// aotBigIntOperand 对齐解释器 bigIntOperand：BigInt/Integer → *big.Int，其它 nil
+func aotBigIntOperand(v any) *big.Int {
+	switch x := v.(type) {
+	case *aotBigInt:
+		return x.v
+	case int64:
+		return big.NewInt(x)
+	}
+	return nil
+}
+
+// aotToBigFloat 对齐解释器 toBigFloat：BigFloat/BigInt/Integer/Float → 256 位 big.Float
+func aotToBigFloat(v any) *big.Float {
+	switch x := v.(type) {
+	case *aotBigFloat:
+		return x.v
+	case *aotBigInt:
+		return new(big.Float).SetPrec(256).SetInt(x.v)
+	case int64:
+		return new(big.Float).SetPrec(256).SetInt64(x)
+	case float64:
+		return new(big.Float).SetPrec(256).SetFloat64(x)
+	}
+	return nil
+}
+
+// aotBigInfix 对齐解释器 evalBigNumberInfixExpression
+func aotBigInfix(op string, a, b any) any {
+	lf := aotToBigFloat(a)
+	rf := aotToBigFloat(b)
+	if lf == nil || rf == nil {
+		aotFail("unsupported operand types for " + op + ": " + aotTypeName(a) + " and " + aotTypeName(b))
+	}
+	li, ri := aotBigIntOperand(a), aotBigIntOperand(b)
+	if li != nil && ri != nil {
+		switch op {
+		case "+":
+			return &aotBigInt{v: new(big.Int).Add(li, ri)}
+		case "-":
+			return &aotBigInt{v: new(big.Int).Sub(li, ri)}
+		case "*":
+			return &aotBigInt{v: new(big.Int).Mul(li, ri)}
+		case "/":
+			if ri.Sign() == 0 {
+				aotFail("division by zero")
+			}
+			return &aotBigInt{v: new(big.Int).Quo(li, ri)}
+		case "%":
+			if ri.Sign() == 0 {
+				aotFail("modulo by zero")
+			}
+			return &aotBigInt{v: new(big.Int).Rem(li, ri)}
+		case "==":
+			return li.Cmp(ri) == 0
+		case "!=":
+			return li.Cmp(ri) != 0
+		case "<":
+			return li.Cmp(ri) < 0
+		case ">":
+			return li.Cmp(ri) > 0
+		case "<=":
+			return li.Cmp(ri) <= 0
+		case ">=":
+			return li.Cmp(ri) >= 0
+		}
+	}
+	switch op {
+	case "+":
+		return &aotBigFloat{v: new(big.Float).Add(lf, rf)}
+	case "-":
+		return &aotBigFloat{v: new(big.Float).Sub(lf, rf)}
+	case "*":
+		return &aotBigFloat{v: new(big.Float).Mul(lf, rf)}
+	case "/":
+		if rf.Sign() == 0 {
+			aotFail("division by zero")
+		}
+		return &aotBigFloat{v: new(big.Float).Quo(lf, rf)}
+	case "==":
+		return lf.Cmp(rf) == 0
+	case "!=":
+		return lf.Cmp(rf) != 0
+	case "<":
+		return lf.Cmp(rf) < 0
+	case ">":
+		return lf.Cmp(rf) > 0
+	case "<=":
+		return lf.Cmp(rf) <= 0
+	case ">=":
+		return lf.Cmp(rf) >= 0
+	}
+	aotFail("unknown operator: " + aotTypeName(a) + " " + op + " " + aotTypeName(b))
+	return nil
 }
 
 func aotTypeName(v any) string {
@@ -162,6 +340,10 @@ func aotTypeName(v any) string {
 		return "INTEGER"
 	case float64:
 		return "FLOAT"
+	case *aotBigInt:
+		return "BIGINT"
+	case *aotBigFloat:
+		return "BIGFLOAT"
 	case string:
 		return "STRING"
 	case bool:
@@ -184,6 +366,10 @@ func aotInspect(v any) string {
 		return strconv.FormatInt(x, 10)
 	case float64:
 		return strconv.FormatFloat(x, 'f', -1, 64)
+	case *aotBigInt:
+		return x.v.String()
+	case *aotBigFloat:
+		return x.v.Text('g', -1)
 	case string:
 		return x
 	case bool:
@@ -275,6 +461,9 @@ func aotPowFloat(base, exp float64) float64 {
 }
 
 func aotAdd(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("+", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return ai + bi
@@ -319,6 +508,9 @@ func aotAdd(a, b any) any {
 }
 
 func aotSub(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("-", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return ai - bi
@@ -334,6 +526,9 @@ func aotSub(a, b any) any {
 }
 
 func aotMul(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("*", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return ai * bi
@@ -378,6 +573,9 @@ func aotMul(a, b any) any {
 }
 
 func aotDiv(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("/", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			if bi == 0 {
@@ -399,6 +597,9 @@ func aotDiv(a, b any) any {
 }
 
 func aotMod(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("%", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			if bi == 0 {
@@ -421,6 +622,9 @@ func aotMod(a, b any) any {
 }
 
 func aotPow(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("**", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return aotPowInt(ai, bi)
@@ -436,6 +640,9 @@ func aotPow(a, b any) any {
 }
 
 func aotLt(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("<", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return ai < bi
@@ -456,6 +663,9 @@ func aotLt(a, b any) any {
 }
 
 func aotLe(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("<=", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return ai <= bi
@@ -476,6 +686,9 @@ func aotLe(a, b any) any {
 }
 
 func aotGt(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix(">", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return ai > bi
@@ -496,6 +709,9 @@ func aotGt(a, b any) any {
 }
 
 func aotGe(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix(">=", a, b)
+	}
 	if ai, ok := a.(int64); ok {
 		if bi, ok := b.(int64); ok {
 			return ai >= bi
@@ -551,12 +767,63 @@ func aotEqVal(a, b any) bool {
 		if bv, ok := b.(*aotRange); ok {
 			return av == bv
 		}
+	case *aotBigInt:
+		if bv, ok := b.(*aotBigInt); ok {
+			return av == bv
+		}
+	case *aotBigFloat:
+		if bv, ok := b.(*aotBigFloat); ok {
+			return av == bv
+		}
 	}
 	return false
 }
 
-func aotEq(a, b any) any { return aotEqVal(a, b) }
-func aotNe(a, b any) any { return !aotEqVal(a, b) }
+func aotEq(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("==", a, b)
+	}
+	return aotEqVal(a, b)
+}
+
+func aotNe(a, b any) any {
+	if aotIsBig(a) || aotIsBig(b) {
+		return aotBigInfix("!=", a, b)
+	}
+	return !aotEqVal(a, b)
+}
+
+// aotObjectsEqual 对齐解释器 objectsEqual：类型必须相同，
+// 整数与浮点不相等；BigInt/BigFloat 走默认分支（指针相等）。
+// 用于 match、数组 indexOf/contains、unique 等。
+func aotObjectsEqual(a, b any) bool {
+	if aotTypeName(a) != aotTypeName(b) {
+		return false
+	}
+	switch av := a.(type) {
+	case nil:
+		return true
+	case int64:
+		return av == b.(int64)
+	case float64:
+		return av == b.(float64)
+	case string:
+		return av == b.(string)
+	case bool:
+		return av == b.(bool)
+	case *aotArray:
+		return av == b.(*aotArray)
+	case *aotHash:
+		return av == b.(*aotHash)
+	case *aotRange:
+		return av == b.(*aotRange)
+	case *aotBigInt:
+		return av == b.(*aotBigInt)
+	case *aotBigFloat:
+		return av == b.(*aotBigFloat)
+	}
+	return false
+}
 
 func aotAnd(a, b any) any {
 	if ai, ok := a.(int64); ok {
@@ -794,6 +1061,10 @@ func aotBBool(args ...any) any {
 		return x != 0
 	case float64:
 		return x != 0
+	case *aotBigInt:
+		return x.v.Sign() != 0
+	case *aotBigFloat:
+		return x.v.Sign() != 0
 	case string:
 		return x != ""
 	case nil:
@@ -1262,7 +1533,7 @@ func aotMethod(obj any, name string, args ...any) any {
 				aotFail(fmt.Sprintf("indexOf expects 1 argument, got %d", len(args)))
 			}
 			for i, e := range o.elems {
-				if aotEqVal(e, args[0]) {
+				if aotObjectsEqual(e, args[0]) {
 					return int64(i)
 				}
 			}
@@ -1272,7 +1543,7 @@ func aotMethod(obj any, name string, args ...any) any {
 				aotFail(fmt.Sprintf("contains expects 1 argument, got %d", len(args)))
 			}
 			for _, e := range o.elems {
-				if aotEqVal(e, args[0]) {
+				if aotObjectsEqual(e, args[0]) {
 					return true
 				}
 			}
@@ -1552,7 +1823,7 @@ func aotBUnique(args ...any) any {
 	for _, e := range a.elems {
 		dup := false
 		for _, seen := range out {
-			if aotEqVal(seen, e) {
+			if aotObjectsEqual(seen, e) {
 				dup = true
 				break
 			}

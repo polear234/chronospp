@@ -1,0 +1,37 @@
+// 大整数（big int）/ 高精度小数（big float）的 AOT 演示
+// 同一份脚本用 chpp run 与 chpp aot 产物运行，输出应一致。
+
+print(type(99999999999999999999), 99999999999999999999)
+let big int a = 123456789012345678901234567890
+print(type(a), a, a + 1, type(a + 1))
+print(a * a, a / 7, a % 7)
+print(a == 123456789012345678901234567890, a < 1, a > 1)
+
+let big float b = 1.5
+print(type(b), b, b + a)
+print(type(a + b), a + b)
+let big int c = "42"
+print(c, type(c))
+let big float d = "3.14159265358979323846264338327950288"
+print(d)
+let big float e = 1
+print(type(e), e)
+
+make big int z
+make big float zf
+print(type(z), z, type(zf), zf)
+let float f2 = 2
+print(type(f2), f2)
+let int i2 = 3.9
+print(type(i2), i2)
+let int i3 = " 7 "
+print(i3)
+
+print(bool(a), bool(z), bool(b), bool(zf))
+print(str(a), str(b))
+print(int(3.9), float(4))
+
+let big float bf = "0.1"
+print(bf + 0.2, bf * 3, type(bf - 1))
+let big int bi = 2
+print(bi + 0.5, type(bi + 0.5), type(bi / 3))

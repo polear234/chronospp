@@ -31,13 +31,15 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		want string
 	}{
 		{"嵌套函数", "fn f(n) {\n  fn g() { return n }\n  return g()\n}", "嵌套函数"},
-		{"不支持的类型标注", `let big int x = 1`, "类型标注"},
+		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"traveller", `let traveller x = 1`, "traveller"},
 		{"import", `import "json"`, "不支持"},
 		{"高阶方法", `let x = [1].map(1)`, "map"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
+		{"match 表达式里的 return", "fn f(v) {\n  let x = match (v) { case 1: { return 1 } default: { 2 } }\n  return x\n}", "match 表达式"},
+		{"match 表达式里的 let", "fn f(v) {\n  let x = match (v) { case 1: { let a = 1 } default: { 2 } }\n  return x\n}", "match 表达式"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,7 +123,7 @@ print("sum:", s)
 func TestAOTCommandUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let big int x = 1\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let money x = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad.exe")
@@ -226,4 +228,45 @@ func TestAOTInputBuiltins(t *testing.T) {
 	if string(out) != want {
 		t.Errorf("input output = %q, want %q", string(out), want)
 	}
+}
+
+// aotCompareScript 用解释器与 AOT 产物跑同一脚本并比较 stdout。
+func aotCompareScript(t *testing.T, srcPath string) {
+	t.Helper()
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "aot_out.exe")
+	var stdout, stderr bytes.Buffer
+	if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdAOT failed code=%d stderr=%s", code, stderr.String())
+	}
+	out, err := exec.Command(outPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run aot binary: %v\n%s", err, out)
+	}
+	if string(out) != interpOut.String() {
+		t.Errorf("AOT output differs from interpreter:\n--- interp ---\n%s\n--- aot ---\n%s", interpOut.String(), string(out))
+	}
+}
+
+// TestAOTParityBigNumbers 对比大整数/大浮点：字面量、类型标注与隐式转换、零值声明、
+// 算术/比较、与整数浮点混合运算、str/bool 等。
+func TestAOTParityBigNumbers(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_big_demo.chpp"))
+}
+
+// TestAOTParityTryThrowMatch 对比 try/catch/finally/throw 与 match：
+// 错误消息/类型、finally 覆盖、嵌套 try、finally 中 return 被忽略、break/continue 穿过 try、
+// match 匹配严格相等与求值顺序、值形式与语句形式、分支里的 return。
+func TestAOTParityTryThrowMatch(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_try_match_demo.chpp"))
 }

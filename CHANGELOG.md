@@ -1,5 +1,33 @@
 # 更新日志
 
+## 未发布 —— AOT 第 4 轮：大整数/大浮点、try/catch/finally/throw、match
+
+`chpp aot` 功能对齐第 3 步：
+
+- **大整数 `big int` / 高精度小数 `big float`**（`math/big` 运行时）：
+  - 超出 int64 的整数字面量 → `BIGINT`（对齐解释器 BigIntLiteral）
+  - 类型标注 `let big int` / `let big float`：隐式转换（int/float/string → BigInt/BigFloat）、零值声明、
+    类型不匹配报错，对齐 `coerceToType` / `checkVarType` / `zeroValueOfType`
+  - 运算 `+ - * / % == != < > <= >=` 对齐 `evalBigNumberInfixExpression`：整数↔整数得 BIGINT（`/` 截断、`%` 取余），
+    含 float/big float 得 BIGFLOAT；`**` 与一元 `-` 按解释器报 unknown operator；除零/模零报错可被 catch
+  - `str`/`bool`/`type`/Inspect 支持 BIGINT/BIGFLOAT
+- **`try/catch/finally/throw`**：
+  - `throw` 与所有运行时错误（aotFail）改为 `panic(aotThrown)`；`main` 顶层 `aotTopRecover` 兜底保持 `ERROR:` + 退出码 1
+  - try 体与 catch 体在闭包里执行并用 `recover` 接住错误；catch 变量是错误消息字符串；
+    catch 有独立作用域（对应 catchEnv，`let` 不泄漏）；try/finally 里的 `let` 仍归外层 env
+  - finally 总执行、其错误优先、finally 里的 `return` 被忽略（只中止 finally 自身）
+  - `return`/`break`/`continue` 穿过 try/finally：用控制信号变量带出闭包，finally 先执行再落地
+- **`match (v) { case x: { ... } default: { ... } }`**：
+  - 新运行时 `aotObjectsEqual`（严格 objectsEqual：类型必须相同，int 与 float 不相等，数组/哈希/大数字按指针）
+  - 语句形式内联 if/else if 链（分支内 return/break/continue 直接生效）；表达式形式用闭包求值，
+    分支内 `return`/`break`/`continue`/`let` 编译期拒绝（可用语句形式）
+  - 数组 `indexOf`/`contains`、`unique` 改用 aotObjectsEqual，修正 `[1,2].contains(1.0)` 之前误判为 true 的偏差
+- 新增 `examples/aot_big_demo.chpp`、`examples/aot_try_match_demo.chpp`；
+  `TestAOTParityBigNumbers`、`TestAOTParityTryThrowMatch`、`aotCompareScript` 辅助函数
+- `TestAOTRejectsUnsupported` / `TestAOTCommandUnsupported` 改用 `let money x = 1` 当不支持类型标注，
+  并新增 match 表达式分支里 return/let 的拒绝用例
+- `docs/AOT.md`、`docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步
+
 ## 未发布 —— AOT 第 3 轮：补齐全部全局内置函数、切片、while/for ... else
 
 `chpp aot` 子集继续扩充（功能对齐第 2 步）：

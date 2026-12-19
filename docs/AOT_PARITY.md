@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-19（AOT 第 3 轮：全部全局内置函数 + 切片 + while/for ... else）
+最后更新：2026-12-19（AOT 第 4 轮：大整数/大浮点 + try/catch/finally/throw + match）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -19,9 +19,9 @@
 | 整数 / 浮点 / 字符串 / 布尔 / nil 字面量 | ✅ | `TestAOTBuildAndRun` |
 | 数组字面量 `[a, b]` | ✅ | `TestAOTBuildAndRun` |
 | 字典字面量 `{"a": 1}` | ✅ | `TestAOTParityDictTypesMethods`（examples/aot_dict_demo.chpp） |
-| 大整数 `big int` / 大浮点 `big float` 字面量与运算 | ❌ | 无 BigInt/BigFloat 运行时 |
+| 大整数 `big int` / 大浮点 `big float`（超出 int64 的字面量、类型标注 `let big int`/`let big float`、隐式转换、零值声明、`+ - * / % == != < > <= >=`、与 int/float 混合、str/bool） | ✅ | `TestAOTParityBigNumbers`（examples/aot_big_demo.chpp）；一元 `-` 与 `**` 按解释器报 unknown operator；无独立 big float 字面量（解释器也没有） |
 | `let` / `make` 变量声明（含无类型标注） | ✅ | |
-| 类型标注 `int/float/string/bool/array/dict`（含隐式转换、零值声明 `make int x`） | ✅ | `TestAOTParityDictTypesMethods` |
+| 类型标注 `int/float/string/bool/array/dict/big int/big float`（含隐式转换、零值声明 `make int x`） | ✅ | `TestAOTParityDictTypesMethods`、`TestAOTParityBigNumbers` |
 | `let` 变量重新声明（同环境覆盖） | ✅ | Go 赋值 |
 | `const` 只读约束（重复赋值报错） | 🚧 | 声明可用，但未强制只读 |
 | `traveller` 变量声明 / 时间旅行值 | ❌ | 需要变量历史栈运行时 |
@@ -46,8 +46,10 @@
 | 类 `class` / 继承 / 方法 / `this` / `super` / 接口 / 泛型特化 | ❌ | |
 | 实例属性访问、实例方法调用 | ❌ | |
 | `new` 实例化 | ❌ | |
-| `try/catch/finally`、`throw` | ❌ | |
-| `match` | ❌ | |
+| `try/catch/finally`、`throw`（含运行时错误可被 catch、catch 变量、finally 覆盖/忽略 return、嵌套） | ✅ | `TestAOTParityTryThrowMatch`（examples/aot_try_match_demo.chpp）；catch 分支 let 归 catchEnv 独立作用域 |
+| `match` 语句形式（case 顺序求值、default、分支内 return/break/continue） | ✅ | `TestAOTParityTryThrowMatch` |
+| `match` 表达式形式（作值/条件/参数） | 🚧 | 分支内 `return`/`break`/`continue`/`let` 编译期拒绝（可用语句形式）；其余对齐 |
+| `objectsEqual` 严格相等（match、`indexOf`/`contains`/`unique` 等类型严格相等，int 与 float 不相等） | ✅ | `TestAOTParityTryThrowMatch`（`[1,2].contains(1.0)`、`unique([1, 1.0, 1])`） |
 | `transaction` | ❌ | |
 | `import` / `export` / 本地模块 | ❌ | |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
@@ -118,13 +120,11 @@
 
 ## 6. 当前优先顺序建议（每轮挑一个）
 
-1. **大整数 / 大浮点**（`big int`/`big float` 字面量、运算、类型标注、str/bool 等）——影响数字语义完整性，需先补 BigInt/BigFloat 运行时（math/big）
-2. `try/catch/finally/throw`、`match`
-3. 闭包 / 匿名函数 / 嵌套函数（需要函数值与捕获环境，重构变量表示）→ 解锁 `map/filter/forEach/reduce/find`、`sort(arr, cmp)`、函数 else 分支
-4. 类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载
-5. 模块 import（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
-6. 时间旅行（`traveller`、`hp.rollback()`、`withSnapshot`、mark/restore/diff、方法、`timeline`）
-7. 并发（`start/close`）
-8. 其它边界语义（const 只读、函数隐式返回、全局函数形式的 map/filter/...、prints、类型标注/重载/泛型函数等）
+1. **闭包 / 匿名函数 / 嵌套函数**（需要函数值与捕获环境，重构变量表示）→ 解锁 `map/filter/forEach/reduce/find`、`sort(arr, cmp)`、函数 else 分支
+2. **类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载**
+3. **模块 import**（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
+4. **时间旅行**（`traveller`、`hp.rollback()`、`withSnapshot`、mark/restore/diff、方法、`timeline`）
+5. **并发**（`start/close`）
+6. 其它边界语义（`transaction`、const 只读、函数隐式返回、全局函数形式的 map/filter/...、prints、类型标注/重载/泛型函数、match 表达式分支的逃逸控制流/let、变量遮蔽内置名等）
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

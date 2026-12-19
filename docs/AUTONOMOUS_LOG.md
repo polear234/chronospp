@@ -6,6 +6,60 @@
 
 ---
 
+## 2026-12-19（第六轮）AOT 功能对齐第 3 步（用户要求「先做两个」）：大整数/大浮点 + try/throw + match
+
+**做了什么**
+
+- **大整数 / 大浮点**（aot_runtime.txt + aot.go）：
+  - 新运行时 `aotBigInt{v *big.Int}` / `aotBigFloat{v *big.Float}`（256 位）；`aotNewBigInt` 解析字面量；
+    `aotBigInfix` 镜像 `evalBigNumberInfixExpression`（整数↔整数精确运算 / BIGINT，含浮点 → BIGFLOAT，
+    除零/模零报错，`**`/未知运算报 unknown operator）；`aotBigIntOperand` / `aotToBigFloat` 镜像解释器
+  - `emitExpr` 支持 `BigIntLiteral` → `aotNewBigInt("...")`；`aotSupportedTypes` 增加 `big int`/`big float`；
+    `aotCheckType` 加隐式转换与类型检查；`aotZeroValue` 加零值（big.NewInt(0) / new(big.Float)）
+  - `aotTypeName`/`aotInspect`/`aotBBool` 支持；`aotAdd/Sub/Mul/Div/Mod/Lt/Le/Gt/Ge/Eq/Ne` 先判大数走 `aotBigInfix`；
+    `aotEqVal` 增加 big 指针比较；一元 `-` 按解释器默认分支报 `unknown operator: -BIGINT`
+  - 生成程序 import 增加 `math/big`
+- **try/catch/finally/throw**：
+  - `aotFail` 从 `os.Exit(1)` 改成 `panic(aotThrown{msg})`；新增 `aotTopRecover`，`main` 里 `defer aotTopRecover()`
+    （未捕获时仍打印 `ERROR: msg` 并退出 1）
+  - `aotGen` 增加 `loopDepth` 与 `flows []*aotFlow`（try / catch / finally 三种闭包上下文，带 loopBase 与 ctrl 变量名）
+  - `emitReturn` / `emitLoopJump` / `emitFlowTarget` / `emitPendingControl`：闭包内 return/break/continue 转成控制信号
+    （1/2/3）带出，finally 先执行再落地；finally 中的控制流只中止 finally 自身（对齐解释器 defer 忽略结果）；
+    顶层 main 是 void 函数，不生成带值 return，未用分支不生成
+  - `emitTryStatement`：try 体闭包 recover 错误；catch 闭包 + 独立作用域（catch 变量=错误消息字符串，catch let 归 catchEnv）；
+    finally 闭包保存/恢复 `_res`；错误经 hasErr 状态在 finally 后重新 panic
+  - `scanEnvDecls` 增加 TryStatement：try 体/finally 的 let 归当前 env，catch 体不进外层扫描
+  - `ThrowStatement` → `panic(aotThrown{msg: aotInspect(val)})`
+- **match**：
+  - 新运行时 `aotObjectsEqual`（严格 objectsEqual：类型不同即 false；nil/nil true；数组/哈希/范围/BigInt/BigFloat 指针相等）；
+    `aotEq`/`aotNe` 大数走 aotBigInfix，其它仍走原来的数值宽松相等
+  - `emitMatchStmt`（语句形式）：内联 if/else if 链，分支里 return/break/continue 直接生效
+  - `emitMatchExpr`（表达式形式）：`capture()` 临时切输出缓冲生成 `func() any { _res := nil; ...; return _res }()`；
+    用 `aotHasEscapingControl` / `aotMatchExprHasDecls` 在编译期拒绝分支里逃逸的 return/break/continue 与 let/const
+  - `scanEnvExpr` 增加 MatchExpression：case/default 的 let 归当前 env（对齐解释器 Eval(body, env)）
+  - 数组 `indexOf`/`contains`、`unique` 改用 `aotObjectsEqual`（修正 int vs float 误判）
+- 测试/示例：
+  - 新增 `examples/aot_big_demo.chpp`、`examples/aot_try_match_demo.chpp`
+  - 新增 `TestAOTParityBigNumbers`、`TestAOTParityTryThrowMatch` 与复用辅助 `aotCompareScript`
+  - `TestAOTRejectsUnsupported` 的「不支持的类型标注」改为 `let money x = 1`，新增两个 match 表达式拒绝用例；
+    `TestAOTCommandUnsupported` 同步更改
+  - 手动探针 extra_probe.chpp（catch 里嵌套 try、finally 覆盖错误、break/continue 穿 try、match 严格相等、
+    big 除法错误被 catch 等）解释器与 AOT 输出逐行一致
+- 文档：docs/AOT.md（支持表/语义说明/不支持列表）、docs/AOT_PARITY.md（大数/异常/match/objectsEqual 状态、
+  优先级改为闭包→类→模块→时间旅行→并发）、CHANGELOG 顶部新增条目
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` / `go test ./...` 全绿（chronospp 12.37s）
+- big_probe / ct_probe / extra_probe：解释器与 AOT 输出完全一致
+- 生成代码检查：顶层 try 不再产生 void 函数里的 return/break 编译错误
+
+**下轮建议**
+
+按 AOT_PARITY 第 6 节：闭包/匿名函数/嵌套函数（重构变量表示）→ 类/接口 → 模块 import → 时间旅行 → 并发。
+
+---
+
 ## 2026-12-19（第五轮）AOT 功能对齐第 2 步：全部全局内置函数 + 切片 + while/for ... else
 
 **做了什么**
