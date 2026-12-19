@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— AOT 第 3 轮：补齐全部全局内置函数、切片、while/for ... else
+
+`chpp aot` 子集继续扩充（功能对齐第 2 步）：
+
+- **全局内置函数全部补齐**（interpreter/builtins.go 的 30 个全局内置现在全部可用于 AOT）：
+  - 新增 `pop` `shift` `unshift` `unique` `flatten` `zip` `enumerate` `sum` `product`
+    `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`，以及 `sort(arr)` 单参数
+  - `random` 用 math/rand、`sleep`/`now`/`elapsed` 用 time、`input*` 用 bufio 按行读取（含 prompt）
+  - 语义逐条对齐解释器（空数组返回 nil、sum/product 的整数/浮点返回类型、unique 用值相等、zip 取最短长度等）
+- **切片表达式** `a[low:upper]` / `str[low:upper]`：
+  - 支持缺省边界、负索引、越界收敛，语义对齐 `evalSliceExpression`；切片赋值仍编译期报错
+- **`while ... else` / `for ... else`**：
+  - 循环自然结束（含零次）执行 else；`break`、`return` 跳过 else；else 里声明的变量按解释器语义归当前 env
+- 生成程序的 import 列表增加 `bufio` `math/rand` `sort` `time`
+- 新增 `examples/aot_builtins_demo.chpp`；
+  `TestAOTParityBuiltinsSlicesLoops` 对比解释器与 AOT 输出，`TestAOTInputBuiltins` 验证输入内置函数
+- `TestAOTRejectsUnsupported`：切片读取已支持，用例改为「切片赋值」；文档 `docs/AOT.md`、
+  `docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步更新
+
 ## 未发布 —— AOT 第 2 轮：字典、类型标注、内置方法、功能对齐清单
 
 `chpp aot` 子集继续扩充（对应「AOT 支持全部 Chronospp 功能」每日推进的第 1 步）：

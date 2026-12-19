@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-19（AOT 第 2 轮：字典 + 类型标注 + 内置方法）
+最后更新：2026-12-19（AOT 第 3 轮：全部全局内置函数 + 切片 + while/for ... else）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -34,7 +34,7 @@
 | `while` | ✅ | 循环 `else` ❌（见下） |
 | `for x in range(...)` | ✅ | 快照语义对齐 |
 | `for x in 数组 / 字符串 / 字典键` | ✅ | `aotSeqSnapshot` |
-| `for` / `while` 的 `else` 分支 | ❌ | 编译期报错 |
+| `for` / `while` 的 `else` 分支 | ✅ | `TestAOTParityBuiltinsSlicesLoops`：自然结束（含零次）执行 else；break / return 跳过 |
 | `break` / `continue` | ✅ | |
 | 顶层命名 `fn` 声明与递归 | ✅ | |
 | 匿名函数 / 嵌套函数 / 闭包（含闭包捕获） | ❌ | 编译期报错（当前最大缺口之一） |
@@ -51,7 +51,8 @@
 | `transaction` | ❌ | |
 | `import` / `export` / 本地模块 | ❌ | |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
-| 数组切片表达式 `a[low:upper]` | ❌ | |
+| 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛；切片赋值仍编译期报错） |
+| 变量/参数与内置函数同名（解释器允许变量遮蔽内置） | ❌ | AOT 编译期拒绝（静态扫描限制） |
 | 字符串：下标（rune）、`+`、与数字拼接、`* int`、比较 | ✅ | |
 | 字典：下标读（缺省 nil）、下标写、`len`、`for k in d` | ✅ | |
 | 字典键类型/哈希算法（INTEGER/FLOAT/STRING/BOOLEAN，与解释器一致） | ✅ | `aotHashKeyOf` 镜像 object.HashKey |
@@ -69,13 +70,16 @@
 
 | 内置 | 状态 |
 |---|---|
-| `print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `range` | ✅ |
-| `keys` `values` | ✅（本轮新增；仅 hash） |
-| `pop` `shift` `unshift` | ❌（仅方法版已支持，全局函数版待补） |
-| `input` `inputInt` `inputFloat` | ❌ |
-| `unique` `flatten` `zip` `enumerate` `sum` `product` | ❌ |
-| `random` `sleep` `now` `elapsed` | ❌ |
-| 其他内置（以 interpreter/builtins.go 为准） | ❓ 逐项核对 |
+| `print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` | ✅ |
+| `unique` `flatten` `zip` `enumerate` `sum` `product` | ✅ `TestAOTParityBuiltinsSlicesLoops` |
+| `random` `sleep` `now` `elapsed` | ✅ `TestAOTParityBuiltinsSlicesLoops` |
+| `input` `inputInt` `inputFloat` | ✅ `TestAOTInputBuiltins`（提示语、读行、类型） |
+| `sort(arr)` 单参数（数字升序，其它按 Inspect 字符串比较） | ✅ `TestAOTParityBuiltinsSlicesLoops` |
+| `sort(arr, cmp)` 比较器 | ❌（需要函数值/闭包） |
+| `map` `filter` `forEach` `reduce` `find`（全局函数形式，evalCall 特判） | ❌（需要函数值） |
+| `prints`（无换行输出，evalCall 特判） | ❌ |
+| `start` `close` `withSnapshot` `mark` `restore` `diff` `Timeline`（evalCall 特判） | ❌ |
+| 其他内置（以 interpreter/builtins.go 为准） | ✅ 全部覆盖（builtins.go 30 个全局内置已全支持） |
 
 ## 3. 内置方法
 
@@ -114,15 +118,13 @@
 
 ## 6. 当前优先顺序建议（每轮挑一个）
 
-1. 大整数 / 大浮点（`big int`/`big float` 及字面量、运算、类型标注）——影响数字语义完整性
-2. 剩余内置函数（pop/shift/unshift/unique/flatten/zip/enumerate/sum/product/random/sleep/now/elapsed/input）
-3. 数组切片表达式 `a[low:upper]`、`for/while ... else`
-4. `try/catch/finally/throw`、`match`
-5. 闭包 / 匿名函数 / 嵌套函数（需要函数值与捕获环境）→ 解锁 `map/filter/...`
-6. 类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载
-7. 模块 import（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
-8. 时间旅行（`traveller`、`hp.rollback()`、`withSnapshot`、方法、`timeline`）
-9. 并发（`start/close`）
-10. 其它边界语义（const 只读、函数隐式返回、类型标注/重载/泛型函数等）
+1. **大整数 / 大浮点**（`big int`/`big float` 字面量、运算、类型标注、str/bool 等）——影响数字语义完整性，需先补 BigInt/BigFloat 运行时（math/big）
+2. `try/catch/finally/throw`、`match`
+3. 闭包 / 匿名函数 / 嵌套函数（需要函数值与捕获环境，重构变量表示）→ 解锁 `map/filter/forEach/reduce/find`、`sort(arr, cmp)`、函数 else 分支
+4. 类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载
+5. 模块 import（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
+6. 时间旅行（`traveller`、`hp.rollback()`、`withSnapshot`、mark/restore/diff、方法、`timeline`）
+7. 并发（`start/close`）
+8. 其它边界语义（const 只读、函数隐式返回、全局函数形式的 map/filter/...、prints、类型标注/重载/泛型函数等）
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

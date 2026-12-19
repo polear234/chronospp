@@ -25,11 +25,12 @@ chpp aot --help
 | 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]`、**字典 `{...}`（2026-12-19 新增）**；大整数/大浮点 ❌ |
 | 变量 | `let` / `make` / `const`，**支持类型标注**（int/float/string/bool/array/dict，含隐式转换与零值声明 `make int x`，2026-12-19 新增） |
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
-| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`；循环 `else` ❌ |
+| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、**`while/for ... else`（2026-12-19 新增）**；函数 `else` ❌ |
+| 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛；切片赋值不支持） |
 | 函数 | 顶层命名 `fn name(...) {...}`、递归；**不支持匿名函数/闭包/嵌套函数/重载/泛型/返回类型标注** |
-| 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）；高阶方法 map/filter/... ❌；切片表达式 `a[0:2]` ❌ |
+| 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）；高阶方法 map/filter/... ❌；切片表达式已支持（见上） |
 | 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
-| 内置 | `print` `println` `str` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `range` `keys` `values`；其余内置 ❌ |
+| 内置 | **全部全局内置（2026-12-19 补齐）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 单参数；`sort(arr, cmp)`/全局 `map/filter/forEach/reduce/find`/`prints`/`start/close/withSnapshot/mark/restore/diff/Timeline` ❌ |
 | 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等，2026-12-19 新增）；高阶方法和 traveller/UI/FFI 方法 ❌ |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
 
@@ -39,11 +40,12 @@ chpp aot --help
 - 类、接口、`new`、`this`、`super`、属性访问、实例方法调用
 - 匿名函数、闭包、嵌套 `fn`、重载、泛型、函数返回类型标注、参数类型标注
 - `try/catch`、`throw`、`match`、`transaction`
-- 切片 `a[0:2]`
+- 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - `traveller`、时间旅行、`start()` 并发、`withSnapshot`
-- 高阶方法 `map/filter/forEach/reduce/find`、`rollback()` 等方法
+- 高阶方法 `map/filter/forEach/reduce/find`、`rollback()` 等方法、`sort(arr, cmp)`、函数 `else` 分支
 - 大整数/大浮点（`big int`/`big float`/`long`/`double` 字面量与标注）
 - 把函数当值传递
+- 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
 
 > 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。
 

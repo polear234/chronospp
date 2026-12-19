@@ -6,6 +6,52 @@
 
 ---
 
+## 2026-12-19（第五轮）AOT 功能对齐第 2 步：全部全局内置函数 + 切片 + while/for ... else
+
+**做了什么**
+
+- aot.go：`aotBuiltinHelpers` 补齐全部全局内置：pop shift unshift unique flatten zip enumerate
+  sum product random sleep now elapsed input inputInt inputFloat sort；生成程序 import 增加
+  bufio / math/rand / sort / time；`aotUsage` 支持表更新
+- aot_runtime.txt：
+  - `aotBPop/aotBShift/aotBUnshift/aotBUnique/aotBFlatten/aotBZip/aotBEnumerate/aotBSum/aotBProduct`
+    逐条对齐 interpreter/builtins.go（空数组返回 nil、sum/product 按是否含 float 返回 int/float、
+    unique 用 aotEqVal、zip 取最短长度、enumerate 支持 start）
+  - `aotBRandom`（0/1/2 参数，对齐 rand.*）、`aotBSleep`、`aotBNow`、`aotBElapsed`
+  - `aotBInput/aotBInputInt/aotBInputFloat`：prompt 输出到 stdout、bufio 按行读、TrimSpace/Parse
+  - `aotBSort`：sort(arr) 单参数（数字升序，否则按 Inspect 字符串比较，Stable）；带比较器在运行时报错
+  - `aotSlice(obj, lower, upper, hasLower, hasUpper)`：数组/字符串切片，缺省边界/负索引/越界收敛，
+    对齐 evalSliceExpression；切片赋值仍由 emitAssign 编译期拒绝
+- aot.go 控制流：
+  - `emitWhile` 支持 `Alternative`：`__finish` 标记；自然结束设 true 后 break，break/return 跳过 else
+  - `emitFor` 支持 `Alternative`：for 头改为 `for i := 0; ; i++ { if i >= n { fin = true; break } ... }`；
+    `scanEnvExpr` 新增 ForExpression 分支，把 for-else 的声明纳入外层 env 扫描
+  - 不支持语法列表更新：delete「while ... else」「for ... else」「切片」
+- 测试：
+  - 新增 `examples/aot_builtins_demo.chpp`；`TestAOTParityBuiltinsSlicesLoops`（解释器 vs AOT 输出对比）
+  - 新增 `TestAOTInputBuiltins`（stdin：name? n? f? → Bob 42 3.5 INTEGER FLOAT）
+  - `TestAOTRejectsUnsupported` 的「切片」改为「切片赋值」（切片读取已支持）
+  - 手动验证：`examples/aot_builtins_demo.chpp` 解释器与 AOT 产物输出逐行一致
+- 尝试放开「变量与内置函数同名」以对齐解释器遮蔽语义，因 AOT 是静态预扫描（在 `let sum = 5`
+  之前的 `sum(...)` 调用会被误判成调用变量），放弃并恢复编译期拒绝；在 AOT_PARITY.md 记为 ❌ 限制
+- 文档：docs/AOT.md、docs/AOT_PARITY.md（内置函数全部 ✅、切片/循环 else ✅、优先级更新）、
+  CHANGELOG.md 顶部新增条目
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` / `go test ./...` 全绿（chronospp 7.68s）
+- `chpp run examples/aot_builtins_demo.chpp` 与 `chpp aot` 产物输出完全一致
+- input 三件套手动对比一致：`name? n? f? Bob 42 3.5 INTEGER FLOAT`
+
+**下轮建议**
+
+1. 大整数 / 大浮点（big int/big float 字面量、运算、类型标注）——需 math/big 运行时
+2. try/catch/finally/throw、match
+3. 闭包 / 匿名函数 / 嵌套函数（解锁 map/filter/forEach/reduce/find、sort 比较器、函数 else）
+4. 类/接口、模块 import、时间旅行、并发
+
+---
+
 ## 2026-12-19（第四轮）AOT 功能对齐第 1 步：字典 + 类型标注 + 内置方法 + 对齐清单
 
 **目标**（用户新长期要求）：每天推进 `chpp aot`，直到支持目前 Chronospp 解释器的全部功能。

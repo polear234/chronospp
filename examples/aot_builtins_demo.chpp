@@ -1,0 +1,44 @@
+// 全局内置函数 / 切片 / while-for ... else 演示
+// 同一份脚本用 chpp run 与 chpp aot 产物运行，输出应一致。
+let arr = [1, 2, 3, 4]
+print(pop(arr), arr)
+print(shift(arr), arr)
+unshift(arr, 9)
+print(arr)
+print(unique([1, 2, 1, 3, 2]), flatten([1, [2, 3], 4]))
+print(zip([1, 2, 3], [4, 5]))
+print(enumerate(["a", "b"]), enumerate(["a", "b"], 10))
+print(sum([1, 2, 3]), sum([1, 2.5]), product([2, 3, 4]), product([2, 1.5]))
+print(sort([3, 1, 2]), sort(["b", "a", "c"]))
+print(random(1), type(random()), type(random(2, 10)))
+let t = now()
+sleep(0.01)
+print(type(t), elapsed(t) >= 0)
+
+let a = [10, 20, 30, 40, 50]
+print(a[1:4], a[:2], a[3:], a[-2:], a[:-2], a[-4:-1], a[2:2], a[5:9], a[3:1])
+print("hello"[1:4], "abcdef"[:2], "abcdef"[-2:], "中文切片"[1:3])
+
+let n = 0
+while n < 3 {
+    n = n + 1
+} else {
+    print("while-else", n)
+}
+while true {
+    break
+} else {
+    print("should not print")
+}
+for x in [1, 2, 3] {
+    print("x", x)
+} else {
+    print("for-else done")
+}
+for x in [1, 2, 3] {
+    if x == 2 {
+        break
+    }
+} else {
+    print("should not print")
+}

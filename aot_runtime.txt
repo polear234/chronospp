@@ -1390,3 +1390,381 @@ func aotMethod(obj any, name string, args ...any) any {
 	return nil
 }
 
+// aotSlice 处理 arr[lower:upper] / str[lower:upper]（语义对齐 evalSliceExpression）
+func aotSlice(obj any, lower any, upper any, hasLower bool, hasUpper bool) any {
+	var length int64
+	switch l := obj.(type) {
+	case *aotArray:
+		length = int64(len(l.elems))
+	case string:
+		length = int64(len([]rune(l)))
+	default:
+		aotFail("slice operator not supported: " + aotTypeName(obj))
+		return nil
+	}
+	var low, up int64 = 0, length
+	if hasLower {
+		v, ok := lower.(int64)
+		if !ok {
+			aotFail("slice lower bound must be integer, got " + aotTypeName(lower))
+		}
+		low = v
+	}
+	if hasUpper {
+		v, ok := upper.(int64)
+		if !ok {
+			aotFail("slice upper bound must be integer, got " + aotTypeName(upper))
+		}
+		up = v
+	}
+	if low < 0 {
+		low += length
+	}
+	if up < 0 {
+		up += length
+	}
+	if low < 0 {
+		low = 0
+	}
+	if up > length {
+		up = length
+	}
+	if low > up {
+		low = up
+	}
+	switch l := obj.(type) {
+	case *aotArray:
+		out := make([]any, 0, up-low)
+		out = append(out, l.elems[low:up]...)
+		return &aotArray{elems: out}
+	case string:
+		runes := []rune(l)
+		return string(runes[low:up])
+	}
+	return nil
+}
+
+// ── 全局内置函数（解释器后 16 个）────────────────────────────────────
+
+var aotStdin *bufio.Reader
+
+func aotReadLine(prompt string) string {
+	if prompt != "" {
+		fmt.Fprint(os.Stdout, prompt)
+	}
+	if aotStdin == nil {
+		aotStdin = bufio.NewReader(os.Stdin)
+	}
+	line, err := aotStdin.ReadString('\n')
+	if err != nil && line == "" {
+		return ""
+	}
+	return strings.TrimRight(line, "\r\n")
+}
+
+func aotBInput(args ...any) any {
+	prompt := ""
+	if len(args) > 0 {
+		prompt = aotInspect(args[0])
+	}
+	return aotReadLine(prompt)
+}
+
+func aotBInputInt(args ...any) any {
+	prompt := ""
+	if len(args) > 0 {
+		prompt = aotInspect(args[0])
+	}
+	raw := strings.TrimSpace(aotReadLine(prompt))
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		aotFail(fmt.Sprintf("inputInt: 无法解析整数 %q", raw))
+	}
+	return n
+}
+
+func aotBInputFloat(args ...any) any {
+	prompt := ""
+	if len(args) > 0 {
+		prompt = aotInspect(args[0])
+	}
+	raw := strings.TrimSpace(aotReadLine(prompt))
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		aotFail(fmt.Sprintf("inputFloat: 无法解析浮点数 %q", raw))
+	}
+	return f
+}
+
+func aotBPop(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("pop expects 1 argument, got %d", len(args)))
+	}
+	arr, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("pop requires array, got " + aotTypeName(args[0]))
+	}
+	if len(arr.elems) == 0 {
+		return nil
+	}
+	v := arr.elems[len(arr.elems)-1]
+	arr.elems = arr.elems[:len(arr.elems)-1]
+	return v
+}
+
+func aotBShift(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("shift expects 1 argument, got %d", len(args)))
+	}
+	arr, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("shift requires array, got " + aotTypeName(args[0]))
+	}
+	if len(arr.elems) == 0 {
+		return nil
+	}
+	v := arr.elems[0]
+	arr.elems = arr.elems[1:]
+	return v
+}
+
+func aotBUnshift(args ...any) any {
+	if len(args) != 2 {
+		aotFail(fmt.Sprintf("unshift expects 2 arguments, got %d", len(args)))
+	}
+	arr, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("unshift requires array, got " + aotTypeName(args[0]))
+	}
+	arr.elems = append([]any{args[1]}, arr.elems...)
+	return arr
+}
+
+func aotBUnique(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("unique expects 1 argument, got %d", len(args)))
+	}
+	a, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("unique 的参数必须是数组，收到 " + aotTypeName(args[0]))
+	}
+	out := make([]any, 0, len(a.elems))
+	for _, e := range a.elems {
+		dup := false
+		for _, seen := range out {
+			if aotEqVal(seen, e) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, e)
+		}
+	}
+	return &aotArray{elems: out}
+}
+
+func aotBFlatten(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("flatten expects 1 argument, got %d", len(args)))
+	}
+	a, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("flatten 的参数必须是数组，收到 " + aotTypeName(args[0]))
+	}
+	out := make([]any, 0, len(a.elems))
+	for _, e := range a.elems {
+		if inner, ok := e.(*aotArray); ok {
+			out = append(out, inner.elems...)
+		} else {
+			out = append(out, e)
+		}
+	}
+	return &aotArray{elems: out}
+}
+
+func aotBZip(args ...any) any {
+	if len(args) < 2 {
+		aotFail("zip 至少需要 2 个数组")
+	}
+	arrs := make([]*aotArray, 0, len(args))
+	minLen := -1
+	for _, a := range args {
+		arr, ok := a.(*aotArray)
+		if !ok {
+			aotFail("zip 的参数必须都是数组，收到 " + aotTypeName(a))
+		}
+		arrs = append(arrs, arr)
+		if minLen < 0 || len(arr.elems) < minLen {
+			minLen = len(arr.elems)
+		}
+	}
+	out := make([]any, 0, minLen)
+	for i := 0; i < minLen; i++ {
+		row := make([]any, 0, len(arrs))
+		for _, a := range arrs {
+			row = append(row, a.elems[i])
+		}
+		out = append(out, &aotArray{elems: row})
+	}
+	return &aotArray{elems: out}
+}
+
+func aotBEnumerate(args ...any) any {
+	if len(args) < 1 || len(args) > 2 {
+		aotFail(fmt.Sprintf("enumerate expects 1-2 arguments, got %d", len(args)))
+	}
+	a, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("enumerate 的参数必须是数组，收到 " + aotTypeName(args[0]))
+	}
+	start := int64(0)
+	if len(args) == 2 {
+		if v, ok := args[1].(int64); ok {
+			start = v
+		}
+	}
+	out := make([]any, 0, len(a.elems))
+	for i, e := range a.elems {
+		out = append(out, &aotArray{elems: []any{start + int64(i), e}})
+	}
+	return &aotArray{elems: out}
+}
+
+func aotBSum(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("sum expects 1 argument, got %d", len(args)))
+	}
+	a, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("sum 的参数必须是数组，收到 " + aotTypeName(args[0]))
+	}
+	allInt := true
+	var iSum int64
+	var fSum float64
+	for _, e := range a.elems {
+		switch v := e.(type) {
+		case int64:
+			iSum += v
+			fSum += float64(v)
+		case float64:
+			allInt = false
+			fSum += v
+		default:
+			aotFail("sum 只支持数字，收到 " + aotTypeName(e))
+		}
+	}
+	if allInt {
+		return iSum
+	}
+	return fSum
+}
+
+func aotBProduct(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("product expects 1 argument, got %d", len(args)))
+	}
+	a, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("product 的参数必须是数组，收到 " + aotTypeName(args[0]))
+	}
+	allInt := true
+	var iProd int64 = 1
+	var fProd float64 = 1
+	for _, e := range a.elems {
+		switch v := e.(type) {
+		case int64:
+			iProd *= v
+			fProd *= float64(v)
+		case float64:
+			allInt = false
+			fProd *= v
+		default:
+			aotFail("product 只支持数字，收到 " + aotTypeName(e))
+		}
+	}
+	if allInt {
+		return iProd
+	}
+	return fProd
+}
+
+func aotBRandom(args ...any) any {
+	switch len(args) {
+	case 0:
+		return rand.Float64()
+	case 1:
+		n, ok := aotNum(args[0])
+		if !ok || n <= 0 {
+			aotFail("random(n) 需要正数")
+		}
+		return rand.Int63n(int64(n))
+	case 2:
+		a, ok1 := aotNum(args[0])
+		b, ok2 := aotNum(args[1])
+		if !ok1 || !ok2 || b <= a {
+			aotFail("random(a, b) 需要 b > a")
+		}
+		return int64(a) + rand.Int63n(int64(b-a))
+	}
+	aotFail("random 最多接受 2 个参数")
+	return nil
+}
+
+func aotBSleep(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("sleep expects 1 argument (seconds), got %d", len(args)))
+	}
+	sec, ok := aotNum(args[0])
+	if !ok {
+		aotFail("sleep expects a number, got " + aotTypeName(args[0]))
+	}
+	if sec < 0 {
+		aotFail("sleep: 秒数不能为负")
+	}
+	time.Sleep(time.Duration(sec * float64(time.Second)))
+	return nil
+}
+
+func aotBNow(args ...any) any {
+	return float64(time.Now().UnixNano()) / 1e9
+}
+
+func aotBElapsed(args ...any) any {
+	if len(args) != 1 {
+		aotFail("elapsed expects 1 argument")
+	}
+	start, ok := aotNum(args[0])
+	if !ok {
+		aotFail("elapsed expects a number, got " + aotTypeName(args[0]))
+	}
+	nowSec := float64(time.Now().UnixNano()) / 1e9
+	return nowSec - start
+}
+
+// aotBSort 实现 sort(arr)（默认排序：数字升序，否则按 Inspect 字符串比较）。
+// sort(arr, cmp) 需要函数值/闭包，AOT 暂不支持。
+func aotBSort(args ...any) any {
+	if len(args) < 1 || len(args) > 2 {
+		aotFail("sort 需要 1-2 个参数")
+	}
+	arr, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("sort 的第一个参数必须是数组，收到 " + aotTypeName(args[0]))
+	}
+	if len(args) == 2 {
+		aotFail("sort 的比较器函数（闭包）AOT 暂不支持")
+	}
+	out := make([]any, len(arr.elems))
+	copy(out, arr.elems)
+	sort.SliceStable(out, func(i, j int) bool {
+		af, aok := aotNum(out[i])
+		bf, bok := aotNum(out[j])
+		if aok && bok {
+			return af < bf
+		}
+		return aotInspect(out[i]) < aotInspect(out[j])
+	})
+	return &aotArray{elems: out}
+}
+

@@ -36,8 +36,8 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"import", `import "json"`, "不支持"},
 		{"高阶方法", `let x = [1].map(1)`, "map"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
-		{"切片", `let a = [1, 2, 3]
-let b = a[0:2]`, "切片"},
+		{"切片赋值", `let a = [1, 2, 3]
+a[0:2] = [9]`, "切片"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -164,5 +164,66 @@ func TestAOTParityDictTypesMethods(t *testing.T) {
 	}
 	if string(out) != interpOut.String() {
 		t.Errorf("AOT output differs from interpreter:\n--- interp ---\n%s\n--- aot ---\n%s", interpOut.String(), string(out))
+	}
+}
+
+// TestAOTParityBuiltinsSlicesLoops 对比解释器与 AOT 产物：
+// 剩余全局内置函数（pop/shift/unshift/unique/flatten/zip/enumerate/sum/product/random/sort/
+// sleep/now/elapsed）、切片表达式、while/for ... else。
+func TestAOTParityBuiltinsSlicesLoops(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	srcPath := filepath.Join("examples", "aot_builtins_demo.chpp")
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "aot_builtins_demo.exe")
+	var stdout, stderr bytes.Buffer
+	if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdAOT failed code=%d stderr=%s", code, stderr.String())
+	}
+	out, err := exec.Command(outPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run aot binary: %v\n%s", err, out)
+	}
+	if string(out) != interpOut.String() {
+		t.Errorf("AOT output differs from interpreter:\n--- interp ---\n%s\n--- aot ---\n%s", interpOut.String(), string(out))
+	}
+}
+
+// TestAOTInputBuiltins 验证 input/inputInt/inputFloat 的提示语、读取与类型。
+func TestAOTInputBuiltins(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "input_demo.chpp")
+	src := "let name = input(\"name? \")\n" +
+		"let n = inputInt(\"n? \")\n" +
+		"let f = inputFloat(\"f? \")\n" +
+		"print(name, n, f, type(n), type(f))\n"
+	if err := os.WriteFile(srcPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(dir, "input_demo.exe")
+	var stdout, stderr bytes.Buffer
+	if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdAOT failed code=%d stderr=%s", code, stderr.String())
+	}
+	cmd := exec.Command(outPath)
+	cmd.Stdin = strings.NewReader("Bob\n42\n3.5\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run aot binary: %v\n%s", err, out)
+	}
+	want := "name? n? f? Bob 42 3.5 INTEGER FLOAT\n"
+	if string(out) != want {
+		t.Errorf("input output = %q, want %q", string(out), want)
 	}
 }
