@@ -1,0 +1,1066 @@
+//go:build !js
+
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+
+	"chronospp/ast"
+	"chronospp/lexer"
+	"chronospp/parser"
+	"chronospp/token"
+)
+
+// aot_runtime.txt 是生成程序时嵌进去的 Go 运行时（声明部分，不含 package/import）。
+//
+//go:embed aot_runtime.txt
+var aotRuntimeSrc string
+
+// aotBuiltinHelpers 内置函数名 → 生成代码里调用的运行时函数名。
+var aotBuiltinHelpers = map[string]string{
+	"print":   "aotBPrint",
+	"println": "aotBPrint",
+	"str":     "aotBStr",
+	"string":  "aotBStr",
+	"int":     "aotBInt",
+	"float":   "aotBFloat",
+	"bool":    "aotBBool",
+	"type":    "aotBType",
+	"len":     "aotBLen",
+	"abs":     "aotBAbs",
+	"min":     "aotBMin",
+	"max":     "aotBMax",
+	"floor":   "aotBFloor",
+	"ceil":    "aotBCeil",
+	"round":   "aotBRound",
+	"sqrt":    "aotBSqrt",
+	"pow":     "aotBPow",
+	"push":    "aotBPush",
+	"range":   "aotBRange",
+}
+
+const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输出.go>]
+
+把 Chronospp 的一个子集 AOT 转译成 Go 源码，再用 go build 编译成原生可执行文件。
+产物运行时不需要 chpp 解释器。
+
+支持的子集（v1，实验性）：
+  - 类型：int64、float64、string、bool、nil、数组（[]）
+  - 变量：let/make/const（不处理类型标注）
+  - 控制流：if/else、while、for x in range(...) / 数组 / 字符串、break、continue
+  - 函数：顶层命名 fn（不支持闭包/匿名函数/嵌套函数）、递归
+  - 内置：print/println/str/int/float/bool/len/abs/min/max/floor/ceil/round/sqrt/pow/type/push/range
+  - 不支持：import、类、字典、try/throw、match、事务、traveller/时间旅行、方法调用等
+
+选项：
+  -o, --output <文件>   输出可执行文件名（默认取脚本名）
+  --emit-go <文件>      同时把生成的 Go 源码写出来（调试用）
+  -h, --help            显示这段帮助
+
+构建需要本机有 go 工具链（会自动在 PATH / GOROOT 里找）。
+`
+
+// aotError 带行号的编译错误
+type aotError struct {
+	line int
+	msg  string
+}
+
+func (e *aotError) Error() string {
+	if e.line > 0 {
+		return fmt.Sprintf("line %d: %s", e.line, e.msg)
+	}
+	return e.msg
+}
+
+// cmdAOT 实现 chpp aot：把 .chpp 的一个子集编译成 Go 源码，再 go build 成原生可执行文件。
+func cmdAOT(args []string, stdout, stderr io.Writer) int {
+	var srcPath, outPath, emitGoPath string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-o" || a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: -o 需要跟输出文件名")
+				return 2
+			}
+			i++
+			outPath = args[i]
+		case strings.HasPrefix(a, "-o="):
+			outPath = strings.TrimPrefix(a, "-o=")
+		case strings.HasPrefix(a, "--output="):
+			outPath = strings.TrimPrefix(a, "--output=")
+		case a == "--emit-go":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --emit-go 需要跟文件路径")
+				return 2
+			}
+			i++
+			emitGoPath = args[i]
+		case strings.HasPrefix(a, "--emit-go="):
+			emitGoPath = strings.TrimPrefix(a, "--emit-go=")
+		case a == "-h" || a == "--help":
+			fmt.Fprint(stdout, aotUsage)
+			return 0
+		case strings.HasPrefix(a, "-"):
+			fmt.Fprintf(stderr, "error: 未知选项 %s\n", a)
+			return 2
+		default:
+			if srcPath != "" {
+				fmt.Fprintln(stderr, "error: 一次只能编译一个文件")
+				return 2
+			}
+			srcPath = a
+		}
+	}
+	if srcPath == "" {
+		fmt.Fprintln(stderr, "error: 缺少输入文件（用法: chpp aot <file.chpp> [-o 输出] [--emit-go 输出.go]）")
+		return 2
+	}
+
+	src, err := os.ReadFile(srcPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: 读取 %s 失败: %v\n", srcPath, err)
+		return 1
+	}
+	l := lexer.New(string(src))
+	p := parser.New(l)
+	prog := p.ParseProgram()
+	if errs := p.Errors(); len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintf(stderr, "语法错误: %s\n", e)
+		}
+		fmt.Fprintf(stderr, "error: %s 存在 %d 处语法错误，已中止\n", srcPath, len(errs))
+		return 1
+	}
+
+	goSrc, err := aotCompile(prog)
+	if err != nil {
+		fmt.Fprintf(stderr, "AOT 编译失败: %v\n", err)
+		return 1
+	}
+
+	if emitGoPath != "" {
+		if err := os.WriteFile(emitGoPath, []byte(goSrc), 0o644); err != nil {
+			fmt.Fprintf(stderr, "error: 写出 Go 源码失败: %v\n", err)
+			return 1
+		}
+	}
+
+	goBin := findGoTool()
+	if goBin == "" {
+		fmt.Fprintln(stderr, "error: 找不到 go 工具链，无法构建 AOT 产物。安装 Go 并加入 PATH，或用 --emit-go 只生成 Go 源码。")
+		return 1
+	}
+
+	if outPath == "" {
+		base := filepath.Base(srcPath)
+		base = strings.TrimSuffix(base, filepath.Ext(base))
+		if base == "" {
+			base = "a.out"
+		}
+		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
+			base += ".exe"
+		}
+		outPath = base
+	}
+	absOut, err := filepath.Abs(outPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+
+	tmpDir, err := os.MkdirTemp("", "chpp-aot-*")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: 创建临时目录失败: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(tmpDir)
+	if err := os.WriteFile(filepath.Join(tmpDir, "main.go"), []byte(goSrc), 0o644); err != nil {
+		fmt.Fprintf(stderr, "error: 写出临时源失败: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte("module chpp_aot_main\n\ngo 1.21\n"), 0o644); err != nil {
+		fmt.Fprintf(stderr, "error: 写出 go.mod 失败: %v\n", err)
+		return 1
+	}
+
+	cmd := exec.Command(goBin, "build", "-trimpath", "-o", absOut, ".")
+	cmd.Dir = tmpDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(stderr, "error: go build 失败: %v\n%s\n", err, string(out))
+		return 1
+	}
+
+	var size int64
+	if st, err := os.Stat(absOut); err == nil {
+		size = st.Size()
+	}
+	fmt.Fprintf(stdout, "✓ AOT 编译完成: %s (%d 字节)\n", outPath, size)
+	fmt.Fprintln(stdout, "  产物是原生可执行文件，运行时不依赖 chpp 解释器。")
+	return 0
+}
+
+// findGoTool 在 PATH / GOROOT / 编译时 GOROOT 里找 go 工具链。
+func findGoTool() string {
+	if p, err := exec.LookPath("go"); err == nil {
+		return p
+	}
+	try := func(goroot string) string {
+		if goroot == "" {
+			return ""
+		}
+		cand := filepath.Join(goroot, "bin", "go")
+		if runtime.GOOS == "windows" {
+			cand += ".exe"
+		}
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+		return ""
+	}
+	if p := try(os.Getenv("GOROOT")); p != "" {
+		return p
+	}
+	if p := try(runtime.GOROOT()); p != "" {
+		return p
+	}
+	return ""
+}
+
+// ============================================================
+// AOT 编译器
+// ============================================================
+
+type aotGen struct {
+	funcs  map[string]*ast.FunctionLiteral
+	funcGo map[string]string
+	scopes []map[string]string
+	fresh  int
+	out    strings.Builder
+	indent int
+}
+
+func (g *aotGen) line(format string, args ...any) {
+	for i := 0; i < g.indent; i++ {
+		g.out.WriteString("\t")
+	}
+	fmt.Fprintf(&g.out, format, args...)
+	g.out.WriteString("\n")
+}
+
+func (g *aotGen) newName(prefix string) string {
+	g.fresh++
+	return fmt.Sprintf("%s%d", prefix, g.fresh)
+}
+
+func (g *aotGen) pushScope() {
+	g.scopes = append(g.scopes, map[string]string{})
+}
+
+func (g *aotGen) popScope() {
+	g.scopes = g.scopes[:len(g.scopes)-1]
+}
+
+func (g *aotGen) currentScope() map[string]string {
+	return g.scopes[len(g.scopes)-1]
+}
+
+func (g *aotGen) lookupVar(name string) (string, bool) {
+	for i := len(g.scopes) - 1; i >= 0; i-- {
+		if v, ok := g.scopes[i][name]; ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func (g *aotGen) defineVar(name string) string {
+	n := g.newName("v")
+	g.currentScope()[name] = n
+	return n
+}
+
+// scanEnvDecls 收集当前环境（同一 env 作用域）用 let/const/for-else 声明的名字。
+// 注意：for 循环体有自己的 loopEnv，所以不进入它的 Body；
+// 而 if/while 块用的是同一个 env，需要进入。
+func (g *aotGen) scanEnvDecls(stmts []ast.Statement, add func(name string) error) error {
+	for _, s := range stmts {
+		switch st := s.(type) {
+		case *ast.LetStatement:
+			if st.Name != nil {
+				if err := add(st.Name.Value); err != nil {
+					return err
+				}
+			}
+		case *ast.ConstStatement:
+			if st.Name != nil {
+				if err := add(st.Name.Value); err != nil {
+					return err
+				}
+			}
+		case *ast.ExpressionStatement:
+			if err := g.scanEnvExpr(st.Expression, add); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (g *aotGen) scanEnvExpr(e ast.Expression, add func(name string) error) error {
+	switch x := e.(type) {
+	case *ast.IfExpression:
+		if x.Consequence != nil {
+			if err := g.scanEnvDecls(x.Consequence.Statements, add); err != nil {
+				return err
+			}
+		}
+		if x.Alternative != nil {
+			if err := g.scanEnvDecls(x.Alternative.Statements, add); err != nil {
+				return err
+			}
+		}
+	case *ast.WhileExpression:
+		if x.Body != nil {
+			if err := g.scanEnvDecls(x.Body.Statements, add); err != nil {
+				return err
+			}
+		}
+		if x.Alternative != nil {
+			if err := g.scanEnvDecls(x.Alternative.Statements, add); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// aotCompile 把 AST 转成 Go 源码。
+func aotCompile(prog *ast.Program) (string, error) {
+	g := &aotGen{
+		funcs:  make(map[string]*ast.FunctionLiteral),
+		funcGo: make(map[string]string),
+	}
+
+	// 1) 收集顶层命名函数
+	for _, st := range prog.Statements {
+		es, ok := st.(*ast.ExpressionStatement)
+		if !ok {
+			continue
+		}
+		fl, ok := es.Expression.(*ast.FunctionLiteral)
+		if !ok || fl.Name == "" {
+			continue
+		}
+		if fl.Alternative != nil {
+			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持函数体的 else 分支"}
+		}
+		if len(fl.TypeParams) > 0 {
+			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持泛型函数"}
+		}
+		if fl.ReturnType != "" {
+			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持函数返回类型标注"}
+		}
+		for _, p := range fl.Parameters {
+			if p.TypeHint != "" {
+				return "", &aotError{line: aotNodeLine(p), msg: "AOT 不支持参数类型标注"}
+			}
+		}
+		if _, exists := g.funcs[fl.Name]; exists {
+			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持重复/重载函数: " + fl.Name}
+		}
+		g.funcs[fl.Name] = fl
+	}
+	names := make([]string, 0, len(g.funcs))
+	for name := range g.funcs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for i, name := range names {
+		g.funcGo[name] = fmt.Sprintf("aotFn%d", i)
+	}
+
+	// 2) 全局（顶层）变量
+	g.pushScope()
+	var globalNames []string
+	seen := map[string]bool{}
+	err := g.scanEnvDecls(prog.Statements, func(name string) error {
+		if seen[name] {
+			return nil
+		}
+		if _, isFn := g.funcs[name]; isFn {
+			return &aotError{msg: "变量名与函数名冲突（AOT 暂不支持）: " + name}
+		}
+		if aotBuiltinHelpers[name] != "" {
+			return &aotError{msg: "变量名与内置函数冲突（AOT 暂不支持）: " + name}
+		}
+		seen[name] = true
+		globalNames = append(globalNames, name)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	globalGo := make([]string, 0, len(globalNames))
+	for _, n := range globalNames {
+		goVar := g.newName("g")
+		g.scopes[0][n] = goVar
+		globalGo = append(globalGo, goVar)
+	}
+
+	// 3) 生成函数
+	for _, name := range names {
+		if err := g.genFunction(g.funcs[name]); err != nil {
+			return "", err
+		}
+	}
+
+	// 4) 生成 main
+	g.line("func main() {")
+	g.indent++
+	g.line("var _res any = nil")
+	g.line("_ = _res")
+	if err := g.emitStmts(prog.Statements, false, true); err != nil {
+		return "", err
+	}
+	g.indent--
+	g.line("}")
+
+	// 5) 拼完整文件
+	var out strings.Builder
+	out.WriteString("// Code generated by chpp aot. DO NOT EDIT.\n")
+	out.WriteString("package main\n\n")
+	out.WriteString("import (\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"strconv\"\n\t\"strings\"\n\t\"unicode/utf8\"\n)\n\n")
+	out.WriteString(aotRuntimeSrc)
+	out.WriteString("\n")
+	for _, gv := range globalGo {
+		fmt.Fprintf(&out, "var %s any\n", gv)
+	}
+	out.WriteString("\n")
+	out.WriteString(g.out.String())
+	return out.String(), nil
+}
+
+func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
+	goName := g.funcGo[fl.Name]
+	g.pushScope()
+	defer g.popScope()
+
+	seenParam := map[string]bool{}
+	paramGos := make([]string, 0, len(fl.Parameters))
+	for _, p := range fl.Parameters {
+		if p.TypeHint != "" {
+			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持参数类型标注"}
+		}
+		if seenParam[p.Value] {
+			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持同名参数: " + p.Value}
+		}
+		if _, isFn := g.funcs[p.Value]; isFn {
+			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
+		}
+		if aotBuiltinHelpers[p.Value] != "" {
+			return &aotError{line: aotNodeLine(p), msg: "参数名与内置函数冲突（AOT 暂不支持）: " + p.Value}
+		}
+		seenParam[p.Value] = true
+		goP := g.newName("p")
+		g.currentScope()[p.Value] = goP
+		paramGos = append(paramGos, goP)
+	}
+
+	var localNames []string
+	seen := map[string]bool{}
+	err := g.scanEnvDecls(fl.Body.Statements, func(name string) error {
+		if _, ok := g.currentScope()[name]; ok {
+			return nil
+		}
+		if seen[name] {
+			return nil
+		}
+		if _, isFn := g.funcs[name]; isFn {
+			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + name}
+		}
+		if aotBuiltinHelpers[name] != "" {
+			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与内置函数同名的变量: " + name}
+		}
+		seen[name] = true
+		localNames = append(localNames, name)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	localGos := make([]string, 0, len(localNames))
+	for _, n := range localNames {
+		localGos = append(localGos, g.defineVar(n))
+	}
+
+	sigParts := make([]string, 0, len(paramGos))
+	for _, pg := range paramGos {
+		sigParts = append(sigParts, pg+" any")
+	}
+	g.line("func %s(%s) any {", goName, strings.Join(sigParts, ", "))
+	g.indent++
+	g.line("var _res any = nil")
+	g.line("_ = _res")
+	for _, lv := range localGos {
+		g.line("var %s any", lv)
+		g.line("_ = %s", lv)
+	}
+	if err := g.emitStmts(fl.Body.Statements, true, false); err != nil {
+		return err
+	}
+	g.line("return _res")
+	g.indent--
+	g.line("}")
+	return nil
+}
+
+func (g *aotGen) emitStmts(stmts []ast.Statement, inFunc bool, topLevel bool) error {
+	for _, s := range stmts {
+		if err := g.emitStmt(s, inFunc, topLevel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
+	switch st := s.(type) {
+	case *ast.LetStatement:
+		if st.IsTraveller {
+			return &aotError{line: aotNodeLine(st), msg: "AOT 不支持 traveller 变量"}
+		}
+		if st.VarType != "" {
+			return &aotError{line: aotNodeLine(st), msg: "AOT 暂不支持类型标注（" + st.VarType + "）"}
+		}
+		if st.Value == nil {
+			return &aotError{line: aotNodeLine(st), msg: "AOT 不支持无初值的声明（" + st.Name.Value + "）"}
+		}
+		goVar, ok := g.lookupVar(st.Name.Value)
+		if !ok {
+			return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的变量 " + st.Name.Value}
+		}
+		val, err := g.emitExpr(st.Value)
+		if err != nil {
+			return err
+		}
+		g.line("%s = %s", goVar, val)
+		g.line("_res = nil")
+		return nil
+	case *ast.ConstStatement:
+		if st.Name == nil || st.Value == nil {
+			return &aotError{line: aotNodeLine(st), msg: "AOT: const 缺少名字或初值"}
+		}
+		goVar, ok := g.lookupVar(st.Name.Value)
+		if !ok {
+			return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的变量 " + st.Name.Value}
+		}
+		val, err := g.emitExpr(st.Value)
+		if err != nil {
+			return err
+		}
+		g.line("%s = %s", goVar, val)
+		g.line("_res = nil")
+		return nil
+	case *ast.ReturnStatement:
+		if !inFunc {
+			return &aotError{line: aotNodeLine(st), msg: "return 只能出现在函数里"}
+		}
+		if st.ReturnValue == nil {
+			g.line("return nil")
+			return nil
+		}
+		val, err := g.emitExpr(st.ReturnValue)
+		if err != nil {
+			return err
+		}
+		g.line("return %s", val)
+		return nil
+	case *ast.BreakStatement:
+		g.line("break")
+		return nil
+	case *ast.ContinueStatement:
+		g.line("continue")
+		return nil
+	case *ast.BlockStatement:
+		g.line("{")
+		g.indent++
+		if err := g.emitStmts(st.Statements, inFunc, false); err != nil {
+			return err
+		}
+		g.indent--
+		g.line("}")
+		return nil
+	case *ast.ExpressionStatement:
+		expr := st.Expression
+		if expr == nil {
+			return nil
+		}
+		if fl, ok := expr.(*ast.FunctionLiteral); ok {
+			if fl.Name != "" && topLevel {
+				return nil // 顶层命名函数，已经单独生成
+			}
+			return &aotError{line: aotNodeLine(st), msg: "AOT 暂不支持匿名函数/嵌套函数"}
+		}
+		switch e := expr.(type) {
+		case *ast.IfExpression:
+			return g.emitIf(e, inFunc)
+		case *ast.WhileExpression:
+			return g.emitWhile(e, inFunc)
+		case *ast.ForExpression:
+			return g.emitFor(e, inFunc)
+		case *ast.AssignExpression:
+			return g.emitAssign(e)
+		}
+		val, err := g.emitExpr(expr)
+		if err != nil {
+			return err
+		}
+		g.line("_res = %s", val)
+		return nil
+	}
+	return &aotError{line: aotNodeLine(s), msg: fmt.Sprintf("AOT 暂不支持的语句（%T）", s)}
+}
+
+func (g *aotGen) emitIf(ie *ast.IfExpression, inFunc bool) error {
+	cond, err := g.emitExpr(ie.Condition)
+	if err != nil {
+		return err
+	}
+	g.line("_res = nil")
+	g.line("if aotTruthy(%s) {", cond)
+	g.indent++
+	if err := g.emitStmts(ie.Consequence.Statements, inFunc, false); err != nil {
+		return err
+	}
+	g.indent--
+	if ie.Alternative != nil {
+		g.line("} else {")
+		g.indent++
+		if err := g.emitStmts(ie.Alternative.Statements, inFunc, false); err != nil {
+			return err
+		}
+		g.indent--
+	}
+	g.line("}")
+	return nil
+}
+
+func (g *aotGen) emitWhile(we *ast.WhileExpression, inFunc bool) error {
+	if we.Alternative != nil {
+		return &aotError{line: aotNodeLine(we), msg: "AOT 暂不支持 while ... else"}
+	}
+	cond, err := g.emitExpr(we.Condition)
+	if err != nil {
+		return err
+	}
+	g.line("_res = nil")
+	g.line("for aotTruthy(%s) {", cond)
+	g.indent++
+	if err := g.emitStmts(we.Body.Statements, inFunc, false); err != nil {
+		return err
+	}
+	g.indent--
+	g.line("}")
+	return nil
+}
+
+func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
+	if fe.Alternative != nil {
+		return &aotError{line: aotNodeLine(fe), msg: "AOT 暂不支持 for ... else"}
+	}
+	if fe.Iterable == nil || fe.Variable == nil || fe.Body == nil {
+		return &aotError{line: aotNodeLine(fe), msg: "AOT: 不完整的 for 表达式"}
+	}
+	seqExpr, err := g.emitExpr(fe.Iterable)
+	if err != nil {
+		return err
+	}
+	seqVar := g.newName("__seq")
+	nVar := g.newName("__n")
+	iVar := g.newName("__i")
+
+	g.line("_res = nil")
+	g.line("{")
+	g.indent++
+	g.line("%s := %s", seqVar, seqExpr)
+	g.line("%s := aotSeqLen(%s)", nVar, seqVar)
+
+	g.pushScope()
+	loopGo := g.newName("v")
+	g.currentScope()[fe.Variable.Value] = loopGo
+	var bodyLocals []string
+	seen := map[string]bool{}
+	err = g.scanEnvDecls(fe.Body.Statements, func(name string) error {
+		if name == fe.Variable.Value {
+			return nil
+		}
+		if _, ok := g.currentScope()[name]; ok {
+			return nil
+		}
+		if seen[name] {
+			return nil
+		}
+		if _, isFn := g.funcs[name]; isFn {
+			return &aotError{line: aotNodeLine(fe), msg: "AOT 不支持与函数同名的变量: " + name}
+		}
+		if aotBuiltinHelpers[name] != "" {
+			return &aotError{line: aotNodeLine(fe), msg: "AOT 不支持与内置函数同名的变量: " + name}
+		}
+		seen[name] = true
+		bodyLocals = append(bodyLocals, name)
+		return nil
+	})
+	if err != nil {
+		g.popScope()
+		return err
+	}
+	bodyGo := make([]string, 0, len(bodyLocals))
+	for _, n := range bodyLocals {
+		bodyGo = append(bodyGo, g.defineVar(n))
+	}
+
+	g.line("for %s := int64(0); %s < %s; %s++ {", iVar, iVar, nVar, iVar)
+	g.indent++
+	g.line("%s := aotSeqAt(%s, %s)", loopGo, seqVar, iVar)
+	g.line("_ = %s", loopGo)
+	for _, bv := range bodyGo {
+		g.line("var %s any", bv)
+		g.line("_ = %s", bv)
+	}
+	if err := g.emitStmts(fe.Body.Statements, inFunc, false); err != nil {
+		return err
+	}
+	g.indent--
+	g.line("}")
+	g.popScope()
+	g.indent--
+	g.line("}")
+	return nil
+}
+
+func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
+	rhs, err := g.emitExpr(ae.Value)
+	if err != nil {
+		return err
+	}
+	switch target := ae.Left.(type) {
+	case *ast.Identifier:
+		goVar, ok := g.lookupVar(target.Value)
+		if !ok {
+			return &aotError{line: aotNodeLine(ae), msg: "identifier not found: " + target.Value}
+		}
+		if ae.Token.Type == token.ASSIGN {
+			g.line("%s = %s", goVar, rhs)
+			g.line("_res = %s", goVar)
+			return nil
+		}
+		op := aotCompoundHelper(ae.Token.Type)
+		if op == "" {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
+		}
+		g.line("%s = %s(%s, %s)", goVar, op, goVar, rhs)
+		g.line("_res = %s", goVar)
+		return nil
+	case *ast.IndexExpression:
+		if target.IsSlice {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持给切片赋值"}
+		}
+		if ae.Token.Type != token.ASSIGN {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持下标复合赋值"}
+		}
+		obj, err := g.emitExpr(target.Left)
+		if err != nil {
+			return err
+		}
+		idx, err := g.emitExpr(target.Index)
+		if err != nil {
+			return err
+		}
+		tmp := g.newName("__as")
+		g.line("%s := %s", tmp, rhs)
+		g.line("aotIndexSet(%s, %s, %s)", obj, idx, tmp)
+		g.line("_res = %s", tmp)
+		return nil
+	default:
+		return &aotError{line: aotNodeLine(ae), msg: "AOT 只支持给变量或数组下标赋值"}
+	}
+}
+
+func aotCompoundHelper(t token.TokenType) string {
+	switch t {
+	case token.PLUS_ASSIGN:
+		return "aotAdd"
+	case token.MINUS_ASSIGN:
+		return "aotSub"
+	case token.MUL_ASSIGN:
+		return "aotMul"
+	case token.DIV_ASSIGN:
+		return "aotDiv"
+	}
+	return ""
+}
+
+func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
+	switch x := e.(type) {
+	case *ast.IntegerLiteral:
+		return fmt.Sprintf("int64(%d)", x.Value), nil
+	case *ast.FloatLiteral:
+		return "float64(" + strconv.FormatFloat(x.Value, 'g', -1, 64) + ")", nil
+	case *ast.StringLiteral:
+		return strconv.Quote(x.Value), nil
+	case *ast.BooleanLiteral:
+		if x.Value {
+			return "true", nil
+		}
+		return "false", nil
+	case *ast.NilLiteral:
+		return "nil", nil
+	case *ast.Identifier:
+		goVar, ok := g.lookupVar(x.Value)
+		if !ok {
+			return "", &aotError{line: aotNodeLine(x), msg: "identifier not found: " + x.Value}
+		}
+		return goVar, nil
+	case *ast.PrefixExpression:
+		right, err := g.emitExpr(x.Right)
+		if err != nil {
+			return "", err
+		}
+		switch x.Operator {
+		case "-":
+			return "aotNeg(" + right + ")", nil
+		case "!", "not":
+			return "aotNot(" + right + ")", nil
+		}
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持的前缀运算符: " + x.Operator}
+	case *ast.InfixExpression:
+		return g.emitInfix(x)
+	case *ast.CallExpression:
+		return g.emitCall(x)
+	case *ast.IndexExpression:
+		if x.IsSlice {
+			return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持切片"}
+		}
+		left, err := g.emitExpr(x.Left)
+		if err != nil {
+			return "", err
+		}
+		idx, err := g.emitExpr(x.Index)
+		if err != nil {
+			return "", err
+		}
+		return "aotIndexGet(" + left + ", " + idx + ")", nil
+	case *ast.ArrayLiteral:
+		parts := make([]string, 0, len(x.Elements))
+		for _, el := range x.Elements {
+			v, err := g.emitExpr(el)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, v)
+		}
+		return "aotNewArray(" + strings.Join(parts, ", ") + ")", nil
+	case *ast.BigIntLiteral:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持超大整数（big int）字面量"}
+	case *ast.HashLiteral:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持字典字面量 {}"}
+	case *ast.IfExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 只支持把 if 当语句使用（不能作表达式值）"}
+	case *ast.WhileExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 只支持把 while 当语句使用"}
+	case *ast.ForExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 只支持把 for 当语句使用"}
+	case *ast.AssignExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持在表达式里使用赋值"}
+	case *ast.FunctionLiteral:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持匿名函数/闭包"}
+	case *ast.MethodCallExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持方法调用"}
+	case *ast.PropertyExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持属性访问"}
+	case *ast.ClassLiteral:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 class"}
+	case *ast.NewExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 new"}
+	case *ast.ThisExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 this"}
+	case *ast.SuperExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 super"}
+	case *ast.MatchExpression:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 match"}
+	}
+	return "", &aotError{line: aotNodeLine(e), msg: fmt.Sprintf("AOT 暂不支持这种表达式（%T）", e)}
+}
+
+func (g *aotGen) emitInfix(x *ast.InfixExpression) (string, error) {
+	left, err := g.emitExpr(x.Left)
+	if err != nil {
+		return "", err
+	}
+	right, err := g.emitExpr(x.Right)
+	if err != nil {
+		return "", err
+	}
+	var helper string
+	switch x.Operator {
+	case "+":
+		helper = "aotAdd"
+	case "-":
+		helper = "aotSub"
+	case "*":
+		helper = "aotMul"
+	case "/":
+		helper = "aotDiv"
+	case "%":
+		helper = "aotMod"
+	case "**":
+		helper = "aotPow"
+	case "<":
+		helper = "aotLt"
+	case "<=":
+		helper = "aotLe"
+	case ">":
+		helper = "aotGt"
+	case ">=":
+		helper = "aotGe"
+	case "==":
+		helper = "aotEq"
+	case "!=":
+		helper = "aotNe"
+	case "&&", "and":
+		helper = "aotAnd"
+	case "||", "or":
+		helper = "aotOr"
+	default:
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持的运算符: " + x.Operator}
+	}
+	return helper + "(" + left + ", " + right + ")", nil
+}
+
+func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
+	if ce.Alternative != nil {
+		return "", &aotError{line: aotNodeLine(ce), msg: "AOT 不支持调用后的 else 分支"}
+	}
+	id, ok := ce.Function.(*ast.Identifier)
+	if !ok {
+		return "", &aotError{line: aotNodeLine(ce), msg: "AOT 只支持直接调用命名函数/内置函数"}
+	}
+	name := id.Value
+	if _, isVar := g.lookupVar(name); isVar {
+		return "", &aotError{line: aotNodeLine(ce), msg: "AOT 不支持把函数当值调用（" + name + "）"}
+	}
+	argParts := make([]string, 0, len(ce.Arguments))
+	for _, a := range ce.Arguments {
+		v, err := g.emitExpr(a)
+		if err != nil {
+			return "", err
+		}
+		argParts = append(argParts, v)
+	}
+	args := strings.Join(argParts, ", ")
+	if fl, ok := g.funcs[name]; ok {
+		if len(ce.Arguments) != len(fl.Parameters) {
+			return "", &aotError{line: aotNodeLine(ce),
+				msg: fmt.Sprintf("函数 %s 期望 %d 个参数，实际给了 %d 个", name, len(fl.Parameters), len(ce.Arguments))}
+		}
+		return g.funcGo[name] + "(" + args + ")", nil
+	}
+	if helper, ok := aotBuiltinHelpers[name]; ok {
+		return helper + "(" + args + ")", nil
+	}
+	return "", &aotError{line: aotNodeLine(ce), msg: "identifier not found: " + name}
+}
+
+// aotNodeLine 取 AST 节点的行号（只覆盖可能出现在错误信息里的类型）。
+func aotNodeLine(n ast.Node) int {
+	switch x := n.(type) {
+	case *ast.ExpressionStatement:
+		return x.Token.Line
+	case *ast.LetStatement:
+		return x.Token.Line
+	case *ast.ConstStatement:
+		return x.Token.Line
+	case *ast.ReturnStatement:
+		return x.Token.Line
+	case *ast.BlockStatement:
+		return x.Token.Line
+	case *ast.IfExpression:
+		return x.Token.Line
+	case *ast.WhileExpression:
+		return x.Token.Line
+	case *ast.ForExpression:
+		return x.Token.Line
+	case *ast.BreakStatement:
+		return x.Token.Line
+	case *ast.ContinueStatement:
+		return x.Token.Line
+	case *ast.FunctionLiteral:
+		return x.Token.Line
+	case *ast.CallExpression:
+		return x.Token.Line
+	case *ast.Identifier:
+		return x.Token.Line
+	case *ast.IntegerLiteral:
+		return x.Token.Line
+	case *ast.BigIntLiteral:
+		return x.Token.Line
+	case *ast.FloatLiteral:
+		return x.Token.Line
+	case *ast.StringLiteral:
+		return x.Token.Line
+	case *ast.BooleanLiteral:
+		return x.Token.Line
+	case *ast.NilLiteral:
+		return x.Token.Line
+	case *ast.PrefixExpression:
+		return x.Token.Line
+	case *ast.InfixExpression:
+		return x.Token.Line
+	case *ast.IndexExpression:
+		return x.Token.Line
+	case *ast.ArrayLiteral:
+		return x.Token.Line
+	case *ast.HashLiteral:
+		return x.Token.Line
+	case *ast.AssignExpression:
+		return x.Token.Line
+	case *ast.MethodCallExpression:
+		return x.Token.Line
+	case *ast.PropertyExpression:
+		return x.Token.Line
+	case *ast.ClassLiteral:
+		return x.Token.Line
+	case *ast.NewExpression:
+		return x.Token.Line
+	case *ast.ThisExpression:
+		return x.Token.Line
+	case *ast.SuperExpression:
+		return x.Token.Line
+	case *ast.MatchExpression:
+		return x.Token.Line
+	case *ast.TryStatement:
+		return x.Token.Line
+	case *ast.ThrowStatement:
+		return x.Token.Line
+	case *ast.ImportStatement:
+		return x.Token.Line
+	case *ast.ExportStatement:
+		return x.Token.Line
+	case *ast.TransactionStatement:
+		return x.Token.Line
+	case *ast.InterfaceLiteral:
+		return x.Token.Line
+	}
+	return 0
+}

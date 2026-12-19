@@ -1,0 +1,50 @@
+// AOT demo: computed values, loops, recursive and iterative functions, arrays
+fn fibRec(n) {
+    if n <= 1 { return n }
+    return fibRec(n - 1) + fibRec(n - 2)
+}
+
+fn fibIter(n) {
+    let a = 0
+    let b = 1
+    for i in range(2, n + 1) {
+        let temp = a + b
+        a = b
+        b = temp
+    }
+    return b
+}
+
+fn sumTo(n) {
+    let total = 0
+    let i = 0
+    while i < n {
+        i = i + 1
+        total = total + i
+    }
+    return total
+}
+
+fn double(x) { return x * 2 }
+
+let arr = [3, 1, 2]
+push(arr, 4)
+print("arr =", arr, "len =", len(arr), "sum =", arr[0] + arr[1] + arr[2] + arr[3])
+arr[1] = double(arr[1])
+print("arr[1] =", arr[1])
+
+print("fibRec(15) =", fibRec(15))
+print("fibIter(30) =", fibIter(30))
+print("sumTo(1000) =", sumTo(1000))
+for v in range(3) { print("range", v) }
+for v in arr { print("item", v) }
+
+let x = 1.5
+print("float:", x * 2, x + 1, x == 1.5, x < 2)
+print("str+int:", "n=" + 42)
+
+fn fact(n) {
+    if n <= 1 { return 7 }
+    return 0
+}
+print("fact(1) =", fact(1))

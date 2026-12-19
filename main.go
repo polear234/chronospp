@@ -149,6 +149,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "pack-standalone", "-pack-standalone", "--pack-standalone":
 		return cmdPackStandalone(args[1:], stdout, stderr)
 
+	case "aot", "-aot", "--aot":
+		return cmdAOT(args[1:], stdout, stderr)
+
 	case "unpack", "-unpack", "--unpack":
 		return cmdUnpack(args[1:], stdout, stderr)
 
@@ -261,6 +264,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "  chpp build <file.chpp>            %s\n", T("usage.build"))
 	fmt.Fprintf(w, "  chpp build <f.chpp> -p <path>     %s\n", T("usage.buildp"))
 	fmt.Fprintf(w, "  chpp build <file.chpp> -o <name>  %s\n", T("usage.buildo"))
+	fmt.Fprintf(w, "  chpp aot <file.chpp> [-o <out>]   %s\n", T("usage.aot"))
 	fmt.Fprintf(w, "  chpp serve [dir] [-p port]        %s\n", T("usage.serve"))
 	fmt.Fprintf(w, "  chpp upgrade [--check]            %s\n", T("usage.upgrade"))
 

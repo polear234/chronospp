@@ -1,0 +1,832 @@
+// ---- chpp aot runtime (generated file) ----
+
+type aotArray struct {
+	elems []any
+}
+
+type aotRange struct {
+	Start int64
+	End   int64
+	Step  int64
+}
+
+func (r *aotRange) Len() int64 {
+	if r.Step == 0 {
+		return 0
+	}
+	if r.Step > 0 {
+		if r.End <= r.Start {
+			return 0
+		}
+		return (r.End - r.Start + r.Step - 1) / r.Step
+	}
+	if r.End >= r.Start {
+		return 0
+	}
+	return (r.Start - r.End + (-r.Step) - 1) / (-r.Step)
+}
+
+func (r *aotRange) At(i int64) int64 { return r.Start + i*r.Step }
+
+func aotFail(msg string) {
+	fmt.Fprintln(os.Stderr, "ERROR: "+msg)
+	os.Exit(1)
+}
+
+func aotTypeName(v any) string {
+	switch v.(type) {
+	case nil:
+		return "NIL"
+	case int64:
+		return "INTEGER"
+	case float64:
+		return "FLOAT"
+	case string:
+		return "STRING"
+	case bool:
+		return "BOOLEAN"
+	case *aotArray:
+		return "ARRAY"
+	case *aotRange:
+		return "RANGE"
+	}
+	return "UNKNOWN"
+}
+
+func aotInspect(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "nil"
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case string:
+		return x
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case *aotArray:
+		parts := make([]string, 0, len(x.elems))
+		for _, e := range x.elems {
+			parts = append(parts, aotInspect(e))
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case *aotRange:
+		n := x.Len()
+		if n > 1000 {
+			return fmt.Sprintf("<range: %d items>", n)
+		}
+		parts := make([]string, 0, n)
+		for i := int64(0); i < n; i++ {
+			parts = append(parts, strconv.FormatInt(x.At(i), 10))
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+	return fmt.Sprintf("%v", v)
+}
+
+func aotTruthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	}
+	return true
+}
+
+func aotLogicalTruthy(v any) bool {
+	switch x := v.(type) {
+	case int64:
+		return x != 0
+	case float64:
+		return x != 0
+	case nil:
+		return false
+	case bool:
+		return x
+	}
+	return true
+}
+
+func aotNum(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return float64(x), true
+	case float64:
+		return x, true
+	}
+	return 0, false
+}
+
+func aotPowInt(base, exp int64) int64 {
+	if exp < 0 {
+		return 0
+	}
+	var result int64 = 1
+	for exp > 0 {
+		if exp%2 == 1 {
+			result *= base
+		}
+		base *= base
+		exp /= 2
+	}
+	return result
+}
+
+func aotPowFloat(base, exp float64) float64 {
+	result := 1.0
+	for i := int64(0); i < int64(exp); i++ {
+		result *= base
+	}
+	return result
+}
+
+func aotAdd(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai + bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af + bf
+		}
+	}
+	if as, ok := a.(string); ok {
+		if bs, ok := b.(string); ok {
+			return as + bs
+		}
+	}
+	if as, ok := a.(string); ok {
+		switch b.(type) {
+		case int64, float64:
+			return as + aotInspect(b)
+		}
+	}
+	switch a.(type) {
+	case int64, float64:
+		if bs, ok := b.(string); ok {
+			return aotInspect(a) + bs
+		}
+	}
+	if ab, ok := a.(bool); ok {
+		if bb, ok := b.(bool); ok {
+			av, bv := int64(0), int64(0)
+			if ab {
+				av = 1
+			}
+			if bb {
+				bv = 1
+			}
+			return av + bv
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " + " + aotTypeName(b))
+	return nil
+}
+
+func aotSub(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai - bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af - bf
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " - " + aotTypeName(b))
+	return nil
+}
+
+func aotMul(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai * bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af * bf
+		}
+	}
+	if as, ok := a.(string); ok {
+		if bs, ok := b.(string); ok {
+			_ = bs
+			aotFail("unknown operator: STRING * STRING")
+		}
+		if bi, ok := b.(int64); ok {
+			return strings.Repeat(as, int(bi))
+		}
+	}
+	switch a.(type) {
+	case int64, float64:
+		if bs, ok := b.(string); ok {
+			if ai, ok := a.(int64); ok {
+				return strings.Repeat(bs, int(ai))
+			}
+		}
+	}
+	if ab, ok := a.(bool); ok {
+		if bb, ok := b.(bool); ok {
+			av, bv := int64(0), int64(0)
+			if ab {
+				av = 1
+			}
+			if bb {
+				bv = 1
+			}
+			return av * bv
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " * " + aotTypeName(b))
+	return nil
+}
+
+func aotDiv(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			if bi == 0 {
+				aotFail("division by zero")
+			}
+			return ai / bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			if bf == 0 {
+				aotFail("division by zero")
+			}
+			return af / bf
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " / " + aotTypeName(b))
+	return nil
+}
+
+func aotMod(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			if bi == 0 {
+				aotFail("modulo by zero")
+			}
+			return ai % bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			ir := int64(bf)
+			if ir == 0 {
+				aotFail("modulo by zero")
+			}
+			return float64(int64(af) % ir)
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " % " + aotTypeName(b))
+	return nil
+}
+
+func aotPow(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return aotPowInt(ai, bi)
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return aotPowFloat(af, bf)
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " ** " + aotTypeName(b))
+	return nil
+}
+
+func aotLt(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai < bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af < bf
+		}
+	}
+	if as, ok := a.(string); ok {
+		if bs, ok := b.(string); ok {
+			return as < bs
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " < " + aotTypeName(b))
+	return nil
+}
+
+func aotLe(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai <= bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af <= bf
+		}
+	}
+	if as, ok := a.(string); ok {
+		if bs, ok := b.(string); ok {
+			return as <= bs
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " <= " + aotTypeName(b))
+	return nil
+}
+
+func aotGt(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai > bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af > bf
+		}
+	}
+	if as, ok := a.(string); ok {
+		if bs, ok := b.(string); ok {
+			return as > bs
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " > " + aotTypeName(b))
+	return nil
+}
+
+func aotGe(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai >= bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af >= bf
+		}
+	}
+	if as, ok := a.(string); ok {
+		if bs, ok := b.(string); ok {
+			return as >= bs
+		}
+	}
+	aotFail("type mismatch: " + aotTypeName(a) + " >= " + aotTypeName(b))
+	return nil
+}
+
+func aotEqVal(a, b any) bool {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai == bi
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af == bf
+		}
+	}
+	if as, ok := a.(string); ok {
+		if bs, ok := b.(string); ok {
+			return as == bs
+		}
+	}
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch av := a.(type) {
+	case bool:
+		if bv, ok := b.(bool); ok {
+			return av == bv
+		}
+	case *aotArray:
+		if bv, ok := b.(*aotArray); ok {
+			return av == bv
+		}
+	case *aotRange:
+		if bv, ok := b.(*aotRange); ok {
+			return av == bv
+		}
+	}
+	return false
+}
+
+func aotEq(a, b any) any { return aotEqVal(a, b) }
+func aotNe(a, b any) any { return !aotEqVal(a, b) }
+
+func aotAnd(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai != 0 && bi != 0
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af != 0 && bf != 0
+		}
+	}
+	return aotLogicalTruthy(a) && aotLogicalTruthy(b)
+}
+
+func aotOr(a, b any) any {
+	if ai, ok := a.(int64); ok {
+		if bi, ok := b.(int64); ok {
+			return ai != 0 || bi != 0
+		}
+	}
+	if af, ok := aotNum(a); ok {
+		if bf, ok := aotNum(b); ok {
+			return af != 0 || bf != 0
+		}
+	}
+	return aotLogicalTruthy(a) || aotLogicalTruthy(b)
+}
+
+func aotNeg(v any) any {
+	switch x := v.(type) {
+	case int64:
+		return -x
+	case float64:
+		return -x
+	}
+	aotFail("unknown operator: -" + aotTypeName(v))
+	return nil
+}
+
+func aotNot(v any) any { return !aotTruthy(v) }
+
+func aotNewArray(elems ...any) *aotArray {
+	return &aotArray{elems: elems}
+}
+
+func aotIndexGet(obj any, idx any) any {
+	switch o := obj.(type) {
+	case *aotArray:
+		i, ok := idx.(int64)
+		if !ok {
+			aotFail("array index must be integer, got " + aotTypeName(idx))
+		}
+		if i < 0 {
+			i = int64(len(o.elems)) + i
+		}
+		if i < 0 || i >= int64(len(o.elems)) {
+			return nil
+		}
+		return o.elems[i]
+	case string:
+		i, ok := idx.(int64)
+		if !ok {
+			aotFail("string index must be integer, got " + aotTypeName(idx))
+		}
+		runes := []rune(o)
+		if i < 0 {
+			i = int64(len(runes)) + i
+		}
+		if i < 0 || i >= int64(len(runes)) {
+			return nil
+		}
+		return string(runes[i])
+	}
+	aotFail("index operator not supported: " + aotTypeName(obj))
+	return nil
+}
+
+func aotIndexSet(obj any, idx any, val any) {
+	arr, ok := obj.(*aotArray)
+	if !ok {
+		aotFail("index assignment not supported: " + aotTypeName(obj))
+	}
+	i, ok := idx.(int64)
+	if !ok {
+		aotFail("array index must be integer")
+	}
+	if i < 0 || i >= int64(len(arr.elems)) {
+		aotFail("index out of bounds")
+	}
+	arr.elems[i] = val
+}
+
+func aotSeqLen(seq any) int64 {
+	switch x := seq.(type) {
+	case *aotRange:
+		return x.Len()
+	case *aotArray:
+		return int64(len(x.elems))
+	case string:
+		return int64(utf8.RuneCountInString(x))
+	}
+	aotFail("for loop requires iterable, got " + aotTypeName(seq))
+	return 0
+}
+
+func aotSeqAt(seq any, i int64) any {
+	switch x := seq.(type) {
+	case *aotRange:
+		return x.At(i)
+	case *aotArray:
+		return x.elems[i]
+	case string:
+		runes := []rune(x)
+		return string(runes[i])
+	}
+	return nil
+}
+
+func aotBPrint(args ...any) any {
+	parts := make([]string, 0, len(args))
+	for _, a := range args {
+		parts = append(parts, aotInspect(a))
+	}
+	fmt.Fprintln(os.Stdout, strings.Join(parts, " "))
+	return nil
+}
+
+func aotBStr(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("str expects 1 argument, got %d", len(args)))
+	}
+	if s, ok := args[0].(string); ok {
+		return s
+	}
+	return aotInspect(args[0])
+}
+
+func aotBInt(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("int expects 1 argument, got %d", len(args)))
+	}
+	switch x := args[0].(type) {
+	case int64:
+		return x
+	case float64:
+		return int64(x)
+	case bool:
+		if x {
+			return int64(1)
+		}
+		return int64(0)
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		if err != nil {
+			aotFail(fmt.Sprintf("cannot convert %q to int", x))
+		}
+		return n
+	}
+	aotFail("cannot convert " + aotTypeName(args[0]) + " to int")
+	return nil
+}
+
+func aotBFloat(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("float expects 1 argument, got %d", len(args)))
+	}
+	switch x := args[0].(type) {
+	case int64:
+		return float64(x)
+	case float64:
+		return x
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if err != nil {
+			aotFail(fmt.Sprintf("cannot convert %q to float", x))
+		}
+		return f
+	}
+	aotFail("cannot convert " + aotTypeName(args[0]) + " to float")
+	return nil
+}
+
+func aotBBool(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("bool expects 1 argument, got %d", len(args)))
+	}
+	switch x := args[0].(type) {
+	case bool:
+		return x
+	case int64:
+		return x != 0
+	case float64:
+		return x != 0
+	case string:
+		return x != ""
+	case nil:
+		return false
+	case *aotArray:
+		return len(x.elems) > 0
+	case *aotRange:
+		return x.Len() > 0
+	}
+	return true
+}
+
+func aotBType(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("type expects 1 argument, got %d", len(args)))
+	}
+	return aotTypeName(args[0])
+}
+
+func aotBLen(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("len expects 1 argument, got %d", len(args)))
+	}
+	switch x := args[0].(type) {
+	case string:
+		return int64(utf8.RuneCountInString(x))
+	case *aotArray:
+		return int64(len(x.elems))
+	case *aotRange:
+		return x.Len()
+	}
+	aotFail("len not supported on " + aotTypeName(args[0]))
+	return nil
+}
+
+func aotBAbs(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("abs expects 1 argument, got %d", len(args)))
+	}
+	switch x := args[0].(type) {
+	case int64:
+		if x < 0 {
+			return -x
+		}
+		return x
+	case float64:
+		if x < 0 {
+			return -x
+		}
+		return x
+	}
+	aotFail("abs expects a number, got " + aotTypeName(args[0]))
+	return nil
+}
+
+func aotBMin(args ...any) any {
+	if len(args) == 0 {
+		aotFail("min 至少需要 1 个参数")
+	}
+	vals := args
+	if len(args) == 1 {
+		if arr, ok := args[0].(*aotArray); ok {
+			vals = arr.elems
+			if len(vals) == 0 {
+				aotFail("min 不能用于空数组")
+			}
+		}
+	}
+	best := vals[0]
+	bestF, ok := aotNum(best)
+	if !ok {
+		aotFail("min 需要数字，收到 " + aotTypeName(best))
+	}
+	for _, v := range vals[1:] {
+		f, ok := aotNum(v)
+		if !ok {
+			aotFail("min 需要数字，收到 " + aotTypeName(v))
+		}
+		if f < bestF {
+			bestF = f
+			best = v
+		}
+	}
+	return best
+}
+
+func aotBMax(args ...any) any {
+	if len(args) == 0 {
+		aotFail("max 至少需要 1 个参数")
+	}
+	vals := args
+	if len(args) == 1 {
+		if arr, ok := args[0].(*aotArray); ok {
+			vals = arr.elems
+			if len(vals) == 0 {
+				aotFail("max 不能用于空数组")
+			}
+		}
+	}
+	best := vals[0]
+	bestF, ok := aotNum(best)
+	if !ok {
+		aotFail("max 需要数字，收到 " + aotTypeName(best))
+	}
+	for _, v := range vals[1:] {
+		f, ok := aotNum(v)
+		if !ok {
+			aotFail("max 需要数字，收到 " + aotTypeName(v))
+		}
+		if f > bestF {
+			bestF = f
+			best = v
+		}
+	}
+	return best
+}
+
+func aotBFloor(args ...any) any {
+	f, ok := aotNumArg(args)
+	if !ok {
+		aotFail("floor expects 1 number")
+	}
+	return int64(math.Floor(f))
+}
+
+func aotBCeil(args ...any) any {
+	f, ok := aotNumArg(args)
+	if !ok {
+		aotFail("ceil expects 1 number")
+	}
+	return int64(math.Ceil(f))
+}
+
+func aotBRound(args ...any) any {
+	f, ok := aotNumArg(args)
+	if !ok {
+		aotFail("round expects 1 number")
+	}
+	return int64(math.Round(f))
+}
+
+func aotNumArg(args []any) (float64, bool) {
+	if len(args) != 1 {
+		return 0, false
+	}
+	return aotNum(args[0])
+}
+
+func aotBSqrt(args ...any) any {
+	f, ok := aotNumArg(args)
+	if !ok {
+		aotFail("sqrt expects 1 number")
+	}
+	if f < 0 {
+		aotFail("sqrt 不能对负数开方")
+	}
+	return math.Sqrt(f)
+}
+
+func aotBPow(args ...any) any {
+	if len(args) != 2 {
+		aotFail("pow expects 2 arguments")
+	}
+	a, ok1 := aotNum(args[0])
+	b, ok2 := aotNum(args[1])
+	if !ok1 || !ok2 {
+		aotFail("pow 需要两个数字")
+	}
+	return math.Pow(a, b)
+}
+
+func aotBPush(args ...any) any {
+	if len(args) != 2 {
+		aotFail(fmt.Sprintf("push expects 2 arguments, got %d", len(args)))
+	}
+	arr, ok := args[0].(*aotArray)
+	if !ok {
+		aotFail("push requires array, got " + aotTypeName(args[0]))
+	}
+	arr.elems = append(arr.elems, args[1])
+	return arr
+}
+
+func aotBRange(args ...any) any {
+	if len(args) < 1 || len(args) > 3 {
+		aotFail(fmt.Sprintf("range expects 1-3 arguments, got %d", len(args)))
+	}
+	vals := make([]int64, len(args))
+	for i, a := range args {
+		n, ok := a.(int64)
+		if !ok {
+			aotFail("range arguments must be integers, got " + aotTypeName(a))
+		}
+		vals[i] = n
+	}
+	var start, end, step int64 = 0, 0, 1
+	switch len(vals) {
+	case 1:
+		end = vals[0]
+	case 2:
+		start = vals[0]
+		end = vals[1]
+	case 3:
+		start = vals[0]
+		end = vals[1]
+		step = vals[2]
+	}
+	if step == 0 {
+		aotFail("range step cannot be zero")
+	}
+	return &aotRange{Start: start, End: end, Step: step}
+}

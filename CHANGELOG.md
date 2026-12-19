@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 子集 AOT：`chpp aot` 转译成 Go 并编译成原生程序（实验性）
+
+新增命令 `chpp aot <file.chpp> [-o out] [--emit-go out.go]`：把 Chronospp 的一个
+**受限子集**转译成 Go 源码，再用本机 `go build` 编译成原生可执行文件。
+产物运行时不依赖 chpp 解释器，不再逐 AST 节点解释执行。
+
+- 新增 `aot.go`（转译器 + 命令行）+ `aot_runtime.txt`（内嵌的 Go 运行时，约 600 行）
+- 支持子集：int64/float64/string/bool/nil/数组、let/make/const、算术/比较/逻辑、
+  if/else、while、`for x in range(...)` / 数组 / 字符串、break/continue、
+  顶层命名 `fn`（含递归）、常见内置函数（print/str/int/float/len/abs/min/max/sqrt/pow/range…）
+- 不支持的构造（字典、类、闭包/嵌套函数、方法调用、import、try/throw、match、
+  切片、traveller/时间旅行、类型标注等）在编译期报错并给出行号，不静默降级
+- 语义对齐解释器：真值规则、`&&`/`||` 不短路、int 除法取整、`1 == 1.0`、
+  字符串与数字 `+` 自动拼接、字符串 `*` 重复等
+- 新增 `aot_test.go`（拒绝不支持构造、生成代码结构、真实 go build + 运行、错误不产出文件）
+- 实测 `scripts/aot_bench.chpp`（fib(27) + 求和 300000）：解释器 1.410s → AOT 0.070s，约 **20 倍**
+- 文档：`docs/AOT.md`；`docs/FULLSTACK.md` 第 5 节补充说明
+
 ## 未发布 —— 前端（WASM）也能用 json / crypto / fs / requests
 
 **让同一份 Chronospp 代码跑在命令行和浏览器里。**

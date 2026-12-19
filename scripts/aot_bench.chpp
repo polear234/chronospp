@@ -1,0 +1,17 @@
+// AOT 性能对比用脚本（scripts/aot_bench.chpp）
+// 同一份脚本分别用 `chpp run`（解释执行）和 `chpp aot`（编译成原生）运行。
+fn fib(n) {
+    if n <= 1 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn sum(n) {
+    let total = 0
+    for i in range(n) {
+        total = total + i
+    }
+    return total
+}
+
+print("fib(27) =", fib(27))
+print("sum(300000) =", sum(300000))

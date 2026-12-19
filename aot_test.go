@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"chronospp/lexer"
+	"chronospp/parser"
+)
+
+func aotParse(t *testing.T, src string) *parser.Parser {
+	t.Helper()
+	p := parser.New(lexer.New(src))
+	p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parse: %v", p.Errors())
+	}
+	return p
+}
+
+// AOT 子集之外的构造必须给出带行号的明确错误，而不是生成坏代码。
+func TestAOTRejectsUnsupported(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"字典字面量", `let d = {"a": 1}`, "字典"},
+		{"嵌套函数", "fn f(n) {\n  fn g() { return n }\n  return g()\n}", "嵌套函数"},
+		{"类型标注", `let dict d = {}`, "类型标注"},
+		{"traveller", `let traveller x = 1`, "traveller"},
+		{"import", `import "json"`, "不支持"},
+		{"方法调用", `let x = "a".upper()`, "方法调用"},
+		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
+		{"切片", `let a = [1, 2, 3]
+let b = a[0:2]`, "切片"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			p := parser.New(lexer.New(tt.src))
+			prog := p.ParseProgram()
+			if len(p.Errors()) > 0 {
+				t.Fatalf("parse: %v", p.Errors())
+			}
+			_, err := aotCompile(prog)
+			if err == nil {
+				t.Fatalf("应该拒绝，但编译通过了")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("错误信息应包含 %q，实际: %v", tt.want, err)
+			}
+		})
+	}
+}
+
+// 生成的 Go 源码结构检查（不需要 go 工具链）
+func TestAOTGeneratedSource(t *testing.T) {
+	src := `fn add(a, b) { return a + b }
+let x = add(1, 2)
+print(x)`
+	p := parser.New(lexer.New(src))
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parse: %v", p.Errors())
+	}
+	goSrc, err := aotCompile(prog)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	for _, want := range []string{"package main", "func aotFn0(", "func main()", "aotAdd(", "aotBPrint("} {
+		if !strings.Contains(goSrc, want) {
+			t.Errorf("生成的源码应包含 %q", want)
+		}
+	}
+}
+
+// 端到端：真实编译成原生二进制并运行，输出应与解释器一致。
+func TestAOTBuildAndRun(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	dir := t.TempDir()
+	src := `fn fib(n) {
+    if n <= 1 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+let arr = [1, 2, 3]
+push(arr, 4)
+print("fib:", fib(10))
+print("arr:", arr, len(arr))
+let s = 0
+for i in range(1, 6) { s = s + i }
+print("sum:", s)
+`
+	srcPath := filepath.Join(dir, "t.chpp")
+	if err := os.WriteFile(srcPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(dir, "t.exe")
+	var stdout, stderr bytes.Buffer
+	code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("cmdAOT 失败 code=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+	cmd := exec.Command(outPath)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("运行 AOT 产物失败: %v\n%s", err, out)
+	}
+	want := "fib: 55\narr: [1, 2, 3, 4] 4\nsum: 15\n"
+	if string(out) != want {
+		t.Errorf("输出不一致:\n got: %q\nwant: %q", string(out), want)
+	}
+}
+
+// 不支持子集时应报错且不产出文件。
+func TestAOTCommandUnsupported(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "bad.chpp")
+	if err := os.WriteFile(srcPath, []byte("let d = {\"a\": 1}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(dir, "bad.exe")
+	var stdout, stderr bytes.Buffer
+	code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("不支持的脚本应该失败")
+	}
+	if !strings.Contains(stderr.String(), "AOT 编译失败") {
+		t.Errorf("stderr 应包含 AOT 编译失败，实际: %s", stderr.String())
+	}
+	if _, err := os.Stat(outPath); err == nil {
+		t.Errorf("失败时不应产出可执行文件")
+	}
+}

@@ -6,6 +6,60 @@
 
 ---
 
+## 2026-12-19（第三轮）子集 AOT：`chpp aot` 把脚本转译成 Go 再编译成原生程序
+
+**背景**
+
+用户问「能不能做一个类似于 AOT 的东西」。文档此前写的是「完整 AOT 走不通，因为时间旅行/快照是运行时语义」。
+但纯计算/循环/函数这类代码最吃解释器开销，可以做一个**受限子集的 AOT**：转译成 Go 源码 → `go build` → 原生二进制。
+不支持的特性在编译期明确报错，不静默降级。
+
+**做了什么**
+
+- 新增 `aot.go`：`chpp aot <file.chpp> [-o out] [--emit-go out.go]`，转译器 + 命令行 + 查找 go 工具链 + 临时目录构建
+- 新增 `aot_runtime.txt`（`go:embed` 进 chpp）：约 600 行 Go 运行时，语义对齐解释器
+  - 值用 `any`（int64/float64/string/bool/nil/`*aotArray`/`*aotRange`）
+  - 运算：`aotAdd/aotSub/aotMul/aotDiv/aotMod/aotPow/aotLt.../aotEq/aotNe/aotAnd/aotOr/aotNeg/aotNot`
+  - 真值规则：`if`/`!` 只有 nil/false 为假（0 为真）；`&&`/`||` 对数字按 !=0 且两端都求值（不短路）
+  - int 除法取整、div by zero 报错、`1 == 1.0`、字符串+数字拼接、字符串*int 重复、bool+bool 等
+  - 内置：print/println/str/string/int/float/bool/type/len/abs/min/max/floor/ceil/round/sqrt/pow/push/range
+  - 数组：字面量、负索引读、下标写、push、len；for 可遍历 range/数组/字符串
+- 支持子集：let/make/const、if/else、while、for-in、break/continue、顶层命名 fn（含递归）、
+  算术/比较/逻辑、数组、字符串
+- 拒绝（编译期带行号）：字典、类、匿名函数/闭包/嵌套函数、重载、泛型、方法调用、属性访问、
+  import/export、try/throw/match/transaction、切片、traveller/时间旅行、类型标注、函数当值
+- 变量作用域：顶层变量 → 包级 Go 变量；函数局部变量提升到函数顶部（`var vX any` + `_ = vX` 防未使用）；
+  for 循环体每轮声明的 let 在 Go 循环体内重新声明
+- 函数体返回值：维护 `_res`，表达式语句/if/while/for/赋值都会设置；显式 `return` 直接用；
+  末尾 `return _res`（对齐解释器「函数隐式返回最后一个表达式的值」的常见情况）
+- 接线：`main.go` 加 `aot` 命令分派与 usage 行；`i18n.go` 加 zh/en 文案
+- 测试：`aot_test.go`
+  - `TestAOTRejectsUnsupported`（8 种不支持构造都报错且提示正确）
+  - `TestAOTGeneratedSource`（源码含 package main / func aotFn0 / aotAdd / aotBPrint 等）
+  - `TestAOTBuildAndRun`（真实 go build → 运行产物，输出与期望一致）
+  - `TestAOTCommandUnsupported`（失败时不产出文件）
+- 示例/基准：`examples/aot_demo.chpp`、`scripts/aot_bench.chpp`
+- 文档：新增 `docs/AOT.md`；`docs/FULLSTACK.md` 第 5 节补充「子集 AOT 已做」
+
+**验证**
+
+- `go build -o chpp.exe .`、`go vet ./...`、`go test ./...` 全绿（chronospp 5.3s）
+- `examples/aot_demo.chpp`：`chpp run` 与 AOT 产物输出逐行一致（数组、str/int 拼接、
+  fibRec/fibIter/sumTo、for range/for 数组、浮点、隐式返回）
+- `scripts/aot_bench.chpp` 3 轮中位数：解释器 **1.410s** → AOT **0.070s**，**约 20.3 倍**
+- 错误场景：`fibonacci.chpp` 报 "line 31: 类型标注（dict）"；字典字面量报 "line 1: 字典字面量 {}"
+- 产物大小约 1.9 MB，不依赖解释器
+
+**下轮建议**
+
+1. 支持字典（`map` 哈希键比较麻烦）、`try/throw`、类型标注（可用静态类型生成更快代码）
+2. 现在值全程走 `any` + 运行时函数，离纯 Go 手写还有差距；可以加简单类型推断，
+   让 `int` 变量直接用 `int64` 运算
+3. 循环体 else、while else 目前被拒绝；可补
+4. 隐式返回在「最后一条是 while/if」时与解释器可能有差异，可完善或强制显式 return
+
+---
+
 ## 2026-12-19（第二轮）前后端共用标准库：让 WASM 也能用 json / crypto / fs / requests
 
 **改了什么**

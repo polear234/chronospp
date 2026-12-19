@@ -1,0 +1,142 @@
+# AOT（实验性）：把 Chronospp 子集编译成原生程序
+
+`chpp aot` 把一个**受限子集**的 Chronospp 脚本转译成 Go 源码，再用本机 `go build` 编译成原生可执行文件。
+产物运行时**不需要 chpp 解释器**，也不再逐 AST 节点解释执行。
+
+> 这不是完整的 AOT。完整语言里的类、闭包、字典、时间旅行（`traveller` / `hp.rollback()` / `withSnapshot`）等
+> 仍然只有解释器支持。遇到子集之外的构造会在**编译期**报错并给出行号，不会静默降级。
+
+## 用法
+
+```bash
+chpp aot script.chpp              # 生成 script.exe（Windows）/ script
+chpp aot script.chpp -o app.exe   # 指定输出
+chpp aot script.chpp --emit-go out.go   # 同时保留生成的 Go 源码
+chpp aot --help
+```
+
+需要本机有 Go 工具链（`PATH` 或 `GOROOT` 里的 `go`）；生成源码后用普通的 `go build` 也可以编。
+编译过程会在临时目录放 `main.go` + `go.mod`，编译完成后删除。
+
+## 支持子集（v1）
+
+| 类别 | 支持 |
+|---|---|
+| 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]` |
+| 变量 | `let` / `make` / `const`（**不处理类型标注**，如 `make int x = 1` 会被拒绝） |
+| 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
+| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串`、`break`、`continue` |
+| 函数 | 顶层命名 `fn name(...) {...}`、递归；**不支持匿名函数/闭包/嵌套函数/重载** |
+| 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len` |
+| 内置 | `print` `println` `str` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `range` |
+| 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
+
+**不支持**（编译期报错）：
+
+- `import` / 模块 / `export`
+- 字典 `{...}`（包括 `make dict d = {}` 这种带类型标注的声明）
+- 类、接口、`new`、`this`、`super`、方法调用、属性访问
+- 匿名函数、闭包、嵌套 `fn`、重载、泛型
+- `try/catch`、`throw`、`match`、`transaction`
+- 切片 `a[0:2]`
+- `traveller`、时间旅行、`start()` 并发、`withSnapshot`
+- 类型标注（`let int x = ...`）、返回类型标注
+- 把函数当值传递
+
+## 语义说明
+
+- 值用 Go 的 `any` 承载（`int64` / `float64` / `string` / `bool` / `nil` / `*aotArray`），
+  运算由生成的运行时函数（`aotAdd`、`aotLt`、`aotTruthy` …）完成，语义对齐解释器：
+  - `if` / `!` 的「真」只有 `nil` 和 `false` 为假（`0` 也是真）——和解释器一致；
+  - `&&` / `||` 对数字按 `!= 0` 判断，且两端都会求值（解释器同样不短路）；
+  - `int / int` 结果仍是整数；除零运行时报错退出；
+  - `1 == 1.0` 为 `true`；字符串与数字 `+` 会自动拼接。
+- 函数参数/局部变量在生成代码里是 Go 局部变量；顶层变量是包级变量（函数可以读写）。
+  变量的动态类型不变，所以函数参数不加类型。
+- 变量作用域做了简化：`if/while` 块与函数共用作用域（与解释器一致），
+  但 `for` 循环体里的 `let` 在 AOT 中按每轮循环重新声明（解释器里是每轮新建 loopEnv）。
+- 块内 `let` 变量在 AOT 里函数级可见（解释器也是同一 env）。
+
+## 限制（v1 已知差异）
+
+- **隐式返回值**：解释器里函数返回「函数体最后一个表达式的值」（如 `fn f() { 42 }` 返回 42）。
+  AOT 里函数体最后一条语句如果是表达式语句，会返回它的值；但如果最后是 `while`/`if` 之类控制结构，
+  其隐式返回值与解释器可能存在差异，建议显式写 `return`。
+- `const` 在 AOT 里与 `let` 等价（不强制只读）。
+- 运行时报错信息和解释器不完全一致（AOT 是 `ERROR: ...` 后 exit 1）。
+- 内存管理交给 Go。
+
+## 生成代码长什么样
+
+```go
+package main
+import ("fmt"; "math"; "os"; "strconv"; "strings"; "unicode/utf8")
+// ... 内置运行时（约 600 行）：aotAdd / aotLt / aotBPrint / aotBRange ...
+
+var g1 any   // 顶层变量
+
+func aotFn0(p3 any) any {      // fn fib(n) { ... }
+    var _res any = nil
+    _ = _res
+    _res = nil
+    if aotTruthy(aotLe(p3, int64(1))) { return p3 }
+    return aotAdd(aotFn0(aotSub(p3, int64(1))), aotFn0(aotSub(p3, int64(2))))
+    return _res
+}
+
+func main() { ... }
+```
+
+## 实测
+
+同一份脚本 `scripts/aot_bench.chpp`：
+
+```chronos
+fn fib(n) {
+    if n <= 1 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+fn sum(n) {
+    let total = 0
+    for i in range(n) { total = total + i }
+    return total
+}
+print("fib(27) =", fib(27))
+print("sum(300000) =", sum(300000))
+```
+
+| 运行方式 | 3 轮中位数 |
+|---|---|
+| `chpp run`（解释执行） | **1.410 s** |
+| `chpp aot` 产物（原生） | **0.070 s** |
+| 提速 | **约 20.3 倍** |
+
+输出完全一致：`fib(27) = 196418`、`sum(300000) = 44999850000`。
+
+> 注意：AOT 产物仍然用 `any` 做值承载、每次运算走一次运行时函数调用，
+> 所以离「纯 Go 手写」还有差距——真正的大头是消除了 AST 遍历、环境查找和解释器开销。
+
+## 测试
+
+- `aot_test.go`
+  - `TestAOTRejectsUnsupported`：逐条验证不支持的构造报错且带提示
+  - `TestAOTGeneratedSource`：检查生成的 Go 源码结构
+  - `TestAOTBuildAndRun`：真实调用 `go build` 并运行产物，断言输出与解释器一致
+  - `TestAOTCommandUnsupported`：不支持时不产出文件
+- `examples/aot_demo.chpp`：`chpp run` 与 `chpp aot` 输出一致性示例
+- `scripts/aot_bench.chpp`：性能对比脚本
+
+## 和 `chpp build` / `pack-standalone` 的区别
+
+| 命令 | 产物 | 运行方式 |
+|---|---|---|
+| `chpp build` / `pack-standalone` | 解释器 + 嵌入脚本（~10 MB） | 仍需解释执行 |
+| `chpp aot` | Go 源码 → 原生二进制（~1.9 MB） | 直接执行编译后的代码 |
+
+## 为什么不做完整 AOT
+
+完整 Chronospp 的动态特性（类型在运行期才确定、任意 `class`、闭包、时间旅行/快照语义）
+翻译成静态 Go 代码是很大的工程；而时间旅行、`withSnapshot` 必须维护运行时变量历史栈，
+本质上不是纯静态代码能表达的东西。所以这一版只做「能静态确定形状」的子集，
+把纯计算/循环/函数这类最吃解释器开销的代码变成原生程序，其余继续用解释器。
+后续可以按需扩展：字典、闭包、类，或者补一个更完整的静态类型通道。

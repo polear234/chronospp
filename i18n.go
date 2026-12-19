@@ -97,6 +97,7 @@ var translations = map[string]map[string]string{
 		"usage.build":   "编译成独立可执行文件",
 		"usage.buildp":  "编译到指定路径（文件或目录）",
 		"usage.buildo":  "编译并指定输出名",
+		"usage.aot":     "AOT 转译为 Go 并编译成原生程序（子集，实验性）",
 		"usage.serve":   "把目录作为静态网站提供 HTTP 服务",
 		"usage.upgrade": "升级到最新版本",
 
@@ -185,6 +186,7 @@ var translations = map[string]map[string]string{
 		"usage.build":   "Compile into a standalone executable",
 		"usage.buildp":  "Compile to a given path (file or dir)",
 		"usage.buildo":  "Compile with a custom output name",
+		"usage.aot":     "AOT-transpile to Go and build a native binary (subset, experimental)",
 		"usage.serve":   "Serve a directory over HTTP",
 		"usage.upgrade": "Update to the latest release",
 
