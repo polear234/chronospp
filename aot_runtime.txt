@@ -28,6 +28,127 @@ func (r *aotRange) Len() int64 {
 
 func (r *aotRange) At(i int64) int64 { return r.Start + i*r.Step }
 
+type aotHashKey struct {
+	typ string
+	val uint64
+}
+
+type aotHashPair struct {
+	Key   any
+	Value any
+}
+
+type aotHash struct {
+	m map[aotHashKey]aotHashPair
+}
+
+// aotHashKeyOf 与解释器 object.HashKey 的算法保持一致：
+// INTEGER: uint64(value), FLOAT: uint64(value), STRING: h = h*31 + byte,
+// BOOLEAN: 0/1。类型名分桶。
+func aotHashKeyOf(v any) (aotHashKey, bool) {
+	switch x := v.(type) {
+	case int64:
+		return aotHashKey{"INTEGER", uint64(x)}, true
+	case float64:
+		return aotHashKey{"FLOAT", uint64(x)}, true
+	case string:
+		var h uint64
+		for i := 0; i < len(x); i++ {
+			h = h*31 + uint64(x[i])
+		}
+		return aotHashKey{"STRING", h}, true
+	case bool:
+		if x {
+			return aotHashKey{"BOOLEAN", 1}, true
+		}
+		return aotHashKey{"BOOLEAN", 0}, true
+	}
+	return aotHashKey{}, false
+}
+
+func aotNewHash(pairs ...aotHashPair) *aotHash {
+	h := &aotHash{m: make(map[aotHashKey]aotHashPair)}
+	for _, p := range pairs {
+		k, ok := aotHashKeyOf(p.Key)
+		if !ok {
+			aotFail("unusable as hash key: " + aotTypeName(p.Key))
+		}
+		h.m[k] = p
+	}
+	return h
+}
+
+func aotHashPairNew(k, v any) aotHashPair { return aotHashPair{Key: k, Value: v} }
+
+func aotCheckType(target string, v any) any {
+	switch target {
+	case "int":
+		switch x := v.(type) {
+		case string:
+			if n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64); err == nil {
+				return n
+			}
+		case float64:
+			return int64(x)
+		}
+	case "float":
+		switch x := v.(type) {
+		case string:
+			if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil {
+				return f
+			}
+		case int64:
+			return float64(x)
+		}
+	}
+	got := aotTypeName(v)
+	switch target {
+	case "int":
+		if got != "INTEGER" {
+			aotFail("type mismatch: declared int, got " + got)
+		}
+	case "float":
+		if got != "FLOAT" && got != "INTEGER" {
+			aotFail("type mismatch: declared float, got " + got)
+		}
+	case "string":
+		if got != "STRING" {
+			aotFail("type mismatch: declared string, got " + got)
+		}
+	case "bool":
+		if got != "BOOLEAN" {
+			aotFail("type mismatch: declared bool, got " + got)
+		}
+	case "array":
+		if got != "ARRAY" {
+			aotFail("type mismatch: declared array, got " + got)
+		}
+	case "dict":
+		if got != "HASH" {
+			aotFail("type mismatch: declared dict, got " + got)
+		}
+	}
+	return v
+}
+
+func aotZeroValue(target string) any {
+	switch target {
+	case "int":
+		return int64(0)
+	case "float":
+		return float64(0)
+	case "string":
+		return ""
+	case "bool":
+		return false
+	case "array":
+		return aotNewArray()
+	case "dict":
+		return aotNewHash()
+	}
+	return nil
+}
+
 func aotFail(msg string) {
 	fmt.Fprintln(os.Stderr, "ERROR: "+msg)
 	os.Exit(1)
@@ -47,6 +168,8 @@ func aotTypeName(v any) string {
 		return "BOOLEAN"
 	case *aotArray:
 		return "ARRAY"
+	case *aotHash:
+		return "HASH"
 	case *aotRange:
 		return "RANGE"
 	}
@@ -74,6 +197,12 @@ func aotInspect(v any) string {
 			parts = append(parts, aotInspect(e))
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
+	case *aotHash:
+		pairs := make([]string, 0, len(x.m))
+		for _, p := range x.m {
+			pairs = append(pairs, aotInspect(p.Key)+": "+aotInspect(p.Value))
+		}
+		return "{" + strings.Join(pairs, ", ") + "}"
 	case *aotRange:
 		n := x.Len()
 		if n > 1000 {
@@ -414,6 +543,10 @@ func aotEqVal(a, b any) bool {
 		if bv, ok := b.(*aotArray); ok {
 			return av == bv
 		}
+	case *aotHash:
+		if bv, ok := b.(*aotHash); ok {
+			return av == bv
+		}
 	case *aotRange:
 		if bv, ok := b.(*aotRange); ok {
 			return av == bv
@@ -497,34 +630,80 @@ func aotIndexGet(obj any, idx any) any {
 			return nil
 		}
 		return string(runes[i])
+	case *aotHash:
+		k, ok := aotHashKeyOf(idx)
+		if !ok {
+			aotFail("unusable as hash key: " + aotTypeName(idx))
+		}
+		if p, ok := o.m[k]; ok {
+			return p.Value
+		}
+		return nil
 	}
 	aotFail("index operator not supported: " + aotTypeName(obj))
 	return nil
 }
 
 func aotIndexSet(obj any, idx any, val any) {
-	arr, ok := obj.(*aotArray)
-	if !ok {
-		aotFail("index assignment not supported: " + aotTypeName(obj))
+	switch o := obj.(type) {
+	case *aotArray:
+		i, ok := idx.(int64)
+		if !ok {
+			aotFail("array index must be integer")
+		}
+		if i < 0 || i >= int64(len(o.elems)) {
+			aotFail("index out of bounds")
+		}
+		o.elems[i] = val
+		return
+	case *aotHash:
+		k, ok := aotHashKeyOf(idx)
+		if !ok {
+			aotFail("unusable as hash key: " + aotTypeName(idx))
+		}
+		o.m[k] = aotHashPair{Key: idx, Value: val}
+		return
 	}
-	i, ok := idx.(int64)
-	if !ok {
-		aotFail("array index must be integer")
+	aotFail("index assignment not supported on " + aotTypeName(obj))
+}
+
+// aotSeq 是 for-in 循环的快照（对齐解释器：数组/字符串/哈希在循环开始时收集元素）
+type aotSeq struct {
+	items []any
+}
+
+func aotSeqSnapshot(v any) any {
+	switch x := v.(type) {
+	case *aotRange:
+		return v
+	case *aotArray:
+		items := make([]any, len(x.elems))
+		copy(items, x.elems)
+		return &aotSeq{items: items}
+	case string:
+		runes := []rune(x)
+		items := make([]any, len(runes))
+		for i, r := range runes {
+			items[i] = string(r)
+		}
+		return &aotSeq{items: items}
+	case *aotHash:
+		items := make([]any, 0, len(x.m))
+		for _, p := range x.m {
+			items = append(items, p.Key)
+		}
+		return &aotSeq{items: items}
 	}
-	if i < 0 || i >= int64(len(arr.elems)) {
-		aotFail("index out of bounds")
-	}
-	arr.elems[i] = val
+	aotFail("for loop requires iterable, got " + aotTypeName(v))
+	return nil
 }
 
 func aotSeqLen(seq any) int64 {
 	switch x := seq.(type) {
 	case *aotRange:
 		return x.Len()
-	case *aotArray:
-		return int64(len(x.elems))
-	case string:
-		return int64(utf8.RuneCountInString(x))
+	case *aotSeq:
+		return int64(len(x.items))
 	}
 	aotFail("for loop requires iterable, got " + aotTypeName(seq))
 	return 0
@@ -534,11 +713,8 @@ func aotSeqAt(seq any, i int64) any {
 	switch x := seq.(type) {
 	case *aotRange:
 		return x.At(i)
-	case *aotArray:
-		return x.elems[i]
-	case string:
-		runes := []rune(x)
-		return string(runes[i])
+	case *aotSeq:
+		return x.items[i]
 	}
 	return nil
 }
@@ -624,6 +800,8 @@ func aotBBool(args ...any) any {
 		return false
 	case *aotArray:
 		return len(x.elems) > 0
+	case *aotHash:
+		return len(x.m) > 0
 	case *aotRange:
 		return x.Len() > 0
 	}
@@ -646,11 +824,43 @@ func aotBLen(args ...any) any {
 		return int64(utf8.RuneCountInString(x))
 	case *aotArray:
 		return int64(len(x.elems))
+	case *aotHash:
+		return int64(len(x.m))
 	case *aotRange:
 		return x.Len()
 	}
 	aotFail("len not supported on " + aotTypeName(args[0]))
 	return nil
+}
+
+func aotBKeys(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("keys expects 1 argument, got %d", len(args)))
+	}
+	h, ok := args[0].(*aotHash)
+	if !ok {
+		aotFail("keys requires hash, got " + aotTypeName(args[0]))
+	}
+	keys := make([]any, 0, len(h.m))
+	for _, p := range h.m {
+		keys = append(keys, p.Key)
+	}
+	return &aotArray{elems: keys}
+}
+
+func aotBValues(args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("values expects 1 argument, got %d", len(args)))
+	}
+	h, ok := args[0].(*aotHash)
+	if !ok {
+		aotFail("values requires hash, got " + aotTypeName(args[0]))
+	}
+	vals := make([]any, 0, len(h.m))
+	for _, p := range h.m {
+		vals = append(vals, p.Value)
+	}
+	return &aotArray{elems: vals}
 }
 
 func aotBAbs(args ...any) any {
@@ -830,3 +1040,353 @@ func aotBRange(args ...any) any {
 	}
 	return &aotRange{Start: start, End: end, Step: step}
 }
+
+// aotMethod 分发字符串/数组/字典的内置方法（对应解释器 builtins.go 里的
+// stringMethods / arrayMethods / hashMethods）。高阶方法 map/filter/forEach/
+// reduce/find 以及时间旅行/UI/FFI 相关的方法在编译期就会被拒绝。
+func aotMethod(obj any, name string, args ...any) any {
+	hashKeys := func(h *aotHash) *aotArray {
+		keys := make([]any, 0, len(h.m))
+		for _, p := range h.m {
+			keys = append(keys, p.Key)
+		}
+		return &aotArray{elems: keys}
+	}
+	hashValues := func(h *aotHash) *aotArray {
+		vals := make([]any, 0, len(h.m))
+		for _, p := range h.m {
+			vals = append(vals, p.Value)
+		}
+		return &aotArray{elems: vals}
+	}
+	switch o := obj.(type) {
+	case string:
+		switch name {
+		case "length":
+			return int64(utf8.RuneCountInString(o))
+		case "upper":
+			return strings.ToUpper(o)
+		case "lower":
+			return strings.ToLower(o)
+		case "trim":
+			return strings.TrimSpace(o)
+		case "contains":
+			if len(args) != 1 {
+				aotFail("contains expects 1 argument")
+			}
+			sub, ok := args[0].(string)
+			if !ok {
+				aotFail("contains requires string argument")
+			}
+			return strings.Contains(o, sub)
+		case "split":
+			sep := ""
+			if len(args) >= 1 {
+				if ss, ok := args[0].(string); ok {
+					sep = ss
+				}
+			}
+			parts := strings.Split(o, sep)
+			elems := make([]any, len(parts))
+			for i, p := range parts {
+				elems[i] = p
+			}
+			return &aotArray{elems: elems}
+		case "replace":
+			if len(args) != 2 {
+				aotFail("replace expects 2 arguments")
+			}
+			oldS, ok1 := args[0].(string)
+			newS, ok2 := args[1].(string)
+			if !ok1 || !ok2 {
+				aotFail("replace requires string arguments")
+			}
+			return strings.ReplaceAll(o, oldS, newS)
+		case "slice":
+			runes := []rune(o)
+			n := int64(len(runes))
+			var start, end int64 = 0, n
+			if len(args) >= 1 {
+				v, ok := args[0].(int64)
+				if !ok {
+					aotFail("slice 的起始位置必须是整数")
+				}
+				start = v
+			}
+			if len(args) >= 2 {
+				v, ok := args[1].(int64)
+				if !ok {
+					aotFail("slice 的结束位置必须是整数")
+				}
+				end = v
+			}
+			if start < 0 {
+				start += n
+			}
+			if end < 0 {
+				end += n
+			}
+			if start < 0 {
+				start = 0
+			}
+			if end > n {
+				end = n
+			}
+			if start > end {
+				start = end
+			}
+			return string(runes[start:end])
+		case "indexOf":
+			if len(args) < 1 {
+				aotFail("indexOf 需要 1 个参数（要查找的子串）")
+			}
+			sub, ok := args[0].(string)
+			if !ok {
+				aotFail("indexOf 的子串必须是字符串")
+			}
+			from := 0
+			if len(args) >= 2 {
+				if v, ok := args[1].(int64); ok {
+					from = int(v)
+				}
+			}
+			runes := []rune(o)
+			subRunes := []rune(sub)
+			if from < 0 {
+				from = 0
+			}
+			if from > len(runes) {
+				return int64(-1)
+			}
+			for i := from; i+len(subRunes) <= len(runes); i++ {
+				match := true
+				for j := range subRunes {
+					if runes[i+j] != subRunes[j] {
+						match = false
+						break
+					}
+				}
+				if match {
+					return int64(i)
+				}
+			}
+			return int64(-1)
+		case "concat":
+			var sb strings.Builder
+			sb.WriteString(o)
+			for _, a := range args {
+				sb.WriteString(aotInspect(a))
+			}
+			return sb.String()
+		case "reverse":
+			runes := []rune(o)
+			for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
+				runes[i], runes[j] = runes[j], runes[i]
+			}
+			return string(runes)
+		case "join":
+			sep := ""
+			if len(args) >= 1 {
+				if v, ok := args[0].(string); ok {
+					sep = v
+				}
+			}
+			runes := []rune(o)
+			parts := make([]string, len(runes))
+			for i, r := range runes {
+				parts[i] = string(r)
+			}
+			return strings.Join(parts, sep)
+		}
+		aotFail("method not found: " + name)
+	case *aotArray:
+		switch name {
+		case "length":
+			return int64(len(o.elems))
+		case "push":
+			o.elems = append(o.elems, args...)
+			return o
+		case "pop":
+			if len(o.elems) == 0 {
+				return nil
+			}
+			v := o.elems[len(o.elems)-1]
+			o.elems = o.elems[:len(o.elems)-1]
+			return v
+		case "shift":
+			if len(o.elems) == 0 {
+				return nil
+			}
+			v := o.elems[0]
+			o.elems = o.elems[1:]
+			return v
+		case "unshift":
+			o.elems = append(append([]any{}, args...), o.elems...)
+			return o
+		case "insert":
+			if len(args) != 2 {
+				aotFail(fmt.Sprintf("insert expects 2 arguments (index, value), got %d", len(args)))
+			}
+			idx, ok := args[0].(int64)
+			if !ok {
+				aotFail("insert index must be integer, got " + aotTypeName(args[0]))
+			}
+			i := idx
+			if i < 0 {
+				i = 0
+			}
+			if i > int64(len(o.elems)) {
+				i = int64(len(o.elems))
+			}
+			o.elems = append(o.elems, nil)
+			copy(o.elems[i+1:], o.elems[i:])
+			o.elems[i] = args[1]
+			return o
+		case "removeAt":
+			if len(args) != 1 {
+				aotFail(fmt.Sprintf("removeAt expects 1 argument (index), got %d", len(args)))
+			}
+			idx, ok := args[0].(int64)
+			if !ok {
+				aotFail("removeAt index must be integer, got " + aotTypeName(args[0]))
+			}
+			i := idx
+			if i < 0 || i >= int64(len(o.elems)) {
+				return nil
+			}
+			removed := o.elems[i]
+			o.elems = append(o.elems[:i], o.elems[i+1:]...)
+			return removed
+		case "indexOf":
+			if len(args) != 1 {
+				aotFail(fmt.Sprintf("indexOf expects 1 argument, got %d", len(args)))
+			}
+			for i, e := range o.elems {
+				if aotEqVal(e, args[0]) {
+					return int64(i)
+				}
+			}
+			return int64(-1)
+		case "contains":
+			if len(args) != 1 {
+				aotFail(fmt.Sprintf("contains expects 1 argument, got %d", len(args)))
+			}
+			for _, e := range o.elems {
+				if aotEqVal(e, args[0]) {
+					return true
+				}
+			}
+			return false
+		case "slice":
+			n := int64(len(o.elems))
+			var start, end int64 = 0, n
+			if len(args) >= 1 {
+				if s, ok := args[0].(int64); ok {
+					start = s
+				}
+			}
+			if len(args) >= 2 {
+				if e, ok := args[1].(int64); ok {
+					end = e
+				}
+			}
+			if start < 0 {
+				start = 0
+			}
+			if end > n {
+				end = n
+			}
+			if start > end {
+				start = end
+			}
+			elems := make([]any, end-start)
+			copy(elems, o.elems[start:end])
+			return &aotArray{elems: elems}
+		case "concat":
+			result := make([]any, 0, len(o.elems))
+			result = append(result, o.elems...)
+			for _, other := range args {
+				if oa, ok := other.(*aotArray); ok {
+					result = append(result, oa.elems...)
+				} else {
+					result = append(result, other)
+				}
+			}
+			return &aotArray{elems: result}
+		case "clear":
+			o.elems = []any{}
+			return o
+		case "join":
+			sep := ""
+			if len(args) >= 1 {
+				if v, ok := args[0].(string); ok {
+					sep = v
+				}
+			}
+			parts := make([]string, 0, len(o.elems))
+			for _, e := range o.elems {
+				parts = append(parts, aotInspect(e))
+			}
+			return strings.Join(parts, sep)
+		case "reverse":
+			for i, j := 0, len(o.elems)-1; i < j; i, j = i+1, j-1 {
+				o.elems[i], o.elems[j] = o.elems[j], o.elems[i]
+			}
+			return o
+		}
+		aotFail("method not found: " + name)
+	case *aotHash:
+		switch name {
+		case "length":
+			return int64(len(o.m))
+		case "keys":
+			return hashKeys(o)
+		case "values":
+			return hashValues(o)
+		case "has":
+			if len(args) != 1 {
+				aotFail("has expects 1 argument")
+			}
+			k, ok := aotHashKeyOf(args[0])
+			if !ok {
+				aotFail("unusable as hash key: " + aotTypeName(args[0]))
+			}
+			_, exists := o.m[k]
+			return exists
+		case "remove":
+			if len(args) != 1 {
+				aotFail("remove expects 1 argument")
+			}
+			k, ok := aotHashKeyOf(args[0])
+			if !ok {
+				aotFail("unusable as hash key: " + aotTypeName(args[0]))
+			}
+			_, exists := o.m[k]
+			if !exists {
+				return false
+			}
+			delete(o.m, k)
+			return true
+		case "get":
+			if len(args) < 1 {
+				aotFail("get expects at least 1 argument")
+			}
+			k, ok := aotHashKeyOf(args[0])
+			if !ok {
+				aotFail("unusable as hash key: " + aotTypeName(args[0]))
+			}
+			if p, exists := o.m[k]; exists {
+				return p.Value
+			}
+			if len(args) > 1 {
+				return args[1]
+			}
+			return nil
+		}
+		aotFail("method not found: " + name)
+	default:
+		aotFail("method call not supported on " + aotTypeName(obj))
+	}
+	return nil
+}
+

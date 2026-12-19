@@ -1,0 +1,128 @@
+# AOT 功能对齐清单（feature parity checklist）
+
+最后更新：2026-12-19（AOT 第 2 轮：字典 + 类型标注 + 内置方法）
+
+图例：
+- ✅ 支持（AOT 产物行为与解释器一致，有测试）
+- 🚧 部分支持（注明缺口）
+- ❌ 未支持
+- ⛔ 明确不做（需用户同意）
+
+> 目标：把「目前 Chronospp 解释器支持的功能」逐项补齐，直到 AOT 对齐解释器。
+> 每轮从下面挑一个缺口推进，完成后更新状态和测试位置。
+> 测试位置：`aot_test.go`（`TestAOT*`）或对应用例。
+
+## 1. 语法 / 构造
+
+| 功能 | 状态 | 说明 / 测试 |
+|---|---|---|
+| 整数 / 浮点 / 字符串 / 布尔 / nil 字面量 | ✅ | `TestAOTBuildAndRun` |
+| 数组字面量 `[a, b]` | ✅ | `TestAOTBuildAndRun` |
+| 字典字面量 `{"a": 1}` | ✅ | `TestAOTParityDictTypesMethods`（examples/aot_dict_demo.chpp） |
+| 大整数 `big int` / 大浮点 `big float` 字面量与运算 | ❌ | 无 BigInt/BigFloat 运行时 |
+| `let` / `make` 变量声明（含无类型标注） | ✅ | |
+| 类型标注 `int/float/string/bool/array/dict`（含隐式转换、零值声明 `make int x`） | ✅ | `TestAOTParityDictTypesMethods` |
+| `let` 变量重新声明（同环境覆盖） | ✅ | Go 赋值 |
+| `const` 只读约束（重复赋值报错） | 🚧 | 声明可用，但未强制只读 |
+| `traveller` 变量声明 / 时间旅行值 | ❌ | 需要变量历史栈运行时 |
+| 算术 `+ - * / % **` | ✅ | 语义对齐（int/float/string/bool 混合规则） |
+| 比较 `< <= > >= == !=` | ✅ | |
+| 逻辑 `&& \|\| and or !`、一元 `-` | ✅ | 不短路、真值规则对齐解释器 |
+| 流运算符 `<<` / 输入 `>>` | ❌ | stream 模块未接入 |
+| 运算符重载 | ❌ | |
+| `if/else if/else` | ✅ | |
+| `while` | ✅ | 循环 `else` ❌（见下） |
+| `for x in range(...)` | ✅ | 快照语义对齐 |
+| `for x in 数组 / 字符串 / 字典键` | ✅ | `aotSeqSnapshot` |
+| `for` / `while` 的 `else` 分支 | ❌ | 编译期报错 |
+| `break` / `continue` | ✅ | |
+| 顶层命名 `fn` 声明与递归 | ✅ | |
+| 匿名函数 / 嵌套函数 / 闭包（含闭包捕获） | ❌ | 编译期报错（当前最大缺口之一） |
+| 函数隐式返回值 | 🚧 | 最后一条为表达式语句时可对齐；控制结构结尾可能与解释器不同 |
+| 函数 `else` 分支（`fn f() {...} else {...}`） | ❌ | |
+| 函数返回类型 / 参数类型标注、C 风格 typed 函数 | ❌ | |
+| 重载 / 泛型 | ❌ | |
+| 把函数当值传递 / 调用变量里的函数 | ❌ | |
+| 类 `class` / 继承 / 方法 / `this` / `super` / 接口 / 泛型特化 | ❌ | |
+| 实例属性访问、实例方法调用 | ❌ | |
+| `new` 实例化 | ❌ | |
+| `try/catch/finally`、`throw` | ❌ | |
+| `match` | ❌ | |
+| `transaction` | ❌ | |
+| `import` / `export` / 本地模块 | ❌ | |
+| 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
+| 数组切片表达式 `a[low:upper]` | ❌ | |
+| 字符串：下标（rune）、`+`、与数字拼接、`* int`、比较 | ✅ | |
+| 字典：下标读（缺省 nil）、下标写、`len`、`for k in d` | ✅ | |
+| 字典键类型/哈希算法（INTEGER/FLOAT/STRING/BOOLEAN，与解释器一致） | ✅ | `aotHashKeyOf` 镜像 object.HashKey |
+| 字典 / 数组 `Inspect` 格式（打印形式） | ✅ | 元素顺序按 Go map 随机，解释器同样随机 |
+| `bool(x)` / `!` / `if` 真值规则（0 为真、空字符串为真） | ✅ | 与解释器 isTruthy/logicalTruthy 对齐 |
+| 环境作用域：块与函数同一 env、for 循环每轮 loopEnv | ✅ | 循环体 let 在 Go 每轮重新声明 |
+| 变量历史栈 / `hp.rollback()` | ❌ | |
+| `withSnapshot(fn)` | ❌ | |
+| `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ❌ | 编译期报错 |
+| `timeline.commit()` / `undo()` | ❌ | |
+| `start()` 并发 / `close()` / 取消 | ❌ | |
+| `pp/`（如存在）等其他顶层语法 | ❓ | 待盘点（以 ast/parser 为准） |
+
+## 2. 内置函数
+
+| 内置 | 状态 |
+|---|---|
+| `print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `range` | ✅ |
+| `keys` `values` | ✅（本轮新增；仅 hash） |
+| `pop` `shift` `unshift` | ❌（仅方法版已支持，全局函数版待补） |
+| `input` `inputInt` `inputFloat` | ❌ |
+| `unique` `flatten` `zip` `enumerate` `sum` `product` | ❌ |
+| `random` `sleep` `now` `elapsed` | ❌ |
+| 其他内置（以 interpreter/builtins.go 为准） | ❓ 逐项核对 |
+
+## 3. 内置方法
+
+| 方法 | 状态 |
+|---|---|
+| string：`length upper lower trim contains split replace slice indexOf concat reverse join` | ✅ 全部 |
+| array：`length push pop shift unshift insert removeAt indexOf contains slice concat clear join reverse` | ✅ 全部（Go 语义对齐解释器，包括负索引行为差异） |
+| array 高阶方法：`map filter forEach reduce find` | ❌（需要函数值/闭包） |
+| hash：`length keys values has remove get` | ✅ 全部 |
+| traveller / UI / FFI / timeline 的方法 | ❌ |
+
+## 4. 标准库模块（import）
+
+| 模块 | 状态 | 说明 |
+|---|---|---|
+| `json` | ❌ | 需要生成程序嵌入 JSON 实现 |
+| `crypto` | ❌ | |
+| `fs` | ❌ | |
+| `requests` | ❌ | |
+| `os` | ❌ | |
+| `math` | ❌ | |
+| `process` | ❌ | |
+| `stream` | ❌ | 含 `<<` / `>>` |
+| `test` | ❌ | |
+| `ui` | ❌ | |
+| `server` | ❌ | |
+| `ffi` | ❌ | 本身也依赖运行时 |
+
+## 5. 非语言 / CLI 特性（不作为必须对齐项）
+
+| 功能 | 说明 |
+|---|---|
+| `chpp record` / `replay` 确定性回放 | CLI 工具能力，不是语言语义；AOT 暂不需要 |
+| `chpp run --profile` / `--debug` | CLI 调试能力；AOT 暂不需要 |
+| 解释器 `--version` 等 | 不适用 |
+
+## 6. 当前优先顺序建议（每轮挑一个）
+
+1. 大整数 / 大浮点（`big int`/`big float` 及字面量、运算、类型标注）——影响数字语义完整性
+2. 剩余内置函数（pop/shift/unshift/unique/flatten/zip/enumerate/sum/product/random/sleep/now/elapsed/input）
+3. 数组切片表达式 `a[low:upper]`、`for/while ... else`
+4. `try/catch/finally/throw`、`match`
+5. 闭包 / 匿名函数 / 嵌套函数（需要函数值与捕获环境）→ 解锁 `map/filter/...`
+6. 类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载
+7. 模块 import（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
+8. 时间旅行（`traveller`、`hp.rollback()`、`withSnapshot`、方法、`timeline`）
+9. 并发（`start/close`）
+10. 其它边界语义（const 只读、函数隐式返回、类型标注/重载/泛型函数等）
+
+> 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

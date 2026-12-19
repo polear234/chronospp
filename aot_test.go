@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"chronospp/interpreter"
 	"chronospp/lexer"
 	"chronospp/parser"
 )
@@ -29,12 +30,11 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"字典字面量", `let d = {"a": 1}`, "字典"},
 		{"嵌套函数", "fn f(n) {\n  fn g() { return n }\n  return g()\n}", "嵌套函数"},
-		{"类型标注", `let dict d = {}`, "类型标注"},
+		{"不支持的类型标注", `let big int x = 1`, "类型标注"},
 		{"traveller", `let traveller x = 1`, "traveller"},
 		{"import", `import "json"`, "不支持"},
-		{"方法调用", `let x = "a".upper()`, "方法调用"},
+		{"高阶方法", `let x = [1].map(1)`, "map"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片", `let a = [1, 2, 3]
 let b = a[0:2]`, "切片"},
@@ -121,7 +121,7 @@ print("sum:", s)
 func TestAOTCommandUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let d = {\"a\": 1}\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let big int x = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad.exe")
@@ -135,5 +135,34 @@ func TestAOTCommandUnsupported(t *testing.T) {
 	}
 	if _, err := os.Stat(outPath); err == nil {
 		t.Errorf("失败时不应产出可执行文件")
+	}
+}
+
+// TestAOTParityDictTypesMethods 用同一份示例脚本对比解释器与 AOT 产物的输出。
+// 覆盖：字典字面量/类型标注/for-in 字典键/keys/values/哈希方法/字符串方法/数组方法/零值声明。
+func TestAOTParityDictTypesMethods(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	srcPath := filepath.Join("examples", "aot_dict_demo.chpp")
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "aot_dict_demo.exe")
+	var stdout, stderr bytes.Buffer
+	if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdAOT failed code=%d stderr=%s", code, stderr.String())
+	}
+	out, err := exec.Command(outPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run aot binary: %v\n%s", err, out)
+	}
+	if string(out) != interpOut.String() {
+		t.Errorf("AOT output differs from interpreter:\n--- interp ---\n%s\n--- aot ---\n%s", interpOut.String(), string(out))
 	}
 }

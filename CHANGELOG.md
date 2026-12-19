@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— AOT 第 2 轮：字典、类型标注、内置方法、功能对齐清单
+
+`chpp aot` 子集继续扩充（对应「AOT 支持全部 Chronospp 功能」每日推进的第 1 步）：
+
+- **字典（hash）**：`{"a": 1}` 字面量、`make dict d = {}`、下标读写（缺省 nil）、
+  `len`、`for k in d`（迭代键）、`keys(d)` / `values(d)`；
+  哈希键算法镜像解释器 `object.HashKey`（INTEGER/FLOAT/STRING/BOOLEAN 分桶）；
+  `Inspect` 格式 `{k: v, ...}`
+- **类型标注**：`let int x = ...` / `make dict d = {}` 支持 `int/float/string/bool/array/dict`，
+  含隐式转换（string→int/float、int→float）与类型不匹配报错；支持零值声明 `make int x`
+- **方法调用**：字符串 `length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`、
+  数组 `length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`、
+  字典 `length/keys/values/has/remove/get` 全部通过 `aotMethod` 运行时分发；
+  高阶方法 `map/filter/forEach/reduce/find` 及 traveller/UI/FFI 方法在编译期报错
+- **for-in 快照**：循环开始时对数组/字符串/字典键做快照（对齐解释器），字典键不因 map 随机顺序而抖动
+- 新增 `docs/AOT_PARITY.md`：逐项功能对齐清单（✅/🚧/❌）与优先顺序；docs/AOT.md 链接过去
+- 新增 `examples/aot_dict_demo.chpp`；新增 `TestAOTParityDictTypesMethods` 对比解释器与 AOT 输出
+- `TestAOTRejectsUnsupported` 更新：类型标注改为拒绝 `big int`、高阶方法 `map`；字典/方法调用不再拒绝
+
 ## 未发布 —— 子集 AOT：`chpp aot` 转译成 Go 并编译成原生程序（实验性）
 
 新增命令 `chpp aot <file.chpp> [-o out] [--emit-go out.go]`：把 Chronospp 的一个

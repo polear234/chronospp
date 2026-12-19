@@ -46,6 +46,21 @@ var aotBuiltinHelpers = map[string]string{
 	"pow":     "aotBPow",
 	"push":    "aotBPush",
 	"range":   "aotBRange",
+	"keys":    "aotBKeys",
+	"values":  "aotBValues",
+}
+
+// aotSupportedTypes 支持类型标注（let/make）的类型名。
+var aotSupportedTypes = map[string]bool{
+	"int": true, "float": true, "string": true, "bool": true, "array": true, "dict": true,
+}
+
+// aotUnsupportedMethods 有些方法名依赖函数值/实例/时间旅行/UI/FFI，编译期直接拒绝。
+var aotUnsupportedMethods = map[string]bool{
+	"map": true, "filter": true, "forEach": true, "reduce": true, "find": true,
+	"rollback": true, "history": true, "at": true, "changes": true, "step": true, "reset": true,
+	"update": true, "set": true, "id": true, "call": true, "declare": true,
+	"commit": true, "undo": true,
 }
 
 const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输出.go>]
@@ -54,12 +69,13 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
 产物运行时不需要 chpp 解释器。
 
 支持的子集（v1，实验性）：
-  - 类型：int64、float64、string、bool、nil、数组（[]）
-  - 变量：let/make/const（不处理类型标注）
-  - 控制流：if/else、while、for x in range(...) / 数组 / 字符串、break、continue
+  - 类型：int64、float64、string、bool、nil、数组（[]）、字典（hash）
+  - 变量：let/make/const，支持类型标注（int/float/string/bool/array/dict）与零值声明
+  - 控制流：if/else、while、for x in range(...) / 数组 / 字符串 / 字典键、break、continue
   - 函数：顶层命名 fn（不支持闭包/匿名函数/嵌套函数）、递归
-  - 内置：print/println/str/int/float/bool/len/abs/min/max/floor/ceil/round/sqrt/pow/type/push/range
-  - 不支持：import、类、字典、try/throw、match、事务、traveller/时间旅行、方法调用等
+  - 内置：print/println/str/int/float/bool/len/abs/min/max/floor/ceil/round/sqrt/pow/type/push/range/keys/values
+  - 方法：string/array/hash 的内置方法（upper/lower/trim/split/.../keys/get/has/...）
+  - 不支持：import、类、闭包、try/throw、match、事务、traveller/时间旅行、高阶方法等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -540,21 +556,30 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		if st.IsTraveller {
 			return &aotError{line: aotNodeLine(st), msg: "AOT 不支持 traveller 变量"}
 		}
-		if st.VarType != "" {
+		if st.VarType != "" && !aotSupportedTypes[st.VarType] {
 			return &aotError{line: aotNodeLine(st), msg: "AOT 暂不支持类型标注（" + st.VarType + "）"}
-		}
-		if st.Value == nil {
-			return &aotError{line: aotNodeLine(st), msg: "AOT 不支持无初值的声明（" + st.Name.Value + "）"}
 		}
 		goVar, ok := g.lookupVar(st.Name.Value)
 		if !ok {
 			return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的变量 " + st.Name.Value}
 		}
+		if st.Value == nil {
+			if st.VarType == "" {
+				return &aotError{line: aotNodeLine(st), msg: "AOT 不支持无初值且无类型标注的声明（" + st.Name.Value + "）"}
+			}
+			g.line("%s = aotZeroValue(%q)", goVar, st.VarType)
+			g.line("_res = nil")
+			return nil
+		}
 		val, err := g.emitExpr(st.Value)
 		if err != nil {
 			return err
 		}
-		g.line("%s = %s", goVar, val)
+		if st.VarType != "" {
+			g.line("%s = aotCheckType(%q, %s)", goVar, st.VarType, val)
+		} else {
+			g.line("%s = %s", goVar, val)
+		}
 		g.line("_res = nil")
 		return nil
 	case *ast.ConstStatement:
@@ -693,7 +718,7 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	g.line("_res = nil")
 	g.line("{")
 	g.indent++
-	g.line("%s := %s", seqVar, seqExpr)
+	g.line("%s := aotSeqSnapshot(%s)", seqVar, seqExpr)
 	g.line("%s := aotSeqLen(%s)", nVar, seqVar)
 
 	g.pushScope()
@@ -874,7 +899,19 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 	case *ast.BigIntLiteral:
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持超大整数（big int）字面量"}
 	case *ast.HashLiteral:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持字典字面量 {}"}
+		pairs := make([]string, 0, len(x.Pairs))
+		for k, v := range x.Pairs {
+			ks, err := g.emitExpr(k)
+			if err != nil {
+				return "", err
+			}
+			vs, err := g.emitExpr(v)
+			if err != nil {
+				return "", err
+			}
+			pairs = append(pairs, "aotHashPairNew("+ks+", "+vs+")")
+		}
+		return "aotNewHash(" + strings.Join(pairs, ", ") + ")", nil
 	case *ast.IfExpression:
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 只支持把 if 当语句使用（不能作表达式值）"}
 	case *ast.WhileExpression:
@@ -886,7 +923,23 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 	case *ast.FunctionLiteral:
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持匿名函数/闭包"}
 	case *ast.MethodCallExpression:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持方法调用"}
+		if aotUnsupportedMethods[x.Method] {
+			return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持方法 " + x.Method + "()（依赖函数值/时间旅行/UI/FFI）"}
+		}
+		obj, err := g.emitExpr(x.Object)
+		if err != nil {
+			return "", err
+		}
+		parts := make([]string, 0, len(x.Arguments)+2)
+		parts = append(parts, obj, strconv.Quote(x.Method))
+		for _, a := range x.Arguments {
+			v, err := g.emitExpr(a)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, v)
+		}
+		return "aotMethod(" + strings.Join(parts, ", ") + ")", nil
 	case *ast.PropertyExpression:
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持属性访问"}
 	case *ast.ClassLiteral:

@@ -6,6 +6,59 @@
 
 ---
 
+## 2026-12-19（第四轮）AOT 功能对齐第 1 步：字典 + 类型标注 + 内置方法 + 对齐清单
+
+**目标**（用户新长期要求）：每天推进 `chpp aot`，直到支持目前 Chronospp 解释器的全部功能。
+本轮先建立功能对齐清单，并补上字典 / 类型标注 / 内置方法这一批缺口。
+
+**做了什么**
+
+- 新增 `docs/AOT_PARITY.md`：按「语法/构造、内置函数、内置方法、标准库模块、CLI 特性」逐项列
+  状态（✅/🚧/❌）与下一步优先顺序，`docs/AOT.md` 链接过去。后续每轮更新它。
+- **字典（hash）**（aot_runtime.txt + aot.go）：
+  - 运行时：`aotHash`（map[aotHashKey]aotHashPair，键算法镜像解释器 object.HashKey：
+    INTEGER uint64(v)、FLOAT uint64(v)、STRING h*31+byte、BOOLEAN 0/1），
+    `aotNewHash` / `aotHashPairNew`，`aotInspect` 输出 `{k: v, ...}`，type() 返回 `HASH`
+  - 下标读/写走 `aotIndexGet` / `aotIndexSet` 新增 `*aotHash` 分支（读缺失返回 nil）
+  - `len` / `bool` / `keys(d)` / `values(d)` 支持 hash
+  - `for k in d` 迭代键：新增 `aotSeqSnapshot` 在循环开始时对数组/字符串/字典键做快照
+    （对齐解释器在循环开始时收集元素；字典键顺序稳定在本次循环内）
+  - 等值比较：hash 用指针相等（对齐 objectsEqual）
+- **类型标注**：`let ·/make int|float|string|bool|array|dict x = ...`：
+  - `aotCheckType(target, v)`：string→int/float 解析、float→int 截断、int→float，
+    失败报 `type mismatch: declared X, got TYPE`（对齐 coerceToType/checkVarType）
+  - 无初值声明 `make int x` → `aotZeroValue`（对齐 zeroValueOfType）
+  - 不支持的标注（big int/big float/自定义类型）编译期报错
+- **方法调用**：`aotMethod(obj, name, args...)` 分派
+  - 字符串 12 个：length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join
+  - 数组 14 个：length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse
+  - 字典 6 个：length/keys/values/has/remove/get
+  - 高阶方法 map/filter/forEach/reduce/find 与 rollback/history/at/changes/step/reset/UI/FFI 方法
+    仍编译期报错（`aotUnsupportedMethods`）
+  - 各方法语义逐条照 interpreter/builtins.go 的 stringMethods/arrayMethods/hashMethods 实现
+- **测试**：
+  - 新增 `TestAOTParityDictTypesMethods`：用 examples/aot_dict_demo.chpp 同时跑解释器（runFile +
+    interpreter.SetOutput 捕获）与 AOT 产物，断言 stdout 完全一致
+  - `TestAOTRejectsUnsupported` 更新：移除已支持的「字典字面量」「方法调用」用例；
+    新增「不支持的类型标注(`let big int x = 1`)」「高阶方法([1].map(1))」
+  - `TestAOTCommandUnsupported` 改用 `let big int x = 1` 作为不支持脚本
+- 新增 `examples/aot_dict_demo.chpp`（字典、类型标注、零值声明、for-in 字典、keys/values、方法）
+- 文档：`docs/AOT.md` 支持表与「不支持」清单更新；`CHANGELOG.md` 顶部新增条目
+
+**验证**
+
+- `go build -o chpp.exe .`、`go vet ./...`、`go test ./...` 全绿（chronospp 6.07s）
+- `examples/aot_dict_demo.chpp`：`chpp run` 与 `chpp aot` 产物输出逐行一致（12 行）
+- 字典测试脚本：索引缺失→nil、has/get/remove/len、for-in 键、类型标注 INT/FLOAT 均与解释器一致
+
+**下轮建议**
+
+按 docs/AOT_PARITY.md 第 6 节顺序：大整数/大浮点 → 剩余内置函数（pop/shift/unshift/unique/flatten/
+zip/enumerate/sum/product/random/sleep/now/elapsed/input）→ 切片/循环 else → try/catch/match →
+闭包/匿名函数（解锁 map/filter/...）→ 类 → 模块 → 时间旅行 → 并发。
+
+---
+
 ## 2026-12-19（第三轮）子集 AOT：`chpp aot` 把脚本转译成 Go 再编译成原生程序
 
 **背景**

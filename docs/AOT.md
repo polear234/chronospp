@@ -22,26 +22,30 @@ chpp aot --help
 
 | 类别 | 支持 |
 |---|---|
-| 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]` |
-| 变量 | `let` / `make` / `const`（**不处理类型标注**，如 `make int x = 1` 会被拒绝） |
+| 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]`、**字典 `{...}`（2026-12-19 新增）**；大整数/大浮点 ❌ |
+| 变量 | `let` / `make` / `const`，**支持类型标注**（int/float/string/bool/array/dict，含隐式转换与零值声明 `make int x`，2026-12-19 新增） |
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
-| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串`、`break`、`continue` |
-| 函数 | 顶层命名 `fn name(...) {...}`、递归；**不支持匿名函数/闭包/嵌套函数/重载** |
-| 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len` |
-| 内置 | `print` `println` `str` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `range` |
+| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`；循环 `else` ❌ |
+| 函数 | 顶层命名 `fn name(...) {...}`、递归；**不支持匿名函数/闭包/嵌套函数/重载/泛型/返回类型标注** |
+| 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）；高阶方法 map/filter/... ❌；切片表达式 `a[0:2]` ❌ |
+| 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
+| 内置 | `print` `println` `str` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `range` `keys` `values`；其余内置 ❌ |
+| 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等，2026-12-19 新增）；高阶方法和 traveller/UI/FFI 方法 ❌ |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
 
 **不支持**（编译期报错）：
 
 - `import` / 模块 / `export`
-- 字典 `{...}`（包括 `make dict d = {}` 这种带类型标注的声明）
-- 类、接口、`new`、`this`、`super`、方法调用、属性访问
-- 匿名函数、闭包、嵌套 `fn`、重载、泛型
+- 类、接口、`new`、`this`、`super`、属性访问、实例方法调用
+- 匿名函数、闭包、嵌套 `fn`、重载、泛型、函数返回类型标注、参数类型标注
 - `try/catch`、`throw`、`match`、`transaction`
 - 切片 `a[0:2]`
 - `traveller`、时间旅行、`start()` 并发、`withSnapshot`
-- 类型标注（`let int x = ...`）、返回类型标注
+- 高阶方法 `map/filter/forEach/reduce/find`、`rollback()` 等方法
+- 大整数/大浮点（`big int`/`big float`/`long`/`double` 字面量与标注）
 - 把函数当值传递
+
+> 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。
 
 ## 语义说明
 

@@ -1,0 +1,35 @@
+// 字典 / 类型标注 / 内置方法 的 AOT 演示
+// 同一份脚本用 `chpp run` 与 `chpp aot` 编译后的产物运行，输出应一致。
+let dict memo = {}
+memo["a"] = 1
+memo["b"] = 2
+print(memo["a"], memo["b"], memo["missing"], len(memo))
+print(memo.has("a"), memo.has("z"), memo.get("z", -1))
+print(memo.remove("a"), memo.has("a"), len(memo))
+print(type(memo))
+
+let d = {"x": 10, "y": 20}
+let s = 0
+for k in d {
+    s = s + d[k]
+}
+print("sum =", s)
+print("keys/values len =", len(keys(d)), len(values(d)))
+
+let int i = 5
+i = i + 1
+print("i =", i, type(i))
+
+let arr = [1, 2, 3]
+print(arr.length(), arr.indexOf(2), arr.contains(3))
+print("hello".upper(), "  hi ".trim(), "a,b,c".split(","), "abc".reverse())
+print("a-b-c".join("+"), "index=", "hello".indexOf("ll"))
+arr.push(9)
+print("arr =", arr, "pop =", arr.pop())
+
+make float f
+make string str2
+make bool flg
+make array a2
+make dict h2
+print(f, type(f), "["+str2+"]", flg, len(a2), len(h2))
