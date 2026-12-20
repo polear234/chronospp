@@ -1,24 +1,69 @@
-//go:build !windows && !js
+//go:build (linux || darwin) && !js
 
 package main
 
-// AOT 生成的 ffi 平台层（非 Windows）：当前未接 purego（Linux/macOS 真实 FFI 待移植）。
-// 对齐解释器 Android 环境的不可用行为：ffi.load 报错、其它函数在模块层给出不可用错误。
+// AOT 生成的 ffi 平台层（Linux / macOS）：dlopen/dlsym/SyscallN 与浮点 ABI 通过 purego（与解释器
+// interpreter/builtin_ffi_unix.go 一致）。生成模块的 go.mod 会 require purego v0.8.3 并附 go.sum。
 
-import "errors"
-
-var errAotFfiUnsupported = errors.New("ffi 在 Android 环境不可用")
+import (
+	"github.com/ebitengine/purego"
+)
 
 func aotFfiDlopen(name string) (uintptr, error) {
-	return 0, errAotFfiUnsupported
+	return purego.Dlopen(name, purego.RTLD_NOW|purego.RTLD_GLOBAL)
 }
 
 func aotFfiDlsym(handle uintptr, name string) (uintptr, error) {
-	return 0, errAotFfiUnsupported
+	return purego.Dlsym(handle, name)
 }
 
 func aotFfiSyscallN(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr) {
-	return 0, 0, 0
+	return purego.SyscallN(fptr, args...)
+}
+
+// aotFfiUnixFloatCall 对齐解释器 ffiCallFloat（Unix purego 分支）：1 个或 2 个纯浮点参数用
+// purego.RegisterLibFunc 注册固定类型包装器调用；其它情况回退整数 ABI。
+func aotFfiUnixFloatCall(lib *aotFfiLib, sym uintptr, name string, args []any) any {
+	floatCount := 0
+	for _, a := range args {
+		if _, ok := a.(float64); ok {
+			floatCount++
+		}
+	}
+	if floatCount == 1 && len(args) == 1 {
+		var f func(float64) float64
+		purego.RegisterLibFunc(&f, lib.h, name)
+		if f == nil {
+			aotFail("ffi: " + name + " 注册失败")
+		}
+		fv := 0.0
+		if fl, ok := args[0].(float64); ok {
+			fv = fl
+		} else if i, ok := args[0].(int64); ok {
+			fv = float64(i)
+		}
+		return float64(f(fv))
+	}
+	if floatCount == 2 && len(args) == 2 {
+		var f func(float64, float64) float64
+		purego.RegisterLibFunc(&f, lib.h, name)
+		if f == nil {
+			aotFail("ffi: " + name + " 注册失败")
+		}
+		f0, f1 := 0.0, 0.0
+		if fl, ok := args[0].(float64); ok {
+			f0 = fl
+		} else if i, ok := args[0].(int64); ok {
+			f0 = float64(i)
+		}
+		if fl, ok := args[1].(float64); ok {
+			f1 = fl
+		} else if i, ok := args[1].(int64); ok {
+			f1 = float64(i)
+		}
+		return float64(f(f0, f1))
+	}
+	return aotFfiCallFloatFallback(sym, args)
 }
 
 func init() {
@@ -26,4 +71,5 @@ func init() {
 	aotFfiDlopenFn = aotFfiDlopen
 	aotFfiDlsymFn = aotFfiDlsym
 	aotFfiSyscallNFn = aotFfiSyscallN
+	aotFfiFloatABIFn = aotFfiUnixFloatCall
 }

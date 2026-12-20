@@ -42,6 +42,9 @@ var aotFfiWindowsSrc string
 //go:embed aot_ffi_unix.txt
 var aotFfiUnixSrc string
 
+//go:embed aot_ffi_other.txt
+var aotFfiOtherSrc string
+
 // aotBuiltinHelpers 内置函数名 → 生成代码里调用的运行时函数名。
 var aotBuiltinHelpers = map[string]string{
 	"print":        "aotBPrint",
@@ -144,7 +147,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 本地模块文件 import（相对/绝对 .chpp/.px、as 别名、嵌套 import）
   - 第三方包 import（~/.chronos/packages，支持 index.chpp / manifest.json / 子路径）
   - process 模块（Windows / Linux 实现：find/list/maps/readBytes/writeBytes/readInt/writeInt/readFloat/writeFloat/scanInt）
-  - ffi 模块（Windows 实现：load/ptr/str/deref/alloc、lib.call/declare/symbols；Linux/macOS 待接 purego）
+  - ffi 模块（Windows 已实现；Linux/macOS 走 purego（生成模块 require purego v0.8.3）：load/ptr/str/deref/alloc、lib.call/declare/symbols）
   - 不支持：任务内非 sleep 阻塞内建让出 GIL、UI 回调宿主触发等（process/ffi 模块的 Windows 实现已支持）
 
 选项：
@@ -283,7 +286,11 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: 写出 aot_ffi_unix.go 失败: %v\n", err)
 		return 1
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_windows.go"), []byte(aotProcessWindowsSrc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmpDir, "aot_ffi_other.go"), []byte(aotFfiOtherSrc), 0o644); err != nil {
+		fmt.Fprintf(stderr, "error: 写出 aot_ffi_other.go 失败: %v\n", err)
+		return 1
+	}
+		if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_windows.go"), []byte(aotProcessWindowsSrc), 0o644); err != nil {
 		fmt.Fprintf(stderr, "error: 写出 aot_process_windows.go 失败: %v\n", err)
 		return 1
 	}
@@ -295,11 +302,22 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: 写出 aot_process_other.go 失败: %v\n", err)
 		return 1
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte("module chpp_aot_main\n\ngo 1.21\n"), 0o644); err != nil {
+	goModSrc := "module chpp_aot_main\n\ngo 1.21\n"
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		goModSrc = "module chpp_aot_main\n\ngo 1.21\n\nrequire github.com/ebitengine/purego v0.8.3\n"
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte(goModSrc), 0o644); err != nil {
 		fmt.Fprintf(stderr, "error: 写出 go.mod 失败: %v\n", err)
 		return 1
 	}
-
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		goSumSrc := "github.com/ebitengine/purego v0.8.3 h1:K+0AjQp63JEZTEMZiwsI9g0+hAMNohwUOtY0RPGexmc=\ngithub.com/ebitengine/purego v0.8.3/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=\n"
+		if err := os.WriteFile(filepath.Join(tmpDir, "go.sum"), []byte(goSumSrc), 0o644); err != nil {
+			fmt.Fprintf(stderr, "error: 写出 go.sum 失败: %v\n", err)
+			return 1
+		}
+	}
+	
 	cmd := exec.Command(goBin, "build", "-trimpath", "-o", absOut, ".")
 	cmd.Dir = tmpDir
 	if out, err := cmd.CombinedOutput(); err != nil {

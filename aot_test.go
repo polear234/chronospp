@@ -318,6 +318,36 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// TestAOTParityFFIModuleUnix 对比 ffi 模块（Linux/macOS purego 平台层）：libm 单/双浮点参数调用
+// （sqrt/cos/pow → 浮点返回值）、libc strlen（字符串转 C 指针）、ffi.ptr/str/alloc/deref。
+// 仅 Linux 运行（CI Linux 验证；本机 Windows 只做交叉编译检查）。
+func TestAOTParityFFIModuleUnix(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("ffi purego 平台层端到端测试在 Linux 上运行")
+	}
+	src := `import "ffi"
+let m = ffi.load("libm.so.6")
+let r = m.call("sqrt", 16.0)
+print("sqrt:", r, type(r))
+let cs = m.call("cos", 0.0)
+print("cos:", type(cs))
+let pw = m.call("pow", 2.0, 3.0)
+print("pow:", type(pw), pw > 7.9, pw < 8.1)
+let c = ffi.load("libc.so.6")
+let p = ffi.ptr("hello")
+print("strlen:", c.call("strlen", p))
+print("str:", ffi.str(p), ffi.str(p, 3))
+let buf = ffi.alloc(8)
+print("alloc:", type(buf), ffi.deref(buf))
+`
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "ffi_linux.chpp")
+	if err := os.WriteFile(srcPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	aotCompareScript(t, srcPath)
+}
+
 // TestAOTParityFFIModuleWindows 对比 ffi 模块（Windows 实现）：load/ptr/str/deref/alloc、lib.call 整数 ABI、
 // declare/symbols、Windows 浮点注册失败行为与各类错误文案（不打印指针地址，避免进程地址差异）。
 // 仅 Windows 运行（Linux/macOS 的 AOT purego 集成尚未移植）。

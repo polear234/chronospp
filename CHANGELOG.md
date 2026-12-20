@@ -1,5 +1,22 @@
 # 更新日志
 
+## 未发布 —— AOT 第 37 轮：ffi 模块 Unix（Linux/macOS purego）实现
+
+- 平台层 `aot_ffi_unix.txt`（`(linux || darwin) && !js`）从不可用占位改为真实实现（与 interpreter/builtin_ffi_unix.go 一致）：
+  - `purego.Dlopen` / `purego.Dlsym` / `purego.SyscallN`
+  - 浮点 ABI：1 个或 2 个纯浮点参数用 `purego.RegisterLibFunc` 注册 `func(float64) float64` / `func(float64, float64) float64`
+    包装器调用（对齐解释器 ffiCallFloat Unix 分支）；其它情况回退整数 ABI（float64 按位传）
+- 运行时模板新增平台钩子 `aotFfiFloatABIFn`（非 nil 时 aotFfiDoCall 走平台浮点实现；nil → Windows 语义默认：
+  1/2 纯浮点报「ffi: NAME 注册失败」）；抽出 `aotFfiCallFloatFallback(sym,args)` 供 Windows 默认与 Unix 回退共用
+- 新平台文件 `aot_ffi_other.txt`（`!windows && !linux && !darwin && !js`）：其它 Unix 返回不可用错误（原 unix 占位内容）
+- cmdAOT：当 runtime.GOOS 为 linux/darwin 时，生成模块 go.mod 写 `require github.com/ebitengine/purego v0.8.3` 并写出 go.sum
+  （两条 hash 与仓库一致）；Windows 保持无依赖 go.mod；embed/write `aot_ffi_other.go`
+- 测试：新增 `TestAOTParityFFIModuleUnix`（仅 Linux 运行）：libm sqrt（单浮点）、cos、pow（双浮点）、libc strlen（字符串转 C 指针）、
+  ffi.ptr/str/alloc/deref；本机 Windows 用生成 main.go + aot_ffi_unix.go + purego go.mod/go.sum 做 GOOS=linux amd64 交叉编译通过
+  （端到端运行由 CI Linux 执行）
+- 文档：AOT_PARITY ffi Unix 行 🚧→✅（macOS 同路径未本机验证）；AOT.md 模块列表与不支持项、usage、LOG 同步
+- 仍未实现：start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
+
 ## 未发布 —— AOT 第 36 轮：ffi 模块（Windows 实现）
 
 - AOT ffi 模块（Windows 完整实现，对齐 `interpreter/builtin_ffi.go` + `builtin_ffi_windows.go`）：

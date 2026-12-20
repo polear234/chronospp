@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-21（第三十九轮）AOT 功能对齐：ffi 模块 Unix（purego）实现
+
+**做了什么**
+
+- 对照 interpreter/builtin_ffi_unix.go：purego.Dlopen/Dlsym/SyscallN；ffiCallFloat Unix 分支用 RegisterLibFunc 注册固定类型包装器
+- 运行时模板：新增 `aotFfiFloatABIFn` 钩子（平台 init 注册）；aotFfiDoCall 浮点分支优先平台钩子；分离
+  `aotFfiCallFloatFallback`（整数 ABI 回退，float64 按位），Windows 默认 aotFfiCallFloat 仅保留注册失败错误 + 回退调用
+- aot_ffi_unix.txt 改写为 purego 实现（linux||darwin）&&!js；原占位移入新 aot_ffi_other.txt（!windows&&!linux&&!darwin&&!js）
+- cmdAOT：linux/darwin 时生成模块 go.mod 追加 `require github.com/ebitengine/purego v0.8.3` 并写 go.sum（与仓库两条 hash 相同）；
+  Windows 保持无第三方依赖；embed/write aot_ffi_other.go
+- 验证：Windows 目标 FFI/process 测试仍通过；用 --emit-go 生成 main.go + aot_ffi_unix.go + purego 模块文件
+  GOOS=linux GOARCH=amd64 go build 交叉编译通过；新增 TestAOTParityFFIModuleUnix（仅 Linux 跑 libm/libc 端到端），CI Linux 验证
+- 文档：AOT_PARITY ffi Unix 行改 ✅、header/已完成；AOT.md 模块列表与说明；usage；CHANGELOG 同步
+
+**验证**
+
+- 本地 Windows：go build / go vet / go test ./... / wasm 全绿（Linux 端到端测试在 Windows 跳过）
+- 交叉编译：Linux ffi 生成程序 build 通过
+
+**下轮继续**
+
+剩余：start() 任务错误对象（错误值传播语义）、UI 回调宿主触发；随后读清单确认是否可发正式版。
+
+---
+
 ## 2026-12-21（第三十八轮）AOT 功能对齐：ffi 模块（Windows 实现）
 
 **做了什么**

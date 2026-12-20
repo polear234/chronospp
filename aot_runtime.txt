@@ -5921,6 +5921,7 @@ var aotFfiReady bool
 var aotFfiDlopenFn func(name string) (uintptr, error)
 var aotFfiDlsymFn func(handle uintptr, name string) (uintptr, error)
 var aotFfiSyscallNFn func(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr)
+var aotFfiFloatABIFn func(lib *aotFfiLib, sym uintptr, name string, args []any) any
 
 type aotFfiLib struct {
 	name  string
@@ -6127,6 +6128,11 @@ func aotFfiCallFloat(sym uintptr, name string, args []any) any {
 	if floatCount == 2 && len(args) == 2 {
 		aotFail("ffi: " + name + " 注册失败")
 	}
+	return aotFfiCallFloatFallback(sym, args)
+}
+
+// aotFfiCallFloatFallback 浮点参数回退到整数 ABI（float64 按位传）。
+func aotFfiCallFloatFallback(sym uintptr, args []any) any {
 	rawArgs := make([]uintptr, len(args))
 	for i, a := range args {
 		switch v := a.(type) {
@@ -6162,6 +6168,9 @@ func aotFfiDoCall(lib *aotFfiLib, args []any) any {
 		aotFail(fmt.Sprintf("ffi: 符号 %q 未找到: %v", fnName, err))
 	}
 	if aotFfiHasFloat(fnArgs) {
+		if aotFfiFloatABIFn != nil {
+			return aotFfiFloatABIFn(lib, sym, fnName, fnArgs)
+		}
 		return aotFfiCallFloat(sym, fnName, fnArgs)
 	}
 	return aotFfiCallInt(sym, fnArgs)
