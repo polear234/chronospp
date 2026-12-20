@@ -27,6 +27,7 @@ chpp aot --help
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
 | 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、`while/for ... else`；函数 `else` ❌ |
 | 异常 | **`try/catch/finally`、`throw`**：catch 变量是错误消息字符串；运行时错误（如除零、类型不匹配）也能被捕获；finally 总执行、其错误优先、finally 里的 `return` 被忽略；`break`/`continue`/`return` 穿过 try 时 finally 先执行 |
+| match 表达式分支逃逸 | 分支里的 `return`/`break`/`continue` 产出 `RETURN_VALUE`/`BREAK`/`CONTINUE` 值对象并立即结束分支（对齐解释器）；`return` 包装使函数隐式返回值在边界解一层 ReturnValue；显式 `return x` 的包装与边界解包互相抵消（调用者拿到 x 本身）；`break`/`continue` 在 match 内不打断外层循环（目标循环在 match 内时仍正常）；函数/闭包/方法体内的 return 不受影响。运行时类型 `*aotReturnValue`/`*aotBreakValue`/`*aotContinueValue` |
 | 匹配 | **`match (v) { case x: { ... } default: { ... } }`**：按解释器的 `objectsEqual` 严格匹配（int 与 float 不相等）；可作语句或表达式；表达式形式里分支内的 `return`/`break`/`continue`/`let` 暂编译期拒绝（语句形式完整支持） |
 | 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛；切片赋值不支持） |
 | 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；参数类型标注（`fn f(int a, string s)`：调用时隐式转换 + 类型检查，失败可被 catch，文案对齐 `checkFunctionArgs`）、返回类型标注 C 风格函数（`int add(int a, int b) { ... }`：所有 return 出口 `aotFuncResultCheck` 隐式转换 + 检查，`void` 不允许非 nil 返回值，`any` 跳过；含显式 return / try 内 return / 循环内 return / 末尾隐式返回值，文案对齐）、泛型函数 `fn id<T>(x)`（解释器忽略类型参数，AOT 同样忽略）、参数个数错误为运行时错误（参数先求值）；顶层函数重载（同名 `fn` 带类型标注的定义按签名登记、精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法/for/catch 内部环境走普通绑定，对齐解释器） |
@@ -55,7 +56,7 @@ chpp aot --help
 - `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL、任务内错误对象的完整传播语义（见下方 start 行）
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - 顶层 `let` 变量与顶层函数同名（局部变量/参数/循环变量/catch 变量遮蔽函数名已支持；嵌套函数重载已支持）
-- `match` 表达式分支里的 `return`/`break`/`continue`（编译期报错，可改成语句形式；分支里的 let/const 已支持）
+- （match 表达式分支里的 let/const、return/break/continue 均已支持，见下方 match 行）
 - 无（遮蔽内置名已支持；见下表）
 
 > 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。

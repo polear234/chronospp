@@ -340,6 +340,12 @@ func aotTypeName(v any) string {
 		return "ERROR"
 	case *aotCancelSignal:
 		return "CANCEL"
+	case *aotReturnValue:
+		return "RETURN_VALUE"
+	case *aotBreakValue:
+		return "BREAK"
+	case *aotContinueValue:
+		return "CONTINUE"
 	case *aotUiElement:
 		return "UI_ELEMENT"
 	case int64:
@@ -390,6 +396,15 @@ func aotInspect(v any) string {
 		return "ERROR: " + x.msg
 	case *aotCancelSignal:
 		return "<canceled>"
+	case *aotReturnValue:
+		if x.v == nil {
+			return "nil"
+		}
+		return aotInspect(x.v)
+	case *aotBreakValue:
+		return "break"
+	case *aotContinueValue:
+		return "continue"
 	case *aotUiElement:
 		return "<ui " + x.Tag + " id=" + x.ElemID + ">"
 	case int64:
@@ -5675,4 +5690,24 @@ func aotGILReleaseRestore() func() {
 		aotCurOut = savedOut
 		aotCurCancel = savedCancel
 	}
+}
+// ── match 表达式分支里的 return/break/continue 控制值（对齐解释器 ReturnValue/Break/Continue 对象）──
+
+type aotReturnValue struct{ v any }
+type aotBreakValue struct{}
+type aotContinueValue struct{}
+
+func aotNewReturnValue(v any) any {
+	return &aotReturnValue{v: v}
+}
+
+func aotNewBreakValue() any   { return &aotBreakValue{} }
+func aotNewContinueValue() any { return &aotContinueValue{} }
+
+// aotUnwrapReturnVal 在函数/方法返回边界解开一层 ReturnValue（对齐 unwrapReturnValue）。
+func aotUnwrapReturnVal(v any) any {
+	if rv, ok := v.(*aotReturnValue); ok {
+		return rv.v
+	}
+	return v
 }

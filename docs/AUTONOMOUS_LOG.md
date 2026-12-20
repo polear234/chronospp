@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-21（第三十轮）AOT 功能对齐：match 表达式分支逃逸控制流
+
+**做了什么**
+
+- 探针确认解释器语义：match 表达式分支内 return 产出 ReturnValue 值对象（type RETURN_VALUE、Inspect=内层值）且分支立即结束；
+  match 作为函数隐式结果时函数边界解一层 ReturnValue（g(1)=7）；`return match(...)` 的 return 包装与边界解包互相抵消；
+  分支内 break/continue 产出 BREAK/CONTINUE 值对象（type/Inspect "break"/"continue"），不打断外层 for/while；
+  match 语句形式里 return 照常返回函数
+- 运行时（aot_runtime.txt）：aotReturnValue/aotBreakValue/aotContinueValue + aotNew* + aotUnwrapReturnVal；aotTypeName/aotInspect 分支
+- 生成器（aot.go）：
+  - aotGen.matchBranch/matchLoopBase；emitMatchExpr 分支内保存/设置并恢复，emitStmts 传 inFunc=true（允许 return）
+  - emitReturn：matchBranch>0 时产出 ReturnValue 包装并直接 `return _res`（try flow 时写入 flow 返回码 1 的 ctrl 值）
+  - emitLoopJump：matchBranch>0 且 loopDepth<=matchLoopBase（目标循环在 match 外部）时产出 BREAK/CONTINUE 包装并返回；否则普通
+  - retCheck 统一解一层 ReturnValue；新增 retCheckNoUnwrap 用于显式 return（抵消包装）；genMethodBody 末尾也走 retCheck("_res")
+  - genFunction/genClosureBody/genMethodBody 生成时重置 matchBranch/matchLoopBase，defer 恢复
+  - 移除 emitMatchExpr 的开头拒绝检查；TestAOTRejectsUnsupported 移除 "match 表达式里的 return" 用例
+- 首次对比差异：匿名函数里 `let p = match(...); return p` 解释器返回 RETURN_VALUE 而 AOT 返回内层值 → 定位为显式 return
+  不应再解包（解释器 return 包装+边界解包抵消），拆分 retCheckNoUnwrap 后一致
+- 示例/测试：examples/aot_match_escape_demo.chpp（61 行，合并两份探针）、TestAOTParityMatchExprEscapes
+- 顺带发现（未纳入本轮）：解释器支持数组 `+` 拼接，AOT 报 type mismatch: ARRAY + ARRAY；下轮处理
+- docs/AOT.md（新增 match 表达式分支逃逸行、去掉不支持项）、docs/AOT_PARITY.md（match 行 ✅、删除 ❌ 行、头部/已完成更新）、
+  CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、本地模块文件、顶层 let 与顶层函数同名、错误堆栈帧、数组 + 数组/字典拼接、UI 回调宿主触发等。
+
+---
+
 ## 2026-12-21（第二十九轮）AOT 功能对齐：嵌套函数重载补齐（for 循环体 / 表达式位置）
 
 **做了什么**

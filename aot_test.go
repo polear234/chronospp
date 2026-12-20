@@ -41,7 +41,6 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
-		{"match 表达式里的 return", "fn f(v) {\n  let x = match (v) { case 1: { return 1 } default: { 2 } }\n  return x\n}", "match 表达式"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -317,6 +316,12 @@ func TestAOTParityNestedOverloadsLoop(t *testing.T) {
 // TestAOTParityExports 对比 export 语句：export 表达式（隐式返回值）、export fn 命名函数、export 名单、函数体内 export。
 func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
+}
+
+// TestAOTParityMatchExprEscapes 对比 match 表达式分支内 return/break/continue：
+// 产出 ReturnValue/Break/Continue 值对象、分支立即以该值结束、函数边界解一层 ReturnValue、隐式/显式返回差异。
+func TestAOTParityMatchExprEscapes(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_match_escape_demo.chpp"))
 }
 
 // TestAOTParityMatchExprDecls 对比 match 表达式分支内 let/const：当前 env 定义并保留、嵌套 match、

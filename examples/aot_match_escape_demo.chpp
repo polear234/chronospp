@@ -1,0 +1,63 @@
+// match 表达式分支里的 return/break/continue：产出 ReturnValue/Break/Continue 值对象（type/str 对齐）、
+// 分支立即以该值结束；match 作为函数隐式/显式返回值时函数边界解一层 ReturnValue；
+// break/continue 在 match 内不打断外层循环；嵌套函数体内的 return 仍正常返回（AOT 与解释器输出一致）
+
+fn f(v) {
+    let x = match (v) { case 1: { return 1 } default: { 2 } }
+    return [x, type(x), str(x)]
+}
+print(f(1), f(2))
+fn g(v) { return match (v) { case 1: { return 7 } default: { 3 } } }
+print(g(1), g(2))
+fn h(v) {
+    match (v) { case 1: { return 11 } default: { 22 } }
+    return 99
+}
+print(h(1), h(2))
+let hits = ""
+for i in range(3) {
+    let y = match (i) { case 1: { break } default: { i } }
+    hits = hits + str(y) + "/" + type(y) + ";"
+}
+print("hits", hits)
+let cont = ""
+for i in range(3) {
+    let z = match (i) { case 1: { continue } default: { i * 10 } }
+    cont = cont + str(z) + "/" + type(z) + ";"
+}
+print("cont", cont)
+fn k(v) {
+    let w = 0
+    while w < 3 {
+        let r = match (w) { case 1: { break } default: { w } }
+        print("w", w, "r", r, type(r))
+        w = w + 1
+    }
+    return w
+}
+print("k", k(0))
+fn lam(v) {
+    let h = fn(int q) { let p = match (q) { case 1: { return "inner" } default: { "d" } }; return p }
+    return [h(v), type(h(v))]
+}
+print(lam(1), lam(2))
+fn hh(v) {
+    let p = match (v) { case 1: { return "inner" } default: { "d" } }
+    return p
+}
+print("hh:", hh(1), type(hh(1)))
+fn lam(v) {
+    let h = fn(q) { return hh(q) }
+    return [h(v), type(h(v))]
+}
+print("lam:", lam(1), lam(2))
+fn lam2(v) {
+    let h = fn(q) { let p = match (q) { case 1: { return "inner" } default: { "d" } }; return p }
+    return [h(v), type(h(v))]
+}
+print("lam2:", lam2(1), lam2(2))
+fn lam3(v) {
+    let h = fn(int q) { let p = match (q) { case 1: { return "inner" } default: { "d" } }; return p }
+    return [h(v), type(h(v))]
+}
+print("lam3:", lam3(1), lam3(2))

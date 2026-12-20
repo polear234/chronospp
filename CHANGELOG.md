@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— AOT 第 28 轮：match 表达式分支逃逸控制流
+
+- match 表达式分支里的 `return`/`break`/`continue` 按解释器语义产出值对象并作为 match 表达式结果：
+  - 运行时新增 `aotReturnValue`/`aotBreakValue`/`aotContinueValue`、`aotNewReturnValue`/`aotNewBreakValue`/`aotNewContinueValue`、
+    `aotUnwrapReturnVal`；type：RETURN_VALUE/BREAK/CONTINUE，Inspect：内层值 / break / continue
+  - 生成器：`matchBranch` + `matchLoopBase` 状态；emitMatchExpr 分支以 inFunc=true、保存/设置状态发射；
+    emitReturn 在分支模式下生成 `_res = aotNewReturnValue(val); return _res`（在 try 流程内则走 flow ctrl 值）；
+    emitLoopJump 在分支模式且目标循环在 match 外部（loopDepth <= matchLoopBase）时产出 BREAK/CONTINUE 值并立即返回 `_res`；
+    目标循环在 match 内部时仍正常 break/continue；函数/闭包/方法体生成时重置该状态
+  - 返回边界解包：`retCheck` 始终 `aotUnwrapReturnVal(...)`（隐式返回值/method/init 末尾解一层 ReturnValue）；
+    显式 return 走新的 `retCheckNoUnwrap`（解释器的 return 包装与边界解包互相抵消，调用者拿到原值）；
+    genMethodBody 末尾也改为 `retCheck("_res")`（解释器方法 applyFunction 同样 unwrap）
+  - 移除 emitMatchExpr 对 return/break/continue 的编译期拒绝；`TestAOTRejectsUnsupported` 移除该用例
+- 测试/示例：`examples/aot_match_escape_demo.chpp`、`TestAOTParityMatchExprEscapes`
+  （f(1)=[1,RETURN_VALUE,1]、g 直接 return match → 7、h(match 语句) → 11/99、for 内 break/continue 产出 BREAK/CONTINUE 且循环继续、
+  while 内 break 值、匿名函数双包装等；解释器与 AOT 输出逐行一致）
+- 顺带发现未纳入本轮：解释器 `+` 支持数组拼接，AOT 报 `type mismatch: ARRAY + ARRAY`（下轮处理）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
+
 ## 未发布 —— AOT 第 27 轮：嵌套函数重载补齐（for 循环体 / 表达式位置）
 
 - for 循环体：emitFor 在循环体发射期间压入 `aotLocalOver{env: loopEnv, names: ...}`，循环体内带类型标注的嵌套函数注册进

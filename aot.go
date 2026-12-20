@@ -121,7 +121,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 类型标注 any（不做类型检查）
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
   - export 语句（export 表达式 / export fn 定义函数 / export {a,b} 名单）
-  - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue、UI 回调宿主触发等
+  - match 表达式分支里的 let/const、return/break/continue（return 产出 RETURN_VALUE 值对象、break/continue 产出 BREAK/CONTINUE 值对象；函数边界解一层 ReturnValue）
+  - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、UI 回调宿主触发等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -339,6 +340,9 @@ type aotGen struct {
 	overDisp map[string]string
 	// 当前正在生成的函数 env 的局部重载函数名（按函数嵌套栈）
 	localOver []aotLocalOver
+	// match 表达式分支里的 return/break/continue 以值对象形式返回（对齐解释器 ReturnValue/Break/Continue 对象）
+	matchBranch    int
+	matchLoopBase  int
 }
 
 // aotLocalOver 记录一个函数 env（envGo）里那些作为命名函数语句定义、带类型标注参数的重载名。
@@ -1059,7 +1063,10 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	g.envStack = append(g.envStack, envGo)
 	g.retStack = append(g.retStack, aotRetInfo{typ: fl.ReturnType, name: aotFuncMsgName(fl)})
 	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNames(fl)})
+	savedMatchBranch, savedMatchBase := g.matchBranch, g.matchLoopBase
+	g.matchBranch, g.matchLoopBase = 0, 0
 	defer func() {
+		g.matchBranch, g.matchLoopBase = savedMatchBranch, savedMatchBase
 		g.localOver = g.localOver[:len(g.localOver)-1]
 		g.retStack = g.retStack[:len(g.retStack)-1]
 		g.envStack = g.envStack[:len(g.envStack)-1]
@@ -1189,7 +1196,10 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	g.envStack = append(g.envStack, envGo)
 	g.retStack = append(g.retStack, aotRetInfo{typ: fl.ReturnType, name: aotFuncMsgName(fl)})
 	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNames(fl)})
+	savedMatchBranch, savedMatchBase := g.matchBranch, g.matchLoopBase
+	g.matchBranch, g.matchLoopBase = 0, 0
 	defer func() {
+		g.matchBranch, g.matchLoopBase = savedMatchBranch, savedMatchBase
 		g.localOver = g.localOver[:len(g.localOver)-1]
 		g.retStack = g.retStack[:len(g.retStack)-1]
 		g.envStack = g.envStack[:len(g.envStack)-1]
@@ -1670,11 +1680,14 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
 	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNames(fl)})
+	savedMatchBranch, savedMatchBase := g.matchBranch, g.matchLoopBase
+	g.matchBranch, g.matchLoopBase = 0, 0
 	thisGo := g.newName("__this")
 	superGo := g.newName("__super")
 	g.thisStack = append(g.thisStack, thisGo)
 	g.superStack = append(g.superStack, superGo)
 	defer func() {
+		g.matchBranch, g.matchLoopBase = savedMatchBranch, savedMatchBase
 		g.localOver = g.localOver[:len(g.localOver)-1]
 		g.thisStack = g.thisStack[:len(g.thisStack)-1]
 		g.superStack = g.superStack[:len(g.superStack)-1]
@@ -1744,7 +1757,7 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 	if err := g.emitStmts(fl.Body.Statements, true, false); err != nil {
 		return err
 	}
-	g.line("return _res")
+	g.line("return %s", g.retCheck("_res"))
 	return nil
 }
 
@@ -2305,6 +2318,24 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 // emitReturn 在 try/catch 闭包里把 return 转成控制信号；在 finally 里只中止 finally 本身。
 // 有返回类型标注时，所有实际返回出口都经过 aotFuncResultCheck（隐式转换 + 检查，对齐 applyFunction）。
 func (g *aotGen) emitReturn(val string) {
+	if g.matchBranch > 0 {
+		// match 表达式分支里的 return：产出 ReturnValue 值对象（对齐解释器），由 IIFE 直接返回该值
+		wrapped := "aotNewReturnValue(" + val + ")"
+		if len(g.flows) > 0 {
+			f := g.flows[len(g.flows)-1]
+			if f.kind == "finally" {
+				g.line("return")
+				return
+			}
+			g.line("%s = 1", f.ctrlKind)
+			g.line("%s = %s", f.ctrlVal, wrapped)
+			g.line("return")
+			return
+		}
+		g.line("_res = %s", wrapped)
+		g.line("return _res")
+		return
+	}
 	if len(g.flows) > 0 {
 		f := g.flows[len(g.flows)-1]
 		if f.kind == "finally" {
@@ -2312,15 +2343,16 @@ func (g *aotGen) emitReturn(val string) {
 			return
 		}
 		g.line("%s = 1", f.ctrlKind)
-		g.line("%s = %s", f.ctrlVal, g.retCheck(val))
+		g.line("%s = %s", f.ctrlVal, g.retCheckNoUnwrap(val))
 		g.line("return")
 		return
 	}
-	g.line("return %s", g.retCheck(val))
+	g.line("return %s", g.retCheckNoUnwrap(val))
 }
 
-// retCheck 按当前函数的返回类型标注包装值；未标注时原样返回。
-func (g *aotGen) retCheck(val string) string {
+// retCheckNoUnwrap 用于显式 return：解释器里显式 return 的 ReturnValue 包装在函数边界被解开一层（互相抵消），
+// 调用者拿到的是 val 本身（只做返回类型检查，不再解包匹配表达式产出的值对象）。
+func (g *aotGen) retCheckNoUnwrap(val string) string {
 	if len(g.retStack) == 0 {
 		return val
 	}
@@ -2331,9 +2363,42 @@ func (g *aotGen) retCheck(val string) string {
 	return "aotFuncResultCheck(" + strconv.Quote(ri.typ) + ", " + strconv.Quote(ri.name) + ", " + val + ")"
 }
 
+// retCheck 按当前函数的返回类型标注包装值；未标注时原样返回。
+func (g *aotGen) retCheck(val string) string {
+	if len(g.retStack) == 0 {
+		return "aotUnwrapReturnVal(" + val + ")"
+	}
+	ri := g.retStack[len(g.retStack)-1]
+	if ri.typ == "" {
+		return "aotUnwrapReturnVal(" + val + ")"
+	}
+	return "aotFuncResultCheck(" + strconv.Quote(ri.typ) + ", " + strconv.Quote(ri.name) + ", aotUnwrapReturnVal(" + val + "))"
+}
+
 // emitLoopJump 处理 break/continue：若目标循环在当前 try 闭包内部就是普通 Go 语句，
 // 否则作为控制信号带出闭包。
 func (g *aotGen) emitLoopJump(kw string) {
+	if g.matchBranch > 0 && g.loopDepth <= g.matchLoopBase {
+		// match 表达式分支里的 break/continue（目标循环在 match 外或无循环）：产出 Break/Continue 值对象
+		wrapped := "aotNewBreakValue()"
+		if kw == "continue" {
+			wrapped = "aotNewContinueValue()"
+		}
+		if len(g.flows) > 0 {
+			f := g.flows[len(g.flows)-1]
+			if f.kind == "finally" {
+				g.line("return")
+				return
+			}
+			g.line("%s = 1", f.ctrlKind)
+			g.line("%s = %s", f.ctrlVal, wrapped)
+			g.line("return")
+			return
+		}
+		g.line("_res = %s", wrapped)
+		g.line("return _res")
+		return
+	}
 	if len(g.flows) > 0 {
 		f := g.flows[len(g.flows)-1]
 		if g.loopDepth <= f.loopBase {
@@ -2758,14 +2823,6 @@ func aotMatchExprHasDecls(stmts []ast.Statement, loopDepth int) bool {
 
 // emitMatchExpr 把 match 当作表达式：用闭包求值；分支里的逃逸控制流编译期拒绝。
 func (g *aotGen) emitMatchExpr(me *ast.MatchExpression) (string, error) {
-	for _, c := range me.Cases {
-		if c.Body != nil && aotHasEscapingControl(c.Body.Statements, 0) {
-			return "", &aotError{line: aotNodeLine(me), msg: "AOT: match 表达式分支里的 return/break/continue 暂不支持（可改成语句形式）"}
-		}
-	}
-	if me.Default != nil && aotHasEscapingControl(me.Default.Statements, 0) {
-		return "", &aotError{line: aotNodeLine(me), msg: "AOT: match 表达式分支里的 return/break/continue 暂不支持（可改成语句形式）"}
-	}
 	valExpr, err := g.emitExpr(me.Value)
 	if err != nil {
 		return "", err
@@ -2791,9 +2848,14 @@ func (g *aotGen) emitMatchExpr(me *ast.MatchExpression) (string, error) {
 				g.line("} else if aotObjectsEqual(%s, %s) {", mVar, cond)
 			}
 			g.indent++
-			if err := g.emitStmts(c.Body.Statements, false, false); err != nil {
+			savedMatchBranch, savedMatchBase := g.matchBranch, g.matchLoopBase
+			g.matchBranch++
+			g.matchLoopBase = g.loopDepth
+			if err := g.emitStmts(c.Body.Statements, true, false); err != nil {
+				g.matchBranch, g.matchLoopBase = savedMatchBranch, savedMatchBase
 				return err
 			}
+			g.matchBranch, g.matchLoopBase = savedMatchBranch, savedMatchBase
 			g.line("return _res")
 			g.indent--
 		}
@@ -2804,9 +2866,14 @@ func (g *aotGen) emitMatchExpr(me *ast.MatchExpression) (string, error) {
 				g.line("{")
 			}
 			g.indent++
-			if err := g.emitStmts(me.Default.Statements, false, false); err != nil {
+			savedMatchBranch, savedMatchBase := g.matchBranch, g.matchLoopBase
+			g.matchBranch++
+			g.matchLoopBase = g.loopDepth
+			if err := g.emitStmts(me.Default.Statements, true, false); err != nil {
+				g.matchBranch, g.matchLoopBase = savedMatchBranch, savedMatchBase
 				return err
 			}
+			g.matchBranch, g.matchLoopBase = savedMatchBranch, savedMatchBase
 			g.line("return _res")
 			g.indent--
 			opened = true
