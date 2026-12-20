@@ -1,0 +1,24 @@
+// close(fn) 取消运行中任务：while 循环每轮检查取消标记（任务返回 cancel 后的 partial 结果，与解释器一致）、
+// close 返回值 1/0、参数错误与多参数错误文案、任务 else 在取消后仍执行、sleep 任务让出 GIL 并行睡眠
+// （AOT 与解释器输出一致；任务用 GIL 互斥 + 每 1000 轮/阻塞 sleep 让出）
+
+fn notRunning() { return 1 }
+print("not running:", close(notRunning))
+try { close(42) } catch (e) { print("c42:", e) }
+try { close() } catch (e) { print("c0:", e) }
+try { close(notRunning, notRunning) } catch (e) { print("c2:", e) }
+fn longTask() {
+    let s = 0
+    let i = 0
+    while i < 1000000000 { s = s + i; i = i + 1 }
+    return s
+}
+fn killer() {
+    sleep(0.05)
+    return close(longTask)
+}
+let r = start(longTask(), killer()) else { print("TASK DONE") }
+print("r:", len(r), r[1], type(r[0]))
+let r3 = start(sleep(0.15), sleep(0.15))
+print("slept types:", type(r3[0]), type(r3[1]))
+print("end")

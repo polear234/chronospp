@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 21 轮：start() 任务 / prints(...) / startTime()）
+最后更新：2026-12-21（AOT 第 22 轮：close() 取消 + start() GIL 协作式让出）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -76,8 +76,8 @@
 | `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ✅ | `TestAOTParityTimeTravel`（属性 `.current/.value/.history/.changes/.step` 与字典属性代理也支持） |
 | `timeline.commit()` / `undo()` | ✅ | `TestAOTParityTimeTravel`（`Timeline(target)` 构造） |
 | `mark()` / `mark(name)` / `restore(mark)` / `diff(mark)`（当前 env 变量快照，含函数绑定） | ✅ | `TestAOTParityTimeTravel`（`MARK` 类型、`<mark name>` Inspect） |
-| `start()` 任务（函数参数、调用表达式参数延迟求值、结果数组按传入顺序、任务独立输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、参数错误/嵌套 start 文案） | 🚧 | `TestAOTParityStartTasks`；任务用互斥锁**串行**执行（sleep/IO 不让锁，wall-clock 并行不保证）；任务内抛错以 ERROR 值放进结果数组（Inspect 无堆栈行，错误对象传播细节可能与解释器不同） |
-| `close()` 取消运行中任务 | ❌ | 依赖任务真实并行抢占与循环取消检查（while/for 每 1000 轮让出 + Canceled 检查） |
+| `start()` 任务（函数参数、调用表达式参数延迟求值、结果数组按传入顺序、任务独立输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、参数错误/嵌套 start 文案；任务用共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文） | ✅ | `TestAOTParityStartTasks`；其它阻塞内建（requests/fs/process 等）暂不让出 GIL，wall-clock 并行度小于解释器；任务内抛错以 ERROR 值放进结果数组（Inspect 无堆栈行，错误对象传播细节可能与解释器不同） |
+| `close(fn)` 取消运行中任务（`while`/`for` 循环内响应取消标志：循环返回 CANCELED 值、跳过 else、后续语句继续；close 返回 1/0；`close()` 无参/多参、非函数参数错误文案对齐；任务 else 仍执行） | ✅ | `TestAOTParityCloseCancel` |
 | `pp/`（如存在）等其他顶层语法 | ❓ | 待盘点（以 ast/parser 为准） |
 
 ## 2. 内置函数
@@ -94,9 +94,9 @@
 | `assert` / `assertEq` / `assertThrows` 内置（断言失败报错、可被 catch，文案对齐） | ✅ | `TestAOTParityTestStream` |
 | `prints(...)` 函数调用形式（仅 `start()` 任务输出缓冲内有效，无换行；任务外报 identifier not found: prints） | ✅ | `TestAOTParityStartTasks` |
 | `withSnapshot` `mark` `restore` `diff` `Timeline`（evalCall 特判） | ✅ `TestAOTParityTimeTravel` |
-| `start`（evalCall 特判） | ✅ 部分（任务串行、无 close，见并发行） | `TestAOTParityStartTasks` |
+| `start`（evalCall 特判） | ✅ | `TestAOTParityStartTasks` |
 | `startTime()` / `startTime(n)`（最近一次 start 总耗时与第 n 个任务耗时，参数/越界错误文案对齐） | ✅ | `TestAOTParityStartTasks` |
-| `close`（evalCall 特判） | ❌ | |
+| `close`（evalCall 特判：取消运行中任务） | ✅ | `TestAOTParityCloseCancel` |
 | 其他内置（以 interpreter/builtins.go 为准） | ✅ 全部覆盖（builtins.go 30 个全局内置已全支持） |
 
 ## 3. 内置方法
@@ -141,6 +141,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（match 表达式分支的逃逸控制流/let、嵌套函数重载、变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

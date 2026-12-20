@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— AOT 第 22 轮：close() 取消 + start() 的 GIL 协作式让出
+
+- `close(fn)` 支持（对齐 evalCloseCall）：参数个数不对 → `close() 需要一个函数参数`；参数不是函数 →
+  `close() 的参数必须是函数，收到 TYPE`；运行中任务 → 置取消标志返回 1，否则返回 0
+- start() 并发模型升级为解释器同款「GIL + 协作式让出」：
+  - 运行时 `aotGIL` 互斥锁 + `aotGILHeld`；任务 goroutine 先拿 GIL 再跑脚本、跑完释放；
+  - `while`/`for` 生成代码每 1000 轮调用 `aotLoopYield(env)`（释放并重新获取 GIL，拿到锁后按 env 恢复
+    当前任务输出/取消上下文）；每轮开头检查 `aotLoopCanceled(env)`，取消时跳出循环、跳过 else、
+    `_res = aotCanceledValue()`（`<canceled>`，type CANCEL，对齐解释器 cancelSignal），后续语句继续执行；
+  - 生成代码里的 `sleep(...)` 调用走 `aotBSleepCtx(env, ...)`：先让出 GIL 再睡，醒来恢复上下文（任务可并行睡眠）；
+  - 任务上下文放进 aotEnv（`out`/`cancel` 字段），`aotNewEnv()` 创建时从当前任务上下文复制（对齐 CopyOutputTo/CopyCancelCheckTo）；
+    取消注册表 `aotCancelReg map[*aotClosure]*atomic.Bool` 供 close 识别
+  - 任务内再调用 start（已持有 GIL）时走 `aotStartRunInline` 顺序执行，避免死锁
+  - 生成程序导入新增 `sync/atomic`
+- 未做/限制：其它阻塞内建（requests/fs/process 等）暂不让出 GIL；任务内错误对象传播细节仍不完全对齐（无堆栈行）
+- 测试/示例：`examples/aot_close_demo.chpp`、`TestAOTParityCloseCancel`（while 长任务被 close 取消、close 返回 1、
+  取消后 partial 结果与 type、close(42)/close()/close(f,g) 错误、任务 else 仍执行、两个 sleep 任务并行）；
+  `TestAOTRejectsUnsupported` 的“close 取消”用例改为 `import "ffi"`
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 21 轮：start() 任务 / prints(...) / startTime()
 
 - `start(...)`：支持函数参数（`start(f, fn(){...})`）与调用表达式参数（`start(f(1), g(2))`，任务内延迟求值），

@@ -338,6 +338,8 @@ func aotTypeName(v any) string {
 		return "NIL"
 	case *aotTaskError:
 		return "ERROR"
+	case *aotCancelSignal:
+		return "CANCEL"
 	case int64:
 		return "INTEGER"
 	case float64:
@@ -384,6 +386,8 @@ func aotInspect(v any) string {
 		return "nil"
 	case *aotTaskError:
 		return "ERROR: " + x.msg
+	case *aotCancelSignal:
+		return "<canceled>"
 	case int64:
 		return strconv.FormatInt(x, 10)
 	case float64:
@@ -1092,13 +1096,15 @@ func aotSeqAt(seq any, i int64) any {
 	return nil
 }
 
-// aotTaskOut 非 nil 时（正在执行 start() 的某个任务）所有输出写入该任务的缓冲；
-// aotOut 返回当前输出目标（任务缓冲或标准输出）。
-var aotTaskOut *bytes.Buffer
+// aotCurOut 非 nil 时（当前持有 GIL 的任务）所有输出写入该任务的缓冲；aotCurCancel 是当前任务的取消标志。
+var (
+	aotCurOut    *bytes.Buffer
+	aotCurCancel *atomic.Bool
+)
 
 func aotOut() io.Writer {
-	if aotTaskOut != nil {
-		return aotTaskOut
+	if aotCurOut != nil {
+		return aotCurOut
 	}
 	return os.Stdout
 }
@@ -2167,6 +2173,41 @@ func aotBSleep(args ...any) any {
 	return nil
 }
 
+// aotBSleepCtx 是生成代码里 sleep(...) 调用的入口：任务中会先让出 GIL 再睡，
+// 醒来后恢复当前任务的输出/取消上下文（对齐解释器 sleep 阻塞时释放 GIL）。
+func aotBSleepCtx(env *aotEnv, args ...any) any {
+	if len(args) != 1 {
+		aotFail(fmt.Sprintf("sleep expects 1 argument (seconds), got %d", len(args)))
+	}
+	sec, ok := aotNum(args[0])
+	if !ok {
+		aotFail("sleep expects a number, got " + aotTypeName(args[0]))
+	}
+	if sec < 0 {
+		aotFail("sleep: 秒数不能为负")
+	}
+	dur := time.Duration(sec * float64(time.Second))
+	held := false
+	if aotGILHeld.CompareAndSwap(true, false) {
+		held = true
+		aotGIL.Unlock()
+	}
+	time.Sleep(dur)
+	if held {
+		aotGIL.Lock()
+		aotGILHeld.Store(true)
+		if env != nil {
+			if env.cancel != nil {
+				aotCurCancel = env.cancel
+			}
+			if env.out != nil {
+				aotCurOut = env.out
+			}
+		}
+	}
+	return nil
+}
+
 func aotBNow(args ...any) any {
 	return float64(time.Now().UnixNano()) / 1e9
 }
@@ -2362,10 +2403,12 @@ type aotEnv struct {
 	hist   map[string][]any
 	consts map[string]bool
 	types  map[string]string
+	out    *bytes.Buffer // start() 任务的输出缓冲（函数 env 创建时从当前任务上下文复制）
+	cancel *atomic.Bool  // start() 任务的取消标志（同上）
 }
 
 func aotNewEnv() *aotEnv {
-	return &aotEnv{vars: map[string]*any{}, hist: map[string][]any{}, consts: map[string]bool{}, types: map[string]string{}}
+	return &aotEnv{vars: map[string]*any{}, hist: map[string][]any{}, consts: map[string]bool{}, types: map[string]string{}, out: aotCurOut, cancel: aotCurCancel}
 }
 
 // aotEnvDefine 对齐 Environment.Define/DefineTyped：覆盖绑定并清空历史；
@@ -4841,23 +4884,145 @@ func aotStreamBadInput() any {
 	return nil
 }
 
-// ── start() 任务并行（对齐 runParallel：互斥锁串行执行脚本，输出按任务顺序整段刷出）──
+// ── start() 任务 / GIL 协作式并行 / close() 取消 ─────────────────────
 
 type aotTaskError struct{ msg string }
 
 type aotStartTask struct {
-	fn     func() any // 任务体：函数直接调用，或延迟求值的调用表达式
-	name   any        // close(fn) 识别用（函数值），没有则为 nil
-	elseFn func() any // 该任务自己的 else 分支（call.Alternative），完成后立刻执行，结果忽略
+	fn     func() any
+	name   any
+	elseFn func() any
+}
+
+var aotGIL sync.Mutex
+var aotGILHeld atomic.Bool
+
+func aotGILAcquire() { aotGIL.Lock(); aotGILHeld.Store(true) }
+func aotGILRelease() {
+	if aotGILHeld.CompareAndSwap(true, false) {
+		aotGIL.Unlock()
+	}
+}
+
+func aotLoopCanceled(env *aotEnv) bool {
+	return env != nil && env.cancel != nil && env.cancel.Load()
+}
+
+// aotLoopYield 让出并重新拿回 GIL（对齐解释器 while/for 每 1000 轮让出），
+// 拿到锁后恢复当前任务的取消/输出上下文。
+func aotLoopYield(env *aotEnv) {
+	if !aotGILHeld.CompareAndSwap(true, false) {
+		return
+	}
+	aotGIL.Unlock()
+	aotGIL.Lock()
+	aotGILHeld.Store(true)
+	if env != nil {
+		if env.cancel != nil {
+			aotCurCancel = env.cancel
+		}
+		if env.out != nil {
+			aotCurOut = env.out
+		}
+	}
 }
 
 var (
-	aotTaskMu           sync.Mutex
+	aotCancelMu         sync.Mutex
+	aotCancelReg        = map[*aotClosure]*atomic.Bool{}
 	aotLastStartTotal   time.Duration
 	aotLastStartPerTask []time.Duration
 )
 
+func aotCancelRegister(fn any, flag *atomic.Bool) {
+	c, ok := fn.(*aotClosure)
+	if !ok || c == nil {
+		return
+	}
+	aotCancelMu.Lock()
+	aotCancelReg[c] = flag
+	aotCancelMu.Unlock()
+}
+
+func aotCancelUnregister(fn any, flag *atomic.Bool) {
+	c, ok := fn.(*aotClosure)
+	if !ok || c == nil {
+		return
+	}
+	aotCancelMu.Lock()
+	if aotCancelReg[c] == flag {
+		delete(aotCancelReg, c)
+	}
+	aotCancelMu.Unlock()
+}
+
+func aotClose(fn any) any {
+	c, ok := fn.(*aotClosure)
+	if !ok || c == nil {
+		aotFail("close() 的参数必须是函数，收到 " + aotTypeName(fn))
+	}
+	aotCancelMu.Lock()
+	flag := aotCancelReg[c]
+	aotCancelMu.Unlock()
+	if flag == nil {
+		return int64(0)
+	}
+	flag.Store(true)
+	return int64(1)
+}
+
+func aotCloseBadArgs() any {
+	aotFail("close() 需要一个函数参数")
+	return nil
+}
+
+func aotTaskPanicMessage(idx int, r any) *aotTaskError {
+	if th, ok := r.(aotThrown); ok {
+		return &aotTaskError{msg: th.msg}
+	}
+	return &aotTaskError{msg: fmt.Sprintf("start(): 任务 %d 崩溃: %v", idx+1, r)}
+}
+
+func aotStartRunTask(idx int, t aotStartTask, results []any, durations []time.Duration, taskOutputs [][]byte, wg *sync.WaitGroup) {
+	defer wg.Done()
+	flag := &atomic.Bool{}
+	aotCancelRegister(t.name, flag)
+	defer aotCancelUnregister(t.name, flag)
+	var buf bytes.Buffer
+	aotGIL.Lock()
+	aotGILHeld.Store(true)
+	aotCurOut = &buf
+	aotCurCancel = flag
+	taskStart := time.Now()
+	defer func() {
+		durations[idx] = time.Since(taskStart)
+		taskOutputs[idx] = buf.Bytes()
+		aotGILHeld.Store(false)
+		aotGIL.Unlock()
+	}()
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				results[idx] = aotTaskPanicMessage(idx, r)
+			}
+		}()
+		results[idx] = t.fn()
+	}()
+	if t.elseFn != nil {
+		func() {
+			defer func() { recover() }()
+			t.elseFn()
+		}()
+	}
+}
+
 func aotStartRun(tasks []aotStartTask) any {
+	if len(tasks) == 0 {
+		return &aotArray{elems: []any{}}
+	}
+	if aotGILHeld.Load() {
+		return aotStartRunInline(tasks)
+	}
 	results := make([]any, len(tasks))
 	durations := make([]time.Duration, len(tasks))
 	taskOutputs := make([][]byte, len(tasks))
@@ -4865,37 +5030,11 @@ func aotStartRun(tasks []aotStartTask) any {
 	wg.Add(len(tasks))
 	overall := time.Now()
 	for i, t := range tasks {
-		go func(idx int, t aotStartTask) {
-			defer wg.Done()
-			aotTaskMu.Lock()
-			defer aotTaskMu.Unlock()
-			prevOut := aotTaskOut
-			var buf bytes.Buffer
-			aotTaskOut = &buf
-			defer func() {
-				aotTaskOut = prevOut
-				taskOutputs[idx] = buf.Bytes()
-			}()
-			taskStart := time.Now()
-			func() {
-				defer func() {
-					durations[idx] = time.Since(taskStart)
-					if r := recover(); r != nil {
-						if th, ok := r.(aotThrown); ok {
-							results[idx] = &aotTaskError{msg: th.msg}
-							return
-						}
-						results[idx] = &aotTaskError{msg: fmt.Sprintf("start(): 任务 %d 崩溃: %v", idx+1, r)}
-					}
-				}()
-				results[idx] = t.fn()
-			}()
-			if t.elseFn != nil {
-				t.elseFn()
-			}
-		}(i, t)
+		go aotStartRunTask(i, t, results, durations, taskOutputs, &wg)
 	}
 	wg.Wait()
+	aotCurOut = nil
+	aotCurCancel = nil
 	for _, out := range taskOutputs {
 		if len(out) > 0 {
 			aotOut().Write(out)
@@ -4908,10 +5047,55 @@ func aotStartRun(tasks []aotStartTask) any {
 	return &aotArray{elems: elems}
 }
 
+// aotStartRunInline 在已持有 GIL（任务里调用函数再 start）时顺序执行任务，避免死锁。
+func aotStartRunInline(tasks []aotStartTask) any {
+	savedOut := aotCurOut
+	savedCancel := aotCurCancel
+	results := make([]any, len(tasks))
+	durations := make([]time.Duration, len(tasks))
+	taskOutputs := make([][]byte, len(tasks))
+	overall := time.Now()
+	for i, t := range tasks {
+		flag := &atomic.Bool{}
+		aotCancelRegister(t.name, flag)
+		var buf bytes.Buffer
+		aotCurOut = &buf
+		aotCurCancel = flag
+		taskStart := time.Now()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					results[i] = aotTaskPanicMessage(i, r)
+				}
+			}()
+			results[i] = t.fn()
+		}()
+		if t.elseFn != nil {
+			func() {
+				defer func() { recover() }()
+				t.elseFn()
+			}()
+		}
+		aotCancelUnregister(t.name, flag)
+		durations[i] = time.Since(taskStart)
+		taskOutputs[i] = buf.Bytes()
+	}
+	aotCurOut = savedOut
+	aotCurCancel = savedCancel
+	for _, out := range taskOutputs {
+		if len(out) > 0 {
+			aotOut().Write(out)
+		}
+	}
+	aotLastStartTotal = time.Since(overall)
+	aotLastStartPerTask = durations
+	return &aotArray{elems: results}
+}
+
 // aotBPrints 对齐 evalCall 里 print/prints 的缓冲分支：任务输出缓冲内 prints 写一行（不换行），
 // 没有任务缓冲时 identifier not found: prints（prints 不是 builtins.go 里的内置对象）。
 func aotBPrints(args ...any) any {
-	if aotTaskOut == nil {
+	if aotCurOut == nil {
 		aotFail("identifier not found: prints")
 	}
 	parts := make([]string, 0, len(args))
@@ -4945,3 +5129,7 @@ func aotStartTime(args ...any) any {
 	}
 	return float64(aotLastStartPerTask[idx].Microseconds()) / 1e6
 }
+
+type aotCancelSignal struct{}
+
+func aotCanceledValue() any { return &aotCancelSignal{} }

@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-12-21（第二十四轮）AOT 功能对齐：close() 取消 + start() GIL 协作式让出
+
+**做了什么**
+
+- 先读解释器 close/并发实现（evalCloseCall、cancelRegistry、while/for 的 Canceled 检查与 GIL yield、cancelSignal、
+  CopyOutputTo/CopyCancelCheckTo、sleep 释放 GIL），然后：
+- 运行时（aot_runtime.txt）：
+  - aotEnv 增加 out/cancel 字段，aotNewEnv 从当前任务上下文（aotCurOut/aotCurCancel）复制；
+  - 全局 aotGIL + aotGILHeld；aotLoopCanceled(env)、aotLoopYield(env)（释放/重获 GIL 后恢复上下文）；
+  - aotStartRunTask：每任务 Goroutine 抢 GIL、设上下文、跑任务/else 并收集缓冲与耗时；wg.Wait 后主线程清理上下文并按序刷缓冲；
+  - aotStartRunInline：已持 GIL（任务内嵌套 start）时顺序执行防死锁；
+  - aotCancelReg 注册表 + aotCancelRegister/Unregister + aotClose + aotCloseBadArgs；aotCancelSignal 值（Type CANCEL、Inspect <canceled>）；
+  - aotBSleepCtx(env, args...)：sleep 时让出 GIL，醒来恢复上下文；aotOut/aotBPrints 改用 aotCurOut；新增 sync/atomic 导入
+- 生成器（aot.go）：
+  - emitCall 特判 sleep → aotBSleepCtx(env, ...)、close → aotClose/ aotCloseBadArgs
+  - emitWhile（有/无 else）与 emitFor：每轮开头取消检查 + 计数器每 1000 轮 aotLoopYield；循环结束后取消分支 _res = aotCanceledValue() 否则 nil
+- 探针：close_probe.chpp（while 长任务 + killer sleep 0.05 后 close：结果 [partial, 1]、type INTEGER、0.15s 完成）；
+  close_probe2.chpp（close 未运行 0、close(42)/close()/close(f,g) 错误、任务 else 仍执行、两个 sleep(0.15) 任务并行约 0.15s、类型 NIL）
+  → 解释器与 AOT 输出逐行一致
+- 途中发现：解释器 for i in range(1e9) 循环内没有 GIL 让出（evaluator evalForRange 只有取消检查），killer 无法拿锁 →
+  解释器自身死锁（进程挂起 10 分钟），这是解释器限制，AOT 的 for 循环已带 yield/cancel；未纳入对比测试
+- 测试/示例：examples/aot_close_demo.chpp（22 行）、TestAOTParityCloseCancel；TestAOTRejectsUnsupported close 用例 → import ffi
+- 明确限制：其它阻塞内建（requests/fs/process 等）不让出 GIL（并行度小于解释器）；任务内错误对象无堆栈行
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、嵌套函数重载、match 表达式边界、顶层 let 与顶层函数同名、
+错误堆栈帧、其它阻塞内建让出 GIL 等。
+
+---
+
 ## 2026-12-21（第二十三轮）AOT 功能对齐：start() 任务 / prints(...) / startTime()
 
 **做了什么**
