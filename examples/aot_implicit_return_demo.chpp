@@ -1,0 +1,29 @@
+// 函数隐式返回值：最后一条为表达式语句 / if / try / match / transaction 时返回其值；
+// while/for 循环结束返回 nil（自然结束且有 else 时返回 else 分支最后值），break 也返回 nil；
+// 函数调用体的隐式返回与显式 return 混用（AOT 与解释器输出一致）
+
+fn a() { let x = 1 }
+fn b() { if true { 5 } }
+fn c() { if false { 5 } else { 6 } }
+fn d() { while false { 7 } }
+fn e() { for i in [1, 2] { i } }
+fn f() { try { 8 } catch (e) { 9 } }
+fn g() { let x = 1; x = 2 }
+fn h() { match (1) { case 1: { 10 } default: { 20 } } }
+fn i2() { let s = 0; while s < 2 { s = s + 1 } }
+fn j() { for i in [1, 2] { print("loop", i) } }
+print(a(), b(), c(), d(), e(), f(), g(), h())
+print(i2(), j())
+let w = 0
+while w < 2 { w = w + 1 } else { print("while else ran") }
+print("end", w)
+fn k() { if false { 5 } }
+fn l() { let x = 3; if x > 5 { 5 } }
+fn m2() { match (2) { case 1: { 10 } } }
+fn n() { try { throw "e" } catch (e) { } }
+fn o() { transaction { 5 } }
+fn p() { let arr = [1]; for x in arr { 7 } else { 8 } }
+fn q() { for x in [] { 7 } else { 8 } }
+fn r2() { let i = 0; while i < 1 { i = i + 1; break } else { 9 } }
+fn s2() { let i = 0; while i < 0 { } else { 11 } }
+print(k(), l(), m2(), n(), o(), p(), q(), r2(), s2())

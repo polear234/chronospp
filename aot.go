@@ -1888,6 +1888,7 @@ func (g *aotGen) emitWhile(we *ast.WhileExpression, inFunc bool) error {
 		g.loopDepth--
 		g.indent--
 		g.line("}")
+		g.line("_res = nil")
 		return nil
 	}
 	// while ... else：自然结束（条件变为假）执行 else；break / return 跳过 else
@@ -1910,6 +1911,7 @@ func (g *aotGen) emitWhile(we *ast.WhileExpression, inFunc bool) error {
 	g.loopDepth--
 	g.indent--
 	g.line("}")
+	g.line("_res = nil")
 	g.line("if %s {", fin)
 	g.indent++
 	if err := g.emitStmts(we.Alternative.Statements, inFunc, false); err != nil {
@@ -2016,6 +2018,7 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	g.line("}")
 	g.popScope()
 	g.envStack = g.envStack[:len(g.envStack)-1]
+	g.line("_res = nil")
 	if fin != "" {
 		g.line("if %s {", fin)
 		g.indent++

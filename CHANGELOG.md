@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— AOT 第 19 轮：函数隐式返回值
+
+- 修正隐式返回值与解释器不一致的两处：`while` / `for` 循环结束时 AOT 残留循环体最后表达式的值
+  （如 `for i in [1,2] { i }` 返回 2、`while` 返回条件/变量值），解释器循环结束返回 NIL（自然结束且有 else 时返回 else 分支的值）
+- 生成器：`emitWhile`（有/无 else 两种形态）与 `emitFor` 在循环结束后、else 分支之前追加 `_res = nil`；
+  else 分支仍正常执行并留下其最后值；break 同样返回 nil
+- 验证了 if / try / match / transaction / 赋值 / let 结尾的隐式返回与解释器一致
+  （`fn a(){ let x = 1 }`→nil、`if true {5}`→5、`if false {5}`→nil、match/try/transaction/赋值均一致）
+- 测试/示例：`examples/aot_implicit_return_demo.chpp`、`TestAOTParityImplicitReturns`
+- 清单：函数隐式返回值行改 ✅；新增 ❌ 行「变量/参数/局部变量与用户顶层函数同名（解释器允许遮蔽函数名，AOT 仍编译期拒绝）」
+  并在 AOT.md 不支持清单注明
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 18 轮：表达式位置的命名函数
 
 - 支持 `fn g(...) {...}` 出现在表达式位置（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参、函数内局部），

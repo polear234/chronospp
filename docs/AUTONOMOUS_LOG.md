@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-21（第二十一轮）AOT 功能对齐：函数隐式返回值
+
+**做了什么**
+
+- 先写探针 implicit_probe.chpp 对比解释器与 AOT 的隐式返回，发现两处不一致：
+  - `fn e() { for i in [1,2] { i } }`：解释器 nil，AOT 返回 2
+  - `fn i2() { let s = 0; while s < 2 { s = s + 1 } }`：解释器 nil，AOT 返回 2
+  原因：emitWhile / emitFor 没在循环结束后清 `_res`，循环体/条件表达式的值残留在 `_res` 里成为函数隐式返回值
+- 生成器修改（aot.go）：
+  - emitWhile 无 else 形态：循环 `}` 后加 `_res = nil`
+  - emitWhile 有 else 形态：循环结束后先 `_res = nil`，再 `if fin { else... }`（else 分支最后值仍保留）
+  - emitFor：`}` 与 popScope/envStack 之后、`if fin { else }` 之前加 `_res = nil`
+- 扩展探针覆盖：if true/false(无 else)、match 无命中无 default、try 抛错空 catch、transaction 结尾、for else 有/无元素、
+  while+break else 跳过、while 零次 else 执行 → 解释器与 AOT 输出逐行一致
+- 过程中发现另一处限制：局部 `let a = [1]` 与顶层 `fn a()` 同名时 AOT 编译期拒绝「AOT 不支持与函数同名的变量」
+  （解释器允许遮蔽）；已在 AOT_PARITY 增加 ❌ 行、AOT.md 不支持清单注明，本轮不改
+- 测试/示例：examples/aot_implicit_return_demo.chpp（28 行）、TestAOTParityImplicitReturns
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、嵌套函数重载、
+match 表达式边界、变量与用户函数同名、错误堆栈帧等。
+
+---
+
 ## 2026-12-21（第二十轮）AOT 功能对齐：表达式位置的命名函数
 
 **做了什么**

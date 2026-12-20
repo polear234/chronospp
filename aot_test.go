@@ -310,6 +310,12 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityImplicitReturns 对比函数隐式返回值：表达式语句/if/try/match/transaction 结尾，
+// while/for 返回 nil（含 else 时返回 else 分支最后值、break 返回 nil），顶层 while/for else 仍正常执行。
+func TestAOTParityImplicitReturns(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_implicit_return_demo.chpp"))
+}
+
 // TestAOTParityNamedFuncExpr 对比表达式位置的命名函数：let f = fn g(...)、print 实参、调用实参、
 // 递归、后续引用 g、类型标注报错、函数内局部定义、共享外层变量。
 func TestAOTParityNamedFuncExpr(t *testing.T) {
