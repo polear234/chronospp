@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-21（第三十一轮）AOT 功能对齐：数组二元运算 / 拼接
+
+**做了什么**
+
+- 上轮顺带发现的缺口：解释器 `+` 支持数组拼接，AOT 报 type mismatch: ARRAY + ARRAY
+- 读 interpreter evalArrayInfixExpression 与 evalInfixExpression 分支顺序：
+  - `==` 分支在数组分支之前 → 数组 == 走 objectsEqual（身份/指针比较）
+  - 数组分支在 `!=` 之前 → 数组之间 != 报「数组不支持 != 运算」；数组之间 - * / % < > <= >= 同样报「数组不支持 X 运算」
+  - `+`：拼接为新数组；HASH 之间无运算符 → type mismatch: HASH + HASH
+- 运行时（aot_runtime.txt）：
+  - aotAdd 尾部增加两 *aotArray 拼接（新数组）
+  - aotNe 顶部数组守卫报「数组不支持 != 运算」
+  - aotSub/aotMul/aotDiv/aotMod/aotLt/aotGt/aotLe/aotGe 顶部各自加两数组守卫报对应「数组不支持 X 运算」
+  - （aotAdd/aotEq/aotNe 的数值/字符串/布尔/大数语义保持不变；复合赋值 += 经 aotCompoundHelper 走 aotAdd 自动支持拼接）
+- 探针 array_op_probe.chpp：拼接 [1,2]+[3]、[1,2]+[]、== 身份 false、!=/-/</* 错误、链式 b=b+[3]、len、
+  HASH+HASH → type mismatch；扩展：+= 拼接、>/<=/>=// /% 错误、混合元素 [1]+["a",[2]] → 两次运行解释器与 AOT 输出逐行一致
+- 示例/测试：examples/aot_array_op_demo.chpp（23 行）、TestAOTParityArrayOperators
+- 清单新增「数组二元运算 ✅」行；AOT.md 新增数组二元运算行；CHANGELOG/LOG 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、本地模块文件、顶层 let 与顶层函数同名、错误堆栈帧、UI 回调宿主触发等。
+
+---
+
 ## 2026-12-21（第三十轮）AOT 功能对齐：match 表达式分支逃逸控制流
 
 **做了什么**

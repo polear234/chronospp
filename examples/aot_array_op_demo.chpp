@@ -1,0 +1,24 @@
+// 数组运算符对齐：+ 拼接（空数组/混合元素/链式/+= 复合赋值）、== 为对象身份比较（false）、
+// != 与其他算术/比较运算符报「数组不支持 X 运算」、HASH + HASH 仍 type mismatch（AOT 与解释器输出一致）
+
+print("cat:", [1, 2] + [3], [1, 2] + [])
+print("eq:", [1, 2] == [1, 2], [1] == [2])
+try { print("ne:", [1, 2] != [1, 3]) } catch (e) { print("ne err:", e) }
+try { print("sub:", [1] - [2]) } catch (e) { print("sub err:", e) }
+try { print("lt:", [1] < [2]) } catch (e) { print("lt err:", e) }
+try { print("mul:", [1] * [2]) } catch (e) { print("mul err:", e) }
+let a = [1]
+let b = a + [2]
+b = b + [3]
+print("chain:", a, b, len(b))
+try { let h = {"a": 1}; print("h+:", h + h) } catch (e) { print("h+ err:", e) }
+let c = [1]
+c += [2, 3]
+print("compound:", c, len(c))
+try { print("gt:", [1] > [2]) } catch (e) { print("gt err:", e) }
+try { print("le:", [1] <= [2]) } catch (e) { print("le err:", e) }
+try { print("ge:", [1] >= [2]) } catch (e) { print("ge err:", e) }
+try { print("div:", [1] / [2]) } catch (e) { print("div err:", e) }
+try { print("mod:", [1] % [2]) } catch (e) { print("mod err:", e) }
+let mixed = [1] + ["a", [2]]
+print("mixed:", mixed, len(mixed))

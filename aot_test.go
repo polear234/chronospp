@@ -318,6 +318,12 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// TestAOTParityArrayOperators 对比数组二元运算与拼接：+ 拼接（空/混合/链式/+=）、== 身份比较、
+// !=/算术/比较运算符的「数组不支持 X 运算」错误、HASH + HASH type mismatch。
+func TestAOTParityArrayOperators(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_array_op_demo.chpp"))
+}
+
 // TestAOTParityMatchExprEscapes 对比 match 表达式分支内 return/break/continue：
 // 产出 ReturnValue/Break/Continue 值对象、分支立即以该值结束、函数边界解一层 ReturnValue、隐式/显式返回差异。
 func TestAOTParityMatchExprEscapes(t *testing.T) {

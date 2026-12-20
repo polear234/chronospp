@@ -566,6 +566,14 @@ func aotAdd(a, b any) any {
 			return av + bv
 		}
 	}
+	if aa, ok := a.(*aotArray); ok {
+		if bb, ok := b.(*aotArray); ok {
+			out := make([]any, 0, len(aa.elems)+len(bb.elems))
+			out = append(out, aa.elems...)
+			out = append(out, bb.elems...)
+			return &aotArray{elems: out}
+		}
+	}
 	if r, ok := aotOperatorOverload("+", a, b); ok {
 		return r
 	}
@@ -574,6 +582,11 @@ func aotAdd(a, b any) any {
 }
 
 func aotSub(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 - 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix("-", a, b)
 	}
@@ -595,6 +608,11 @@ func aotSub(a, b any) any {
 }
 
 func aotMul(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 * 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix("*", a, b)
 	}
@@ -645,6 +663,11 @@ func aotMul(a, b any) any {
 }
 
 func aotDiv(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 / 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix("/", a, b)
 	}
@@ -672,6 +695,11 @@ func aotDiv(a, b any) any {
 }
 
 func aotMod(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 % 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix("%", a, b)
 	}
@@ -721,6 +749,11 @@ func aotPow(a, b any) any {
 }
 
 func aotLt(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 < 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix("<", a, b)
 	}
@@ -747,6 +780,11 @@ func aotLt(a, b any) any {
 }
 
 func aotLe(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 <= 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix("<=", a, b)
 	}
@@ -773,6 +811,11 @@ func aotLe(a, b any) any {
 }
 
 func aotGt(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 > 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix(">", a, b)
 	}
@@ -799,6 +842,11 @@ func aotGt(a, b any) any {
 }
 
 func aotGe(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 >= 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix(">=", a, b)
 	}
@@ -904,6 +952,11 @@ func aotEq(a, b any) any {
 }
 
 func aotNe(a, b any) any {
+	if _, aok := a.(*aotArray); aok {
+		if _, bok := b.(*aotArray); bok {
+			aotFail("数组不支持 != 运算")
+		}
+	}
 	if aotIsBig(a) || aotIsBig(b) {
 		return aotBigInfix("!=", a, b)
 	}

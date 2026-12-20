@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 28 轮：match 表达式分支逃逸控制流）
+最后更新：2026-12-21（AOT 第 29 轮：数组二元运算/拼接）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -26,6 +26,7 @@
 | `const` 只读约束（重复赋值报错 `cannot reassign to constant: X`，可被 catch） | ✅ | `TestAOTParityTimeTravel` |
 | `traveller` 变量声明（`let/make traveller ...`，含 `traveller int`/`traveller dict`）与 traveller 值 | ✅ | `TestAOTParityTimeTravel`；按变量登记历史栈（上限 100 步） |
 | 算术 `+ - * / % **` | ✅ | 语义对齐（int/float/string/bool 混合规则） |
+| 数组二元运算（`[a] + [b]` 拼接为新数组、`+=` 同样拼接；`==` 身份比较；两操作数均为数组时 `!=`/算术/比较运算符报 `数组不支持 X 运算`；`HASH + HASH` 保持 `type mismatch`） | ✅ | `TestAOTParityArrayOperators` |
 | 比较 `< <= > >= == !=` | ✅ | |
 | 逻辑 `&& \|\| and or !`、一元 `-` | ✅ | 不短路、真值规则对齐解释器 |
 | 流运算符 `<<`（`prints <<` / `cout <<`，链式、`endl`、`flush`，需先 `import "stream"`；未导入/左操作数非法/形式错误的文案对齐） | ✅ | `TestAOTParityTestStream` |
@@ -145,6 +146,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

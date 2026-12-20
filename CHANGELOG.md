@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— AOT 第 29 轮：数组二元运算/拼接
+
+- `aotAdd`：两操作数均为 `*aotArray` 时拼接为新数组（`out := make([]any, 0, len+len); append(...)`，不修改原数组）
+  支持空数组、混合元素、链式 `a + [b] + [c]`、`+=` 复合赋值（aotCompoundHelper 已走 aotAdd）
+- 数组 `==`：aotEqVal 身份比较（现有行为与解释器 objectsEqual 的指针相等一致，探针验证 `[1,2]==[1,2]` 为 false）
+- 数组 `!=`：aotNe 在两操作数均为数组时报 `数组不支持 != 运算`（解释器 `!=` 分支位于数组分支之后）
+- 数组之间 `- * / % < > <= >=`：aotSub/aotMul/aotDiv/aotMod/aotLt/aotGt/aotLe/aotGe 顶部加守卫，
+  报与解释器一致的 `数组不支持 X 运算`
+- `HASH + HASH` 维持 `type mismatch: HASH + HASH`（与解释器一致）
+- 测试/示例：`examples/aot_array_op_demo.chpp`、`TestAOTParityArrayOperators`（拼接/空/链式/`+=`/身份 `==`/
+  各错误文案/混合数组/HASH + HASH；解释器与 AOT 输出逐行一致）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
+
 ## 未发布 —— AOT 第 28 轮：match 表达式分支逃逸控制流
 
 - match 表达式分支里的 `return`/`break`/`continue` 按解释器语义产出值对象并作为 match 表达式结果：
