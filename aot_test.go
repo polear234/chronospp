@@ -38,7 +38,6 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 	}{
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"import 未知模块", `import "chronospp_no_such_module_xyz"`, "不支持"},
-		{"import ffi", `import "ffi"`, "不支持"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
@@ -319,6 +318,15 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// TestAOTParityFFIModuleWindows 对比 ffi 模块（Windows 实现）：load/ptr/str/deref/alloc、lib.call 整数 ABI、
+// declare/symbols、Windows 浮点注册失败行为与各类错误文案（不打印指针地址，避免进程地址差异）。
+// 仅 Windows 运行（Linux/macOS 的 AOT purego 集成尚未移植）。
+func TestAOTParityFFIModuleWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("ffi 模块 AOT 实现目前仅 Windows（Linux/macOS 待接 purego）")
+	}
+	aotCompareScript(t, filepath.Join("examples", "aot_ffi_cases", "main.chpp"))
+}
 // TestAOTParityProcessModule 对比 process 模块（Windows 与 Linux 实现）：模块 Inspect/type、list 形状、
 // find 缺失进程 -1、各函数参数校验错误文案、无效 PID 的打开进程/内存映射错误文案。
 // 其它平台（解释器本身不支持 process）跳过。

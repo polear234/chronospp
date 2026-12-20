@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— AOT 第 36 轮：ffi 模块（Windows 实现）
+
+- AOT ffi 模块（Windows 完整实现，对齐 `interpreter/builtin_ffi.go` + `builtin_ffi_windows.go`）：
+  - 模块函数：`ffi.load(name)`、`ffi.ptr(s)`（保活 []byte 挂在 FfiPtr.keepAlive）、`ffi.str(ptr[,maxLen])`（显式长度/渐进翻倍扫描至 64MB 上限）、
+    `ffi.deref(ptr)`（读 8 字节机器字，空指针报错）、`ffi.alloc(size)`（1..64MB）
+  - 库对象 `aotFfiLib`（name/h/cache）方法：`call`（整数 ABI syscall、bool/int/string(全局保活)/FfiPtr 参数、
+    不支持类型报 `ffi: 参数 N 不支持类型 TYPE`；Windows 下 1/2 个纯浮点参数按解释器行为报 `ffi: NAME 注册失败`，其余浮点回退按位传参）、
+    `declare`（签名编码存 cache）、`symbols`；非法方法报 `ffi lib 不支持方法 X`
+  - 类型：`FFI_LIB` / `FFI_PTR`，Inspect `<ffi lib 名字>` / `<ptr 0x...>`；错误文案（含 load/符号 的双层包装）与解释器逐字一致
+  - Windows 平台层 `aot_ffi_windows.txt`：syscall.LoadDLL / DLL.FindProc / SyscallN，init 注册到运行时钩子变量
+    （`aotFfiReady`/`aotFfiDlopenFn`/`aotFfiDlsymFn`/`aotFfiSyscallNFn`）
+  - 非 Windows 平台层 `aot_ffi_unix.txt`：当前返回不可用错误（Linux/macOS 需接 purego；清单 🚧）
+  - 运行时模板新增 aotFfiLib/aotFfiPtr/aotFfi* 共享实现与 `"ffi"` 模块分发；生成 Go 导入新增 `"unsafe"`
+  - `aot.go` embed 两个 ffi 平台文件，cmdAOT 写出 `aot_ffi_windows.go` / `aot_ffi_unix.go` 参与 build；`aotImportSupported` 加入 `ffi`
+- 测试/示例：`examples/aot_ffi_cases/main.chpp`、`TestAOTParityFFIModuleWindows`（Windows 运行，其它平台跳过）：
+  kernel32 GetCurrentProcessId/GetTickCount/lstrlenA 调用、ptr/str/alloc/deref、declare/symbols、浮点 sin 注册失败、
+  各类错误文案（不打印指针地址避免进程地址差异）；解释器与 AOT 输出逐行一致；`TestAOTRejectsUnsupported` 移除 import ffi 用例
+- 文档：AOT_PARITY ffi 行与 FFI 方法行 → ✅ Windows，新增 Linux/macOS 🚧 行；AOT.md 模块列表/不支持项；usage、LOG 同步
+- 仍未实现：ffi Linux/macOS（purego 接入）、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
+
 ## 未发布 —— AOT 第 35 轮：process 模块（Linux 实现）
 
 - `aot_process_linux.txt` 从 `interpreter/builtin_process.go` 完整移植（`//go:build linux && !js`）：

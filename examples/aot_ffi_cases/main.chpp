@@ -1,0 +1,35 @@
+// ffi 模块（Windows 实现；Linux/macOS 待接 purego）：
+// load/ptr/str/deref/alloc、lib.call（kernel32 GetCurrentProcessId/GetTickCount/lstrlenA）、declare/symbols、
+// 浮点调用在 Windows 的注册失败行为、全参数/符号/库错误文案（解释器与 AOT 输出逐行一致，不打印指针地址）
+
+import "ffi"
+print("mod:", ffi, type(ffi))
+let k = ffi.load("kernel32.dll")
+print("lib:", k, type(k))
+print("sym type:", type(k.symbols()), len(k.symbols()))
+let pid = k.call("GetCurrentProcessId")
+print("pid type:", type(pid), pid > 0)
+let tk = k.call("GetTickCount")
+print("tk:", type(tk), tk > 0)
+let p = ffi.ptr("hello")
+print("ptr type:", type(p))
+print("str:", ffi.str(p), ffi.str(p, 3), ffi.str(p, 100))
+let buf = ffi.alloc(16)
+print("buf:", type(buf), ffi.str(buf, 4) == "")
+try { ffi.load("no_such_lib_xyz.dll") } catch (e) { print("load err:", e) }
+try { ffi.ptr() } catch (e) { print("ptr err:", e) }
+try { ffi.deref(0) } catch(e) { print("deref err:", e) }
+try { ffi.alloc(0) } catch(e) { print("alloc err:", e) }
+try { k.call("no_such_symbol_xyz") } catch(e) { print("sym err:", e) }
+try { k.call() } catch(e) { print("call err:", e) }
+try { k.foo() } catch(e) { print("meth err:", e) }
+k.declare("GetTickCount", "int")
+print("symbols:", k.symbols())
+let sl = k.call("lstrlenA", p)
+print("lstrlen:", sl)
+let d = ffi.deref(buf)
+print("deref type:", type(d), d)
+let m = ffi.load("msvcrt.dll")
+try { print("float:", m.call("sin", 0.0)) } catch(e) { print("float err:", e) }
+let s2 = ffi.ptr("")
+print("empty:", "[" + ffi.str(s2) + "]", "[" + ffi.str(s2, 0) + "]")

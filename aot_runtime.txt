@@ -435,6 +435,10 @@ func aotTypeName(v any) string {
 		return "MODULE"
 	case *aotLocalModule:
 		return "MODULE"
+	case *aotFfiLib:
+		return "FFI_LIB"
+	case *aotFfiPtr:
+		return "FFI_PTR"
 	case *aotClass:
 		return "CLASS"
 	case *aotInterface:
@@ -507,6 +511,10 @@ func aotInspect(v any) string {
 		return "<module " + x.name + ">"
 	case *aotLocalModule:
 		return "<module " + x.name + ">"
+	case *aotFfiLib:
+		return "<ffi lib " + x.name + ">"
+	case *aotFfiPtr:
+		return fmt.Sprintf("<ptr 0x%x>", x.addr)
 	case *aotClass:
 		return "<class " + x.name + ">"
 	case *aotInterface:
@@ -1937,6 +1945,16 @@ func aotMethod(obj any, name string, args ...any) any {
 			return fn(args...)
 		}
 		return aotCall(val, args...)
+	case *aotFfiLib:
+		switch name {
+		case "call":
+			return aotFfiDoCall(o, args)
+		case "declare":
+			return aotFfiDeclare(o, args)
+		case "symbols":
+			return aotFfiListSymbols(o)
+		}
+		aotFail("ffi lib 不支持方法 " + name)
 	case *aotLocalModule:
 		// 对齐 evalMethodCallExpression 的 *object.Module：从模块 env 活绑定取成员并调用
 		var val any
@@ -3015,6 +3033,8 @@ func aotBuiltinModule(name string) any {
 		return aotUiModule()
 	case "process":
 		return aotProcessModule()
+	case "ffi":
+		return aotFfiModule()
 	}
 	aotFail("cannot resolve import path: " + name)
 	return nil
@@ -5894,4 +5914,280 @@ func aotProcessModule() *aotModule {
 		aotFail("process 模块不可用")
 	}
 	return aotProcessModuleFactory()
+}
+// ── ffi 模块（Windows 实现；平台相关的 dlopen/dlsym/syscall 由生成的 aot_ffi_*.go 注入）──
+
+var aotFfiReady bool
+var aotFfiDlopenFn func(name string) (uintptr, error)
+var aotFfiDlsymFn func(handle uintptr, name string) (uintptr, error)
+var aotFfiSyscallNFn func(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr)
+
+type aotFfiLib struct {
+	name  string
+	h     uintptr
+	cache map[string]string // name -> 编码后的签名（name\0retType\0argTypes）
+}
+
+type aotFfiPtr struct {
+	addr      uint64
+	length    int
+	keepAlive []byte
+}
+
+var aotFfiKeepMu sync.Mutex
+var aotFfiKeepList [][]byte
+
+func aotFfiRetain(b []byte) {
+	aotFfiKeepMu.Lock()
+	aotFfiKeepList = append(aotFfiKeepList, b)
+	aotFfiKeepMu.Unlock()
+}
+
+func aotFfiToInt(v any) int64 {
+	switch x := v.(type) {
+	case int64:
+		return x
+	case float64:
+		return int64(x)
+	case string:
+		if n, err := strconv.ParseInt(strings.TrimSpace(x), 0, 64); err == nil {
+			return n
+		}
+	}
+	return 0
+}
+
+func aotFfiModuleImpl() *aotModule {
+	members := map[string]any{}
+	members["load"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ffi.load 需要一个库路径或名字")
+		}
+		name := aotInspect(args[0])
+		h, err := aotFfiDlopenFn(name)
+		if err != nil {
+			aotFail(fmt.Sprintf("ffi.load: 无法加载 %q: %v", name, err))
+		}
+		return &aotFfiLib{name: name, h: h, cache: map[string]string{}}
+	}
+	members["ptr"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ffi.ptr 需要一个字符串")
+		}
+		s := aotInspect(args[0])
+		cstr := make([]byte, len(s)+1)
+		copy(cstr, s)
+		return &aotFfiPtr{addr: uint64(uintptr(unsafe.Pointer(&cstr[0]))), length: len(cstr), keepAlive: cstr}
+	}
+	members["str"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ffi.str 需要一个指针")
+		}
+		var addr uint64
+		switch p := args[0].(type) {
+		case *aotFfiPtr:
+			addr = p.addr
+		case int64:
+			addr = uint64(p)
+		default:
+			aotFail("ffi.str 参数要是指针或整数地址")
+		}
+		if len(args) > 1 {
+			maxLen := 4096
+			if n, ok := args[1].(int64); ok {
+				maxLen = int(n)
+			}
+			if maxLen < 0 {
+				maxLen = 0
+			}
+			slice := unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(nil), addr)), maxLen)
+			out := make([]byte, 0, 32)
+			for i := 0; i < maxLen; i++ {
+				if slice[i] == 0 {
+					break
+				}
+				out = append(out, slice[i])
+			}
+			return string(out)
+		}
+		const maxCStrLen = 64 << 20
+		out := make([]byte, 0, 256)
+		scanned := 0
+		size := 64
+		for {
+			slice := unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(nil), addr)), size)
+			for i := scanned; i < size; i++ {
+				if slice[i] == 0 {
+					out = append(out, slice[scanned:i]...)
+					return string(out)
+				}
+			}
+			out = append(out, slice[scanned:size]...)
+			scanned = size
+			if size >= maxCStrLen {
+				aotFail("ffi.str: 字符串超过 64MB 仍未见 NUL 结尾，指针可能无效")
+			}
+			size *= 2
+		}
+	}
+	members["deref"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ffi.deref 需要一个指针")
+		}
+		var addr uint64
+		switch p := args[0].(type) {
+		case *aotFfiPtr:
+			addr = p.addr
+		case int64:
+			addr = uint64(p)
+		default:
+			aotFail("ffi.deref 参数要是指针或整数地址")
+		}
+		if addr == 0 {
+			aotFail("ffi.deref 收到空指针")
+		}
+		word := *(*uint64)(unsafe.Add(unsafe.Pointer(nil), addr))
+		return int64(word)
+	}
+	members["alloc"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ffi.alloc 需要大小")
+		}
+		size := aotFfiToInt(args[0])
+		if size <= 0 || size > 64*1024*1024 {
+			aotFail(fmt.Sprintf("ffi.alloc 大小无效: %d", size))
+		}
+		buf := make([]byte, size)
+		return &aotFfiPtr{addr: uint64(uintptr(unsafe.Pointer(&buf[0]))), length: int(size), keepAlive: buf}
+	}
+	return aotNewModule("ffi", members)
+}
+
+func aotFfiModule() *aotModule {
+	if !aotFfiReady {
+		members := map[string]any{}
+		for _, n := range []string{"load", "ptr", "str", "deref", "alloc"} {
+			name := n
+			members[name] = func(args ...any) any {
+				aotFail("ffi." + name + " 在当前环境不可用")
+				return nil
+			}
+		}
+		return aotNewModule("ffi", members)
+	}
+	return aotFfiModuleImpl()
+}
+
+func aotFfiHasFloat(args []any) bool {
+	for _, a := range args {
+		if _, ok := a.(float64); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func aotFfiCallInt(sym uintptr, args []any) any {
+	rawArgs := make([]uintptr, len(args))
+	for i, a := range args {
+		switch v := a.(type) {
+		case int64:
+			rawArgs[i] = uintptr(v)
+		case bool:
+			if v {
+				rawArgs[i] = 1
+			}
+		case string:
+			cstr := make([]byte, len(v)+1)
+			copy(cstr, v)
+			aotFfiRetain(cstr)
+			rawArgs[i] = uintptr(unsafe.Pointer(&cstr[0]))
+		case *aotFfiPtr:
+			rawArgs[i] = uintptr(v.addr)
+		default:
+			aotFail(fmt.Sprintf("ffi: 参数 %d 不支持类型 %s", i+1, aotTypeName(a)))
+		}
+	}
+	r1, _, _ := aotFfiSyscallNFn(sym, rawArgs...)
+	return int64(r1)
+}
+
+// aotFfiCallFloat 对齐 Windows 解释器（ffiRegisterLibFunc 为空实现）：1/2 个纯浮点参数 → 注册失败错误；
+// 其它情况按整数 ABI 回退（float64 参数按位传）。
+func aotFfiCallFloat(sym uintptr, name string, args []any) any {
+	floatCount := 0
+	for _, a := range args {
+		if _, ok := a.(float64); ok {
+			floatCount++
+		}
+	}
+	if floatCount == 1 && len(args) == 1 {
+		aotFail("ffi: " + name + " 注册失败")
+	}
+	if floatCount == 2 && len(args) == 2 {
+		aotFail("ffi: " + name + " 注册失败")
+	}
+	rawArgs := make([]uintptr, len(args))
+	for i, a := range args {
+		switch v := a.(type) {
+		case float64:
+			rawArgs[i] = uintptr(math.Float64bits(v))
+		case int64:
+			rawArgs[i] = uintptr(v)
+		case bool:
+			if v {
+				rawArgs[i] = 1
+			}
+		case string:
+			cstr := make([]byte, len(v)+1)
+			copy(cstr, v)
+			aotFfiRetain(cstr)
+			rawArgs[i] = uintptr(unsafe.Pointer(&cstr[0]))
+		case *aotFfiPtr:
+			rawArgs[i] = uintptr(v.addr)
+		}
+	}
+	r1, _, _ := aotFfiSyscallNFn(sym, rawArgs...)
+	return int64(r1)
+}
+
+func aotFfiDoCall(lib *aotFfiLib, args []any) any {
+	if len(args) < 1 {
+		aotFail("lib.call 需要函数名")
+	}
+	fnName := aotInspect(args[0])
+	fnArgs := args[1:]
+	sym, err := aotFfiDlsymFn(lib.h, fnName)
+	if err != nil {
+		aotFail(fmt.Sprintf("ffi: 符号 %q 未找到: %v", fnName, err))
+	}
+	if aotFfiHasFloat(fnArgs) {
+		return aotFfiCallFloat(sym, fnName, fnArgs)
+	}
+	return aotFfiCallInt(sym, fnArgs)
+}
+
+func aotFfiDeclare(lib *aotFfiLib, args []any) any {
+	if len(args) < 2 {
+		aotFail("lib.declare 需要：函数名、返回类型、参数类型...")
+	}
+	name := aotInspect(args[0])
+	retType := aotInspect(args[1])
+	argTypes := make([]string, 0, len(args)-2)
+	for _, a := range args[2:] {
+		argTypes = append(argTypes, aotInspect(a))
+	}
+	if lib.cache == nil {
+		lib.cache = map[string]string{}
+	}
+	lib.cache[name] = name + "\x00" + retType + "\x00" + strings.Join(argTypes, ",")
+	return nil
+}
+
+func aotFfiListSymbols(lib *aotFfiLib) any {
+	out := []any{}
+	for name := range lib.cache {
+		out = append(out, name)
+	}
+	return &aotArray{elems: out}
 }

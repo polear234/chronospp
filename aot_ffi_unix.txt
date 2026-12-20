@@ -1,0 +1,29 @@
+//go:build !windows && !js
+
+package main
+
+// AOT 生成的 ffi 平台层（非 Windows）：当前未接 purego（Linux/macOS 真实 FFI 待移植）。
+// 对齐解释器 Android 环境的不可用行为：ffi.load 报错、其它函数在模块层给出不可用错误。
+
+import "errors"
+
+var errAotFfiUnsupported = errors.New("ffi 在 Android 环境不可用")
+
+func aotFfiDlopen(name string) (uintptr, error) {
+	return 0, errAotFfiUnsupported
+}
+
+func aotFfiDlsym(handle uintptr, name string) (uintptr, error) {
+	return 0, errAotFfiUnsupported
+}
+
+func aotFfiSyscallN(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr) {
+	return 0, 0, 0
+}
+
+func init() {
+	aotFfiReady = true
+	aotFfiDlopenFn = aotFfiDlopen
+	aotFfiDlsymFn = aotFfiDlsym
+	aotFfiSyscallNFn = aotFfiSyscallN
+}

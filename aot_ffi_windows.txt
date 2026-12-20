@@ -1,0 +1,39 @@
+//go:build windows && !js
+
+package main
+
+// AOT 生成的 ffi 平台层（Windows）：dlopen/dlsym/SyscallN 从 interpreter/builtin_ffi_windows.go 移植。
+
+import (
+	"fmt"
+	"syscall"
+)
+
+func aotFfiDlopen(name string) (uintptr, error) {
+	h, err := syscall.LoadDLL(name)
+	if err != nil {
+		return 0, fmt.Errorf("无法加载 %q: %v", name, err)
+	}
+	return uintptr(h.Handle), nil
+}
+
+func aotFfiDlsym(handle uintptr, name string) (uintptr, error) {
+	dll := &syscall.DLL{Handle: syscall.Handle(handle)}
+	proc, err := dll.FindProc(name)
+	if err != nil {
+		return 0, fmt.Errorf("符号 %q 未找到: %v", name, err)
+	}
+	return proc.Addr(), nil
+}
+
+func aotFfiSyscallN(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr) {
+	r1, r2, _ := syscall.SyscallN(fptr, args...)
+	return r1, r2, 0
+}
+
+func init() {
+	aotFfiReady = true
+	aotFfiDlopenFn = aotFfiDlopen
+	aotFfiDlsymFn = aotFfiDlsym
+	aotFfiSyscallNFn = aotFfiSyscallN
+}

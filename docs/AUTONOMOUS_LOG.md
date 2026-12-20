@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-21（第三十八轮）AOT 功能对齐：ffi 模块（Windows 实现）
+
+**做了什么**
+
+- 读 interpreter/builtin_ffi.go（430 行）+ builtin_ffi_windows.go/unix/android/js：模块函数 load/ptr/str/deref/alloc；
+  lib 方法 call/declare/symbols；FfiLib/FfiPtr 类型与 Inspect；全局保活表；整数 ABI syscall；浮点路径 Windows 注册失败（purego 未用）；
+  Windows ffiDlopen/Dlsym 错误文本（会被外层再包一层，需逐字复现）
+- 运行时模板追加：aotFfiLib/aotFfiPtr、aotFfiReady 与平台钩子函数变量、aotFfiModuleImpl（全部函数与方法逻辑、指针保活、
+  str 渐进扫描、deref 机器字读、call/declare/symbols、浮点行为）；aotTypeName/aotInspect/aotMethod/aotBuiltinModule 接入；
+  生成 Go 导入加 "unsafe"
+- 平台层：aot_ffi_windows.txt（syscall.LoadDLL/FindProc/SyscallN + init 注册）；aot_ffi_unix.txt（非 Windows 占位不可用错误，
+  Linux/macOS purego 待接）；embed 与 cmdAOT 写出 aot_ffi_windows.go / aot_ffi_unix.go；aotImportSupported 加 ffi
+- 探针 ffi_probe.chpp（在解释器上先跑，发现 ffi.str(5) 会让解释器自身段错误 → 避开无效指针测试；避免打印指针地址）：
+  模块/库/符号类型、GetCurrentProcessId/GetTickCount 类型与 >0、lstrlenA(ffi.ptr("hello"))=5、ffi.str 全量/截断/空串、
+  alloc/deref、load 不存在库双层错误、ptr 缺参、deref 0、alloc 0、符号缺失双层错误、call/方法错误、declare+symbols、
+  msvcrt sin 浮点注册失败 → 解释器与 AOT 输出逐行一致
+- 测试/示例：examples/aot_ffi_cases/main.chpp、TestAOTParityFFIModuleWindows（仅 Windows；去掉了 TestAOTRejectsUnsupported 的 import ffi 用例）
+- 文档：AOT_PARITY ffi 行 / FFI 方法行 → ✅ Windows，新增 Linux/macOS 🚧 行（手写行修复了一处 PS 反引号被转义吃掉的显示）；
+  AOT.md 模块列表/不支持项、usage、CHANGELOG 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：ffi Linux/macOS（评估 purego 接入生成模块）、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发。
+
+---
+
 ## 2026-12-21（第三十七轮）AOT 功能对齐：process 模块（Linux 实现）
 
 **做了什么**
