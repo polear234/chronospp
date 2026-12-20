@@ -39,7 +39,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"inputs 流输入", "let x = 0\ninputs >> x", "inputs"},
 		{"import", `import "process"`, "不支持"},
-		{"变量遮蔽内置", `let len = 1`, "内置"},
+		{"start 并发调用", `start(fn() { return 1 })`, "start"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
@@ -309,6 +309,12 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityShadowBuiltins 对比变量/参数/循环变量/catch 变量遮蔽内置函数名（含求值器特判名），
+// 以及未被遮蔽的内置仍可用。
+func TestAOTParityShadowBuiltins(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_shadow_builtins_demo.chpp"))
 }
 
 // TestAOTParityFunctionOverloads 对比顶层函数重载：精确类型 > 可隐式转换（int→float）> any 签名 >

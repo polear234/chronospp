@@ -112,6 +112,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、C 风格返回类型标注（aotFuncResultCheck：转换+检查，void/any，显式/隐式 return 全覆盖）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
   - stream 模块的 prints << / cout << / endl / flush（需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
   - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
+  - 遮蔽内置名：变量/参数/循环变量/catch 变量可与内置函数同名（标识符解析优先当前作用域变量）
   - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、inputs >>、prints(...) 调用、嵌套函数重载、start/close、match 表达式分支里的 return/break/continue/let 等
 
 选项：
@@ -737,9 +738,6 @@ func aotCompile(prog *ast.Program) (string, error) {
 		if _, isFn := g.funcs[name]; isFn {
 			return &aotError{msg: "变量名与函数名冲突（AOT 暂不支持）: " + name}
 		}
-		if aotBuiltinHelpers[name] != "" {
-			return &aotError{msg: "变量名与内置函数冲突（AOT 暂不支持）: " + name}
-		}
 		seen[name] = true
 		globalNames = append(globalNames, name)
 		return nil
@@ -872,9 +870,6 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 		if _, isFn := g.funcs[p.Value]; isFn {
 			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
 		}
-		if aotBuiltinHelpers[p.Value] != "" {
-			return &aotError{line: aotNodeLine(p), msg: "参数名与内置函数冲突（AOT 暂不支持）: " + p.Value}
-		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
@@ -892,9 +887,6 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 		}
 		if _, isFn := g.funcs[name]; isFn {
 			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + name}
-		}
-		if aotBuiltinHelpers[name] != "" {
-			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与内置函数同名的变量: " + name}
 		}
 		seen[name] = true
 		localNames = append(localNames, name)
@@ -1010,9 +1002,6 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 		if _, isFn := g.funcs[p.Value]; isFn {
 			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
 		}
-		if aotBuiltinHelpers[p.Value] != "" {
-			return &aotError{line: aotNodeLine(p), msg: "参数名与内置函数冲突（AOT 暂不支持）: " + p.Value}
-		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
@@ -1029,9 +1018,6 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 		}
 		if _, isFn := g.funcs[name]; isFn {
 			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + name}
-		}
-		if aotBuiltinHelpers[name] != "" {
-			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与内置函数同名的变量: " + name}
 		}
 		seen[name] = true
 		localNames = append(localNames, name)
@@ -1390,9 +1376,6 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 		if _, isFn := g.funcs[p.Value]; isFn {
 			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
 		}
-		if aotBuiltinHelpers[p.Value] != "" {
-			return &aotError{line: aotNodeLine(p), msg: "参数名与内置函数冲突（AOT 暂不支持）: " + p.Value}
-		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
@@ -1409,9 +1392,6 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 		}
 		if _, isFn := g.funcs[nm]; isFn {
 			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + nm}
-		}
-		if aotBuiltinHelpers[nm] != "" {
-			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与内置函数同名的变量: " + nm}
 		}
 		seen[nm] = true
 		localNames = append(localNames, nm)
@@ -1785,9 +1765,6 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 		if _, isFn := g.funcs[name]; isFn {
 			return &aotError{line: aotNodeLine(fe), msg: "AOT 不支持与函数同名的变量: " + name}
 		}
-		if aotBuiltinHelpers[name] != "" {
-			return &aotError{line: aotNodeLine(fe), msg: "AOT 不支持与内置函数同名的变量: " + name}
-		}
 		seen[name] = true
 		bodyLocals = append(bodyLocals, name)
 		return nil
@@ -2065,9 +2042,6 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 			}
 			if _, isFn := g.funcs[name]; isFn {
 				return &aotError{line: aotNodeLine(ts), msg: "AOT 不支持与函数同名的变量: " + name}
-			}
-			if aotBuiltinHelpers[name] != "" {
-				return &aotError{line: aotNodeLine(ts), msg: "AOT 不支持与内置函数同名的变量: " + name}
 			}
 			seen[name] = true
 			catchLocals = append(catchLocals, name)

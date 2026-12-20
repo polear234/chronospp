@@ -40,6 +40,7 @@ chpp aot --help
 | 事务 | `transaction { ... }`：进入前记录当前 env 变量值快照（不含历史栈），体内抛错（`throw` / 运行时错误）时恢复快照并继续向上传播；`return`/`break`/`continue` 控制流穿透事务而不回滚（对齐 `evalTransactionStatement`） |
 | 模块 import | **`import "json"` / `"crypto"` / `"math"` / `"fs"` / `"os"` / `"test"` / `"stream"` / `"requests"` / `"server"`（支持 `as` 别名）**：模块值 type=MODULE、`<module 名>`；成员调用与属性读取、常量（如 `math.PI`、`math.inf`）；`json.parse/stringify/pretty/valid`、`crypto.md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/hexEncode/hexDecode/randomBytes`、`math` 全套 + PI/E/inf、`fs` 全套、`os` 全套（含 `os.run`/`os.exec`）、`test.run/test.skip`（校验参数后跳过，AOT 产物不在 chpp test 上下文）、`stream`（`prints <<` / `cout <<` / `endl` / `flush`；`inputs >>` ❌）、`requests.get/post/put/delete/head/getJson/download/quote`（响应哈希 status/ok/text/url/headers，默认 UA `Chronospp/1.0`，30s 超时）、`server.get/post/put/delete/route/getx/postx/putx/deletex/routes/listen/serve`（`:param` 路由、请求上下文 method/path/query/headers/params/body、响应 hash {status,headers,body}、静态目录、请求串行执行；500 响应体不含解释器的 at-帧堆栈）；只解析内置模块，不读取本地 `.chpp` 模块文件 |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
+| 遮蔽内置名 | 变量 / 函数参数 / 方法参数 / for 循环变量 / catch 变量可与内置函数或求值器特判名同名（如 `len` `str` `min` `max` `sort` `map` `filter` `forEach` `reduce` `find` `start` `close` `startTime` `mark` `restore` `diff` `withSnapshot` `Timeline` `input` 等）；标识符解析优先当前作用域变量（调用走 `aotCall`），被遮蔽的内置在其余位置仍可用 |
 
 **不支持**（编译期报错）：
 
@@ -49,7 +50,7 @@ chpp aot --help
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - 嵌套函数体内的重载、表达式位置的命名函数
 - `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
-- 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
+- 无（遮蔽内置名已支持；见下表）
 
 > 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。
 

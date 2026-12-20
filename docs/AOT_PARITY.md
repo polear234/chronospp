@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 15 轮：顶层函数重载）
+最后更新：2026-12-21（AOT 第 16 轮：变量/参数遮蔽内置名）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -61,7 +61,7 @@
 | `export` / 本地模块文件 / 其余内置模块（requests process stream test ui server ffi） | ❌ | AOT 只解析内置模块，不读取本地 `.chpp` 模块文件 |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛；切片赋值仍编译期报错） |
-| 变量/参数与内置函数同名（解释器允许变量遮蔽内置） | ❌ | AOT 编译期拒绝（静态扫描限制） |
+| 变量/参数/循环变量/catch 变量与内置函数同名（遮蔽内置；含求值器特判名 sort/map/filter/forEach/reduce/find/start/close/startTime/mark/restore/diff/withSnapshot/Timeline 等；标识符解析优先当前作用域变量，调用走 aotCall，未被遮蔽的内置仍可用） | ✅ | `TestAOTParityShadowBuiltins` |
 | 字符串：下标（rune）、`+`、与数字拼接、`* int`、比较 | ✅ | |
 | 字典：下标读（缺省 nil）、下标写、`len`、`for k in d` | ✅ | |
 | 字典键类型/哈希算法（INTEGER/FLOAT/STRING/BOOLEAN，与解释器一致） | ✅ | `aotHashKeyOf` 镜像 object.HashKey |
@@ -134,7 +134,7 @@
 
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
-3. 其它边界语义（函数隐式返回、`inputs >>`、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数、嵌套函数重载等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）。
+3. 其它边界语义（函数隐式返回、`inputs >>`、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、表达式位置的命名函数、嵌套函数重载等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

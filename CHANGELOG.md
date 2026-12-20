@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— AOT 第 16 轮：变量/参数遮蔽内置名
+
+- 解除编译期对「变量/参数/循环变量/catch 变量与内置函数同名」的 9 处拒绝（全局变量、函数参数、函数内局部变量、
+  闭包参数、闭包局部变量、方法参数、方法局部变量、for 循环变量、catch 变量）
+- 生成器本来就把变量解析放在内置之前（emitExpr / emitCall 均先 `lookupVar`），放开后：
+  - `let len = fn(x){...}`、`fn g(min, max)`、`for len in [...]`、`catch (len)` 等按变量解析，调用走 `aotCall`
+  - 求值器特判名（`sort`/`map`/`filter`/`forEach`/`reduce`/`find`/`start`/`close`/`startTime`/`mark`/`restore`/`diff`/
+    `withSnapshot`/`Timeline` 等）被变量遮蔽后也按变量解析（解释器的特判仅在名字未定义时生效，AOT 顺序一致）
+  - 未被遮蔽的内置（如 `range`）保持可用
+- 测试/示例：`examples/aot_shadow_builtins_demo.chpp`、`TestAOTParityShadowBuiltins`；
+  `TestAOTRejectsUnsupported` 的“变量遮蔽内置”用例改为“start 并发调用”
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 15 轮：顶层函数重载
 
 - 顶层函数重载（对齐 `evalFunctionLiteral` 的 `DefineOverload` / `LookupOverload`）：

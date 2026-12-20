@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-12-21（第十八轮）AOT 功能对齐：变量/参数遮蔽内置名
+
+**做了什么**
+
+- 解除 AOT 编译期对内置函数同名变量的静态拒绝（aot.go 共 9 处）：
+  全局变量声明扫描、genFunction 参数/局部、genClosureBody 参数/局部、genMethodBody 参数/局部、
+  emitFor 循环变量、catch 变量
+- 核对生成器解析顺序：emitExpr Identifier 与 emitCall 都先 lookupVar，再查 g.funcs 与 aotBuiltinHelpers /
+  求值器特判名，因此遮蔽后按变量解析即可与解释器一致（解释器 evalCall 的特判也仅在 `env.Get` 未定义时生效）
+- 探针 shadow_probe.chpp 覆盖：let len = fn、let str = fn、fn g(min, max)、fn h(print)、let sort = fn、
+  for len in [...]、catch (len)、局部 let str = 42、let abs = 7；再扩展 let diff/mark/map/filter/reduce/find/
+  startTime/start/close/input 以及未遮蔽的 range(3)
+  → 解释器与 AOT 输出逐行一致
+- 示例/测试：`examples/aot_shadow_builtins_demo.chpp`（47 行）、`TestAOTParityShadowBuiltins`；
+  `TestAOTRejectsUnsupported` 的“变量遮蔽内置”用例改为“start 并发调用”
+- docs/AOT.md（新增数据行，移除不支持项）、docs/AOT_PARITY.md（该行 ✅）、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、inputs >>、嵌套函数重载、
+match 表达式边界、表达式位置命名函数、错误堆栈帧等。
+
+---
+
 ## 2026-12-21（第十七轮）AOT 功能对齐：顶层函数重载
 
 **做了什么**

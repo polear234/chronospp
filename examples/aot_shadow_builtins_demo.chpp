@@ -1,0 +1,48 @@
+// 变量/函数参数/循环变量/catch 变量遮蔽内置函数名与求值器特判名（sort/map/filter/find/start/close/startTime/mark/restore/diff 等），
+// 被遮蔽的名字按变量解析（调用走 aotCall），未被遮蔽的内置（如 range）仍可用（AOT 与解释器输出一致）
+
+let len = fn(x) { return 999 }
+print(len([1, 2, 3]))
+print(type(len))
+let str = fn(x) { return "S:" + x }
+print(str(1))
+fn g(min, max) { return max - min }
+print(g(2, 5))
+fn h(print) { return print + 1 }
+print(h(3))
+let sort = fn(arr) { return "custom" }
+print(sort([3, 1]))
+let x = 10
+for len in [1, 2] {
+    print("loop", len, x)
+}
+try { throw "boom" } catch (len) { print("caught", len) }
+fn inner() {
+    let str = 42
+    return str + 1
+}
+print(inner())
+let abs = 7
+print(abs + 1)
+let diff = 5
+print(diff + 1)
+let mark = "m"
+print(mark)
+let map = fn(f, arr) { return "my map" }
+print(map(fn(x) { return x }, [1]))
+let filter = fn(x) { return "my filter" }
+print(filter(1))
+let reduce = 3
+print(reduce * 2)
+let forEach = "fe"
+let find = fn(x) { return x }
+print(find(9))
+let startTime = 4
+print(startTime)
+let start = fn() { return "started" }
+print(start())
+let close = 8
+print(close + 1)
+let input = "inp"
+print(input)
+print(range(3))
