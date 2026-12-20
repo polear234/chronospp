@@ -440,6 +440,20 @@ func TestAOTParityPackageModules(t *testing.T) {
 	}
 	home := t.TempDir()
 	copyTreeForTest(t, filepath.Join("examples", "aot_package_cases", "packages"), filepath.Join(home, ".chronos", "packages"))
+	// 覆盖 HOME/USERPROFILE 供包解析；但 Go 工具链的模块缓存不能落到临时 HOME 里
+	// （否则 Linux 上 go build 会把 purego 下载成只读文件到 $HOME/go/pkg/mod，TempDir 清理会失败）。
+	origHome, _ := os.UserHomeDir()
+	modCache := os.Getenv("GOMODCACHE")
+	if modCache == "" {
+		if gp := os.Getenv("GOPATH"); gp != "" {
+			modCache = filepath.Join(gp, "pkg", "mod")
+		} else if origHome != "" {
+			modCache = filepath.Join(origHome, "go", "pkg", "mod")
+		}
+	}
+	if modCache != "" {
+		t.Setenv("GOMODCACHE", modCache)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	aotCompareScript(t, filepath.Join("examples", "aot_package_cases", "main.chpp"))
