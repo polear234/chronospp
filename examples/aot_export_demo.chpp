@@ -1,0 +1,19 @@
+// export 语句：export <表达式> 求值并作为语句结果（函数隐式返回 / tail）；export fn 命名函数在当前 env 定义后可直接调用；
+// export {a, b} 名单形式仅返回 nil；函数体内 export 同样生效（AOT 与解释器输出一致；本地模块文件仍不支持）
+
+export fn add(a, b) { return a + b }
+export 5
+print(add(2, 3))
+export {add}
+let x = 10
+print(x)
+fn outer() {
+    export fn inner(n) { return n * 2 }
+    export 7
+    return inner(4)
+}
+print(outer())
+export fn typed(int a) { return a + 1 }
+print(typed(2))
+fn returnsExport() { export "tail" }
+print(returnsExport())

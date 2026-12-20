@@ -120,6 +120,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
+  - export 语句（export 表达式 / export fn 定义函数 / export {a,b} 名单）
   - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue、for 循环体/表达式位置的嵌套重载、UI 回调宿主触发等
 
 选项：
@@ -583,6 +584,14 @@ func (g *aotGen) scanEnvDecls(stmts []ast.Statement, add func(name string) error
 		case *ast.ImportStatement:
 			if st.Module != nil {
 				if err := add(aotImportBindName(st)); err != nil {
+					return err
+				}
+			}
+		case *ast.ExportStatement:
+			// export <表达式>：解释器 evalExportStatement 就是 Eval(Value)；
+			// 命名函数字面量会在当前 env 定义名字（对齐 evalFunctionLiteral）
+			if st.Value != nil {
+				if err := g.scanNamedFuncLits(st.Value, add); err != nil {
 					return err
 				}
 			}
@@ -1798,6 +1807,54 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		return nil
 	case *ast.TryStatement:
 		return g.emitTryStatement(st, inFunc)
+	case *ast.ExportStatement:
+		// export <表达式>：对齐 evalExportStatement（Eval(Value) 的结果成为语句结果；export {a, b} 仅名单，返回 NIL）
+		if st.Value == nil {
+			g.line("_res = nil")
+			return nil
+		}
+		if fl, ok := st.Value.(*ast.FunctionLiteral); ok && fl.Name != "" {
+			goVar, ok2 := g.lookupVar(fl.Name)
+			if !ok2 {
+				return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的导出函数 " + fl.Name}
+			}
+			closure, err := g.emitClosureExpr(fl)
+			if err != nil {
+				return err
+			}
+			typed := false
+			for _, p := range fl.Parameters {
+				if p.TypeHint != "" {
+					typed = true
+					break
+				}
+			}
+			if typed {
+				sigParts := make([]string, len(fl.Parameters))
+				hintLits := make([]string, len(fl.Parameters))
+				for i, p := range fl.Parameters {
+					if p.TypeHint != "" {
+						sigParts[i] = p.TypeHint
+						hintLits[i] = strconv.Quote(p.TypeHint)
+					} else {
+						sigParts[i] = "any"
+						hintLits[i] = `"any"`
+					}
+				}
+				g.line("aotEnvDefOverload(%s, %q, %q, %s, []string{%s}, &%s)", g.currentEnv(), fl.Name, strings.Join(sigParts, ","), closure, strings.Join(hintLits, ", "), goVar)
+			} else {
+				g.line("%s = %s", goVar, closure)
+				g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, goVar)
+			}
+			g.line("_res = %s", goVar)
+			return nil
+		}
+		val, err := g.emitExpr(st.Value)
+		if err != nil {
+			return err
+		}
+		g.line("_res = %s", val)
+		return nil
 	case *ast.ImportStatement:
 		if st.Module == nil {
 			return &aotError{line: aotNodeLine(st), msg: "import requires a module path string"}

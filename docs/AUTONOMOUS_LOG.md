@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-12-21（第二十八轮）AOT 功能对齐：export 语句
+
+**做了什么**
+
+- 读 parser parseExportStatement（export {names} → Names；否则 Value=parseExpression）与 evaluator evalExportStatement
+  （Value 非空就 Eval(Value, env)，否则 NIL），确认 export 实际就是求值包装
+- 生成器（aot.go）：
+  - scanEnvDecls 增加 ExportStatement 分支：用 scanNamedFuncLits 登记导出表达式里的命名函数
+  - emitStmt 增加 ExportStatement：Value 为 nil → _res=nil；Value 是命名 FunctionLiteral → 走闭包定义（typed 时 aotEnvDefOverload，
+    否则 aotEnvDefine），_res=goVar；其余表达式 → _res=Eval 结果
+- 探针 export_probe.chpp：顶层 export fn add 后调用 add(2,3)=5、export 5、export {add} 名单、let x、函数体 export fn inner
+  与外层调用 inner(4)=8、export 7、typed 导出函数 typed(2)=3、fn returnsExport(){ export "tail" } 隐式返回 tail
+  → 解释器与 AOT 输出逐行一致
+- 示例/测试：examples/aot_export_demo.chpp（20 行）、TestAOTParityExports
+- 清单：原“export / 本地模块文件 ❌”拆为“export 语句 ✅”和“本地模块文件 ❌”；AOT.md 新增 export 行、修正不支持清单
+- CHANGELOG/LOG 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、本地模块文件、match 表达式分支逃逸、顶层 let 与顶层函数同名、错误堆栈帧、
+任务内其它阻塞内建让出 GIL、for 体/表达式位置嵌套重载等。
+
+---
+
 ## 2026-12-21（第二十七轮）AOT 功能对齐：match 表达式分支内 let/const
 
 **做了什么**

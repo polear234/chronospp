@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— AOT 第 26 轮：export 语句
+
+- 支持 `export` 语句（对齐 `evalExportStatement`：就是 `Eval(Value, env)`）：
+  - `export <表达式>`：求值结果成为语句结果（函数里可作隐式返回值，如 `fn f(){ export "tail" }` → "tail"）
+  - `export fn f(...) {...}`：在当前 env 定义命名函数（非 typed：闭包赋给变量并 aotEnvDefine；typed：aotEnvDefOverload
+    注册重载表、仅无绑定时写 store）；顶层/函数体内均可，随后按名调用
+  - `export {a, b}` 名单形式：无运行时效果，返回 nil
+  - `scanEnvDecls` 新增 ExportStatement 分支，用 scanNamedFuncLits 登记导出表达式里的命名函数变量
+- 本地模块文件仍未支持（import 相对/绝对 .chpp 需要模块环境/缓存/循环检测等）
+- 测试/示例：`examples/aot_export_demo.chpp`、`TestAOTParityExports`（export fn 加法函数、export 5/7/字符串、export 名单、
+  函数内 export fn + 调用、typed 导出函数、隐式返回值；解释器与 AOT 输出逐行一致）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
+
 ## 未发布 —— AOT 第 25 轮：match 表达式分支内 let/const
 
 - 移除 `emitMatchExpr` 对分支内 let/const 的编译期拒绝（`aotMatchExprHasDecls` 检查）：

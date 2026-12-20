@@ -308,6 +308,11 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityExports 对比 export 语句：export 表达式（隐式返回值）、export fn 命名函数、export 名单、函数体内 export。
+func TestAOTParityExports(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
+}
+
 // TestAOTParityMatchExprDecls 对比 match 表达式分支内 let/const：当前 env 定义并保留、嵌套 match、
 // 函数内分支、循环内每轮定义、分支值作为结果。
 func TestAOTParityMatchExprDecls(t *testing.T) {
