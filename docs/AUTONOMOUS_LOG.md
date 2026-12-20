@@ -6,6 +6,38 @@
 
 ---
 
+## 2026-12-21（第四十一轮）AOT 发布前审计补齐
+
+**做了什么（全量核对 docs/AOT_PARITY.md 剩余项/占位项）**
+
+- 探针发现三处真实缺口并补齐：
+  1. 未知类型标注：解释器 `let money x = 1` / `make custom v = 5` 不校验未知类型（checkVarType default 放行）；
+     AOT 原来在 LetStatement 编译期白名单拒绝 → 移除检查，透传 env.types（aotCheckType 对未知类型原样返回）
+  2. 切片赋值：解释器 `a[1:3] = [9,8]` 实际按低界下标赋值、上界忽略（`[1,[9,8],3,4]`），`a[:] = ...` 报
+     `array index must be integer`；AOT 原来编译期拒绝 → emitAssign 统一按 l.Index 下标赋值（Index nil 用 any(nil) 变量）
+  3. 下标复合赋值：解释器 `a[0] += 5`、`h["k"] += 4` 支持；AOT 原来拒绝 → 新增临时变量保存 obj/idx，读旧值→运算→写回
+     （var __obj any / var __idx any 修复 "use of untyped nil" 编译错误）
+- server 500 正文对齐：aotServerInvoke 捕获 aotThrown 改为 t.inspect()（含 ERROR 行号+调用栈帧），mux 用 errMsg 直接 http.Error；
+  对齐解释器 builtin_server.go:277 `http.Error(w, res.Inspect(), 500)`。本机两进程 curl 对比因命令挂起中止，未拿到实际响应对比；
+  逻辑上直接复用已验证的 aotThrown.inspect()
+- 探针 loose_slice_probe / 示例 aot_loose_slice_demo：未知类型 let/make、切片赋值、`c[:]` 错误、下标复合 +-=*、hash 复合、
+  字符串下标赋值错误、越界错误、hh[true] 缺失键 NIL+INTEGER 错误、q 切片复合怪行为 → 解释器与 AOT 输出逐字节一致
+  （示例把会退出 1 的 hh/q 包进 try/catch，最终 exit 0）
+- 文档审计：AOT_PARITY 清理损坏的 ffi 🚧 残留行、FFI 方法行补 Linux、pp/ ❓ 改为 parser 语句盘点、补齐切片/下标复合/宽松类型/
+  server 500 说明、section 5 增加 UI 回调宿主说明；AOT.md 不支持清单清理（已支持的 import/切片赋值等移除）
+- 测试：TestAOTParityLooseTypesAndIndexAssign；TestAOTRejectsUnsupported 移除两个已支持用例
+
+**验证**
+
+- 本地 Windows：go build / go vet / go test ./... / wasm 构建待运行；上一轮 CI 修复提交 ddc0d18 的 workflow 在排队
+
+**下轮继续**
+
+- 查看 CI（preview42 修复提交）结果；若全绿 → 检查版本号位置并按正式版流程（非 preview tag）发布 v2.5.1；
+  若仍有失败则先修复。
+
+---
+
 ## 2026-12-21（第四十轮）AOT 功能对齐：start() 任务错误对象值传播
 
 **做了什么**

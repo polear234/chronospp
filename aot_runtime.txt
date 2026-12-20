@@ -4792,7 +4792,8 @@ func aotServerInvoke(fn *aotClosure, req *aotHash) (res any, errMsg string, fail
 	defer func() {
 		if r := recover(); r != nil {
 			if t, ok := r.(aotThrown); ok {
-				errMsg = t.msg
+				// 对齐解释器 builtin_server：500 响应正文用 Error.Inspect（含错误行号与调用栈）
+				errMsg = t.inspect()
 				failed = true
 				return
 			}
@@ -4839,7 +4840,7 @@ func aotServerBuildMux(routes []*aotServerRoute, staticDir *string) http.Handler
 		}
 		res, errMsg, failed := aotServerInvoke(matched.handler, ctx)
 		if failed {
-			http.Error(w, "ERROR: "+errMsg, http.StatusInternalServerError)
+			http.Error(w, errMsg, http.StatusInternalServerError)
 			return
 		}
 		aotServerWriteResponse(w, res)

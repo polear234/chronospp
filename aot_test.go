@@ -36,11 +36,8 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"import 未知模块", `import "chronospp_no_such_module_xyz"`, "不支持"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
-		{"切片赋值", `let a = [1, 2, 3]
-a[0:2] = [9]`, "切片"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,7 +121,7 @@ print("sum:", s)
 func TestAOTCommandUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let money x = 1\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let x = if true { 1 } else { 2 }\nprint(x)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad.exe")
@@ -316,6 +313,13 @@ func TestAOTParityNestedOverloadsLoop(t *testing.T) {
 // TestAOTParityExports 对比 export 语句：export 表达式（隐式返回值）、export fn 命名函数、export 名单、函数体内 export。
 func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
+}
+
+// TestAOTParityLooseTypesAndIndexAssign 对比：类型标注白名单外类型名（let money x = 1 / make custom v = 5，
+// 解释器不校验未知类型、AOT 透传 env.types 不强制检查）、切片赋值按解释器语义（按下界当普通下标赋值、上界忽略；
+// a[:] = x 报 array index must be integer）、下标复合赋值（a[0] += 5、h["k"] += 4、负数/字符串/越界/缺失键错误文案）。
+func TestAOTParityLooseTypesAndIndexAssign(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_loose_slice_demo.chpp"))
 }
 
 // TestAOTParityTaskErrorValues 对比 start() 任务错误对象的值传播语义：结果数组错误值在下标取出 / let /

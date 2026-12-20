@@ -24,6 +24,7 @@ chpp aot --help
 |---|---|
 | 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]`、字典 `{...}`、**大整数字面量（超出 int64 的整数，BIGINT）**；大浮点无独立字面量，经类型标注/运算产生 |
 | 变量 | `let` / `make` / `const`（const 只读，重新赋值报 `cannot reassign to constant`）、`let/make traveller ...` 时间旅行变量；支持类型标注（int/float/string/bool/array/dict/**big int/big float/any**，含隐式转换与零值声明 `make int x`） |
+| 宽松类型标注 | `let money x = 1` / `make custom v = 5`（白名单外类型名）：与解释器一致，未知类型不做校验（env.types 存类型名，赋值校验对未知类型放行），不报编译错误 |
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
 | 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、`while/for ... else`；函数 `else` ❌ |
 | 异常 | **`try/catch/finally`、`throw`**：catch 变量是错误消息字符串；运行时错误（如除零、类型不匹配）也能被捕获；finally 总执行、其错误优先、finally 里的 `return` 被忽略；`break`/`continue`/`return` 穿过 try 时 finally 先执行 |
@@ -31,7 +32,7 @@ chpp aot --help
 | 数组二元运算 | `[a] + [b]` 拼接返回新数组（空数组、混合元素、链式、`+=` 复合赋值）；`==` 为身份比较（不深比较）；两操作数均为数组时 `!=`/`-`/`*`/`/`/`%`/`<`/`>`/`<=`/`>=` 报 `数组不支持 X 运算`；`HASH + HASH` 保持 `type mismatch: HASH + HASH` |
 | 错误堆栈 | 未捕获运行错误输出对齐解释器 `Error.Inspect`：`ERROR: msg (line N)`、从内到外的 `at fn() line 定义行`、CLI 尾行 `error: runtime error`；函数体起始行作帧行号；方法调用不压帧（与解释器一致）；`throw` 不补行号；语句级行号近似（多行表达式内部节点可能差行）；`start()` 任务错误对象仍只保留消息 |
 | 匹配 | **`match (v) { case x: { ... } default: { ... } }`**：按解释器的 `objectsEqual` 严格匹配（int 与 float 不相等）；可作语句或表达式；表达式形式里分支内的 `return`/`break`/`continue`/`let` 暂编译期拒绝（语句形式完整支持） |
-| 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛；切片赋值不支持） |
+| 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛）；切片赋值按解释器语义：`a[low:upper] = v` 按低界当普通下标赋值（上界忽略）、`a[:] = v` 报 `array index must be integer`；下标复合赋值 `a[0] += 5` / `h["k"] += 4` 支持（对象/下标各求值一次）） |
 | 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；参数类型标注（`fn f(int a, string s)`：调用时隐式转换 + 类型检查，失败可被 catch，文案对齐 `checkFunctionArgs`）、返回类型标注 C 风格函数（`int add(int a, int b) { ... }`：所有 return 出口 `aotFuncResultCheck` 隐式转换 + 检查，`void` 不允许非 nil 返回值，`any` 跳过；含显式 return / try 内 return / 循环内 return / 末尾隐式返回值，文案对齐）、泛型函数 `fn id<T>(x)`（解释器忽略类型参数，AOT 同样忽略）、参数个数错误为运行时错误（参数先求值）；顶层函数重载（同名 `fn` 带类型标注的定义按签名登记、精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法/for/catch 内部环境走普通绑定，对齐解释器） |
 | 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）、高阶方法 `map/filter/forEach/reduce/find`（方法形式与全局函数形式）；切片表达式已支持（见上） |
 | 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
@@ -55,13 +56,12 @@ chpp aot --help
 
 **不支持**（编译期报错）：
 
-- 非 Windows 平台 ffi 端到端测试仅在 Linux 运行（macOS 走同一 purego 路径，本机未验证）；其余已补齐
-- `import` 其余模块：`process` `ffi`
-- `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL（任务内错误对象传播语义已支持）
-- 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - 顶层重载函数名与顶层变量同名（AOT 编译期拒绝「AOT 暂不支持：顶层重载函数名与变量同名」；普通顶层函数同名变量已支持）
-- （match 表达式分支里的 let/const、return/break/continue 均已支持，见下方 match 行）
-- 无（遮蔽内置名已支持；见下表）
+- `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL（任务内错误对象传播语义已支持；解释器也仅在 sleep/while 等让出）
+- 非 Windows 平台 ffi 端到端测试仅在 Linux 运行（macOS 走同一 purego 路径，本机未验证）
+- UI 回调宿主触发（宿主 UI 桥能力，CLI 解释器也不触发；AOT 登记回调 ID 并渲染 onclick）
+- 错误值直接作为二元算术操作数等非常规路径（任务错误对象主要传播路径已支持）
+- `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL（任务内错误对象传播语义已支持）
 
 > 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。
 

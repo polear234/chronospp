@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— AOT 第 39 轮：发布前审计补齐（宽松类型标注 / 切片赋值 / 下标复合赋值 / server 500 正文）
+
+- 类型标注：移除 let/make 的 `aotSupportedTypes` 白名单拒绝——解释器 `let money x = 1` / `make custom v = 5`
+  对未知类型名不校验（checkVarType 默认放行），AOT 改为允许并透传 env.types（aotCheckType 对未知类型原样返回）
+- 切片赋值：`emitAssign` 对 `IndexExpression` 不再编译期拒绝；对齐解释器 `evalAssignExpression`：
+  `a[low:upper] = v` 按下界当普通下标赋值、上界忽略（如 `a[0:2] = [9]` → `[[9],2,3,4]`），`a[:] = v` 下标 nil →
+  `array index must be integer`；`a[low:upper] += v` 走同样下标路径（与解释器同款行为/错误）
+- 下标复合赋值：支持 `a[0] += 5` / `-=` / `*=` / `/=`、`h["k"] += 4`；对象与下标先各求值一次保存到临时变量
+  （`var __obj any`, `var __idx any` 允许 nil 下标），读取旧值→运算→写回，`_res = 新值`；
+  字符串下标赋值 `index assignment not supported on STRING`、越界、缺失键 `NIL + INTEGER` 等文案对齐
+- server 500 正文：`aotServerInvoke` 捕获 aotThrown 时改用 `t.inspect()`（ERROR: msg (line N) + 调用栈帧），
+  mux 直接 `http.Error(w, errMsg, 500)`——对齐解释器 `http.Error(w, res.Inspect(), 500)`
+- 测试/示例：`examples/aot_loose_slice_demo.chpp`、`TestAOTParityLooseTypesAndIndexAssign`；
+  `TestAOTRejectsUnsupported` 移除“不支持的类型标注”“切片赋值”用例（只剩未知 import、if 当值）
+- 文档审计清理：AOT_PARITY 删除残留的损坏 ffi 🚧 行、FFI 方法行补 Linux、移除 `pp/` ❓ 占位改为 parser 语句盘点、
+  切片/下标赋值/宽松类型行更新、server 行去掉 500 已知差异、新增“其它顶层语法盘点”、section 5 增加 UI 回调宿主说明；
+  AOT.md 不支持清单清理（移除已支持的 import/切片赋值等）
+- 仍未纳入：顶层重载函数名与变量同名（编译期拒绝）、任务内其它阻塞内建让出 GIL、错误值直接作为二元算术操作数的非常规路径
+
 ## 未发布 —— AOT 第 38 轮：start() 任务错误对象值传播
 
 - `aotTaskError` 增加 `line`/`frames`（来自任务内 aotThrown 的行号与调用栈快照）；`aotInspect(*aotTaskError)` 输出

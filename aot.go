@@ -2035,9 +2035,7 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		if st.Name == nil {
 			return &aotError{line: aotNodeLine(st), msg: "AOT: let 缺少变量名"}
 		}
-		if st.VarType != "" && !aotSupportedTypes[st.VarType] {
-			return &aotError{line: aotNodeLine(st), msg: "AOT 暂不支持类型标注（" + st.VarType + "）"}
-		}
+
 		goVar, ok := g.lookupVar(st.Name.Value)
 		if !ok {
 			return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的变量 " + st.Name.Value}
@@ -3229,24 +3227,40 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		g.line("_res = %s", goVar)
 		return nil
 	case *ast.IndexExpression:
-		if target.IsSlice {
-			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持给切片赋值"}
-		}
-		if ae.Token.Type != token.ASSIGN {
-			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持下标复合赋值"}
-		}
+		// 对齐解释器 evalAssignExpression：切片赋值也按 l.Index（下界）当普通下标赋值（Upper 被忽略；
+		// `a[:] = x` 下标为 nil → 运行时 array index must be integer）；下标支持 = 与 += -= *= /= 复合赋值。
 		obj, err := g.emitExpr(target.Left)
 		if err != nil {
 			return err
 		}
-		idx, err := g.emitExpr(target.Index)
-		if err != nil {
-			return err
+		var idx string
+		if target.Index != nil {
+			idx, err = g.emitExpr(target.Index)
+			if err != nil {
+				return err
+			}
+		} else {
+			idx = "nil"
 		}
+		objVar := g.newName("__obj")
+		idxVar := g.newName("__idx")
+		g.line("var %s any = %s", objVar, obj)
+		g.line("var %s any = %s", idxVar, idx)
 		tmp := g.newName("__as")
 		g.line("%s := %s", tmp, rhs)
-		g.line("aotIndexSet(%s, %s, %s)", obj, idx, tmp)
-		g.line("_res = %s", tmp)
+		if ae.Token.Type == token.ASSIGN {
+			g.line("aotIndexSet(%s, %s, %s)", objVar, idxVar, tmp)
+			g.line("_res = %s", tmp)
+			return nil
+		}
+		op := aotCompoundHelper(ae.Token.Type)
+		if op == "" {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
+		}
+		valVar := g.newName("__nv")
+		g.line("%s := %s(aotIndexGet(%s, %s), %s)", valVar, op, objVar, idxVar, tmp)
+		g.line("aotIndexSet(%s, %s, %s)", objVar, idxVar, valVar)
+		g.line("_res = %s", valVar)
 		return nil
 	case *ast.PropertyExpression:
 		if _, isSuper := target.Object.(*ast.SuperExpression); isSuper {
