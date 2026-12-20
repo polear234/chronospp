@@ -1,0 +1,6 @@
+// 嵌套本地模块：import "mod_math" 相对本文件目录解析，area() 调用 mod_math.square/成员 PI
+
+import "mod_math"
+fn area(r) { return mod_math.square(r) * mod_math.PI }
+fn bump(x) { mod_math.setFactor(x + 100); return mod_math.factor }
+print("util loaded")

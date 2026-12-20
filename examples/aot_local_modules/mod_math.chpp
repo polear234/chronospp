@@ -1,0 +1,10 @@
+// 本地模块文件示例：顶层函数/变量/export fn、模块 env 活绑定（setFactor 修改 factor）
+
+fn square(x) { return x * x }
+fn cube(x) { return x * x * x }
+let PI = 3.14
+let factor = 10
+fn scaled(x) { return x * factor }
+fn setFactor(v) { factor = v }
+export fn extra(a) { return a + 1 }
+print("math module loaded")

@@ -433,6 +433,8 @@ func aotTypeName(v any) string {
 		return "TIMELINE"
 	case *aotModule:
 		return "MODULE"
+	case *aotLocalModule:
+		return "MODULE"
 	case *aotClass:
 		return "CLASS"
 	case *aotInterface:
@@ -502,6 +504,8 @@ func aotInspect(v any) string {
 	case *aotTimeline:
 		return "<timeline>"
 	case *aotModule:
+		return "<module " + x.name + ">"
+	case *aotLocalModule:
 		return "<module " + x.name + ">"
 	case *aotClass:
 		return "<class " + x.name + ">"
@@ -1933,6 +1937,20 @@ func aotMethod(obj any, name string, args ...any) any {
 			return fn(args...)
 		}
 		return aotCall(val, args...)
+	case *aotLocalModule:
+		// 对齐 evalMethodCallExpression 的 *object.Module：从模块 env 活绑定取成员并调用
+		var val any
+		found := false
+		if o.env != nil {
+			if p, ok := o.env.vars[name]; ok && p != nil {
+				val = *p
+				found = true
+			}
+		}
+		if !found {
+			aotFail("module " + o.name + " has no member: " + name)
+		}
+		return aotCall(val, args...)
 	case *aotInstance:
 		if m, meta, defClass := aotFindMethod(o.class, name); m != nil {
 			return aotInvokeMethod(o, m, meta, defClass, args...)
@@ -2775,6 +2793,14 @@ func aotProperty(v any, prop string) any {
 				return &aotBuiltinFn{fn: fn}
 			}
 			return val
+		}
+		return nil
+	case *aotLocalModule:
+		// 对齐 evalPropertyExpression 的 *object.Module：从模块 env 活绑定读取，缺失返回 nil
+		if o.env != nil {
+			if p, ok := o.env.vars[prop]; ok && p != nil {
+				return *p
+			}
 		}
 		return nil
 	case *aotInstance:
@@ -5851,4 +5877,9 @@ func aotEnvCallDual(env *aotEnv, name string, args ...any) any {
 	}
 	aotFail("identifier not found: " + name)
 	return nil
+}
+// aotLocalModule 本地 .chpp 模块：包装模块 env（成员访问/调用按活绑定动态读取，对齐 object.Module）。
+type aotLocalModule struct {
+	name string
+	env  *aotEnv
 }

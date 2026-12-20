@@ -1,0 +1,16 @@
+// 本地模块文件导入：import "mod_math"（省略扩展名）、import "./mod_util.chpp" as util（别名）；
+// 成员读取/调用、模块 Inspect/type、函数值导出、缺失成员错误文案（AOT 与解释器输出一致）
+
+import "mod_math"
+import "./mod_util.chpp" as util
+print("mod:", mod_math, type(mod_math))
+print("sq:", mod_math.square(5), mod_math.cube(2), mod_math.PI, mod_math.factor)
+print("scaled:", mod_math.scaled(3))
+mod_math.setFactor(2)
+print("after:", mod_math.scaled(3), mod_math.factor)
+let f = mod_math.square
+print("fval:", f(6))
+print("missing prop:", mod_math.nope, type(mod_math.nope))
+try { mod_math.nope() } catch (e) { print("member err:", e) }
+print("util:", util, util.area(3))
+try { util.square(2) } catch (e) { print("util err:", e) }

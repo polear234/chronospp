@@ -1,5 +1,26 @@
 # 更新日志
 
+## 未发布 —— AOT 第 32 轮：本地模块文件
+
+- AOT 支持 `import` 本地 `.chpp`/`.px` 模块文件（对齐 `evalImportStatement` 的本地解析与 `object.Module` 语义）：
+  - 路径解析：绝对/相对 baseDir（主文件目录 / 模块文件目录），尝试 原路径、+`.chpp`、+`.px`、目录下 `index.chpp/index.px`；
+    本地文件优先于内置模块；`as` 别名与 basename 绑定名规则不变
+  - 编译器：`aotCompileDir(prog, baseDir)`（`aotCompile` 保留为 baseDir=""）；`aotGen` 新增 `namePrefix`/`baseDir`/`importer`；
+    `newName` 与 funcGo/funcVal/overGo/overDisp 生成名统一加模块前缀（`mN_`）；抽出 `prepareTopLevel`（收集顶层函数/重载/全局变量、
+    生成函数体、返回 env 变量+全局变量+函数值声明前置代码）供主程序与模块复用
+  - 模块编译（`aotModuleImporter.compileModule(full, modName)`）：读文件、解析、独立 aotGen 生成包级变量/函数/函数值，
+    生成 `func aotModInitN() any { mN_aotMainEnv = aotNewEnv(); <模块顶层语句>; return &aotLocalModule{name: import basename, env: mN_aotMainEnv} }`；
+    每次 import 调用 init 重新执行模块顶层代码（对齐解释器每次 import 新建 env 执行）
+  - 运行时：新增 `aotLocalModule{name, env}`；type MODULE、Inspect `<module 名字>`；属性读取从模块 env 活绑定返回值（缺失 nil）；
+    方法调用从 env 取成员 `aotCall`（缺失报 `module NAME has no member: X`）；`Module.Name` 用 import 字符串的 basename（如 "mod_math" / "./mod_util.chpp" → mod_util.chpp）
+  - 生成器：`emitStmt ImportStatement` 先本地解析再内置模块；错误文案更新为支持列表说明
+- 测试/示例：`examples/aot_local_modules/{main,mod_math,mod_util}.chpp`、`TestAOTParityLocalModules`
+  （省略扩展名/带扩展名+as 别名/嵌套模块按自身目录解析、模块 Inspect/type、成员函数/值读取、函数值导出调用、
+  模块内修改模块变量后外部可见、缺失属性 nil、缺失成员/跨模块缺失成员错误、模块顶层 print 每次 import 执行；解释器与 AOT 输出逐行一致）
+- 限制（写入清单）：不解析 `~/.chronos/packages` 第三方包；同一 (完整路径|import basename) 复用生成的包级变量/闭包
+  （二次 import 重置 env，但两个实例的函数共享包级状态）；循环 import 编译期报 circular import detected（解释器为运行时）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
+
 ## 未发布 —— AOT 第 31 轮：顶层 let 与顶层函数同名 / 赋值类型约束
 
 - 顶层 `let` 变量与顶层函数同名支持（对齐解释器 env.store 覆盖语义）：

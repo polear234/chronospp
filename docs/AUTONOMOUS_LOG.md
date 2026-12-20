@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-21（第三十四轮）AOT 功能对齐：本地模块文件
+
+**做了什么**
+
+- 读 interpreter evalImportStatement / resolveModulePathLocal / object.Module：本地文件优先于内置模块；每次 import 新建 modEnv 执行；
+  Module.Name = filepath.Base(原 import 字符串)；属性读取/方法调用走 modEnv.Get → applyFunction；缺失方法 `module %s has no member: %s`
+- 生成器重构（aot.go）：
+  - `aotCompile` → `aotCompileDir(prog, baseDir)` + `newAotGen(namePrefix, mainEnv, baseDir, importer)`；cmdAOT 传 `filepath.Dir(srcPath)`
+  - 抽出 `prepareTopLevel(prog)`（顶层函数/重载/全局变量收集 + 生成函数体 + 生成 var env/全局变量/funcVal 声明前置代码，主程序与模块共用）
+  - aotGen 新增 namePrefix/baseDir/importer；newName 与 aotFn/aotFnVal/aotDisp 名字加前缀 `mN_`；dual 读取/调用使用 g.mainEnv
+  - `aotModuleImporter`：mods 缓存（key=完整路径|import basename）、循环栈 stack、extra 包级代码缓冲、compileModule(full, modName)；
+    resolveLocal 对齐解释器（绝对/相对、+chpp/+px、index 目录）
+  - emitStmt ImportStatement：先本地解析（调用 compileModule 生成 aotModInitN() 并赋值绑定），找不到再走内置模块
+  - 运行时（aot_runtime.txt）：aotLocalModule{name, env}；type MODULE/Inspect；aotProperty 从 env 活绑定读；aotMethod 从 env 取成员调用/缺失报错
+- 探针 modtest/（mod_math.chpp、mod_util.chpp、main.chpp）：首次差异是模块名：AOT 用解析后完整路径 basename（mod_math.chpp）而解释器
+  用原始 import 字符串 basename（mod_math）→ compileModule 改为传 filepath.Base(import 字符串)，缓存 key 含 modName 后输出逐字节一致
+- 覆盖：import "mod_math"（省略扩展名）、import "./mod_util.chpp" as util、嵌套模块相对自身目录 import、模块加载 print 每次 import 执行、
+  成员函数/变量/export fn、函数值导出调用、模块内 setFactor 修改模块变量外部可见、缺失属性 nil/NIL、缺失成员与方法调用错误文案
+- 测试/示例：examples/aot_local_modules/{main,mod_math,mod_util}.chpp、TestAOTParityLocalModules；go test ./... 全绿（含 TestExamplesRun：
+  子目录文件不被 glob）
+- 限制：不解析 ~/.chronos/packages；同一 (路径|basename) 复用包级变量（多实例函数共享状态）；循环 import 编译期报错
+- 文档：AOT.md 模块 import 行/不支持列表更新；AOT_PARITY 本地模块行改 ✅；usage、CHANGELOG/LOG 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发、第三方包解析等。
+
+---
+
 ## 2026-12-21（第三十三轮）AOT 功能对齐：顶层 let 与顶层函数同名 / 赋值类型约束
 
 **做了什么**

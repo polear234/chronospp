@@ -318,6 +318,12 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// TestAOTParityLocalModules 对比本地模块文件：相对/省略扩展名 import、as 别名、嵌套模块按本文件目录解析、
+// 模块名/Inspect/type MODULE、成员活绑定读值与调用、函数值导出、缺失成员错误、模块顶层代码每次 import 执行。
+func TestAOTParityLocalModules(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_local_modules", "main.chpp"))
+}
+
 // TestAOTParityTopLetFnShadow 对比顶层 let 与顶层函数同名（共享 env 绑定、动态读值/调用、
 // 赋值类型约束与隐式转换、函数体内动态引用）以及普通 let 变量的赋值类型检查。
 func TestAOTParityTopLetFnShadow(t *testing.T) {
