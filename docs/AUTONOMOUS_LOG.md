@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-21（第四十轮）AOT 功能对齐：start() 任务错误对象值传播
+
+**做了什么**
+
+- 探针 task_err_probe2/3/4（解释器先测）：任务失败对象放在结果数组；`r[0]` 在 let/type/print/str/len 使用处即传播（try 捕获只取消息）；
+  `str(r)`/`print(r)` 整个数组显示元素完整 Error.Inspect（带 line + at 帧）；for 迭代变量用于 print 时传播、未使用不传播；
+  未捕获传播保持任务出错 line+frames
+- 运行时（aot_runtime.txt）：
+  - aotTaskError{msg,line,frames}；aotTaskPanicMessage 复制 aotThrown 的 line/frames；aotInspect 输出完整 inspect
+  - 新增 aotPropagateErrValue(v)：是 *aotTaskError 就 panic 为 aotThrown{msg,line,frames}（保留任务出错位置与帧）
+  - 接入：aotIndexGet（数组元素/hash 值）、aotCall 参数、aotBPrint 参数、aotBStr/aotBType/aotBLen 参数
+- 验证：probe2（catch 路径 + str 数组）、probe3（未捕获 + 帧/行号 + 退出码）、probe4（for-in print 传播、未使用不传播、
+  r2[0]-1 先传播）解释器与 AOT 输出逐字节一致
+- 测试/示例：examples/aot_task_error_demo.chpp（25 行，全部 catch 不退出 1）、TestAOTParityTaskErrorValues（aotCompareScript + 未捕获子场景）
+- 文档：AOT_PARITY start 行更新/新增任务错误值传播 ✅ 行、未捕获行去掉“任务错误对象仍只有消息”；AOT.md start 行 + 新行 + 不支持项；
+  usage 增加 bullet；CHANGELOG/LOG 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：UI 回调宿主触发（宿主能力）；评估 docs/AOT_PARITY.md 是否已满足正式版条件并核对 https://github.com/polear234/chronospp 最新 CI。
+
+---
+
 ## 2026-12-21（第三十九轮）AOT 功能对齐：ffi 模块 Unix（purego）实现
 
 **做了什么**

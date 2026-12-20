@@ -142,6 +142,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
   - export 语句（export 表达式 / export fn 定义函数 / export {a,b} 名单）
   - match 表达式分支里的 let/const、return/break/continue（return 产出 RETURN_VALUE 值对象、break/continue 产出 BREAK/CONTINUE 值对象；函数边界解一层 ReturnValue）
+  - start() 任务错误对象（下标取出/let/传参/print/str/type/len 时按解释器语义传播，带任务出错行号与调用栈）
     - 数组二元运算：+ 拼接（含 +=），== 身份比较；数组之间其余算术/比较/!= 报「数组不支持 X 运算」
     - 未捕获错误的行号与调用栈（ERROR: msg (line N) + at fn() line + error: runtime error）
   - 本地模块文件 import（相对/绝对 .chpp/.px、as 别名、嵌套 import）

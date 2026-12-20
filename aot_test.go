@@ -318,6 +318,44 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// TestAOTParityTaskErrorValues 对比 start() 任务错误对象的值传播语义：结果数组错误值在下标取出 / let /
+// type/print/str/len / 传参时继续传播（保留任务出错行号与调用栈），str(r) 数组 Inspect 含完整 Error.Inspect，
+// 迭代变量使用于 print 时传播、未使用不传播；另含未捕获传播（stderr 合并）与退出码对比。
+func TestAOTParityTaskErrorValues(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	aotCompareScript(t, filepath.Join("examples", "aot_task_error_demo.chpp"))
+
+	// 未捕获传播：任务错误在函数里被取出使用 → 未捕获输出保持任务出错行号与调用栈
+	src := "fn failTask() { return [1] - [10] }\nfn outer() {\n    let r = start(failTask())\n    print(\"got len\", len(r))\n    let x = r[0]\n    return x\n}\nprint(outer())\n"
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "task_err_uncaught.chpp")
+	if err := os.WriteFile(srcPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err == nil {
+		t.Fatalf("解释器预期运行错误，但成功返回")
+	}
+	want := interpOut.String() + "error: runtime error\n"
+	outPath := filepath.Join(dir, "task_err_uncaught.exe")
+	var stdout, stderr bytes.Buffer
+	if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdAOT failed code=%d: %s", code, stderr.String())
+	}
+	out, runErr := exec.Command(outPath).CombinedOutput()
+	if runErr == nil {
+		t.Fatalf("AOT 二进制预期非零退出，但成功返回\n%s", out)
+	}
+	if string(out) != want {
+		t.Errorf("未捕获任务错误输出不一致\n--- interp ---\n%s\n--- aot ---\n%s", want, string(out))
+	}
+}
+
 // TestAOTParityFFIModuleUnix 对比 ffi 模块（Linux/macOS purego 平台层）：libm 单/双浮点参数调用
 // （sqrt/cos/pow → 浮点返回值）、libc strlen（字符串转 C 指针）、ffi.ptr/str/alloc/deref。
 // 仅 Linux 运行（CI Linux 验证；本机 Windows 只做交叉编译检查）。

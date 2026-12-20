@@ -1,0 +1,25 @@
+// start() 任务错误对象（值传播语义）：结果数组里的 ERROR 值在被下标取出/let 赋值/type/print/str/len 调用时继续传播，
+// try/catch 捕获时只取错误消息；直接 str(r)/print(r) 显示元素完整 Error.Inspect（带任务出错行号与调用栈）；
+// 迭代变量用于 print 时也传播；未使用迭代变量则不传播（AOT 与解释器输出逐行一致）
+
+fn failTask() { return [1] - [2] }
+fn okTask() { return 5 }
+let r = start(failTask(), okTask())
+print("len:", len(r), "ok:", r[1])
+print("A")
+try { let e = r[0]; print("unreachable", e) } catch (err) { print("caught1:", err) }
+try { print("type:", type(r[0])) } catch (err) { print("caught2:", err) }
+try { print("print:", r[0]) } catch (err) { print("caught3:", err) }
+let shown = str(r)
+print("str array:", shown)
+print("B done")
+fn ft() { return [1] - [2] }
+let r = start(ft())
+try { for x in r { print("iter", x) } } catch(e) { print("loop err:", e) }
+let r2 = start(ft())
+let n = 0
+for x in r2 { n = n + 1 }
+print("loop unused:", n, len(r2))
+let r3 = start(ft())
+try { print("direct:", r3[0] + 5) } catch(e) { print("direct err:", e) }
+try { print("raw:", r3[0]) } catch(e) { print("raw err:", e) }

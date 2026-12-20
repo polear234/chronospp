@@ -43,7 +43,8 @@ chpp aot --help
 | 遮蔽函数名 | 函数/闭包/方法参数、局部 `let`、`for` 循环变量、`catch` 变量、嵌套函数声明可与用户顶层函数同名：按当前作用域变量解析（调用走 `aotCall`）。顶层 `let` 与顶层函数同名也支持：共用同一全局变量槽与顶层 env 活绑定（函数语句写入函数值并 aotEnvDefine、let 覆盖），读值/调用走 `aotEnvReadDual`/`aotEnvCallDual` 动态解析（未绑定 identifier not found、覆盖为非函数 not a function: TYPE）；顶层重载函数名与变量同名仍编译期拒绝 |
 | 赋值类型约束 | 显式标注或 let 初值推断的 env.types 在赋值前经 `aotCheckType` 隐式转换（string "7"→int 7、int→float 等）并校验，失败报 `type mismatch: declared X, got Y` 且不改原值 |
 | 隐式返回值 | 函数体最后一条为表达式语句 / if / try / match / transaction / 赋值时返回其值；while/for 循环结束返回 nil（自然结束且有 else 时返回 else 分支最后值，break 返回 nil） |
-| start / close | `start(fn(...), ...)` / `start(f, ...)`：函数参数、调用表达式参数延迟求值、结果数组按顺序、每任务输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、`startTime()`/`startTime(n)`；参数错误/嵌套 start 文案对齐。任务共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文）；其它阻塞内建暂不让出 GIL；任务内抛错以 ERROR 值放结果数组（无堆栈行）；`close(fn)` 取消运行中任务（循环内响应取消标志，循环返回 CANCELED 值跳过 else，close 返回 1/0；无参/多参/非函数错误文案对齐） |
+| start / close | `start(fn(...), ...)` / `start(f, ...)`：函数参数、调用表达式参数延迟求值、结果数组按顺序、每任务输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、`startTime()`/`startTime(n)`；参数错误/嵌套 start 文案对齐。任务共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文）；其它阻塞内建暂不让出 GIL；任务内抛错以 ERROR 值放结果数组（ERROR 值对象带任务出错行号与调用栈；被下标取出/传参/print/str/type/len 时按解释器语义继续传播，见下一行）；`close(fn)` 取消运行中任务（循环内响应取消标志，循环返回 CANCELED 值跳过 else，close 返回 1/0；无参/多参/非函数错误文案对齐） |
+| 任务错误值传播 | `start()` 结果数组元素是任务错误对象时，在下标取出、`let` 赋值、`type`/`print`/`str`/`len` 调用、函数/方法传参时继续传播（保留任务出错行号与调用栈），`try/catch` 只绑定消息；直接 `str(r)`/`print(r)` 显示完整 Error.Inspect；`for` 迭代变量用于 `print`/调用时传播、未使用不传播 |
 | 命名函数表达式 | 表达式位置的 `fn g(...) {...}`（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参）：求值时生成闭包、把 g 绑定到当前 env 并返回闭包；支持递归（闭包按名字捕获外层变量，调用时取最新绑定）、后续按 g 引用、参数类型标注、函数内局部定义、共享外层变量 |
 | 运算符重载 | 类方法 `fn operator+(other)` 等（`+ - * / % < <= > >=`）：左操作数为实例且方法存在时在二元运算兜底分支调用（this=左操作数、首参=右操作数、继承链查找、不检查参数个数/类型、不做参数隐式转换；实例方法返回类型标注不强制执行，对齐解释器）；`==`/`!=`/`&&`/`||` 不触发重载；`**` 方法名解析器不支持 |
 | 事务 | `transaction { ... }`：进入前记录当前 env 变量值快照（不含历史栈），体内抛错（`throw` / 运行时错误）时恢复快照并继续向上传播；`return`/`break`/`continue` 控制流穿透事务而不回滚（对齐 `evalTransactionStatement`） |
@@ -56,7 +57,7 @@ chpp aot --help
 
 - 非 Windows 平台 ffi 端到端测试仅在 Linux 运行（macOS 走同一 purego 路径，本机未验证）；其余已补齐
 - `import` 其余模块：`process` `ffi`
-- `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL、任务内错误对象的完整传播语义（见下方 start 行）
+- `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL（任务内错误对象传播语义已支持）
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - 顶层重载函数名与顶层变量同名（AOT 编译期拒绝「AOT 暂不支持：顶层重载函数名与变量同名」；普通顶层函数同名变量已支持）
 - （match 表达式分支里的 let/const、return/break/continue 均已支持，见下方 match 行）

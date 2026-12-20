@@ -1,5 +1,22 @@
 # 更新日志
 
+## 未发布 —— AOT 第 38 轮：start() 任务错误对象值传播
+
+- `aotTaskError` 增加 `line`/`frames`（来自任务内 aotThrown 的行号与调用栈快照）；`aotInspect(*aotTaskError)` 输出
+  `aotThrown{...}.inspect()`（完整 `ERROR: msg (line N)` + 从内到外 at 帧，对齐解释器 Error.Inspect）
+- `aotPropagateErrValue(v)`：遇到 `*aotTaskError` 立即 `panic(aotThrown{msg,line,frames})` 继续传播（保留任务出错位置）；
+  接入位置：`aotIndexGet` 数组与 hash 取值、`aotCall` 参数、`aotBPrint` 参数、`aotBStr`/`aotBType`/`aotBLen` 参数
+- 行为对齐探针：
+  - `let e = r[0]` / `type(r[0])` / `print(r[0])` 在 try 中均被捕获为任务错误消息（仅消息，无行号帧）
+  - `str(r)` / `print(r)` 整个结果数组显示元素完整 Error.Inspect（含 `(line 1)` 与 `at failTask() line 1`）
+  - `for x in r { print("iter", x) }` 在 print 时传播并可被 catch；`for x in r2 { n = n + 1 }` 不使用 x 时循环完成
+    （`loop unused: 1 1`）；`r2[0] - 1` 先在下标取出时传播
+  - 未捕获路径：任务错误在函数中被 `let x = r[0]` 取出 → stderr `ERROR: 数组不支持 - 运算 (line 1)` + `at failTask() line 1`
+    + `error: runtime error`，退出码 1；解释器与 AOT 输出逐字节一致
+- 测试/示例：`examples/aot_task_error_demo.chpp`、`TestAOTParityTaskErrorValues`（aotCompareScript + 未捕获子场景 stderr/退出码对比）
+- docs/AOT_PARITY.md、docs/AOT.md、usage、docs/AUTONOMOUS_LOG.md 同步
+- 仍未覆盖：错误值直接作为二元算术操作数等非常规路径（probe 的 `r2[0] - 1` 已在下标处传播）；UI 回调宿主触发
+
 ## 未发布 —— AOT 第 37 轮：ffi 模块 Unix（Linux/macOS purego）实现
 
 - 平台层 `aot_ffi_unix.txt`（`(linux || darwin) && !js`）从不可用占位改为真实实现（与 interpreter/builtin_ffi_unix.go 一致）：

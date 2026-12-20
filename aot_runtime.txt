@@ -458,7 +458,7 @@ func aotInspect(v any) string {
 	case nil:
 		return "nil"
 	case *aotTaskError:
-		return "ERROR: " + x.msg
+		return aotThrown{msg: x.msg, line: x.line, frames: x.frames}.inspect()
 	case *aotCancelSignal:
 		return "<canceled>"
 	case *aotReturnValue:
@@ -1136,7 +1136,7 @@ func aotIndexGet(obj any, idx any) any {
 		if i < 0 || i >= int64(len(o.elems)) {
 			return nil
 		}
-		return o.elems[i]
+		return aotPropagateErrValue(o.elems[i])
 	case string:
 		i, ok := idx.(int64)
 		if !ok {
@@ -1156,7 +1156,7 @@ func aotIndexGet(obj any, idx any) any {
 			aotFail("unusable as hash key: " + aotTypeName(idx))
 		}
 		if p, ok := o.m[k]; ok {
-			return p.Value
+			return aotPropagateErrValue(p.Value)
 		}
 		return nil
 	}
@@ -1255,6 +1255,7 @@ func aotOut() io.Writer {
 func aotBPrint(args ...any) any {
 	parts := make([]string, 0, len(args))
 	for _, a := range args {
+		aotPropagateErrValue(a)
 		parts = append(parts, aotInspect(a))
 	}
 	fmt.Fprintln(aotOut(), strings.Join(parts, " "))
@@ -1265,6 +1266,7 @@ func aotBStr(args ...any) any {
 	if len(args) != 1 {
 		aotFail(fmt.Sprintf("str expects 1 argument, got %d", len(args)))
 	}
+	aotPropagateErrValue(args[0])
 	if s, ok := args[0].(string); ok {
 		return s
 	}
@@ -1349,6 +1351,7 @@ func aotBType(args ...any) any {
 	if len(args) != 1 {
 		aotFail(fmt.Sprintf("type expects 1 argument, got %d", len(args)))
 	}
+	aotPropagateErrValue(args[0])
 	return aotTypeName(args[0])
 }
 
@@ -1356,6 +1359,7 @@ func aotBLen(args ...any) any {
 	if len(args) != 1 {
 		aotFail(fmt.Sprintf("len expects 1 argument, got %d", len(args)))
 	}
+	aotPropagateErrValue(args[0])
 	switch x := args[0].(type) {
 	case string:
 		return int64(utf8.RuneCountInString(x))
@@ -2452,6 +2456,9 @@ func aotArity(name string, n int, args ...any) {
 }
 
 func aotCall(fn any, args ...any) any {
+	for _, a := range args {
+		aotPropagateErrValue(a)
+	}
 	switch f := fn.(type) {
 	case *aotClosure:
 		return f.fn(args...)
@@ -5073,7 +5080,11 @@ func aotStreamBadInput() any {
 
 // ── start() 任务 / GIL 协作式并行 / close() 取消 ─────────────────────
 
-type aotTaskError struct{ msg string }
+type aotTaskError struct {
+	msg    string
+	line   int64
+	frames []aotFrame
+}
 
 type aotStartTask struct {
 	fn     func() any
@@ -5165,9 +5176,18 @@ func aotCloseBadArgs() any {
 
 func aotTaskPanicMessage(idx int, r any) *aotTaskError {
 	if th, ok := r.(aotThrown); ok {
-		return &aotTaskError{msg: th.msg}
+		return &aotTaskError{msg: th.msg, line: th.line, frames: th.frames}
 	}
 	return &aotTaskError{msg: fmt.Sprintf("start(): 任务 %d 崩溃: %v", idx+1, r)}
+}
+
+// aotPropagateErrValue 若值是 start() 结果数组里的任务错误对象，在被取出使用时按解释器语义继续传播
+// （保留任务出错时的行号与调用栈）。
+func aotPropagateErrValue(v any) any {
+	if te, ok := v.(*aotTaskError); ok {
+		panic(aotThrown{msg: te.msg, line: te.line, frames: te.frames})
+	}
+	return v
 }
 
 func aotStartRunTask(idx int, t aotStartTask, results []any, durations []time.Duration, taskOutputs [][]byte, wg *sync.WaitGroup) {

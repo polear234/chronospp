@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 37 轮：ffi 模块 Unix（purego）实现）
+最后更新：2026-12-21（AOT 第 38 轮：start() 任务错误对象值传播）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -55,7 +55,7 @@
 | 类 `class` / 继承 / 方法 / `this` / `super` / 接口 `interface` / implements 检查 / 继承环检测 / 泛型类特化 | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp）；方法 else、绑定方法值、未绑定 `C.m`、方法参数类型提示 |
 | 实例属性访问、实例方法调用、字段赋值/复合赋值、字段上的可调用值 | ✅ | `TestAOTParityClasses` |
 | `new` 实例化、直接 `C(args)` 构造、`new C<T>(args)` | ✅ | `TestAOTParityClasses` |
-| 未捕获运行错误的行号与调用栈（输出 `ERROR: msg (line N)` + 从内到外的 `at fn() line 定义行` + CLI 尾行 `error: runtime error`；语句级行号近似；方法调用不压帧；`throw` 不补行号；`start()` 任务错误对象仍只有消息） | ✅ | `TestAOTParityErrorStacks`（examples/aot_error_cases/error_stack_demo.chpp） |
+| 未捕获运行错误的行号与调用栈（输出 `ERROR: msg (line N)` + 从内到外的 `at fn() line 定义行` + CLI 尾行 `error: runtime error`；语句级行号近似；方法调用不压帧；`throw` 不补行号；`start()` 任务错误对象见下方一行） | ✅ | `TestAOTParityErrorStacks`（examples/aot_error_cases/error_stack_demo.chpp） |
 | `try/catch/finally`、`throw`（含运行时错误可被 catch、catch 变量、finally 覆盖/忽略 return、嵌套） | ✅ | `TestAOTParityTryThrowMatch`（examples/aot_try_match_demo.chpp）；catch 分支 let 归 catchEnv 独立作用域 |
 | `match` 语句形式（case 顺序求值、default、分支内 return/break/continue） | ✅ | `TestAOTParityTryThrowMatch` |
 | `match` 表达式形式（作值/条件/参数；分支内 `let`/`const` 在当前 env 定义并保留到 match 之后，支持嵌套 match、函数内分支、循环内每轮定义、分支值作为结果） | ✅ | `TestAOTParityMatchExprDecls`、`TestAOTParityTryThrowMatch` |
@@ -83,7 +83,8 @@
 | `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ✅ | `TestAOTParityTimeTravel`（属性 `.current/.value/.history/.changes/.step` 与字典属性代理也支持） |
 | `timeline.commit()` / `undo()` | ✅ | `TestAOTParityTimeTravel`（`Timeline(target)` 构造） |
 | `mark()` / `mark(name)` / `restore(mark)` / `diff(mark)`（当前 env 变量快照，含函数绑定） | ✅ | `TestAOTParityTimeTravel`（`MARK` 类型、`<mark name>` Inspect） |
-| `start()` 任务（函数参数、调用表达式参数延迟求值、结果数组按传入顺序、任务独立输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、参数错误/嵌套 start 文案；任务用共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文） | ✅ | `TestAOTParityStartTasks`；其它阻塞内建（requests/fs/process 等）暂不让出 GIL，wall-clock 并行度小于解释器；任务内抛错以 ERROR 值放进结果数组（Inspect 无堆栈行，错误对象传播细节可能与解释器不同） |
+| `start()` 任务（函数参数、调用表达式参数延迟求值、结果数组按传入顺序、任务独立输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、参数错误/嵌套 start 文案；任务用共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文） | ✅ | `TestAOTParityStartTasks`；其它阻塞内建（requests/fs/process 等）暂不让出 GIL，wall-clock 并行度小于解释器；任务内抛错以 ERROR 值放进结果数组（Inspect 含任务出错行号与调用栈；错误值传播语义见下一行） |
+| `start()` 任务错误对象（值传播语义：结果数组中的 ERROR 值在被下标取出 / `let` 赋值 / `type`/`print`/`str`/`len` / 传入函数调用时继续传播，保留任务出错行号与调用栈；`try/catch` 只取消息；`str(r)`/`print(r)` 整个数组显示元素完整 Error.Inspect；`for` 迭代变量用于 `print`/调用时传播、未使用不传播；错误对象 type=ERROR；未知崩溃 `start(): 任务 N 崩溃: ...`；错误值作为二元算术操作数等非常规路径未逐一覆盖） | ✅ | `TestAOTParityTaskErrorValues` |
 | `close(fn)` 取消运行中任务（`while`/`for` 循环内响应取消标志：循环返回 CANCELED 值、跳过 else、后续语句继续；close 返回 1/0；`close()` 无参/多参、非函数参数错误文案对齐；任务 else 仍执行） | ✅ | `TestAOTParityCloseCancel` |
 | `pp/`（如存在）等其他顶层语法 | ❓ | 待盘点（以 ast/parser 为准） |
 
@@ -152,6 +153,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）、process 模块 Windows 实现（第 34 轮）、process 模块 Linux 实现（第 35 轮）、ffi 模块 Windows 实现（第 36 轮）、ffi 模块 Unix（purego）实现（第 37 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）、process 模块 Windows 实现（第 34 轮）、process 模块 Linux 实现（第 35 轮）、ffi 模块 Windows 实现（第 36 轮）、ffi 模块 Unix（purego）实现（第 37 轮）、start() 任务错误对象值传播（第 38 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。
