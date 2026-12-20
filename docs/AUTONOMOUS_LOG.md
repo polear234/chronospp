@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-12-21（第二十三轮）AOT 功能对齐：start() 任务 / prints(...) / startTime()
+
+**做了什么**
+
+- 读解释器实现（builtin_start.go runParallel/evalStartCall/evalCloseCall、evalCall 中 print/prints 缓冲分支、
+  objects.Environment.Output/CopyOutput、evaluator evalStartTime），确认语义后实现 start 子集：
+  - start(...) 生成 IIFE：构建 []aotStartTask（函数参数求值后校验 *aotClosure；调用表达式参数生成延迟闭包，可带每任务 else 的闭包），
+    运行时 aotStartRun 执行
+  - 运行时：goroutine + 全局 aotTaskMu 互斥串行；每任务独立 aotTaskOut 缓冲，结束后按索引顺序刷出；
+    每任务 elseFn 在任务体后执行；recover aotThrown → *aotTaskError（aotInspect ERROR: msg，aotTypeName ERROR）；
+    aotLastStartTotal / aotLastStartPerTask 供 startTime
+  - prints(...) → aotBPrints（仅 aotTaskOut 非 nil 有效，否则 identifier not found: prints）；aotBPrint 与 stream print 改走 aotOut()
+  - startTime / startTime(n) → aotStartTime（文案对齐）；emitCall 特殊 case
+  - 生成器：emitCall 顶部提前处理未遮蔽的 start（避免预处理参数时误拒 else 调用表达式）；新增 emitBlockClosure；
+    aotSpecialBuiltins/aotBuiltinHelpers 加 prints；任务函数参数用 var any 避免类型断言编译错误
+- 探针 start_par_probe.chpp 覆盖 r1 三个调用任务、r2 函数值任务、r3 任务内 print/prints 缓冲顺序、
+  r4 每任务 else + start else、startTime 类型/耗时/越界/参数错误、start() 空/非函数/嵌套错误、任务外 prints 报错
+  → 解释器与 AOT 输出逐行一致
+- 明确未做：close() 取消（仍编译期 identifier not found: close）、任务真并行（串行执行，sleep 不让锁）、
+  任务内错误对象传播细节（AOT 以 ERROR 值存放、无堆栈行；已在清单标注）
+- 测试/示例：examples/aot_start_demo.chpp（21 行）、TestAOTParityStartTasks；
+  TestAOTRejectsUnsupported “start 并发调用” → “close 取消”
+- docs/AOT.md、docs/AOT_PARITY.md（start/prints/startTime 行更新，start 标 🚧、close ❌）、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：close() 取消、process/ui/ffi 模块、export 与本地模块文件、嵌套函数重载、match 表达式边界、
+顶层 let 与顶层函数同名、错误堆栈帧等。
+
+---
+
 ## 2026-12-21（第二十二轮）AOT 功能对齐：局部作用域遮蔽用户函数名
 
 **做了什么**

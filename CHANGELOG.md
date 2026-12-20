@@ -1,5 +1,27 @@
 # 更新日志
 
+## 未发布 —— AOT 第 21 轮：start() 任务 / prints(...) / startTime()
+
+- `start(...)`：支持函数参数（`start(f, fn(){...})`）与调用表达式参数（`start(f(1), g(2))`，任务内延迟求值），
+  返回按传入顺序的结果数组；参数错误文案对齐（`start() 至少需要一个函数或调用`、
+  `start() 第 N 个参数不是函数或函数调用，收到 TYPE`、`start() 里面不能再嵌套 start()`）
+- 运行时 `aotStartRun(tasks)`：每个任务在 goroutine 里执行，但用全局互斥锁 `aotTaskMu` 串行化脚本执行
+  （对齐解释器 GIL 串行语义）；每个任务独立输出缓冲 `aotTaskOut`，所有任务结束后按任务顺序整段刷出到当前输出；
+  每任务 `else` 在任务完成后立即执行；任务内抛错以 `*aotTaskError`（Inspect `ERROR: msg`，无堆栈行）放进结果数组
+- `prints(...)`：`aotBPrints` 仅在任务输出缓冲内有效（无换行、参数间空格），任务外报 `identifier not found: prints`；
+  `aotBPrint` 与 stream 输出改走 `aotOut()`（任务缓冲或 stdout）
+- `startTime()` / `startTime(n)`：`aotStartTime` 对齐 evalStartTime（总耗时 / 第 n 个任务耗时，浮点秒；
+  错误文案「startTime() 最多接受一个参数 / 参数必须是整数 / 没有第 N 个任务（共 M 个）」）；记录 `aotLastStartTotal`
+  与 `aotLastStartPerTask`
+- 生成器：emitCall 提前识别未遮蔽的 `start` 走 `emitStartCall`（自行处理参数与 else）；新增 `emitBlockClosure`
+  把 else 语句块包成独立闭包；`aotSpecialBuiltins`/`aotBuiltinHelpers` 登记 prints（`prints` 不能当值）；
+  生成代码里任务函数参数用 `var __st any = ...` 避免对非接口类型做断言
+- 未实现（清单注明）：`close()` 取消运行中任务；任务真并行（sleep/IO 不让锁）；任务内错误对象的完整传播语义
+- 测试/示例：`examples/aot_start_demo.chpp`、`TestAOTParityStartTasks`（tasks/函数参数/输出缓冲顺序/prints/
+  per-task else/start else/startTime/各类错误；解释器与 AOT 输出逐行一致）
+- `TestAOTRejectsUnsupported` 的“start 并发调用”用例改为 `close 取消`（仍拒绝）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 20 轮：局部作用域遮蔽用户函数名
 
 - 解除编译期对「局部变量/参数与用户顶层函数同名」的 8 处拒绝：

@@ -38,7 +38,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"import ui", `import "ui"`, "不支持"},
 		{"import", `import "process"`, "不支持"},
-		{"start 并发调用", `start(fn() { return 1 })`, "start"},
+		{"close 取消", `close(fn() { return 1 })`, "close"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
@@ -308,6 +308,12 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityStartTasks 对比 start() 任务：函数参数/调用表达式参数、结果数组、任务输出缓冲顺序、
+// prints(...) 任务内无换行输出、每任务 else、start(...) else、startTime() 与各类错误文案。
+func TestAOTParityStartTasks(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_start_demo.chpp"))
 }
 
 // TestAOTParityFuncNameShadow 对比局部作用域遮蔽用户顶层函数名：函数内 let 局部、参数、for 变量、

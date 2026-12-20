@@ -336,6 +336,8 @@ func aotTypeName(v any) string {
 	switch v.(type) {
 	case nil:
 		return "NIL"
+	case *aotTaskError:
+		return "ERROR"
 	case int64:
 		return "INTEGER"
 	case float64:
@@ -380,6 +382,8 @@ func aotInspect(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return "nil"
+	case *aotTaskError:
+		return "ERROR: " + x.msg
 	case int64:
 		return strconv.FormatInt(x, 10)
 	case float64:
@@ -1088,12 +1092,23 @@ func aotSeqAt(seq any, i int64) any {
 	return nil
 }
 
+// aotTaskOut 非 nil 时（正在执行 start() 的某个任务）所有输出写入该任务的缓冲；
+// aotOut 返回当前输出目标（任务缓冲或标准输出）。
+var aotTaskOut *bytes.Buffer
+
+func aotOut() io.Writer {
+	if aotTaskOut != nil {
+		return aotTaskOut
+	}
+	return os.Stdout
+}
+
 func aotBPrint(args ...any) any {
 	parts := make([]string, 0, len(args))
 	for _, a := range args {
 		parts = append(parts, aotInspect(a))
 	}
-	fmt.Fprintln(os.Stdout, strings.Join(parts, " "))
+	fmt.Fprintln(aotOut(), strings.Join(parts, " "))
 	return nil
 }
 
@@ -4141,13 +4156,13 @@ func aotStreamBadForm() any {
 
 func aotStreamPrint(v any) any {
 	aotStreamCheck("prints <<")
-	fmt.Fprint(os.Stdout, aotInspect(v))
+	fmt.Fprint(aotOut(), aotInspect(v))
 	return nil
 }
 
 func aotStreamPrintEndl() any {
 	aotStreamCheck("prints <<")
-	fmt.Fprint(os.Stdout, "\n")
+	fmt.Fprint(aotOut(), "\n")
 	return nil
 }
 
@@ -4824,4 +4839,109 @@ func aotStreamBadInput() any {
 	aotStreamCheck("inputs >>")
 	aotFail("inputs >> 右边要写变量名，不能是表达式")
 	return nil
+}
+
+// ── start() 任务并行（对齐 runParallel：互斥锁串行执行脚本，输出按任务顺序整段刷出）──
+
+type aotTaskError struct{ msg string }
+
+type aotStartTask struct {
+	fn     func() any // 任务体：函数直接调用，或延迟求值的调用表达式
+	name   any        // close(fn) 识别用（函数值），没有则为 nil
+	elseFn func() any // 该任务自己的 else 分支（call.Alternative），完成后立刻执行，结果忽略
+}
+
+var (
+	aotTaskMu           sync.Mutex
+	aotLastStartTotal   time.Duration
+	aotLastStartPerTask []time.Duration
+)
+
+func aotStartRun(tasks []aotStartTask) any {
+	results := make([]any, len(tasks))
+	durations := make([]time.Duration, len(tasks))
+	taskOutputs := make([][]byte, len(tasks))
+	var wg sync.WaitGroup
+	wg.Add(len(tasks))
+	overall := time.Now()
+	for i, t := range tasks {
+		go func(idx int, t aotStartTask) {
+			defer wg.Done()
+			aotTaskMu.Lock()
+			defer aotTaskMu.Unlock()
+			prevOut := aotTaskOut
+			var buf bytes.Buffer
+			aotTaskOut = &buf
+			defer func() {
+				aotTaskOut = prevOut
+				taskOutputs[idx] = buf.Bytes()
+			}()
+			taskStart := time.Now()
+			func() {
+				defer func() {
+					durations[idx] = time.Since(taskStart)
+					if r := recover(); r != nil {
+						if th, ok := r.(aotThrown); ok {
+							results[idx] = &aotTaskError{msg: th.msg}
+							return
+						}
+						results[idx] = &aotTaskError{msg: fmt.Sprintf("start(): 任务 %d 崩溃: %v", idx+1, r)}
+					}
+				}()
+				results[idx] = t.fn()
+			}()
+			if t.elseFn != nil {
+				t.elseFn()
+			}
+		}(i, t)
+	}
+	wg.Wait()
+	for _, out := range taskOutputs {
+		if len(out) > 0 {
+			aotOut().Write(out)
+		}
+	}
+	aotLastStartTotal = time.Since(overall)
+	aotLastStartPerTask = durations
+	elems := make([]any, len(results))
+	copy(elems, results)
+	return &aotArray{elems: elems}
+}
+
+// aotBPrints 对齐 evalCall 里 print/prints 的缓冲分支：任务输出缓冲内 prints 写一行（不换行），
+// 没有任务缓冲时 identifier not found: prints（prints 不是 builtins.go 里的内置对象）。
+func aotBPrints(args ...any) any {
+	if aotTaskOut == nil {
+		aotFail("identifier not found: prints")
+	}
+	parts := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == nil {
+			parts = append(parts, "nil")
+		} else {
+			parts = append(parts, aotInspect(a))
+		}
+	}
+	fmt.Fprint(aotOut(), strings.Join(parts, " "))
+	return nil
+}
+
+// aotStartTime 对齐 evalStartTime：startTime() 返回最近一次 start 的总耗时（秒，float），
+// startTime(n) 返回第 n 个任务（1 起）的耗时；错误文案对齐。
+func aotStartTime(args ...any) any {
+	if len(args) == 0 {
+		return float64(aotLastStartTotal.Microseconds()) / 1e6
+	}
+	if len(args) != 1 {
+		aotFail("startTime() 最多接受一个参数")
+	}
+	n, ok := args[0].(int64)
+	if !ok {
+		aotFail("startTime() 的参数必须是整数，收到 " + aotTypeName(args[0]))
+	}
+	idx := int(n) - 1
+	if idx < 0 || idx >= len(aotLastStartPerTask) {
+		aotFail(fmt.Sprintf("startTime(): 没有第 %d 个任务（共 %d 个）", idx+1, len(aotLastStartPerTask)))
+	}
+	return float64(aotLastStartPerTask[idx].Microseconds()) / 1e6
 }

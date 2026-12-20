@@ -1,0 +1,23 @@
+// start() 任务：函数参数 / 调用表达式参数（任务内延迟求值）、结果数组按传入顺序、每任务输出缓冲按任务顺序刷出、
+// 任务内 prints(...) 无换行输出、每任务 else、start(...) else、startTime() 总/分任务耗时与错误文案
+// （AOT 版本任务用互斥锁串行执行，输出与结果与解释器一致；close 取消未支持）
+
+fn ok(n) { return n * 10 }
+fn show(n) { print("p", n); prints("nr:", n); print("|end"); return n }
+let r1 = start(ok(1), ok(2), ok(3))
+print("r1=", r1)
+let f = fn() { return 7 }
+let r2 = start(f, fn() { return 8 })
+print("r2=", r2)
+let r3 = start(show(1), show(2))
+print("r3=", r3)
+let r4 = start(ok(5) else { print("task else 5") }, ok(6)) else { print("all done") }
+print("r4=", r4)
+print("times:", type(startTime()), startTime(1) >= 0.0, startTime(2) >= 0.0)
+try { startTime(5) } catch (e) { print("st5:", e) }
+try { startTime("x") } catch (e) { print("stx:", e) }
+try { startTime(1, 2) } catch (e) { print("stm:", e) }
+try { start() } catch (e) { print("e0:", e) }
+try { start(42) } catch (e) { print("e1:", e) }
+try { start(start(1)) } catch (e) { print("nested:", e) }
+try { prints(1) } catch (e) { print("outside prints:", e) }

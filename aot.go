@@ -29,6 +29,7 @@ var aotRuntimeSrc string
 var aotBuiltinHelpers = map[string]string{
 	"print":        "aotBPrint",
 	"println":      "aotBPrint",
+	"prints":       "aotBPrints",
 	"assert":       "aotBAssert",
 	"assertEq":     "aotBAssertEq",
 	"assertThrows": "aotBAssertThrows",
@@ -79,6 +80,7 @@ var aotBuiltinHelpers = map[string]string{
 // 不能当值传递（与解释器一致：identifier not found）。
 var aotSpecialBuiltins = map[string]bool{
 	"sort": true, "map": true, "filter": true, "forEach": true, "reduce": true, "find": true,
+	"prints": true,
 }
 
 // aotSupportedTypes 支持类型标注（let/make）的类型名。
@@ -116,7 +118,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 局部遮蔽用户函数名：函数内 let 局部 / 参数 / for 变量 / catch 变量 / 嵌套函数声明与顶层 fn 同名时按变量解析（顶层 let 同名仍拒绝）
   - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
-  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、prints(...) 调用、嵌套函数重载、start/close、match 表达式分支里的 return/break/continue/let 等
+  - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)；任务由互斥锁串行执行（close 取消不支持）
+  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、close() 取消、嵌套函数重载、match 表达式分支里的 return/break/continue/let 等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -2905,6 +2908,14 @@ func (g *aotGen) emitInfix(x *ast.InfixExpression) (string, error) {
 }
 
 func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
+	// start(...) 特判：参数里的调用表达式要延迟到任务内才求值，且带 else 分支，需自行生成
+	if id0, ok0 := ce.Function.(*ast.Identifier); ok0 && id0.Value == "start" {
+		if _, isVar := g.lookupVar("start"); !isVar {
+			if _, isFn := g.funcs["start"]; !isFn {
+				return g.emitStartCall(ce)
+			}
+		}
+	}
 	if ce.Alternative != nil {
 		return "", &aotError{line: aotNodeLine(ce), msg: "AOT 不支持调用后的 else 分支"}
 	}
@@ -2978,11 +2989,107 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 		return "aotWithSnapshot(" + args + ")", nil
 	case "Timeline":
 		return "aotTimelineCtor(" + args + ")", nil
+	case "startTime":
+		if args == "" {
+			return "aotStartTime()", nil
+		}
+		return "aotStartTime(" + args + ")", nil
 	}
 	if helper, ok := aotBuiltinHelpers[name]; ok {
 		return helper + "(" + args + ")", nil
 	}
 	return "", &aotError{line: aotNodeLine(ce), msg: "identifier not found: " + name}
+}
+
+// emitBlockClosure 把一段语句包成独立 Go 闭包（新 flows/loopDepth，return 只退出该闭包），返回 func 表达式源码。
+func (g *aotGen) emitBlockClosure(stmts []ast.Statement) (string, error) {
+	savedFlows := g.flows
+	savedLoop := g.loopDepth
+	g.flows = nil
+	g.loopDepth = 0
+	body, err := g.capture(func() error {
+		g.line("var _res any = nil")
+		g.line("_ = _res")
+		return g.emitStmts(stmts, true, false)
+	})
+	g.flows = savedFlows
+	g.loopDepth = savedLoop
+	if err != nil {
+		return "", err
+	}
+	return "func() any {\n" + strings.TrimSpace(body) + "\n\treturn _res\n}", nil
+}
+
+// emitStartCall 生成 start(...) 调用（对齐 evalStartCall/runParallel）：
+//   - 参数是调用表达式：延迟到任务内求值（任务体内生成该调用），可带自己的 else（任务完成后执行）
+//   - 其它参数：先求值，必须是函数（*aotClosure），否则报「start() 第 N 个参数不是函数或函数调用，收到 类型」
+//   - start() 的 else：所有任务完成、输出刷出后执行（结果仍是结果数组）
+// 任务由运行时 aotStartRun 用互斥锁串行执行，每个任务输出进自己的缓冲，按任务顺序整段刷出。
+func (g *aotGen) emitStartCall(ce *ast.CallExpression) (string, error) {
+	var b strings.Builder
+	b.WriteString("func() any {\n")
+	b.WriteString("\tvar __tasks []aotStartTask\n")
+	b.WriteString("\t_ = __tasks\n")
+	if len(ce.Arguments) == 0 {
+		b.WriteString("\taotFail(\"start() 至少需要一个函数或调用\")\n")
+	} else {
+		for i, arg := range ce.Arguments {
+			if call, ok := arg.(*ast.CallExpression); ok {
+				if fid, ok2 := call.Function.(*ast.Identifier); ok2 && fid.Value == "start" {
+					b.WriteString("\taotFail(\"start() 里面不能再嵌套 start()\")\n")
+					continue
+				}
+				// 任务内延迟求值的调用表达式（暂时摘掉调用挂的 else，由 elseFn 单独执行）
+				perElse := call.Alternative
+				call.Alternative = nil
+				expr, err := g.emitExpr(call)
+				call.Alternative = perElse
+				if err != nil {
+					return "", err
+				}
+				nameExpr := "nil"
+				if fid, ok2 := call.Function.(*ast.Identifier); ok2 {
+					if goVar, isVar := g.lookupVar(fid.Value); isVar {
+						nameExpr = goVar
+					} else if _, isFn := g.funcs[fid.Value]; isFn {
+						nameExpr = g.funcVal[fid.Value]
+					}
+				}
+				elseExpr := "nil"
+				if perElse != nil {
+					code, err := g.emitBlockClosure(perElse.Statements)
+					if err != nil {
+						return "", err
+					}
+					elseExpr = code
+				}
+				b.WriteString("\t__tasks = append(__tasks, aotStartTask{fn: func() any { return " + expr + " }, name: " + nameExpr + ", elseFn: " + elseExpr + "})\n")
+				continue
+			}
+			v, err := g.emitExpr(arg)
+			if err != nil {
+				return "", err
+			}
+			tmp := g.newName("__st")
+			ctmp := g.newName("__sf")
+			b.WriteString("\tvar " + tmp + " any = " + v + "\n")
+			b.WriteString("\tif " + ctmp + ", ok := " + tmp + ".(*aotClosure); ok {\n")
+			b.WriteString("\t\t__tasks = append(__tasks, aotStartTask{fn: func() any { return aotCall(" + ctmp + ") }, name: " + ctmp + "})\n")
+			b.WriteString("\t} else {\n")
+			b.WriteString("\t\taotFail(fmt.Sprintf(\"start() 第 " + strconv.Itoa(i+1) + " 个参数不是函数或函数调用，收到 %s\", aotTypeName(" + tmp + ")))\n")
+			b.WriteString("\t}\n")
+		}
+	}
+	b.WriteString("\t__r := aotStartRun(__tasks)\n")
+	if ce.Alternative != nil {
+		code, err := g.emitBlockClosure(ce.Alternative.Statements)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString("\t" + code + "()\n")
+	}
+	b.WriteString("\treturn __r\n}()")
+	return b.String(), nil
 }
 
 // aotNodeLine 取 AST 节点的行号（只覆盖可能出现在错误信息里的类型）。
