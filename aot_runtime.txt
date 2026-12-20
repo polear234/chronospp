@@ -539,6 +539,9 @@ func aotAdd(a, b any) any {
 			return av + bv
 		}
 	}
+	if r, ok := aotOperatorOverload("+", a, b); ok {
+		return r
+	}
 	aotFail("type mismatch: " + aotTypeName(a) + " + " + aotTypeName(b))
 	return nil
 }
@@ -556,6 +559,9 @@ func aotSub(a, b any) any {
 		if bf, ok := aotNum(b); ok {
 			return af - bf
 		}
+	}
+	if r, ok := aotOperatorOverload("-", a, b); ok {
+		return r
 	}
 	aotFail("type mismatch: " + aotTypeName(a) + " - " + aotTypeName(b))
 	return nil
@@ -604,6 +610,9 @@ func aotMul(a, b any) any {
 			return av * bv
 		}
 	}
+	if r, ok := aotOperatorOverload("*", a, b); ok {
+		return r
+	}
 	aotFail("type mismatch: " + aotTypeName(a) + " * " + aotTypeName(b))
 	return nil
 }
@@ -627,6 +636,9 @@ func aotDiv(a, b any) any {
 			}
 			return af / bf
 		}
+	}
+	if r, ok := aotOperatorOverload("/", a, b); ok {
+		return r
 	}
 	aotFail("type mismatch: " + aotTypeName(a) + " / " + aotTypeName(b))
 	return nil
@@ -653,6 +665,9 @@ func aotMod(a, b any) any {
 			return float64(int64(af) % ir)
 		}
 	}
+	if r, ok := aotOperatorOverload("%", a, b); ok {
+		return r
+	}
 	aotFail("type mismatch: " + aotTypeName(a) + " % " + aotTypeName(b))
 	return nil
 }
@@ -670,6 +685,9 @@ func aotPow(a, b any) any {
 		if bf, ok := aotNum(b); ok {
 			return aotPowFloat(af, bf)
 		}
+	}
+	if r, ok := aotOperatorOverload("**", a, b); ok {
+		return r
 	}
 	aotFail("type mismatch: " + aotTypeName(a) + " ** " + aotTypeName(b))
 	return nil
@@ -694,6 +712,9 @@ func aotLt(a, b any) any {
 			return as < bs
 		}
 	}
+	if r, ok := aotOperatorOverload("<", a, b); ok {
+		return r
+	}
 	aotFail("type mismatch: " + aotTypeName(a) + " < " + aotTypeName(b))
 	return nil
 }
@@ -716,6 +737,9 @@ func aotLe(a, b any) any {
 		if bs, ok := b.(string); ok {
 			return as <= bs
 		}
+	}
+	if r, ok := aotOperatorOverload("<=", a, b); ok {
+		return r
 	}
 	aotFail("type mismatch: " + aotTypeName(a) + " <= " + aotTypeName(b))
 	return nil
@@ -740,6 +764,9 @@ func aotGt(a, b any) any {
 			return as > bs
 		}
 	}
+	if r, ok := aotOperatorOverload(">", a, b); ok {
+		return r
+	}
 	aotFail("type mismatch: " + aotTypeName(a) + " > " + aotTypeName(b))
 	return nil
 }
@@ -762,6 +789,9 @@ func aotGe(a, b any) any {
 		if bs, ok := b.(string); ok {
 			return as >= bs
 		}
+	}
+	if r, ok := aotOperatorOverload(">=", a, b); ok {
+		return r
 	}
 	aotFail("type mismatch: " + aotTypeName(a) + " >= " + aotTypeName(b))
 	return nil
@@ -4612,4 +4642,22 @@ func aotFuncResultCheck(typ, name string, v any) any {
 		aotFail(fmt.Sprintf("%s 声明返回 %s，实际返回 %s", name, typ, aotTypeName(v)))
 	}
 	return checked
+}
+
+// aotOperatorOverload 对齐 tryOperatorOverload：左操作数为实例且类（或其父类）有方法 operator<op> 时，
+// 以 this=左操作数、第一个参数=右操作数 直接执行方法体（不检查参数个数/类型、不做参数隐式转换）；
+// 实测解释器对实例方法（含运算符方法）不强制返回类型标注，AOT 同样不检查。返回 (结果, 是否找到方法)。
+func aotOperatorOverload(op string, left, right any) (any, bool) {
+	inst, ok := left.(*aotInstance)
+	if !ok {
+		return nil, false
+	}
+	methodName := "operator" + op
+	fn, meta, defClass := aotFindMethod(inst.class, methodName)
+	if fn == nil {
+		return nil, false
+	}
+	_ = meta
+	result := fn.fn(inst, defClass, right)
+	return result, true
 }

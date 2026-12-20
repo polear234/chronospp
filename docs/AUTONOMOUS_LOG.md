@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-20（第十六轮）AOT 功能对齐：类运算符重载
+
+**做了什么**
+
+- 运行时（aot_runtime.txt）：
+  - 在 aotAdd / aotSub / aotMul / aotDiv / aotMod / aotLt / aotLe / aotGt / aotGe 的 type mismatch 报错之前插入
+    `if r, ok := aotOperatorOverload("op", a, b); ok { return r }`（10 处替换）
+  - 新增 `aotOperatorOverload(op, left, right) (any, bool)`：左操作数为 *aotInstance 且 `aotFindMethod(inst.class, "operator"+op)`
+    找到方法时，直接 `fn.fn(inst, defClass, right)`（this=左操作数、super=定义类、首参=右操作数；不检查参数个数/类型、
+    不做参数隐式转换，继承链查找）；否则返回 false 走原报错
+- 实测发现解释器对实例方法（含运算符方法）的返回类型标注不强制执行（`class C { int n() { return "y" } }` → 打印 y；
+  `int operator+(){ return "oops" }` → 得 "oops"），所以 AOT 运算符重载也**不检查**返回类型（草稿里先加了检查，已按实测移除）
+- 语义对照：`==`/`!=`/`&&`/`||` 在解释器里先走原生分支，不触发重载；`fn operator**(k)` 解析器无法解析
+- 探针 op_probe2.chpp 覆盖：Vec 的 + - * / % < <= > >=、子类 SubVec 覆盖 operator+ 与继承 operator< / operator-、
+  无 operator 方法时的 `type mismatch: INSTANCE + INTEGER`（被 catch 打印）、Money 数值返回 + void operator*、
+  Bad 返回类型不强制、`a==b`/`a!=b`/`a==a` 原生相等 → 解释器与 AOT 输出逐行一致
+- 示例/测试：`examples/aot_operator_overload_demo.chpp`（57 行）、`TestAOTParityOperatorOverload`
+- docs/AOT.md（新增数据行）、docs/AOT_PARITY.md（运算符重载行 ✅）、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、inputs >>、函数重载、
+match 表达式边界、变量遮蔽内置名、表达式位置命名函数、错误堆栈帧等。
+
+---
+
 ## 2026-12-20（第十五轮）AOT 功能对齐：C 风格函数返回类型标注
 
 **做了什么**

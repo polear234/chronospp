@@ -108,7 +108,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 内置：全部全局内置（print/println/str/int/float/bool/len/abs/min/max/floor/ceil/round/sqrt/pow/type/push/pop/shift/unshift/range/keys/values/unique/flatten/zip/enumerate/sum/product/random/sleep/now/elapsed/input/inputInt/inputFloat/sort 单参数形式）
   - 方法：string/array/hash 的内置方法（upper/lower/trim/split/.../keys/get/has/...）
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
-  - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示
+  - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示 / 运算符重载（operator+ - * / % < <= > >=）
   - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、C 风格返回类型标注（aotFuncResultCheck：转换+检查，void/any，显式/隐式 return 全覆盖）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
   - stream 模块的 prints << / cout << / endl / flush（需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
   - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、inputs >>、prints(...) 调用、重载、start/close、match 表达式分支里的 return/break/continue/let 等

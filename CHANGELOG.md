@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— AOT 第 14 轮：类运算符重载
+
+- 类运算符重载（对齐解释器 `tryOperatorOverload`）：
+  - 左操作数为实例且类/父类有方法 `operator<op>`（`op` ∈ `+ - * / % < <= > >=`）时，在对应二元运行时函数
+    `aotAdd/aotSub/aotMul/aotDiv/aotMod/aotLt/aotLe/aotGt/aotGe` 的兜底分支（type mismatch 之前）调用
+  - 运行时 `aotOperatorOverload(op, left, right)`：以 this=左操作数、首参=右操作数、super=定义类直接执行方法体；
+    不检查参数个数/类型、不做参数隐式转换；继承链查找 `aotFindMethod`；`meta` 仅用于查找
+  - 实测解释器对实例方法（含运算符方法）的返回类型标注不强制执行 → AOT 同样不检查（之前草稿检查过会偏离，已移除）
+  - `==`/`!=`/`&&`/`||` 走原生相等/逻辑，不触发重载；`**` 写法 `fn operator**(...)` 解析器不支持
+  - 无匹配方法时保持原 `type mismatch: A + B` 报错（对齐解释器默认分支）
+- 测试/示例：`examples/aot_operator_overload_demo.chpp`、`TestAOTParityOperatorOverload`
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 13 轮：C 风格函数返回类型标注
 
 - C 风格带返回类型的函数声明（`int add(int a, int b) { ... }`、`float half(float x)`、`string greet(string name)`、

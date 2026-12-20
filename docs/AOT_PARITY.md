@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 13 轮：C 风格函数返回类型标注）
+最后更新：2026-12-20（AOT 第 14 轮：类运算符重载）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -30,7 +30,7 @@
 | 逻辑 `&& \|\| and or !`、一元 `-` | ✅ | 不短路、真值规则对齐解释器 |
 | 流运算符 `<<`（`prints <<` / `cout <<`，链式、`endl`、`flush`，需先 `import "stream"`；未导入/左操作数非法/形式错误的文案对齐） | ✅ | `TestAOTParityTestStream` |
 | 流运算符 `>>`（`inputs >> 变量`，需要变量类型信息） | ❌ | 编译期报错「AOT 暂不支持 inputs >>」 |
-| 运算符重载 | ❌ | |
+| 运算符重载（类方法 `fn operator+(other)` 等：+ - * / % < <= > >=；左操作数为实例且方法存在时在二元运算兜底分支调用，this=左操作数、首参=右操作数，不做参数个数/类型检查与隐式转换，继承链查找；匹配解释器行为：实例方法返回类型标注不强制执行，`==`/`!=`/`&&`/`||` 走原生相等/逻辑，不触发重载；`**` 方法名解析器不支持） | ✅ | `TestAOTParityOperatorOverload` |
 | `if/else if/else` | ✅ | |
 | `while` | ✅ | 循环 `else` ❌（见下） |
 | `for x in range(...)` | ✅ | 快照语义对齐 |
@@ -135,6 +135,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（重载、函数隐式返回、`inputs >>`、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

@@ -311,6 +311,12 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityOperatorOverload 对比类运算符重载：operator+ - * / % < <= > >= 兜底调用、
+// 继承与子类覆盖、无方法时 type mismatch 报错、实例方法返回类型不强制执行、==/!= 原生相等。
+func TestAOTParityOperatorOverload(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_operator_overload_demo.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {
