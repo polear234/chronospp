@@ -1,5 +1,27 @@
 # 更新日志
 
+## 未发布 —— AOT 第 17 轮：stream 的 inputs >> 变量输入
+
+- 支持 `inputs >> 变量`（需先 `import "stream"`），对齐解释器 `evalStreamExpression` 的 `">>"` 分支：
+  - 运行时检查：stream 是否导入 → 右侧必须是变量名 → 变量已声明（env.vars）→ 变量类型约束（env.types 非空）
+  - 按类型读一行（`aotReadLine` 共享 stdin 读取器）：
+    int → `TrimSpace` 后 `ParseInt`，失败 `inputs >> 名字：期望整数，收到 "原始输入"`；float 同理（`期望小数`）；
+    bool → `TrimSpace` 后 `true/1/yes` 为真；其余（string/any 等）→ 原始未裁剪字符串
+  - 赋值走 `aotEnvAssign`（历史栈）或 traveller 的 `aotTravSet`
+  - 错误文案逐条对齐：未导入、`inputs >> 右边要写变量名，不能是表达式`、`变量还没声明，请先写 let 名字 = 0`、
+    `变量 名字 没有类型，请先写成 let 名字 = 0 这样带初值`
+- `aotEnv` 新增 `types` 表：`aotEnvDefine` 增加可选类型参数（显式标注/函数参数 TypeHint 记录，缺省/空清空）；
+  无标注非 traveller `let` 用 `aotEnvInferVarType` 按运行时初值推断（int/float/string/bool），对齐解释器 inferVarType；
+  `aotEnvDefineConst` 清空类型
+- 类型标注新增 `any`（let any x = ...；之前编译期拒绝）
+- 生成器：`emitStreamExpr` 的 `>>` 改为 `aotStreamInputRead(名字, env, trav, &goVar)`；函数/闭包/方法参数定义、
+  let 定义传递类型；未声明的名字编译期改为生成 `aotStreamInputMissing`
+- 运行时新增：`aotEnvInferVarType`、`aotStreamInputRead`、`aotStreamInputParse`
+- 测试：`TestAOTParityStreamInput`（自定义 stdin 注入：解释器用 SetInput、AOT 产物喂 Stdin；显式 int/float/bool/string/any、
+  let 推断 int/float/string/bool、array 无类型报错、解析错误 catch、非变量右操作数、未声明变量、函数内局部变量、未导入报错）；
+  `TestAOTRejectsUnsupported` 的“inputs 流输入”用例改为 `import "ui"`
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 16 轮：变量/参数遮蔽内置名
 
 - 解除编译期对「变量/参数/循环变量/catch 变量与内置函数同名」的 9 处拒绝（全局变量、函数参数、函数内局部变量、

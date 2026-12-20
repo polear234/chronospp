@@ -2346,23 +2346,62 @@ type aotEnv struct {
 	vars   map[string]*any
 	hist   map[string][]any
 	consts map[string]bool
+	types  map[string]string
 }
 
 func aotNewEnv() *aotEnv {
-	return &aotEnv{vars: map[string]*any{}, hist: map[string][]any{}, consts: map[string]bool{}}
+	return &aotEnv{vars: map[string]*any{}, hist: map[string][]any{}, consts: map[string]bool{}, types: map[string]string{}}
 }
 
-// aotEnvDefine 对齐 Environment.Define：覆盖绑定并清空历史
-func aotEnvDefine(env *aotEnv, name string, p *any) {
+// aotEnvDefine 对齐 Environment.Define/DefineTyped：覆盖绑定并清空历史；
+// 可选 typ 参数：非空记录变量类型约束，空/缺省清空类型（供 inputs >> 使用）。
+func aotEnvDefine(env *aotEnv, name string, p *any, typ ...string) {
 	env.vars[name] = p
 	delete(env.hist, name)
+	if env.types == nil {
+		env.types = map[string]string{}
+	}
+	if len(typ) > 0 && typ[0] != "" {
+		env.types[name] = typ[0]
+	} else {
+		delete(env.types, name)
+	}
 }
 
-// aotEnvDefineConst 对齐 Environment.DefineConst：定义常量，后续赋值报错
+// aotEnvInferVarType 对齐 evalLetStatement 的无类型 let 推断（inferVarType）：只在值是 int/float/string/bool 时记录。
+func aotEnvInferVarType(env *aotEnv, name string, v any) {
+	if env == nil {
+		return
+	}
+	if env.types == nil {
+		env.types = map[string]string{}
+	}
+	t := ""
+	switch v.(type) {
+	case int64:
+		t = "int"
+	case float64:
+		t = "float"
+	case string:
+		t = "string"
+	case bool:
+		t = "bool"
+	}
+	if t != "" {
+		env.types[name] = t
+	} else {
+		delete(env.types, name)
+	}
+}
+
+// aotEnvDefineConst 对齐 Environment.DefineConst：定义常量，后续赋值报错，类型约束清空
 func aotEnvDefineConst(env *aotEnv, name string, p *any) {
 	env.vars[name] = p
 	env.consts[name] = true
 	delete(env.hist, name)
+	if env.types != nil {
+		delete(env.types, name)
+	}
 }
 
 // aotEnvAssign 对齐 Environment.Set：常量检查 + 历史栈（最多 100 步）+ 写入
@@ -4707,4 +4746,82 @@ func aotOverCanConvert(v any, target string) bool {
 		return ok
 	}
 	return false
+}
+
+// ── stream 模块的 inputs >> 变量（对齐 evalStreamExpression 的 ">>" 分支）────
+
+func aotStreamInputParse(typ, name string) any {
+	raw := aotReadLine("")
+	switch typ {
+	case "int":
+		n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil {
+			aotFail(fmt.Sprintf("inputs >> %s：期望整数，收到 %q", name, raw))
+		}
+		return n
+	case "float":
+		f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil {
+			aotFail(fmt.Sprintf("inputs >> %s：期望小数，收到 %q", name, raw))
+		}
+		return f
+	case "bool":
+		t := strings.TrimSpace(raw)
+		return t == "true" || t == "1" || t == "yes"
+	default:
+		return raw
+	}
+}
+
+func aotStreamInputRead(name string, env *aotEnv, trav bool, p *any) any {
+	aotStreamCheck("inputs >>")
+	if env == nil {
+		aotFail(fmt.Sprintf("inputs >> %s：变量还没声明，请先写 let %s = 0", name, name))
+	}
+	if _, defined := env.vars[name]; !defined {
+		aotFail(fmt.Sprintf("inputs >> %s：变量还没声明，请先写 let %s = 0", name, name))
+	}
+	vt := ""
+	if env.types != nil {
+		vt = env.types[name]
+	}
+	if vt == "" {
+		aotFail(fmt.Sprintf("inputs >> %s：变量 %s 没有类型，请先写成 let %s = 0 这样带初值", name, name, name))
+	}
+	v := aotStreamInputParse(vt, name)
+	if trav {
+		aotTravSet(p, v)
+	} else {
+		aotEnvAssign(env, name, p, v)
+	}
+	return nil
+}
+
+func aotStreamInputAssign(typ, name string, env *aotEnv, trav bool, p *any) any {
+	aotStreamCheck("inputs >>")
+	v := aotStreamInputParse(typ, name)
+	if trav {
+		aotTravSet(p, v)
+	} else {
+		aotEnvAssign(env, name, p, v)
+	}
+	return nil
+}
+
+func aotStreamInputMissing(name string) any {
+	aotStreamCheck("inputs >>")
+	aotFail(fmt.Sprintf("inputs >> %s：变量还没声明，请先写 let %s = 0", name, name))
+	return nil
+}
+
+func aotStreamInputUntyped(name string) any {
+	aotStreamCheck("inputs >>")
+	aotFail(fmt.Sprintf("inputs >> %s：变量 %s 没有类型，请先写成 let %s = 0 这样带初值", name, name, name))
+	return nil
+}
+
+func aotStreamBadInput() any {
+	aotStreamCheck("inputs >>")
+	aotFail("inputs >> 右边要写变量名，不能是表达式")
+	return nil
 }

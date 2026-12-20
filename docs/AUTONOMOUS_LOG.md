@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-12-21（第十九轮）AOT 功能对齐：stream 的 inputs >> 变量输入
+
+**做了什么**
+
+- 读解释器 evalStreamExpression 的 ">>" 分支 + evalLetStatement/inferVarType + env.Define/DefineTyped/DefineConst，
+  确认真实语义：
+  - 需先 import stream；右侧必须是变量名；变量需已定义（env store）；变量类型约束（varTypes）非空；按类型读一行：
+    int/float（TrimSpace 后解析，错误消息带原始输入）、bool（true/1/yes）、其余按原始字符串；env.Set 记录历史
+  - 显式类型标注记录类型；无标注 let 按初值推断 int/float/string/bool（array/hash/big 等推断为空 → "没有类型"）；
+    traveller 不推断；const 清空类型
+- 运行时（aot_runtime.txt）：
+  - aotEnv 增加 types map；aotEnvDefine 变可选类型参数（空/缺省清空）；aotEnvDefineConst 清空
+  - 新增 aotEnvInferVarType、aotStreamInputParse、aotStreamInputRead（含 stream 检查 / 定义检查 / 类型检查 / 解析 / 赋值）
+- 生成器（aot.go）：
+  - 类型标注支持加 "any"（aotSupportedTypes）
+  - 参数定义（genFunction/genClosureBody/genMethodBody）与 let 定义（LetStatement）把类型传给 aotEnvDefine；
+    无标注非 traveller let 追加 aotEnvInferVarType
+  - emitStreamExpr ">>"：右非标识符 → aotStreamBadInput；词法未声明 → aotStreamInputMissing；否则
+    aotStreamInputRead(name, envOwner, isTrav, &goVar)
+- 测试：TestAOTParityStreamInput（自定义 stdin：解释器 SetInput 队列、AOT 产物 Stdin 字符串；覆盖显式 5 种类型、
+  推断 int/float/string/bool、array 无类型报错、解析失败 catch、非变量右操作数、未声明变量、函数内局部变量、
+  w 前后空格解析；另两段脚本测未 import 报错与推断；解释器与 AOT 输出逐行一致）
+- TestAOTRejectsUnsupported：“inputs 流输入”用例改为 `import "ui"`
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、嵌套函数重载、
+match 表达式边界、表达式位置命名函数、错误堆栈帧等。
+
+---
+
 ## 2026-12-21（第十八轮）AOT 功能对齐：变量/参数遮蔽内置名
 
 **做了什么**

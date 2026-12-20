@@ -37,7 +37,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 	}{
 		{"命名函数作表达式值", "let f = fn g() { return 1 }", "命名函数"},
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
-		{"inputs 流输入", "let x = 0\ninputs >> x", "inputs"},
+		{"import ui", `import "ui"`, "不支持"},
 		{"import", `import "process"`, "不支持"},
 		{"start 并发调用", `start(fn() { return 1 })`, "start"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
@@ -309,6 +309,104 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityStreamInput 对比 stream 的 inputs >> 变量：int/float/bool/string/any 显式类型、
+// 无标注 let 按初值推断类型（int/float/string/bool 推断，array 等无类型）、解析错误、非变量右操作数、
+// 未声明变量、函数内局部变量；另验证未 import stream 与无类型变量的报错文案。
+func TestAOTParityStreamInput(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	runCompare := func(script string, lines []string) {
+		t.Helper()
+		dir := t.TempDir()
+		srcPath := filepath.Join(dir, "input_probe.chpp")
+		if err := os.WriteFile(srcPath, []byte(script), 0o644); err != nil {
+			t.Fatalf("write script: %v", err)
+		}
+		idx := 0
+		interpreter.SetInput(func(prompt string) string {
+			if idx >= len(lines) {
+				return ""
+			}
+			v := lines[idx]
+			idx++
+			return v
+		})
+		var interpOut bytes.Buffer
+		oldOut := interpreter.SetOutput(&interpOut)
+		err := runFile(srcPath, &interpOut)
+		interpreter.SetOutput(oldOut)
+		interpreter.SetInput(nil)
+		if err != nil {
+			t.Fatalf("interpreter run failed: %v\nout=%s", err, interpOut.String())
+		}
+		outPath := filepath.Join(dir, "aot_out.exe")
+		var stdout, stderr bytes.Buffer
+		if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+			t.Fatalf("cmdAOT failed code=%d stderr=%s", code, stderr.String())
+		}
+		cmd := exec.Command(outPath)
+		cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("run aot binary: %v\n%s", err, out)
+		}
+		if string(out) != interpOut.String() {
+			t.Errorf("AOT output differs from interpreter:\n--- interp ---\n%s\n--- aot ---\n%s", interpOut.String(), string(out))
+		}
+	}
+	script := `import "stream"
+let int a = 0
+let float f = 0.0
+let bool b = false
+let string s = ""
+let any u = 0
+inputs >> a
+inputs >> f
+inputs >> b
+inputs >> s
+inputs >> u
+print(a, f, b, "[" + s + "]", type(u), u)
+let int n2 = 0
+try { inputs >> n2 } catch (e) { print("parse err:", e) }
+inputs >> n2
+print(n2)
+try { inputs >> 5 } catch (e) { print("bad right:", e) }
+let x = 1
+try { inputs >> x } catch (e) { print("untyped:", e) }
+print("x =", x, type(x))
+let fl = 2.5
+inputs >> fl
+print("fl =", fl, type(fl))
+let st = "init"
+inputs >> st
+print("st =", st)
+let bl = true
+inputs >> bl
+print("bl =", bl)
+try { inputs >> unknownVar } catch (e) { print("missing:", e) }
+fn rd() {
+    let int z = 0
+    inputs >> z
+    return z * 2
+}
+print(rd())
+let int w = 0
+inputs >> w
+print("w=", w)
+`
+	runCompare(script, []string{" 42 ", "3.5", "yes", " hi there ", "xyz", "abc", "7", "5", "6.25", "hello", "1", "9", " 11 "})
+	runCompare(`let int a = 0
+try { inputs >> a } catch (e) { print("noimp:", e) }
+let x = 0
+try { inputs >> x } catch (e) { print("noimp inferred:", e) }
+`, nil)
+	runCompare(`import "stream"
+let arr = [1, 2]
+try { inputs >> arr } catch (e) { print("untyped:", e) }
+`, nil)
 }
 
 // TestAOTParityShadowBuiltins 对比变量/参数/循环变量/catch 变量遮蔽内置函数名（含求值器特判名），

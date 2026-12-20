@@ -84,7 +84,7 @@ var aotSpecialBuiltins = map[string]bool{
 // aotSupportedTypes 支持类型标注（let/make）的类型名。
 var aotSupportedTypes = map[string]bool{
 	"int": true, "float": true, "string": true, "bool": true, "array": true, "dict": true,
-	"big int": true, "big float": true,
+	"big int": true, "big float": true, "any": true,
 }
 
 // aotUnsupportedMethods 有些方法名依赖函数值/实例/时间旅行/UI/FFI，编译期直接拒绝。
@@ -110,10 +110,11 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
   - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示 / 运算符重载（operator+ - * / % < <= > >=）
   - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、C 风格返回类型标注（aotFuncResultCheck：转换+检查，void/any，显式/隐式 return 全覆盖）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
-  - stream 模块的 prints << / cout << / endl / flush（需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
+  - stream 模块的 prints << / cout << / endl / flush / inputs >> 变量（按变量类型约束读一行输入；需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
   - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
   - 遮蔽内置名：变量/参数/循环变量/catch 变量可与内置函数同名（标识符解析优先当前作用域变量）
-  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、inputs >>、prints(...) 调用、嵌套函数重载、start/close、match 表达式分支里的 return/break/continue/let 等
+  - 类型标注 any（不做类型检查）
+  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、prints(...) 调用、嵌套函数重载、start/close、match 表达式分支里的 return/break/continue/let 等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -312,6 +313,7 @@ type aotGen struct {
 	scopes    []map[string]string
 	envs      []map[string]string
 	travs     []map[string]bool
+	varTypes  []map[string]string
 	envStack  []string
 	thisStack []string
 	superStack []string
@@ -366,12 +368,31 @@ func (g *aotGen) pushScope() {
 	g.scopes = append(g.scopes, map[string]string{})
 	g.envs = append(g.envs, map[string]string{})
 	g.travs = append(g.travs, map[string]bool{})
+	g.varTypes = append(g.varTypes, map[string]string{})
 }
 
 func (g *aotGen) popScope() {
 	g.scopes = g.scopes[:len(g.scopes)-1]
 	g.envs = g.envs[:len(g.envs)-1]
 	g.travs = g.travs[:len(g.travs)-1]
+	g.varTypes = g.varTypes[:len(g.varTypes)-1]
+}
+
+// setVarType 在当前作用域记录变量的声明类型（空串表示无类型标注，同时遮蔽外层同名变量类型）。
+func (g *aotGen) setVarType(name, typ string) {
+	if len(g.varTypes) > 0 {
+		g.varTypes[len(g.varTypes)-1][name] = typ
+	}
+}
+
+// lookupVarType 由内向外查变量声明类型，对齐 Environment.GetVarType（findScope 只认定义的最近作用域）。
+func (g *aotGen) lookupVarType(name string) string {
+	for i := len(g.varTypes) - 1; i >= 0; i-- {
+		if t, ok := g.varTypes[i][name]; ok {
+			return t
+		}
+	}
+	return ""
 }
 
 func (g *aotGen) currentScope() map[string]string {
@@ -873,6 +894,7 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
+		g.setVarType(p.Value, p.TypeHint)
 		paramGos = append(paramGos, goP)
 	}
 
@@ -923,7 +945,7 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 		if p.TypeHint != "" {
 			g.line("%s = aotFuncParamCheck(%s, %s, %s, %d, %s)", paramGos[i], strconv.Quote(p.TypeHint), paramGos[i], strconv.Quote(aotFuncMsgName(fl)), i+1, strconv.Quote(p.Value))
 		}
-		g.line("aotEnvDefine(%s, %q, &%s)", envGo, p.Value, paramGos[i])
+		g.line("aotEnvDefine(%s, %q, &%s, %s)", envGo, p.Value, paramGos[i], strconv.Quote(p.TypeHint))
 	}
 	for _, lv := range localGos {
 		g.line("var %s any", lv)
@@ -1005,6 +1027,7 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
+		g.setVarType(p.Value, p.TypeHint)
 		paramGos = append(paramGos, goP)
 	}
 	var localNames []string
@@ -1050,7 +1073,7 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 		if fl.Parameters[i].TypeHint != "" {
 			g.line("%s = aotFuncParamCheck(%s, %s, %s, %d, %s)", pg, strconv.Quote(fl.Parameters[i].TypeHint), pg, strconv.Quote(aotFuncMsgName(fl)), i+1, strconv.Quote(fl.Parameters[i].Value))
 		}
-		g.line("aotEnvDefine(%s, %q, &%s)", envGo, fl.Parameters[i].Value, pg)
+		g.line("aotEnvDefine(%s, %q, &%s, %s)", envGo, fl.Parameters[i].Value, pg, strconv.Quote(fl.Parameters[i].TypeHint))
 	}
 	g.line("var _res any = nil")
 	g.line("_ = _res")
@@ -1170,10 +1193,20 @@ func (g *aotGen) emitStmts(stmts []ast.Statement, inFunc bool, topLevel bool) er
 
 // emitStreamExpr 生成 stream 模块的数据流表达式：
 //   prints << x / cout << x / 链式 prints << a << b / endl / flush
-//   inputs >> name（AOT 暂不支持，需要变量类型信息）
+//   inputs >> name（按运行时 env 里记录的类型约束读一行输入并赋值）
 func (g *aotGen) emitStreamExpr(x *ast.InfixExpression) (string, error) {
 	if x.Operator == ">>" {
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 inputs >>（需要变量类型信息）"}
+		// inputs >> name：右侧必须是变量名；运行时先查 stream 是否导入，
+		// 再从 env 里查变量是否已定义、类型约束（显式标注或 let 推断），按类型读一行输入并赋值
+		id, ok := x.Right.(*ast.Identifier)
+		if !ok {
+			return "aotStreamBadInput()", nil
+		}
+		goVar, found := g.lookupVar(id.Value)
+		if !found {
+			return "aotStreamInputMissing(" + strconv.Quote(id.Value) + ")", nil
+		}
+		return "aotStreamInputRead(" + strconv.Quote(id.Value) + ", " + g.envOwner(id.Value) + ", " + fmt.Sprintf("%t", g.isTrav(id.Value)) + ", &" + goVar + ")", nil
 	}
 	leftInner := ""
 	if id, ok := x.Left.(*ast.Identifier); ok {
@@ -1379,6 +1412,7 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
+		g.setVarType(p.Value, p.TypeHint)
 		paramGos = append(paramGos, goP)
 	}
 	var localNames []string
@@ -1421,7 +1455,7 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 	g.line("_ = %s", superGo)
 	for i, pg := range paramGos {
 		g.line("%s := aotArgAt(vargs, %d)", pg, i+2)
-		g.line("aotEnvDefine(%s, %q, &%s)", envGo, fl.Parameters[i].Value, pg)
+		g.line("aotEnvDefine(%s, %q, &%s, %s)", envGo, fl.Parameters[i].Value, pg, strconv.Quote(fl.Parameters[i].TypeHint))
 	}
 	g.line("var _res any = nil")
 	g.line("_ = _res")
@@ -1471,10 +1505,17 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		if st.IsTraveller {
 			g.line("aotTravInit(&%s, %s)", goVar, valExpr)
 			g.travs[len(g.travs)-1][st.Name.Value] = true
+			g.line("aotEnvDefine(%s, %q, &%s, %s)", g.currentEnv(), st.Name.Value, goVar, strconv.Quote(st.VarType))
+		} else if st.VarType != "" {
+			g.line("%s = %s", goVar, valExpr)
+			g.line("aotEnvDefine(%s, %q, &%s, %s)", g.currentEnv(), st.Name.Value, goVar, strconv.Quote(st.VarType))
 		} else {
 			g.line("%s = %s", goVar, valExpr)
+			g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), st.Name.Value, goVar)
+			// 无类型标注的 let：按运行时初值推断变量类型（对齐 evalLetStatement 的 inferVarType）
+			g.line("aotEnvInferVarType(%s, %q, %s)", g.currentEnv(), st.Name.Value, goVar)
 		}
-		g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), st.Name.Value, goVar)
+		g.setVarType(st.Name.Value, st.VarType)
 		g.line("_res = nil")
 		return nil
 	case *ast.ConstStatement:
@@ -1491,6 +1532,7 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		}
 		g.line("%s = %s", goVar, val)
 		g.line("aotEnvDefineConst(%s, %q, &%s)", g.currentEnv(), st.Name.Value, goVar)
+		g.setVarType(st.Name.Value, "")
 		g.line("_res = nil")
 		return nil
 	case *ast.ReturnStatement:
@@ -1750,6 +1792,7 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	g.envStack = append(g.envStack, envGo)
 	loopGo := g.newName("v")
 	g.setVar(fe.Variable.Value, loopGo)
+	g.setVarType(fe.Variable.Value, "")
 	var bodyLocals []string
 	seen := map[string]bool{}
 	err = g.scanEnvDecls(fe.Body.Statements, func(name string) error {
@@ -2030,6 +2073,7 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 		if ts.CatchVar != nil {
 			catchGo = g.newName("v")
 			g.setVar(ts.CatchVar.Value, catchGo)
+			g.setVarType(ts.CatchVar.Value, "")
 		}
 		var catchLocals []string
 		seen := map[string]bool{}
