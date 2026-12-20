@@ -35,7 +35,6 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"命名函数作表达式值", "let f = fn g() { return 1 }", "命名函数"},
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"import ui", `import "ui"`, "不支持"},
 		{"import", `import "process"`, "不支持"},
@@ -309,6 +308,12 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityNamedFuncExpr 对比表达式位置的命名函数：let f = fn g(...)、print 实参、调用实参、
+// 递归、后续引用 g、类型标注报错、函数内局部定义、共享外层变量。
+func TestAOTParityNamedFuncExpr(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_named_func_expr_demo.chpp"))
 }
 
 // TestAOTParityStreamInput 对比 stream 的 inputs >> 变量：int/float/bool/string/any 显式类型、

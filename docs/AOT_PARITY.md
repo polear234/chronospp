@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 17 轮：stream 的 inputs >> 变量输入）
+最后更新：2026-12-21（AOT 第 18 轮：表达式位置的命名函数）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -32,13 +32,14 @@
 | 流运算符 `>>`（`inputs >> 变量`，需先 `import "stream"`；运行时按 `env` 中变量类型约束读取一行：int（TrimSpace 后 ParseInt，错误 `期望整数，收到 ...`）/ float（`期望小数`）/ bool（true/1/yes）/ 其余按原始字符串；`let` 无标注时按运行时初值推断类型（int/float/string/bool），`any`/array 无类型；未导入 / 右操作数非变量 / 未声明 / 无类型 / 解析失败的文案逐条对齐；输入走共享的按行读取器） | ✅ | `TestAOTParityStreamInput`（含 stdin 注入、推断类型、函数内变量、未导入与无类型报错） |
 | 运算符重载（类方法 `fn operator+(other)` 等：+ - * / % < <= > >=；左操作数为实例且方法存在时在二元运算兜底分支调用，this=左操作数、首参=右操作数，不做参数个数/类型检查与隐式转换，继承链查找；匹配解释器行为：实例方法返回类型标注不强制执行，`==`/`!=`/`&&`/`||` 走原生相等/逻辑，不触发重载；`**` 方法名解析器不支持） | ✅ | `TestAOTParityOperatorOverload` |
 | `if/else if/else` | ✅ | |
-| `while` | ✅ | 循环 `else` ❌（见下） |
+| `while` | ✅ | 含 `else` 分支 |
 | `for x in range(...)` | ✅ | 快照语义对齐 |
 | `for x in 数组 / 字符串 / 字典键` | ✅ | `aotSeqSnapshot` |
 | `for` / `while` 的 `else` 分支 | ✅ | `TestAOTParityBuiltinsSlicesLoops`：自然结束（含零次）执行 else；break / return 跳过 |
 | `break` / `continue` | ✅ | |
 | 顶层命名 `fn` 声明与递归 | ✅ | |
 | 匿名函数 / 嵌套命名函数 / 闭包（含闭包捕获、变量递归） | ✅ | `TestAOTParityClosures`（examples/aot_closures_demo.chpp）；按 Go 词法捕获，循环体内的闭包每轮独立 |
+| 表达式位置的命名函数（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参）：求值时生成闭包、把 g 绑定到当前 env（`aotEnvDefine`）并返回闭包；支持递归（闭包捕获 Go 变量 g，调用时取最新绑定，对齐解释器动态查找）、后续按 g 引用、参数类型标注与错误文案、函数内局部定义、共享外层变量；单签名 typed 命名函数表达式行为与解释器一致（多同名嵌套重载仍见顶层重载行说明） | ✅ | `TestAOTParityNamedFuncExpr` |
 | 函数隐式返回值 | 🚧 | 最后一条为表达式语句时可对齐；控制结构结尾可能与解释器不同 |
 | 函数 `else` 分支（`fn f() {...} else {...}`） | ✅ | `TestAOTParityClosures`（函数体执行完后运行，含提前 return；返回值不受影响） |
 | 类方法的参数类型提示（`fn m(int a)` / `fn init(T v)`，隐式转换；实例方法调用不检查个数/类型、`C.m` 调用检查，对齐解释器） | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp） |
@@ -58,7 +59,7 @@
 | `objectsEqual` 严格相等（match、`indexOf`/`contains`/`unique` 等类型严格相等，int 与 float 不相等） | ✅ | `TestAOTParityTryThrowMatch`（`[1,2].contains(1.0)`、`unique([1, 1.0, 1])`） |
 | `transaction`（出错回滚当前 env 变量值，不删快照后新定义的变量、不恢复常量；return/break/continue 穿透不回滚） | ✅ | `TestAOTParityTypedTransaction` |
 | `import "json"/"crypto"/"math"/"fs"/"os"`（含 `as` 别名；模块对象/成员/常量/属性与调用） | ✅ | `TestAOTParityModules`（examples/aot_modules/demo.chpp） |
-| `export` / 本地模块文件 / 其余内置模块（requests process stream test ui server ffi） | ❌ | AOT 只解析内置模块，不读取本地 `.chpp` 模块文件 |
+| `export` / 本地模块文件 | ❌ | AOT 只解析内置模块，不读取本地 `.chpp` 模块文件（其余内置模块状态见第 4 节：process/ui/ffi 仍缺） |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛；切片赋值仍编译期报错） |
 | 变量/参数/循环变量/catch 变量与内置函数同名（遮蔽内置；含求值器特判名 sort/map/filter/forEach/reduce/find/start/close/startTime/mark/restore/diff/withSnapshot/Timeline 等；标识符解析优先当前作用域变量，调用走 aotCall，未被遮蔽的内置仍可用） | ✅ | `TestAOTParityShadowBuiltins` |
@@ -115,7 +116,7 @@
 | `os`（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/getenv/setenv/cwd/chdir/run/exec） | ✅ | `TestAOTParityModules` |
 | `math`（sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt + PI/E/inf） | ✅ | `TestAOTParityModules` |
 | `requests`（`get`/`post`（哈希→JSON + Content-Type、字符串、自定义头）/`put`/`delete`/`head`/`getJson`/`download`（写文件返回字节数）/`quote`；响应哈希 status/ok/text/url/headers（小写键）；默认 UA `Chronospp/1.0`；30s 超时；`无关参数内建错误文案对齐`） | ✅ | `TestAOTParityRequests`（进程内 httptest 本地服务器，含 404 / 缺参 / 无效 URL / 二进制下载） |
-| `stream`（模块占位 `__stream_loaded__` + `prints <<` / `cout <<` / `endl` / `flush`；`inputs >>` ❌） | 🚧 | `TestAOTParityTestStream` |
+| `stream`（模块占位 `__stream_loaded__` + `prints <<` / `cout <<` / `endl` / `flush` / `inputs >> 变量`（第 17 轮）） | ✅ | `TestAOTParityTestStream`、`TestAOTParityStreamInput` |
 | `process` | ❌ | |
 | `test`（`test.run(name, fn)` 校验参数后跳过执行、`test.skip(name)` 返回 nil；AOT 产物不在 chpp test 运行器上下文里，`chpp test` 是 CLI 能力） | ✅ | `TestAOTParityTestStream` |
 | `ui` | ❌ | |
@@ -134,7 +135,7 @@
 
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
-3. 其它边界语义（函数隐式返回、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、表达式位置的命名函数、嵌套函数重载等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）。
+3. 其它边界语义（函数隐式返回、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、嵌套函数重载等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

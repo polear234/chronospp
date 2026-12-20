@@ -113,6 +113,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - stream 模块的 prints << / cout << / endl / flush / inputs >> 变量（按变量类型约束读一行输入；需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
   - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
   - 遮蔽内置名：变量/参数/循环变量/catch 变量可与内置函数同名（标识符解析优先当前作用域变量）
+  - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
   - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、prints(...) 调用、嵌套函数重载、start/close、match 表达式分支里的 return/break/continue/let 等
 
@@ -524,9 +525,31 @@ func (g *aotGen) scanEnvDecls(stmts []ast.Statement, add func(name string) error
 					return err
 				}
 			}
+			if st.Value != nil {
+				if err := g.scanNamedFuncLits(st.Value, add); err != nil {
+					return err
+				}
+			}
+		case *ast.ReturnStatement:
+			if st.ReturnValue != nil {
+				if err := g.scanNamedFuncLits(st.ReturnValue, add); err != nil {
+					return err
+				}
+			}
+		case *ast.ThrowStatement:
+			if st.Value != nil {
+				if err := g.scanNamedFuncLits(st.Value, add); err != nil {
+					return err
+				}
+			}
 		case *ast.ConstStatement:
 			if st.Name != nil {
 				if err := add(st.Name.Value); err != nil {
+					return err
+				}
+			}
+			if st.Value != nil {
+				if err := g.scanNamedFuncLits(st.Value, add); err != nil {
 					return err
 				}
 			}
@@ -630,6 +653,143 @@ func (g *aotGen) scanEnvExpr(e ast.Expression, add func(name string) error) erro
 			if err := add(x.Name.Value); err != nil {
 				return err
 			}
+		}
+	}
+	return g.scanNamedFuncLits(e, add)
+}
+
+// scanNamedFuncLits 在当前 env 里登记「函数表达式」位置的命名函数（对齐 evalFunctionLiteral：
+// 求值 `fn g(...) {...}` 时会在当前 env 定义 g）。不进入 ForExpression.Body（循环体是独立 loopEnv）
+// 也不进入 FunctionLiteral 的函数体（函数体有自己的 env，生成时单独扫描）。
+func (g *aotGen) scanNamedFuncLits(e ast.Expression, add func(name string) error) error {
+	if e == nil {
+		return nil
+	}
+	switch x := e.(type) {
+	case *ast.FunctionLiteral:
+		if x.Name != "" {
+			return add(x.Name)
+		}
+		return nil
+	case *ast.CallExpression:
+		if x.Function != nil {
+			if err := g.scanNamedFuncLits(x.Function, add); err != nil {
+				return err
+			}
+		}
+		for _, a := range x.Arguments {
+			if err := g.scanNamedFuncLits(a, add); err != nil {
+				return err
+			}
+		}
+		if x.Alternative != nil {
+			return g.scanEnvDecls(x.Alternative.Statements, add)
+		}
+	case *ast.InfixExpression:
+		if err := g.scanNamedFuncLits(x.Left, add); err != nil {
+			return err
+		}
+		return g.scanNamedFuncLits(x.Right, add)
+	case *ast.PrefixExpression:
+		return g.scanNamedFuncLits(x.Right, add)
+	case *ast.IndexExpression:
+		if err := g.scanNamedFuncLits(x.Left, add); err != nil {
+			return err
+		}
+		if err := g.scanNamedFuncLits(x.Index, add); err != nil {
+			return err
+		}
+		if x.Upper != nil {
+			return g.scanNamedFuncLits(x.Upper, add)
+		}
+	case *ast.ArrayLiteral:
+		for _, el := range x.Elements {
+			if err := g.scanNamedFuncLits(el, add); err != nil {
+				return err
+			}
+		}
+	case *ast.HashLiteral:
+		for k, v := range x.Pairs {
+			if err := g.scanNamedFuncLits(k, add); err != nil {
+				return err
+			}
+			if err := g.scanNamedFuncLits(v, add); err != nil {
+				return err
+			}
+		}
+	case *ast.MethodCallExpression:
+		if err := g.scanNamedFuncLits(x.Object, add); err != nil {
+			return err
+		}
+		for _, a := range x.Arguments {
+			if err := g.scanNamedFuncLits(a, add); err != nil {
+				return err
+			}
+		}
+	case *ast.PropertyExpression:
+		return g.scanNamedFuncLits(x.Object, add)
+	case *ast.AssignExpression:
+		if err := g.scanNamedFuncLits(x.Left, add); err != nil {
+			return err
+		}
+		return g.scanNamedFuncLits(x.Value, add)
+	case *ast.IfExpression:
+		if x.Condition != nil {
+			if err := g.scanNamedFuncLits(x.Condition, add); err != nil {
+				return err
+			}
+		}
+		if x.Consequence != nil {
+			if err := g.scanEnvDecls(x.Consequence.Statements, add); err != nil {
+				return err
+			}
+		}
+		if x.Alternative != nil {
+			return g.scanEnvDecls(x.Alternative.Statements, add)
+		}
+	case *ast.WhileExpression:
+		if x.Condition != nil {
+			if err := g.scanNamedFuncLits(x.Condition, add); err != nil {
+				return err
+			}
+		}
+		if x.Body != nil {
+			if err := g.scanEnvDecls(x.Body.Statements, add); err != nil {
+				return err
+			}
+		}
+		if x.Alternative != nil {
+			return g.scanEnvDecls(x.Alternative.Statements, add)
+		}
+	case *ast.ForExpression:
+		if x.Iterable != nil {
+			if err := g.scanNamedFuncLits(x.Iterable, add); err != nil {
+				return err
+			}
+		}
+		if x.Alternative != nil {
+			return g.scanEnvDecls(x.Alternative.Statements, add)
+		}
+	case *ast.MatchExpression:
+		if x.Value != nil {
+			if err := g.scanNamedFuncLits(x.Value, add); err != nil {
+				return err
+			}
+		}
+		for _, c := range x.Cases {
+			if c.Condition != nil {
+				if err := g.scanNamedFuncLits(c.Condition, add); err != nil {
+					return err
+				}
+			}
+			if c.Body != nil {
+				if err := g.scanEnvDecls(c.Body.Statements, add); err != nil {
+					return err
+				}
+			}
+		}
+		if x.Default != nil {
+			return g.scanEnvDecls(x.Default.Statements, add)
 		}
 	}
 	return nil
@@ -2615,10 +2775,20 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 	case *ast.AssignExpression:
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持在表达式里使用赋值"}
 	case *ast.FunctionLiteral:
-		if x.Name != "" {
-			return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持表达式位置的命名函数（请写成独立的 fn 语句）"}
+		if x.Name == "" {
+			return g.emitClosureExpr(x)
 		}
-		return g.emitClosureExpr(x)
+		// 表达式位置的命名函数（如 let f = fn g(n) { ... g(n-1) ... }）：
+		// 求值时就地生成闭包、绑定到当前 env 的变量 g、并返回该闭包（对齐 evalFunctionLiteral）
+		goVar, ok := g.lookupVar(x.Name)
+		if !ok {
+			return "", &aotError{line: aotNodeLine(x), msg: "AOT 内部错误：未登记的命名函数表达式 " + x.Name}
+		}
+		closure, err := g.emitClosureExpr(x)
+		if err != nil {
+			return "", err
+		}
+		return "func() any {\n\t" + goVar + " = " + closure + "\n\taotEnvDefine(" + g.currentEnv() + ", " + strconv.Quote(x.Name) + ", &" + goVar + ")\n\treturn " + goVar + "\n}()", nil
 	case *ast.MethodCallExpression:
 		argParts := make([]string, 0, len(x.Arguments))
 		for _, a := range x.Arguments {

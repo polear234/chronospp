@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-21（第二十轮）AOT 功能对齐：表达式位置的命名函数
+
+**做了什么**
+
+- 支持表达式位置的命名函数字面量（`let f = fn g(n) {...}` / `print(fn g(){...})` / 调用实参 / 函数内局部），
+  语义对齐 evalFunctionLiteral：求值时在当前 env 定义 g 并返回闭包；递归/后续引用取当前 env 绑定
+- 生成器（aot.go）：
+  - 新增 scanNamedFuncLits(expr, add)：递归扫描表达式里的命名函数字面量（Call/Infix/Prefix/Index/Array/Hash/MethodCall/
+    Property/Assign/If/While/For(仅 Iterable 与 Alternative)/Match），不进入 FunctionLiteral 函数体与 For.Body；
+    scanEnvDecls 增加 Let/Const 初值、Return/Throw 表达式扫描；scanEnvExpr 末尾调用之（回调去重）
+  - emitExpr 命名函数：func() any { g = <闭包>; aotEnvDefine(env, "g", &g); return g }()；
+    闭包体对 g 的引用通过外层 Go 变量按名捕获
+- 探针 named_probe.chpp 覆盖：递归乘法/阶乘、改名引用、print(fn anon(){...}) 与 anon() 调用、同名 m 变量、
+  函数内局部 rec 递归、调用实参位置 exprPos 后引用、typed 命名函数参数检查与错误文案、共享外层变量
+  → 解释器与 AOT 输出逐行一致
+- 测试/示例：examples/aot_named_func_expr_demo.chpp（29 行）、TestAOTParityNamedFuncExpr；
+  TestAOTRejectsUnsupported 移除“命名函数作表达式值”用例，改由仍拒绝的 import/start/if 当值等用例覆盖
+- 顺手清理清单过时条目：while else（已支持）、stream inputs >>（第 17 轮已支持）、第 1 节模块行不再把已支持模块列为 ❌
+- docs/AOT.md（新增命名函数表达式行、移除不支持项）、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、嵌套函数重载、
+match 表达式边界、函数隐式返回值、错误堆栈帧等。
+
+---
+
 ## 2026-12-21（第十九轮）AOT 功能对齐：stream 的 inputs >> 变量输入
 
 **做了什么**

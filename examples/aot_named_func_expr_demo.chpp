@@ -1,0 +1,31 @@
+// 表达式位置的命名函数（fn g(...) {...} 出现在 let 值 / print 参数 / 调用实参中）：
+// 求值时生成闭包、把 g 绑定到当前 env（可递归、可在后续语句引用），类型标注与错误文案对齐；
+// 局部/全局环境与函数内局部均可用，闭包共享变量（AOT 与解释器输出一致）
+
+let f = fn g(n) { if n <= 1 { return 1 }; return n * g(n - 1) }
+print(f(5), g(4), type(g))
+let h = fn k(x) { return x + 1 }
+print(h(2), k(10))
+print(type(fn anon() { return 7 }), anon())
+let m = fn m() { return "M" }
+print(m(), m)
+fn outer() {
+    let inner = fn rec(n) { if n == 0 { return 0 }; return n + rec(n - 1) }
+    return inner(4)
+}
+print(outer())
+fn useArg(v) { return v() }
+print(useArg(fn exprPos() { return 42 }), exprPos())
+let typed = fn add(int a, int b) { return a + b }
+print(typed(2, 3), typed(2.5, 3.5))
+try { print(typed("x", 1)) } catch (e) { print("typed err:", e) }
+let long = fn fact(n) {
+    if n <= 1 {
+        return 1
+    }
+    return n * fact(n - 1)
+}
+print("fact:", long(6))
+let counter = 0
+let step = fn work() { counter = counter + 1; return counter }
+print(step(), step(), counter)

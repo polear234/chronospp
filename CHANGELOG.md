@@ -1,5 +1,20 @@
 # 更新日志
 
+## 未发布 —— AOT 第 18 轮：表达式位置的命名函数
+
+- 支持 `fn g(...) {...}` 出现在表达式位置（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参、函数内局部），
+  对齐解释器 `evalFunctionLiteral`：求值时就地把 `g` 绑定到当前 env 并返回闭包
+- 生成器：
+  - 新增 `scanNamedFuncLits(expr, add)`：递归扫描表达式里的命名函数字面量并在当前 env 登记变量（不进入
+    FunctionLiteral 函数体与 ForExpression.Body 的独立 env）；`scanEnvDecls` 扩展扫描 let/const 初值、return/throw 表达式，
+    `scanEnvExpr` 末尾也调用它；全局/函数/闭包/方法/循环体/catch 作用域都因此自动登记
+  - `emitExpr` 命名函数字面量：生成 `func() any { g = <闭包>; aotEnvDefine(env, "g", &g); return g }()`，
+    闭包体按名字引用外层 Go 变量 g（递归/后续引用/重复求值覆盖均与解释器动态查找一致）
+- 测试/示例：`examples/aot_named_func_expr_demo.chpp`、`TestAOTParityNamedFuncExpr`（递归阶乘、改名、print/实参位置、
+  类型标注与错误文案、函数内局部递归、闭包共享变量；解释器与 AOT 输出逐行一致）
+- `TestAOTRejectsUnsupported` 移除“命名函数作表达式值”用例；清单清理过时条目（while else、stream/模块状态）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 17 轮：stream 的 inputs >> 变量输入
 
 - 支持 `inputs >> 变量`（需先 `import "stream"`），对齐解释器 `evalStreamExpression` 的 `">>"` 分支：
