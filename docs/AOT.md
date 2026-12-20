@@ -29,7 +29,7 @@ chpp aot --help
 | 异常 | **`try/catch/finally`、`throw`**：catch 变量是错误消息字符串；运行时错误（如除零、类型不匹配）也能被捕获；finally 总执行、其错误优先、finally 里的 `return` 被忽略；`break`/`continue`/`return` 穿过 try 时 finally 先执行 |
 | 匹配 | **`match (v) { case x: { ... } default: { ... } }`**：按解释器的 `objectsEqual` 严格匹配（int 与 float 不相等）；可作语句或表达式；表达式形式里分支内的 `return`/`break`/`continue`/`let` 暂编译期拒绝（语句形式完整支持） |
 | 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛；切片赋值不支持） |
-| 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；参数类型标注（`fn f(int a, string s)`：调用时隐式转换 + 类型检查，失败可被 catch，文案对齐 `checkFunctionArgs`）、返回类型标注 C 风格函数（`int add(int a, int b) { ... }`：所有 return 出口 `aotFuncResultCheck` 隐式转换 + 检查，`void` 不允许非 nil 返回值，`any` 跳过；含显式 return / try 内 return / 循环内 return / 末尾隐式返回值，文案对齐）、泛型函数 `fn id<T>(x)`（解释器忽略类型参数，AOT 同样忽略）、参数个数错误为运行时错误（参数先求值）；重载 ❌ |
+| 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；参数类型标注（`fn f(int a, string s)`：调用时隐式转换 + 类型检查，失败可被 catch，文案对齐 `checkFunctionArgs`）、返回类型标注 C 风格函数（`int add(int a, int b) { ... }`：所有 return 出口 `aotFuncResultCheck` 隐式转换 + 检查，`void` 不允许非 nil 返回值，`any` 跳过；含显式 return / try 内 return / 循环内 return / 末尾隐式返回值，文案对齐）、泛型函数 `fn id<T>(x)`（解释器忽略类型参数，AOT 同样忽略）、参数个数错误为运行时错误（参数先求值）；顶层函数重载（同名 `fn` 带类型标注的定义按签名登记、精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法/for/catch 内部环境走普通绑定，对齐解释器） |
 | 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）、高阶方法 `map/filter/forEach/reduce/find`（方法形式与全局函数形式）；切片表达式已支持（见上） |
 | 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
 | 内置 | **全部全局内置（2026-12-19 补齐；含 `assert` / `assertEq` / `assertThrows`）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`withSnapshot`/`mark`/`restore`/`diff`/`Timeline`；`prints`/`start`/`close` ❌ |
@@ -47,7 +47,7 @@ chpp aot --help
 - `import` 其余模块：`process` `ui` `ffi`；`inputs >>`（需要变量类型信息）；`prints(...)` 调用形式（仅 `start()` 任务输出缓冲内有效）
 - `start()` / `close()` 并发与取消
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
-- 重载、表达式位置的命名函数
+- 嵌套函数体内的重载、表达式位置的命名函数
 - `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
 - 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
 

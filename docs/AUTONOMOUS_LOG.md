@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-21（第十七轮）AOT 功能对齐：顶层函数重载
+
+**做了什么**
+
+- 先读解释器实现确认语义（object/environment.go 的 DefineOverload/LookupOverload + evaluator evalFunctionLiteral/evalCallExpression），并实测：
+  - 带类型标注参数的命名函数进入重载表（按 TypeHint 签名，同签名后者覆盖）；普通绑定 = 最后一个无类型标注定义，否则最早的带类型标注定义
+  - 顶层/if/while/try 块内调用走重载分派：精确类型 > 可隐式转换（only int→float 等 canConvertTo 规则）> 全 any 签名 > 普通绑定
+  - 函数体、闭包、方法、for 循环、catch 内部 env.HasOverloads 为 false（只查当前 env）→ 走普通绑定（首参被隐式转换）
+- 生成器（aot.go）：
+  - aotGen 新增 overloads / overGo / overDisp 表；顶层收集阶段允许重名函数并按 above 规则构造重载表与普通绑定
+  - 每个顶层定义分配独立 Go 函数名；step 3 逐个生成并 emitOverloadDispatchers() 输出 `func aotDispN(args []any) any`（精确/可转换/全 any/调普通绑定包装 aotFnValN）
+  - emitCall：envStack 深度为 1（顶层 env）且名字有重载时调用分派函数；其他环境走普通绑定（保持原 arity 报错逻辑）
+- 运行时（aot_runtime.txt）：aotOverArgName（对齐 argTypeName）、aotOverCanConvert（对齐 canConvertTo）
+- 探针 ov_probe4.chpp 覆盖：int/float 重载精确匹配、add(1,2.5) 走 float、函数/闭包/for 内重载不可见、if/while/try 块内可见、
+  函数值取普通绑定、普通函数重复定义后者覆盖、any 签名兜底、带类型标注 + 后续普通定义时精确重载优先与无匹配走普通定义、
+  参数个数/类型错误文案、类方法内重载不可见 —— 解释器与 AOT 输出逐行一致
+- 示例/测试：`examples/aot_overload_demo.chpp`（38 行）、`TestAOTParityFunctionOverloads`；
+  `TestAOTRejectsUnsupported` 的“重载函数”用例改为“inputs 流输入”用例
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、inputs >>、嵌套函数重载、
+match 表达式边界、变量遮蔽内置名、表达式位置命名函数、错误堆栈帧等。
+
+---
+
 ## 2026-12-20（第十六轮）AOT 功能对齐：类运算符重载
 
 **做了什么**

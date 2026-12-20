@@ -37,7 +37,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 	}{
 		{"命名函数作表达式值", "let f = fn g() { return 1 }", "命名函数"},
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
-		{"重载函数", "fn f() { return 1 }\nfn f(a) { return a }", "重载"},
+		{"inputs 流输入", "let x = 0\ninputs >> x", "inputs"},
 		{"import", `import "process"`, "不支持"},
 		{"变量遮蔽内置", `let len = 1`, "内置"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
@@ -309,6 +309,12 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityFunctionOverloads 对比顶层函数重载：精确类型 > 可隐式转换（int→float）> any 签名 >
+// 普通绑定兜底、普通绑定覆盖规则、函数/闭包/方法/for/catch 内重载不可见（走普通绑定）、错误文案对齐。
+func TestAOTParityFunctionOverloads(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_overload_demo.chpp"))
 }
 
 // TestAOTParityOperatorOverload 对比类运算符重载：operator+ - * / % < <= > >= 兜底调用、

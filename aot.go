@@ -111,7 +111,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示 / 运算符重载（operator+ - * / % < <= > >=）
   - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、C 风格返回类型标注（aotFuncResultCheck：转换+检查，void/any，显式/隐式 return 全覆盖）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
   - stream 模块的 prints << / cout << / endl / flush（需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
-  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、inputs >>、prints(...) 调用、重载、start/close、match 表达式分支里的 return/break/continue/let 等
+  - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
+  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、inputs >>、prints(...) 调用、嵌套函数重载、start/close、match 表达式分支里的 return/break/continue/let 等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -320,6 +321,12 @@ type aotGen struct {
 	loopDepth int
 	flows     []*aotFlow
 	retStack  []aotRetInfo
+	// 顶层函数重载：函数名 → 有类型标注的定义（同签名后者覆盖前者，定义顺序）
+	overloads map[string][]*ast.FunctionLiteral
+	// 每个顶层函数的 Go 函数名（含非普通绑定的重载候选）
+	overGo map[*ast.FunctionLiteral]string
+	// 函数名 → 重载分派函数 Go 名
+	overDisp map[string]string
 }
 
 // aotRetInfo 记录当前所在函数的返回类型标注，用于在 return 出口做检查/隐式转换。
@@ -609,18 +616,28 @@ func (g *aotGen) scanEnvExpr(e ast.Expression, add func(name string) error) erro
 // aotCompile 把 AST 转成 Go 源码。
 func aotCompile(prog *ast.Program) (string, error) {
 	g := &aotGen{
-		funcs:    make(map[string]*ast.FunctionLiteral),
-		funcGo:   make(map[string]string),
-		funcVal:  make(map[string]string),
-		topStmts: make(map[ast.Statement]bool),
-		mainEnv:  "aotMainEnv",
-		envStack: []string{"aotMainEnv"},
+		funcs:     make(map[string]*ast.FunctionLiteral),
+		funcGo:    make(map[string]string),
+		funcVal:   make(map[string]string),
+		overloads: make(map[string][]*ast.FunctionLiteral),
+		overGo:    make(map[*ast.FunctionLiteral]string),
+		overDisp:  make(map[string]string),
+		topStmts:  make(map[ast.Statement]bool),
+		mainEnv:   "aotMainEnv",
+		envStack:  []string{"aotMainEnv"},
 	}
 	for _, st := range prog.Statements {
 		g.topStmts[st] = true
 	}
 
-	// 1) 收集顶层命名函数
+	// 1) 收集顶层命名函数（支持函数重载：对齐 evalFunctionLiteral 的 DefineOverload 语义）
+	type topFnDef struct {
+		fl       *ast.FunctionLiteral
+		hasTyped bool
+		sig      string
+	}
+	defsByName := make(map[string][]*topFnDef)
+	var fnOrder []string
 	for _, st := range prog.Statements {
 		es, ok := st.(*ast.ExpressionStatement)
 		if !ok {
@@ -631,19 +648,82 @@ func aotCompile(prog *ast.Program) (string, error) {
 			continue
 		}
 		// 解释器忽略函数的泛型参数（TypeParams 不参与求值）；参数类型标注/返回类型标注在函数入口与出口处理
-		if _, exists := g.funcs[fl.Name]; exists {
-			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持重复/重载函数: " + fl.Name}
+		hasTyped := false
+		sigParts := make([]string, len(fl.Parameters))
+		for i, p := range fl.Parameters {
+			if p.TypeHint != "" {
+				hasTyped = true
+				sigParts[i] = p.TypeHint
+			} else {
+				sigParts[i] = "any"
+			}
 		}
-		g.funcs[fl.Name] = fl
+		if _, exists := defsByName[fl.Name]; !exists {
+			fnOrder = append(fnOrder, fl.Name)
+		}
+		defsByName[fl.Name] = append(defsByName[fl.Name], &topFnDef{fl: fl, hasTyped: hasTyped, sig: strings.Join(sigParts, ",")})
+	}
+	for _, name := range fnOrder {
+		defs := defsByName[name]
+		// 普通绑定（env.store）：最后一次无类型标注的定义；若没有，则最早的有类型标注定义
+		var store *ast.FunctionLiteral
+		for _, d := range defs {
+			if !d.hasTyped {
+				store = d.fl
+			}
+		}
+		if store == nil {
+			for _, d := range defs {
+				if d.hasTyped {
+					store = d.fl
+					break
+				}
+			}
+		}
+		g.funcs[name] = store
+		// 重载表：有类型标注的定义按签名登记，同签名后者覆盖前者
+		lastIdx := make(map[string]int)
+		for i, d := range defs {
+			if d.hasTyped {
+				lastIdx[d.sig] = i
+			}
+		}
+		var typed []*ast.FunctionLiteral
+		for i, d := range defs {
+			if d.hasTyped && lastIdx[d.sig] == i {
+				typed = append(typed, d.fl)
+			}
+		}
+		if len(typed) > 0 {
+			g.overloads[name] = typed
+		}
 	}
 	names := make([]string, 0, len(g.funcs))
 	for name := range g.funcs {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for i, name := range names {
-		g.funcGo[name] = fmt.Sprintf("aotFn%d", i)
-		g.funcVal[name] = fmt.Sprintf("aotFnVal%d", i)
+	fnIdx := 0
+	for _, name := range names {
+		g.funcGo[name] = fmt.Sprintf("aotFn%d", fnIdx)
+		g.funcVal[name] = fmt.Sprintf("aotFnVal%d", fnIdx)
+		fnIdx++
+	}
+	for _, name := range fnOrder {
+		for _, d := range defsByName[name] {
+			if d.fl == g.funcs[name] {
+				g.overGo[d.fl] = g.funcGo[name]
+			} else {
+				g.overGo[d.fl] = fmt.Sprintf("aotFn%d", fnIdx)
+				fnIdx++
+			}
+		}
+	}
+	for _, name := range names {
+		if len(g.overloads[name]) > 0 {
+			g.overDisp[name] = fmt.Sprintf("aotDisp%d", fnIdx)
+			fnIdx++
+		}
 	}
 
 	// 2) 全局（顶层）变量
@@ -676,11 +756,16 @@ func aotCompile(prog *ast.Program) (string, error) {
 	}
 	g.markTravellers(prog.Statements)
 
-	// 3) 生成函数
-	for _, name := range names {
-		if err := g.genFunction(g.funcs[name]); err != nil {
-			return "", err
+	// 3) 生成函数（普通绑定 + 所有重载候选）
+	for _, name := range fnOrder {
+		for _, d := range defsByName[name] {
+			if err := g.genFunction(d.fl); err != nil {
+				return "", err
+			}
 		}
+	}
+	if err := g.emitOverloadDispatchers(); err != nil {
+		return "", err
 	}
 
 	// 4) 生成 main
@@ -764,7 +849,10 @@ func aotFuncMsgName(fl *ast.FunctionLiteral) string {
 }
 
 func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
-	goName := g.funcGo[fl.Name]
+	goName := g.overGo[fl]
+	if goName == "" {
+		goName = g.funcGo[fl.Name]
+	}
 	g.pushScope()
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
@@ -993,6 +1081,95 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	g.line("return %s", g.retCheck("_res"))
 	g.indent--
 	g.line("})")
+	return nil
+}
+
+// emitOverloadDispatchers 生成每个重载函数名的 Go 分派函数：
+//   func aotDispN(args []any) any {
+//     精确签名匹配 → 候选(aotFnX)
+//     可隐式转换匹配（定义顺序）
+//     全 any 签名兜底
+//     都没匹配 → 调普通绑定 aotFnValM（解释器会继续走普通调用）
+//   }
+func (g *aotGen) emitOverloadDispatchers() error {
+	names := make([]string, 0, len(g.overDisp))
+	for name := range g.overDisp {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		disp := g.overDisp[name]
+		g.line("func %s(args []any) any {", disp)
+		g.indent++
+		callWith := func(goName string, n int) string {
+			parts := make([]string, 0, n)
+			for i := 0; i < n; i++ {
+				parts = append(parts, fmt.Sprintf("args[%d]", i))
+			}
+			return goName + "(" + strings.Join(parts, ", ") + ")"
+		}
+		// 1) 精确匹配
+		for _, fl := range g.overloads[name] {
+			n := len(fl.Parameters)
+			conds := []string{fmt.Sprintf("len(args) == %d", n)}
+			for i, p := range fl.Parameters {
+				key := p.TypeHint
+				if key == "" {
+					key = "any"
+				}
+				conds = append(conds, fmt.Sprintf("aotOverArgName(args[%d]) == %s", i, strconv.Quote(key)))
+			}
+			g.line("if %s {", strings.Join(conds, " && "))
+			g.indent++
+			g.line("return %s", callWith(g.overGo[fl], n))
+			g.indent--
+			g.line("}")
+		}
+		// 2) 可隐式转换匹配（按定义顺序；全是 any 标注的候选留给第 3 步）
+		for _, fl := range g.overloads[name] {
+			n := len(fl.Parameters)
+			conds := []string{fmt.Sprintf("len(args) == %d", n)}
+			hasHint := false
+			for i, p := range fl.Parameters {
+				if p.TypeHint == "" || p.TypeHint == "any" {
+					continue
+				}
+				hasHint = true
+				conds = append(conds, fmt.Sprintf("aotOverCanConvert(args[%d], %s)", i, strconv.Quote(p.TypeHint)))
+			}
+			if !hasHint {
+				continue
+			}
+			g.line("if %s {", strings.Join(conds, " && "))
+			g.indent++
+			g.line("return %s", callWith(g.overGo[fl], n))
+			g.indent--
+			g.line("}")
+		}
+		// 3) 全 any 签名兜底
+		for _, fl := range g.overloads[name] {
+			allAny := true
+			for _, p := range fl.Parameters {
+				if p.TypeHint != "" && p.TypeHint != "any" {
+					allAny = false
+				}
+			}
+			if !allAny {
+				continue
+			}
+			n := len(fl.Parameters)
+			g.line("if len(args) == %d {", n)
+			g.indent++
+			g.line("return %s", callWith(g.overGo[fl], n))
+			g.indent--
+			g.line("}")
+		}
+		// 4) 都没匹配：走普通绑定（解释器会继续 Eval(identifier) 再 applyFunction）
+		g.line("return aotCall(%s, args...)", g.funcVal[name])
+		g.indent--
+		g.line("}")
+		g.line("")
+	}
 	return nil
 }
 
@@ -2591,6 +2768,15 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			return "aotCall(" + goVar + ")", nil
 		}
 		return "aotCall(" + goVar + ", " + args + ")", nil
+	}
+	if disp, isOver := g.overDisp[name]; isOver && len(g.envStack) == 1 {
+		// 顶层环境里调用重载函数：参数先求值，再按「精确 > 可隐式转换 > any」分派
+		// （对齐 evalCallExpression 的 env.HasOverloads 分支；函数/闭包/for/catch 内部环境没有重载表，走普通绑定）
+		list := "[]any{}"
+		if args != "" {
+			list = "[]any{" + args + "}"
+		}
+		return disp + "(" + list + ")", nil
 	}
 	if fl, ok := g.funcs[name]; ok {
 		if len(ce.Arguments) != len(fl.Parameters) {

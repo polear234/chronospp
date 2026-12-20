@@ -1,0 +1,39 @@
+// 顶层函数重载：精确类型 > 可隐式转换（int→float）> any 签名 > 普通绑定兜底；普通绑定覆盖规则；
+// 函数/闭包/方法/for 内部环境看不到重载表（走普通绑定），if/while/try 块内可见；错误文案对齐
+
+int add(int a, int b) { return a + b }
+float add(float a, float b) { return a - 0.5 }
+print(add(2, 3))
+print(add(2.5, 3.5))
+print(add(1, 2.5))
+fn wrap2() { return add(2.5, 3.5) }
+print("wrap2:", wrap2())
+let cl = fn() { return add(2.5, 3.5) }
+print("cl:", cl())
+if true { print("block:", add(1, 2.5)) }
+for i in [1] { print("for:", add(2.5, 3.5)) }
+let w = 0
+while w < 1 { print("while:", add(2.5, 3.5)); w = w + 1 }
+try { print("try:", add(2.5, 3.5)) } catch (e) { print("err") }
+let fv = add
+print(fv(4, 5), type(add))
+fn plain(x) { return "plain" + str(x) }
+print(plain(7))
+any show(any x) { return "any:" + str(x) }
+string show(string x) { return "str:" + x }
+print(show("a"), show(123))
+int one(int x) { return x + 100 }
+fn one(x) { return "plain" + str(x) }
+print(one(5), one("s"))
+int z() { return 7 }
+print(z())
+class M { fn m() { return add(2.5, 3.5) } }
+print("method:", new M().m())
+int inc(int x) { return x + 1 }
+print(inc(1.7))
+try { print(inc()) } catch (e) { print("arity:", e) }
+try { print(inc("s")) } catch (e) { print("typeerr:", e) }
+string fmt(int a) { return "n" + str(a) }
+string fmt(float a) { return "f" + str(a) }
+print(fmt(1), fmt(1.5))
+try { print(fmt("z")) } catch (e) { print("fmt err:", e) }

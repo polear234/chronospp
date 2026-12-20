@@ -1,5 +1,20 @@
 # 更新日志
 
+## 未发布 —— AOT 第 15 轮：顶层函数重载
+
+- 顶层函数重载（对齐 `evalFunctionLiteral` 的 `DefineOverload` / `LookupOverload`）：
+  - 同名 `fn` 定义：带类型标注的按签名（各参数 TypeHint，未标注记 `any`）登记进重载表，同签名后者覆盖前者；
+    无类型标注的定义只更新普通绑定（最后一次生效）；普通绑定 = 最后一次无类型标注定义，否则最早的有类型标注定义
+  - 顶层环境（含 if/while/try 块）里调用重载名：参数先求值一次，再按
+    「精确类型签名 > 可隐式转换（int→float；canConvertTo 规则同解释器）> 全 any 签名 > 普通绑定兜底」分派
+  - 函数/闭包/方法/for/catch 内部环境看不到重载表（对齐 `env.HasOverloads` 只查当前 env），走普通绑定调用并做参数隐式转换/检查
+  - 运行时分派辅助：`aotOverArgName`、`aotOverCanConvert`
+  - 生成器：`overloads` / `overGo` / `overDisp` 表、`emitOverloadDispatchers`（每个重载名生成 `aotDispN(args []any) any`），
+    所有顶层函数（含非普通绑定候选）各生成独立 Go 函数与函数值包装
+- 测试/示例：`examples/aot_overload_demo.chpp`、`TestAOTParityFunctionOverloads`（精确/隐式转换/int→float/any 兜底/
+  普通绑定覆盖/函数与闭包与方法与 for 内不走重载/错误文案）；`TestAOTRejectsUnsupported` 的“重载函数”用例改为 inputs 流输入用例（inputs >> x）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 14 轮：类运算符重载
 
 - 类运算符重载（对齐解释器 `tryOperatorOverload`）：
