@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		want string
 	}{
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
-		{"import", `import "process"`, "不支持"},
+		{"import 未知模块", `import "chronospp_no_such_module_xyz"`, "不支持"},
 		{"import ffi", `import "ffi"`, "不支持"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
@@ -316,6 +317,16 @@ func TestAOTParityNestedOverloadsLoop(t *testing.T) {
 // TestAOTParityExports 对比 export 语句：export 表达式（隐式返回值）、export fn 命名函数、export 名单、函数体内 export。
 func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
+}
+
+// TestAOTParityProcessModuleWindows 对比 process 模块（Windows 实现）：模块 Inspect/type、list 形状、
+// find 缺失进程 -1、各函数参数校验错误文案、无效 PID 的 OpenProcess 错误文案。
+// 仅 Windows 运行（Linux 版 process 模块尚未移植，平台文件当前为占位错误）。
+func TestAOTParityProcessModuleWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("process 模块 AOT 实现目前仅 Windows（Linux 待移植）")
+	}
+	aotCompareScript(t, filepath.Join("examples", "aot_process_cases", "main.chpp"))
 }
 
 // copyTreeForTest 递归复制目录（包导入测试把示例 packages 树放进临时 HOME/.chronos/packages）。

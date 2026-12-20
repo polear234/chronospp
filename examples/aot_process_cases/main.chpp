@@ -1,0 +1,23 @@
+// process 模块（Windows 实现，平台文件由 chpp aot 生成；Linux 待移植）：
+// 模块 Inspect/type、list() 形状（pid INTEGER / name STRING）、find 不存在进程返回 -1、各函数参数校验错误文案、无效 PID 的 OS 错误文案
+
+import "process"
+print("proc:", process, type(process))
+let l = process.list()
+print("list:", type(l), len(l) > 0, type(l[0]), type(l[0]["pid"]), type(l[0]["name"]))
+print("find missing:", process.find("__chronospp_no_such_process__"))
+try { process.find() } catch (e) { print("find err:", e) }
+try { process.maps() } catch (e) { print("maps err:", e) }
+try { process.readBytes() } catch (e) { print("rb err:", e) }
+try { process.readBytes(0, 0, 0) } catch (e) { print("rb size err:", e) }
+try { process.readBytes(0, 0, 999999) } catch (e) { print("rb big err:", e) }
+try { process.writeBytes(0, 0, 5) } catch (e) { print("wb err:", e) }
+try { process.readInt(0) } catch (e) { print("ri err:", e) }
+try { process.writeInt() } catch (e) { print("wi err:", e) }
+try { process.readFloat(0) } catch (e) { print("rf err:", e) }
+try { process.writeFloat() } catch (e) { print("wf err:", e) }
+try { process.scanInt() } catch (e) { print("si err:", e) }
+try { process.maps(99999999) } catch (e) { print("maps pid err:", e) }
+try { process.scanInt(99999999, 5) } catch (e) { print("scan pid err:", e) }
+try { process.readBytes(99999999, 0, 4) } catch (e) { print("rb pid err:", e) }
+print("done")

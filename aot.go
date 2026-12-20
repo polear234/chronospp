@@ -26,6 +26,16 @@ import (
 //go:embed aot_runtime.txt
 var aotRuntimeSrc string
 
+// 生成的 process 模块平台文件源码
+//go:embed aot_process_windows.txt
+var aotProcessWindowsSrc string
+
+//go:embed aot_process_linux.txt
+var aotProcessLinuxSrc string
+
+//go:embed aot_process_other.txt
+var aotProcessOtherSrc string
+
 // aotBuiltinHelpers 内置函数名 → 生成代码里调用的运行时函数名。
 var aotBuiltinHelpers = map[string]string{
 	"print":        "aotBPrint",
@@ -127,7 +137,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
     - 未捕获错误的行号与调用栈（ERROR: msg (line N) + at fn() line + error: runtime error）
   - 本地模块文件 import（相对/绝对 .chpp/.px、as 别名、嵌套 import）
   - 第三方包 import（~/.chronos/packages，支持 index.chpp / manifest.json / 子路径）
-  - 不支持：import 其余模块（process/ffi）、任务内非 sleep 阻塞内建让出 GIL、UI 回调宿主触发等
+  - process 模块（Windows 实现：find/list/maps/readBytes/writeBytes/readInt/writeInt/readFloat/writeFloat/scanInt；Linux 版待移植）
+  - 不支持：import ffi 模块、任务内非 sleep 阻塞内建让出 GIL、UI 回调宿主触发等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -255,6 +266,18 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 	defer os.RemoveAll(tmpDir)
 	if err := os.WriteFile(filepath.Join(tmpDir, "main.go"), []byte(goSrc), 0o644); err != nil {
 		fmt.Fprintf(stderr, "error: 写出临时源失败: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_windows.go"), []byte(aotProcessWindowsSrc), 0o644); err != nil {
+		fmt.Fprintf(stderr, "error: 写出 aot_process_windows.go 失败: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_linux.go"), []byte(aotProcessLinuxSrc), 0o644); err != nil {
+		fmt.Fprintf(stderr, "error: 写出 aot_process_linux.go 失败: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_other.go"), []byte(aotProcessOtherSrc), 0o644); err != nil {
+		fmt.Fprintf(stderr, "error: 写出 aot_process_other.go 失败: %v\n", err)
 		return 1
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte("module chpp_aot_main\n\ngo 1.21\n"), 0o644); err != nil {
@@ -1233,7 +1256,7 @@ func aotImportBindName(is *ast.ImportStatement) string {
 // aotImportSupported AOT 目前支持的内置模块
 func aotImportSupported(name string) bool {
 	switch name {
-	case "json", "crypto", "math", "fs", "os", "test", "stream", "requests", "server", "ui":
+	case "json", "crypto", "math", "fs", "os", "test", "stream", "requests", "server", "ui", "process":
 		return true
 	}
 	return false

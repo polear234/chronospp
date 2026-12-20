@@ -1,0 +1,25 @@
+//go:build linux && !js
+
+package main
+
+// Linux 版 process 模块尚未移植（下轮实现）；当前对齐 interpreter 其它系统的「暂不支持当前系统」错误文案。
+
+var aotProcessUnavailableNames = []string{"find", "list", "maps", "readBytes", "writeBytes", "readInt", "writeInt", "readFloat", "writeFloat", "scanInt"}
+
+func aotProcessModuleLinuxPendingImpl() *aotModule {
+	members := map[string]any{}
+	for _, n := range aotProcessUnavailableNames {
+		name := n
+		members[name] = func(args ...any) any {
+			aotFail("process." + name + " 暂不支持当前系统")
+			return nil
+		}
+	}
+	return aotNewModule("process", members)
+}
+
+func init() {
+	if aotProcessModuleFactory == nil {
+		aotProcessModuleFactory = aotProcessModuleLinuxPendingImpl
+	}
+}

@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 33 轮：第三方包 import）
+最后更新：2026-12-21（AOT 第 34 轮：process 模块 Windows 实现）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -130,7 +130,8 @@
 | `math`（sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt + PI/E/inf） | ✅ | `TestAOTParityModules` |
 | `requests`（`get`/`post`（哈希→JSON + Content-Type、字符串、自定义头）/`put`/`delete`/`head`/`getJson`/`download`（写文件返回字节数）/`quote`；响应哈希 status/ok/text/url/headers（小写键）；默认 UA `Chronospp/1.0`；30s 超时；`无关参数内建错误文案对齐`） | ✅ | `TestAOTParityRequests`（进程内 httptest 本地服务器，含 404 / 缺参 / 无效 URL / 二进制下载） |
 | `stream`（模块占位 `__stream_loaded__` + `prints <<` / `cout <<` / `endl` / `flush` / `inputs >> 变量`（第 17 轮）） | ✅ | `TestAOTParityTestStream`、`TestAOTParityStreamInput` |
-| `process` | ❌ | |
+| `process`（Windows：`find`/`list`/`maps`/`readBytes`/`writeBytes`/`readInt`/`writeInt`/`readFloat`/`writeFloat`/`scanInt`；Toolhelp32 快照、OpenProcess/ReadProcessMemory/WriteProcessMemory/VirtualQueryEx，参数校验与错误文案对齐；AOT 生成 `aot_process_windows.go` 平台文件由 cmdAOT 写出） | ✅ Windows | `TestAOTParityProcessModuleWindows`（仅 Windows 运行；其它 Unix 平台对齐解释器报「暂不支持当前系统」） |
+| `process`（Linux 真实 `/proc` 实现） | 🚧 | Linux 平台文件当前为占位（各函数报「暂不支持当前系统」，与解释器 Linux 行为不同）；下轮移植；`process.find`/`list` 等 AOT 测试在非 Windows 跳过 |
 | `test`（`test.run(name, fn)` 校验参数后跳过执行、`test.skip(name)` 返回 nil；AOT 产物不在 chpp test 运行器上下文里，`chpp test` 是 CLI 能力） | ✅ | `TestAOTParityTestStream` |
 | `ui`（`reset`/`title`/`text`/`button`/`input`/`checkbox`/`slider`/`select`/`list`/`progress`/`image`/`row`/`card`/`show`/`html`；元素 ID 与回调 ID 共用 Seq；元素方法 `update`/`set`/`id`；type=UI_ELEMENT、Inspect `<ui tag id=eN>`；完整 HTML 渲染（内联 CSS/JS）与解释器逐字节一致；回调只登记 ID，宿主触发回调不是 CLI 能力） | ✅ | `TestAOTParityUIModule` |
 | `server`（`get`/`post`/`put`/`delete`/`route`/`getx`/`postx`/`putx`/`deletex` 路由注册与覆盖规则、`:param` 路径匹配、`routes()`、`listen(port)`、`serve(port, dir)` 静态目录；请求上下文 method/path/query/headers(小写)/params/body(1MB 上限)；响应 hash {status, headers, body}（字符串 text/plain、其它 JSON）、非 hash 走 text/plain、nil→200 空、handler 出错→500 `ERROR: msg`；请求处理串行（互斥锁，对齐 GIL 语义）） | ✅ | 路由注册/参数校验离线对比：`TestAOTParityServer`；实际 HTTP 行为本机用解释器与 AOT 两个进程逐端点对比（10 个端点 status/Content-Type/body 全一致；已知差异：500 响应 body 里解释器附带的 `    at 匿名函数() line N` 堆栈帧 AOT 不含） |
@@ -149,6 +150,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）、process 模块 Windows 实现（第 34 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-21（第三十六轮）AOT 功能对齐：process 模块（Windows 实现）
+
+**做了什么**
+
+- 读 interpreter/builtin_process_win.go（423 行）与 builtin_process_other.go：10 个函数 + Toolhelp32 快照 / OpenProcess /
+  ReadProcessMemory / WriteProcessMemory / VirtualQueryEx；其他平台返回「process.X 暂不支持当前系统」
+- 新平台文件机制：aot_process_windows.txt（windows&&!js）、aot_process_linux.txt（linux&&!js，占位报暂不支持）、
+  aot_process_other.txt（darwin/freebsd/openbsd/netbsd/js，报暂不支持，对齐解释器 other）；aot.go embed 三者；
+  cmdAOT 临时目录写出 aot_process_*.go 参与 go build（aotCompile(prog) 单文件 API 不变；测试仍可单独编译 main）
+- 运行时模板新增 aotProcessModuleFactory / aotProcessModule()；aotBuiltinModule case "process"；aotImportSupported 加入 process
+- aot_process_windows.txt：把 object 类型换为 AOT 运行时类型（any/int64/float64/string/bool、aotArray、aotOsHash、aotNewModule），
+  newError → aotFail；toInt → aotProcInt；float32 位转换用 math.Float32frombits/bits
+- 编译小坑：OpenProcess 过程变量与辅助函数同名 → 辅助函数改 aotProcOpenHandle；删多余包装
+- 探针 process_probe.chpp（Windows）：模块 Inspect/type、list 形状（pid INTEGER / name STRING / len>0）、find 不存在进程 -1、
+  全部函数参数校验错误、无效 PID 99999999 的 OpenProcess 错误文案 → 解释器与 AOT 输出逐行一致
+- 示例/测试：examples/aot_process_cases/main.chpp、TestAOTParityProcessModuleWindows（runtime.GOOS!="windows" 跳过）
+- 文档：AOT_PARITY process 行拆 Windows ✅ / Linux 🚧；AOT.md 模块列表与不支持项；usage/LOG/CHANGELOG 同步
+- 未做：process Linux（真实 /proc 实现）下轮移植；ffi 仍未做
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建待运行
+
+**下轮继续**
+
+剩余：process Linux 实现、ffi 模块、start() 任务错误对象、UI 回调宿主触发。
+
+---
+
 ## 2026-12-21（第三十五轮）AOT 功能对齐：第三方包 import（~/.chronos/packages）
 
 **做了什么**

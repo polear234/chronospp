@@ -1,0 +1,366 @@
+//go:build windows && !js
+
+package main
+
+// AOT 生成的 process 模块（Windows 实现，从 interpreter/builtin_process_win.go 移植）。
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+const (
+	aotProcVMRead      = 0x0010
+	aotProcVMWrite     = 0x0020
+	aotProcVMOperation = 0x0008
+	aotProcQueryInfo   = 0x0400
+	aotProcMemCommit   = 0x1000
+	aotProcPageNoAccess = 0x01
+	aotProcPageReadOnly = 0x02
+	aotProcPageReadWrite = 0x04
+	aotProcPageWriteCopy = 0x08
+	aotProcPageExecute = 0x10
+	aotProcPageExecuteRead = 0x20
+	aotProcPageExecuteReadWrite = 0x40
+	aotProcPageGuard   = 0x100
+	aotProcTh32SnapProcess = 0x00000002
+	aotProcMaxPath     = 260
+)
+
+var (
+	aotKernel32           = syscall.NewLazyDLL("kernel32.dll")
+	aotProcOpenProcess    = aotKernel32.NewProc("OpenProcess")
+	aotProcCloseHandle    = aotKernel32.NewProc("CloseHandle")
+	aotProcReadProcessMem = aotKernel32.NewProc("ReadProcessMemory")
+	aotProcWriteProcessMem = aotKernel32.NewProc("WriteProcessMemory")
+	aotProcVirtualQueryEx = aotKernel32.NewProc("VirtualQueryEx")
+	aotProcCreateSnapshot = aotKernel32.NewProc("CreateToolhelp32Snapshot")
+	aotProcProcess32First = aotKernel32.NewProc("Process32FirstW")
+	aotProcProcess32Next  = aotKernel32.NewProc("Process32NextW")
+)
+
+type aotProcessEntry32W struct {
+	Size              uint32
+	CntUsage          uint32
+	ProcessID         uint32
+	DefaultHeapID     uintptr
+	ModuleID          uint32
+	CntThreads        uint32
+	ParentProcessID   uint32
+	PriClassBase      int32
+	Flags             uint32
+	ExeFile           [aotProcMaxPath]uint16
+}
+
+type aotMemoryBasicInformation struct {
+	BaseAddress       uintptr
+	AllocationBase    uintptr
+	AllocationProtect uint32
+	RegionSize        uintptr
+	State             uint32
+	Protect           uint32
+	Type              uint32
+}
+
+func init() { aotProcessModuleFactory = aotProcessModuleImpl }
+
+// aotProcInt 对齐解释器 toInt：int/float/string（按 0 进制解析字符串）→ int64，其它 0。
+func aotProcInt(v any) int64 {
+	switch x := v.(type) {
+	case int64:
+		return x
+	case float64:
+		return int64(x)
+	case string:
+		var n int64
+		fmt.Sscanf(strings.TrimSpace(x), "%d", &n)
+		return n
+	}
+	return 0
+}
+
+func aotProcOpenHandle(pid uint32) (uintptr, error) {
+	h, _, err := aotProcOpenProcess.Call(aotProcVMRead|aotProcVMWrite|aotProcVMOperation|aotProcQueryInfo, 0, uintptr(pid))
+	if h == 0 {
+		return 0, fmt.Errorf("无法打开进程 %d（需要管理员权限）: %v", pid, err)
+	}
+	return h, nil
+}
+
+func aotProcReadMem(pid uint32, addr uintptr, size int) ([]byte, error) {
+	h, err := aotProcOpenHandle(pid)
+	if err != nil {
+		return nil, err
+	}
+	defer aotProcCloseHandle.Call(h)
+	buf := make([]byte, size)
+	var read uintptr
+	ret, _, _ := aotProcReadProcessMem.Call(h, addr, uintptr(unsafe.Pointer(&buf[0])), uintptr(size), uintptr(unsafe.Pointer(&read)))
+	if ret == 0 {
+		return nil, fmt.Errorf("读取失败（地址 0x%x 可能无效）", addr)
+	}
+	return buf[:read], nil
+}
+
+func aotProcWriteMem(pid uint32, addr uintptr, data []byte) error {
+	h, err := aotProcOpenHandle(pid)
+	if err != nil {
+		return err
+	}
+	defer aotProcCloseHandle.Call(h)
+	var written uintptr
+	ret, _, _ := aotProcWriteProcessMem.Call(h, addr, uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&written)))
+	if ret == 0 {
+		return fmt.Errorf("写入失败（地址 0x%x 可能无效）", addr)
+	}
+	return nil
+}
+
+func aotProcessModuleImpl() *aotModule {
+	members := map[string]any{}
+
+	// process.find(name) → PID
+	members["find"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("process.find 需要进程名")
+		}
+		target := strings.ToLower(aotInspect(args[0]))
+		target = strings.TrimSuffix(target, ".exe")
+		snapshot, _, _ := aotProcCreateSnapshot.Call(aotProcTh32SnapProcess, 0)
+		if snapshot == uintptr(syscall.InvalidHandle) || snapshot == 0 {
+			aotFail("process.find: 无法创建进程快照")
+		}
+		defer aotProcCloseHandle.Call(snapshot)
+		var entry aotProcessEntry32W
+		entry.Size = uint32(unsafe.Sizeof(entry))
+		ret, _, _ := aotProcProcess32First.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
+		for ret != 0 {
+			name := syscall.UTF16ToString(entry.ExeFile[:])
+			lower := strings.ToLower(name)
+			lowerNoExt := strings.TrimSuffix(lower, ".exe")
+			if lower == target || lowerNoExt == target {
+				return int64(entry.ProcessID)
+			}
+			entry.Size = uint32(unsafe.Sizeof(entry))
+			ret, _, _ = aotProcProcess32Next.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
+		}
+		return int64(-1)
+	}
+
+	// process.list() → [{pid, name}, ...]
+	members["list"] = func(args ...any) any {
+		snapshot, _, _ := aotProcCreateSnapshot.Call(aotProcTh32SnapProcess, 0)
+		if snapshot == uintptr(syscall.InvalidHandle) || snapshot == 0 {
+			aotFail("process.list: 无法创建进程快照")
+		}
+		defer aotProcCloseHandle.Call(snapshot)
+		out := []any{}
+		var entry aotProcessEntry32W
+		entry.Size = uint32(unsafe.Sizeof(entry))
+		ret, _, _ := aotProcProcess32First.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
+		for ret != 0 {
+			out = append(out, aotOsHash("pid", int64(entry.ProcessID), "name", syscall.UTF16ToString(entry.ExeFile[:])))
+			entry.Size = uint32(unsafe.Sizeof(entry))
+			ret, _, _ = aotProcProcess32Next.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
+		}
+		return &aotArray{elems: out}
+	}
+
+	// process.maps(pid)
+	members["maps"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("process.maps 需要 PID")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		h, err := aotProcOpenHandle(pid)
+		if err != nil {
+			aotFail(fmt.Sprintf("process.maps: %v", err))
+		}
+		defer aotProcCloseHandle.Call(h)
+		out := []any{}
+		var addr uintptr = 0
+		for {
+			var mbi aotMemoryBasicInformation
+			ret, _, _ := aotProcVirtualQueryEx.Call(h, addr, uintptr(unsafe.Pointer(&mbi)), unsafe.Sizeof(mbi))
+			if ret == 0 {
+				break
+			}
+			if mbi.State == aotProcMemCommit {
+				out = append(out, aotOsHash(
+					"start", int64(mbi.BaseAddress),
+					"end", int64(mbi.BaseAddress+mbi.RegionSize),
+					"size", int64(mbi.RegionSize),
+					"protect", int64(mbi.Protect),
+					"writable", mbi.Protect&aotProcPageReadWrite != 0 || mbi.Protect&aotProcPageExecuteReadWrite != 0,
+				))
+			}
+			next := mbi.BaseAddress + mbi.RegionSize
+			if next <= addr {
+				break
+			}
+			addr = next
+		}
+		return &aotArray{elems: out}
+	}
+
+	// process.readBytes(pid, addr, size)
+	members["readBytes"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.readBytes 需要 PID、地址、长度")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		addr := uintptr(aotProcInt(args[1]))
+		size := int(aotProcInt(args[2]))
+		if size <= 0 || size > 65536 {
+			aotFail("process.readBytes 长度无效")
+		}
+		data, err := aotProcReadMem(pid, addr, size)
+		if err != nil {
+			aotFail(fmt.Sprintf("process.readBytes: %v", err))
+		}
+		elems := make([]any, len(data))
+		for i, b := range data {
+			elems[i] = int64(b)
+		}
+		return &aotArray{elems: elems}
+	}
+
+	// process.writeBytes(pid, addr, bytes)
+	members["writeBytes"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.writeBytes 需要 PID、地址、字节数组")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		addr := uintptr(aotProcInt(args[1]))
+		arr, ok := args[2].(*aotArray)
+		if !ok {
+			aotFail("process.writeBytes 第三个参数要是字节数组")
+		}
+		data := make([]byte, len(arr.elems))
+		for i, e := range arr.elems {
+			data[i] = byte(aotProcInt(e))
+		}
+		if err := aotProcWriteMem(pid, addr, data); err != nil {
+			aotFail(fmt.Sprintf("process.writeBytes: %v", err))
+		}
+		return int64(len(data))
+	}
+
+	// process.readInt(pid, addr)
+	members["readInt"] = func(args ...any) any {
+		if len(args) < 2 {
+			aotFail("process.readInt 需要 PID 和地址")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		addr := uintptr(aotProcInt(args[1]))
+		data, err := aotProcReadMem(pid, addr, 4)
+		if err != nil {
+			aotFail(fmt.Sprintf("process.readInt: %v", err))
+		}
+		val := int32(uint32(data[0]) | uint32(data[1])<<8 | uint32(data[2])<<16 | uint32(data[3])<<24)
+		return int64(val)
+	}
+
+	// process.writeInt(pid, addr, value)
+	members["writeInt"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.writeInt 需要 PID、地址、值")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		addr := uintptr(aotProcInt(args[1]))
+		val := int32(aotProcInt(args[2]))
+		data := []byte{byte(val), byte(val >> 8), byte(val >> 16), byte(val >> 24)}
+		if err := aotProcWriteMem(pid, addr, data); err != nil {
+			aotFail(fmt.Sprintf("process.writeInt: %v", err))
+		}
+		return nil
+	}
+
+	// process.readFloat(pid, addr)
+	members["readFloat"] = func(args ...any) any {
+		if len(args) < 2 {
+			aotFail("process.readFloat 需要 PID 和地址")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		addr := uintptr(aotProcInt(args[1]))
+		data, err := aotProcReadMem(pid, addr, 4)
+		if err != nil {
+			aotFail(fmt.Sprintf("process.readFloat: %v", err))
+		}
+		bits := uint32(data[0]) | uint32(data[1])<<8 | uint32(data[2])<<16 | uint32(data[3])<<24
+		return float64(math.Float32frombits(bits))
+	}
+
+	// process.writeFloat(pid, addr, value)
+	members["writeFloat"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.writeFloat 需要 PID、地址、值")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		addr := uintptr(aotProcInt(args[1]))
+		var f float64
+		if fl, ok := args[2].(float64); ok {
+			f = fl
+		} else {
+			f = float64(aotProcInt(args[2]))
+		}
+		bits := math.Float32bits(float32(f))
+		data := []byte{byte(bits), byte(bits >> 8), byte(bits >> 16), byte(bits >> 24)}
+		if err := aotProcWriteMem(pid, addr, data); err != nil {
+			aotFail(fmt.Sprintf("process.writeFloat: %v", err))
+		}
+		return nil
+	}
+
+	// process.scanInt(pid, value)
+	members["scanInt"] = func(args ...any) any {
+		if len(args) < 2 {
+			aotFail("process.scanInt 需要 PID 和要查找的值")
+		}
+		pid := uint32(aotProcInt(args[0]))
+		target := int32(aotProcInt(args[1]))
+		h, err := aotProcOpenHandle(pid)
+		if err != nil {
+			aotFail(fmt.Sprintf("process.scanInt: %v", err))
+		}
+		defer aotProcCloseHandle.Call(h)
+		results := []any{}
+		var addr uintptr = 0
+		for {
+			var mbi aotMemoryBasicInformation
+			ret, _, _ := aotProcVirtualQueryEx.Call(h, addr, uintptr(unsafe.Pointer(&mbi)), unsafe.Sizeof(mbi))
+			if ret == 0 {
+				break
+			}
+			readable := mbi.Protect&aotProcPageReadWrite != 0 || mbi.Protect&aotProcPageExecuteReadWrite != 0 || mbi.Protect&aotProcPageWriteCopy != 0
+			if mbi.State == aotProcMemCommit && readable && mbi.Protect&aotProcPageGuard == 0 {
+				size := int(mbi.RegionSize)
+				if size > 0 && size <= 64*1024*1024 {
+					buf, rerr := aotProcReadMem(pid, mbi.BaseAddress, size)
+					if rerr == nil {
+						for i := 0; i+4 <= len(buf); i++ {
+							val := int32(uint32(buf[i]) | uint32(buf[i+1])<<8 | uint32(buf[i+2])<<16 | uint32(buf[i+3])<<24)
+							if val == target {
+								results = append(results, aotOsHash("addr", int64(mbi.BaseAddress)+int64(i), "value", int64(val)))
+								if len(results) > 10000 {
+									return &aotArray{elems: results}
+								}
+							}
+						}
+					}
+				}
+			}
+			next := mbi.BaseAddress + mbi.RegionSize
+			if next <= addr {
+				break
+			}
+			addr = next
+		}
+		return &aotArray{elems: results}
+	}
+
+	return aotNewModule("process", members)
+}

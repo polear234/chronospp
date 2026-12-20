@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— AOT 第 34 轮：process 模块（Windows 实现）
+
+- AOT 生成 process 模块（Windows 完整实现，从 `interpreter/builtin_process_win.go` 移植）：
+  - `find`/`list`/`maps`/`readBytes`/`writeBytes`/`readInt`/`writeInt`/`readFloat`/`writeFloat`/`scanInt`
+  - Toolhelp32 进程快照（CreateToolhelp32Snapshot/Process32FirstW/NextW）、OpenProcess、ReadProcessMemory、
+    WriteProcessMemory、VirtualQueryEx；字节序/float32 位转换（math.Float32frombits/bits）；`scanInt` 上限 10001 条
+  - 错误文案/参数校验与解释器逐字一致（进程快照失败、无法打开进程、读取/写入失败、长度无效、字节数组校验等）
+- 平台文件机制：
+  - 新增 `aot_process_windows.txt`（windows&&!js）、`aot_process_linux.txt`（linux&&!js，当前占位：各函数报「暂不支持当前系统」）、
+    `aot_process_other.txt`（darwin/freebsd/openbsd/netbsd/js，对齐解释器「暂不支持当前系统」）
+  - `aot.go` embed 三者，cmdAOT 写临时目录时额外写出 `aot_process_*.go` 并参与 go build（`--emit-go` 仍只写主文件）
+  - 运行时模板新增 `aotProcessModuleFactory`（平台文件 init 注册）、`aotProcessModule()`（未注册时 process 模块不可用），
+    `aotBuiltinModule` 增加 `"process"`，`aotImportSupported` 加入 `"process"`
+- 测试/示例：`examples/aot_process_cases/main.chpp`、`TestAOTParityProcessModuleWindows`（模块 Inspect/type、list 形状、
+  find 缺失进程 -1、所有函数参数校验错误、无效 PID 的 OS 错误文案；解释器与 AOT 输出逐行一致；非 Windows 跳过）
+- 文档：AOT_PARITY 原 process ❌ 拆为 Windows ✅ / Linux 🚧；AOT.md 模块列表与不支持项；usage；LOG；CHANGELOG 同步
+- 仍未实现：process Linux 版、ffi 模块、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
+
 ## 未发布 —— AOT 第 33 轮：第三方包 import（~/.chronos/packages）
 
 - 支持解释器 `resolveModulePathPackage` 的第三方包解析：

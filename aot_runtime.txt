@@ -3013,6 +3013,8 @@ func aotBuiltinModule(name string) any {
 		return aotServerModule()
 	case "ui":
 		return aotUiModule()
+	case "process":
+		return aotProcessModule()
 	}
 	aotFail("cannot resolve import path: " + name)
 	return nil
@@ -5882,4 +5884,14 @@ func aotEnvCallDual(env *aotEnv, name string, args ...any) any {
 type aotLocalModule struct {
 	name string
 	env  *aotEnv
+}
+// aotProcessModuleFactory 由 AOT 生成的平台文件（aot_process_windows.go / aot_process_linux.go / aot_process_other.go）
+// 的 init 注册：process 模块的（平台相关）实现。
+var aotProcessModuleFactory func() *aotModule
+
+func aotProcessModule() *aotModule {
+	if aotProcessModuleFactory == nil {
+		aotFail("process 模块不可用")
+	}
+	return aotProcessModuleFactory()
 }

@@ -1,0 +1,25 @@
+//go:build (darwin || freebsd || openbsd || netbsd || js) && !windows
+
+package main
+
+// 其它平台（对齐 interpreter/builtin_process_other.go 与 builtin_process_js.go）：暂不实现，全部返回错误。
+
+var aotProcessUnavailableNames = []string{"find", "list", "maps", "readBytes", "writeBytes", "readInt", "writeInt", "readFloat", "writeFloat", "scanInt"}
+
+func aotProcessModuleUnavailableImpl() *aotModule {
+	members := map[string]any{}
+	for _, n := range aotProcessUnavailableNames {
+		name := n
+		members[name] = func(args ...any) any {
+			aotFail("process." + name + " 暂不支持当前系统")
+			return nil
+		}
+	}
+	return aotNewModule("process", members)
+}
+
+func init() {
+	if aotProcessModuleFactory == nil {
+		aotProcessModuleFactory = aotProcessModuleUnavailableImpl
+	}
+}
