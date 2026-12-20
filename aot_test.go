@@ -308,6 +308,12 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityNestedOverloadsLoop 对比嵌套函数重载补齐：for 循环体内每轮独立 env 的重载表、
+// 表达式位置 typed 命名函数、与语句形式混合、float 隐式转换。
+func TestAOTParityNestedOverloadsLoop(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_nested_overload_loop_demo.chpp"))
+}
+
 // TestAOTParityExports 对比 export 语句：export 表达式（隐式返回值）、export fn 命名函数、export 名单、函数体内 export。
 func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))

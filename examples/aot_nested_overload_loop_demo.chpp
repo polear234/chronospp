@@ -1,0 +1,35 @@
+// 嵌套函数重载补齐：for 循环体内每轮独立 env 的重载表、表达式位置带类型标注命名函数（let f = fn pick(int a) {...}）、
+// 与语句形式混合、返回值是新闭包、f/g 本身是具体重载函数、float 隐式转换（AOT 与解释器输出一致）
+
+fn loopOver() {
+    let acc = ""
+    for i in range(2) {
+        fn k(int a) { return a + i }
+        fn k(string s) { return s + "!" }
+        acc = acc + str(k(1)) + "/" + k("t") + ";"
+    }
+    return acc
+}
+print(loopOver())
+fn exprOver() {
+    let f = fn pick(int a) { return a * 2 }
+    let g = fn pick(string s) { return "p" + s }
+    return [pick(3), pick("x"), f(3), g("y"), type(f), type(g)]
+}
+print(exprOver())
+fn mixed() {
+    let h = fn q(int a) { return a + 1 }
+    fn q(string s) { return "[" + s + "]" }
+    return [q(5), q("z"), h(7)]
+}
+print(mixed())
+fn loopConverge() {
+    let acc = 0
+    for i in range(3) {
+        let f = fn add(int a) { return a + i }
+        let g = fn add(float a) { return a + 0.5 + i }
+        acc = acc + add(10) + int(add(1.0))
+    }
+    return acc
+}
+print(loopConverge())

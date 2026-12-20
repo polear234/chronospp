@@ -2204,24 +2204,10 @@ func aotBSleepCtx(env *aotEnv, args ...any) any {
 		aotFail("sleep: 秒数不能为负")
 	}
 	dur := time.Duration(sec * float64(time.Second))
-	held := false
-	if aotGILHeld.CompareAndSwap(true, false) {
-		held = true
-		aotGIL.Unlock()
-	}
+	// 对齐解释器 sleep：只有确实持有 GIL 时让出，醒来拿回并恢复任务输出/取消上下文
+	restore := aotGILReleaseRestore()
 	time.Sleep(dur)
-	if held {
-		aotGIL.Lock()
-		aotGILHeld.Store(true)
-		if env != nil {
-			if env.cancel != nil {
-				aotCurCancel = env.cancel
-			}
-			if env.out != nil {
-				aotCurOut = env.out
-			}
-		}
-	}
+	restore()
 	return nil
 }
 
@@ -5673,4 +5659,20 @@ func aotUiModule() *aotModule {
 	members["show"] = func(args ...any) any { return GetUIHTML() }
 	members["html"] = func(args ...any) any { return GetUIHTML() }
 	return aotNewModule("ui", members)
+}
+// aotGILReleaseRestore 在阻塞操作（输入、HTTP、子进程）前后让出/拿回 GIL：
+// 释放前快照当前任务的输出/取消上下文，拿回锁后恢复（不依赖 env 参数）。
+func aotGILReleaseRestore() func() {
+	if !aotGILHeld.CompareAndSwap(true, false) {
+		return func() {}
+	}
+	savedOut := aotCurOut
+	savedCancel := aotCurCancel
+	aotGIL.Unlock()
+	return func() {
+		aotGIL.Lock()
+		aotGILHeld.Store(true)
+		aotCurOut = savedOut
+		aotCurCancel = savedCancel
+	}
 }

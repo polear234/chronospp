@@ -121,7 +121,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 类型标注 any（不做类型检查）
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
   - export 语句（export 表达式 / export fn 定义函数 / export {a,b} 名单）
-  - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue、for 循环体/表达式位置的嵌套重载、UI 回调宿主触发等
+  - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue、UI 回调宿主触发等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -1270,11 +1270,16 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 // nestedOverNames 收集函数体（同一 env 作用域，递归进入 if/while/try/transaction/match 块，
 // 不进入 for 循环体与嵌套函数体）中带类型标注参数的命名函数语句的名字集合。
 func (g *aotGen) nestedOverNames(fl *ast.FunctionLiteral) map[string]bool {
-	names := map[string]bool{}
 	if fl == nil || fl.Body == nil {
-		return names
+		return map[string]bool{}
 	}
-	g.collectNestedOver(fl.Body.Statements, names)
+	return g.nestedOverNamesFromStmts(fl.Body.Statements)
+}
+
+// nestedOverNamesFromStmts 收集一组语句（同一 env）里的局部重载函数名。
+func (g *aotGen) nestedOverNamesFromStmts(stmts []ast.Statement) map[string]bool {
+	names := map[string]bool{}
+	g.collectNestedOver(stmts, names)
 	return names
 }
 
@@ -1313,8 +1318,28 @@ func (g *aotGen) collectNestedOver(stmts []ast.Statement, names map[string]bool)
 			if s.Body != nil {
 				g.collectNestedOver(s.Body.Statements, names)
 			}
+		case *ast.LetStatement:
+			// 表达式位置的命名函数字面量（let g = fn pick(int x) {...}）也是当前 env 的绑定/重载候选
+			g.scanNamedFuncLitsCollect(s.Value, names)
+		case *ast.ConstStatement:
+			g.scanNamedFuncLitsCollect(s.Value, names)
+		case *ast.ReturnStatement:
+			g.scanNamedFuncLitsCollect(s.ReturnValue, names)
+		case *ast.ThrowStatement:
+			g.scanNamedFuncLitsCollect(s.Value, names)
 		}
 	}
+}
+
+// scanNamedFuncLitsCollect 把表达式里命名函数字面量的名字加入 names（忽略错误）。
+func (g *aotGen) scanNamedFuncLitsCollect(e ast.Expression, names map[string]bool) {
+	if e == nil {
+		return
+	}
+	_ = g.scanNamedFuncLits(e, func(name string) error {
+		names[name] = true
+		return nil
+	})
 }
 
 func (g *aotGen) collectNestedOverExpr(e ast.Expression, names map[string]bool) {
@@ -2243,10 +2268,13 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	g.indent--
 	g.line("}")
 	g.loopDepth++
-	if err := g.emitStmts(fe.Body.Statements, inFunc, false); err != nil {
-		return err
-	}
+	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNamesFromStmts(fe.Body.Statements)})
+	bodyErr := g.emitStmts(fe.Body.Statements, inFunc, false)
+	g.localOver = g.localOver[:len(g.localOver)-1]
 	g.loopDepth--
+	if bodyErr != nil {
+		return bodyErr
+	}
 	g.indent--
 	g.line("}")
 	g.popScope()
@@ -3022,6 +3050,29 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		closure, err := g.emitClosureExpr(x)
 		if err != nil {
 			return "", err
+		}
+		typed := false
+		for _, p := range x.Parameters {
+			if p.TypeHint != "" {
+				typed = true
+				break
+			}
+		}
+		if typed {
+			// 带类型标注的表达式位置命名函数：注册进当前 env 的重载表，返回值是新闭包本身（对齐 evalFunctionLiteral）
+			sigParts := make([]string, len(x.Parameters))
+			hintLits := make([]string, len(x.Parameters))
+			for i, p := range x.Parameters {
+				if p.TypeHint != "" {
+					sigParts[i] = p.TypeHint
+					hintLits[i] = strconv.Quote(p.TypeHint)
+				} else {
+					sigParts[i] = "any"
+					hintLits[i] = `"any"`
+				}
+			}
+			tmp := g.newName("__fnv")
+			return "func() any {\n\t" + tmp + " := " + closure + "\n\taotEnvDefOverload(" + g.currentEnv() + ", " + strconv.Quote(x.Name) + ", " + strconv.Quote(strings.Join(sigParts, ",")) + ", " + tmp + ", []string{" + strings.Join(hintLits, ", ") + "}, &" + goVar + ")\n\treturn " + tmp + "\n}()", nil
 		}
 		return "func() any {\n\t" + goVar + " = " + closure + "\n\taotEnvDefine(" + g.currentEnv() + ", " + strconv.Quote(x.Name) + ", &" + goVar + ")\n\treturn " + goVar + "\n}()", nil
 	case *ast.MethodCallExpression:

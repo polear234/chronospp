@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-21（第二十九轮）AOT 功能对齐：嵌套函数重载补齐（for 循环体 / 表达式位置）
+
+**做了什么**
+
+- 先核实解释器让出 GIL 的位置：builtins.go 仅 sleep 释放 GIL；evaluator.go 仅 while 每 1000 轮让出；builtin_server listen；
+  builtin_start 任务线程。**requests/os.exec/输入/fs 在解释器里都不让出 GIL**，因此放弃给它们加让出（会改变任务交错顺序、产生与解释器不一致的输出）；
+  改为只把新加的 `aotGILReleaseRestore()`（快照当前任务输出/取消上下文、解锁、返回恢复函数）用于 aotBSleepCtx（行为不变）
+- for 循环体：emitFor 在 body 发射期间 push `aotLocalOver{env: envGo, names: nestedOverNamesFromStmts(fe.Body.Statements)}`，
+  pop 后继续；循环体内 typed 嵌套函数语句写入每轮新建的 loop env 重载表，调用走 aotEnvOverCall
+- 表达式位置：collectNestedOver 增加 Let/Const/Return/Throw 表达式的 scanNamedFuncLitsCollect；emitExpr 命名 FunctionLiteral
+  typed 分支生成 `func() any { __fnv := closure; aotEnvDefOverload(env, name, sig, __fnv, hints, &goVar); return __fnv }()`，
+  返回新闭包（对齐 evalFunctionLiteral），普通绑定仅无绑定时写 store
+- 探针 nested_ov2_probe.chpp：for 体内 fn k(int)/k(string) 每轮、let f = fn pick(int)/let g = fn pick(string) 后
+  pick(3)=6/pick("x")=px/f(3)=6/g("y")=py、type(FUNCTION)²、let h = fn q(int) 与语句 fn q(string) 混合 [6,[z],8]、
+  for 内 let f = fn add(int)/let g = fn add(float) 隐式转换累计 39 → 解释器与 AOT 输出逐行一致
+- 编译小坑：emitFor 里 `err :=` 与已有 err 冲突 → 改 `bodyErr`
+- 测试/示例：examples/aot_nested_overload_loop_demo.chpp（34 行）、TestAOTParityNestedOverloadsLoop
+- docs/AOT_PARITY.md（嵌套重载行改写为完整 ✅）、docs/AOT.md（行内容+去掉不支持项里的 for/表达式位置）、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、本地模块文件、match 表达式分支逃逸、顶层 let 与顶层函数同名、错误堆栈帧、UI 回调宿主触发等。
+
+---
+
 ## 2026-12-21（第二十八轮）AOT 功能对齐：export 语句
 
 **做了什么**

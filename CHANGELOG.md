@@ -1,5 +1,19 @@
 # 更新日志
 
+## 未发布 —— AOT 第 27 轮：嵌套函数重载补齐（for 循环体 / 表达式位置）
+
+- for 循环体：emitFor 在循环体发射期间压入 `aotLocalOver{env: loopEnv, names: ...}`，循环体内带类型标注的嵌套函数注册进
+  每轮独立的 loop env 重载表，调用走 `aotEnvOverCall(loopEnv, ...)`（与解释器每轮 `NewEnclosedEnvironment` 一致）
+- 表达式位置：`let f = fn pick(int a) {...}` 等带类型标注的命名函数字面量（let/const/return/throw 表达式里）：
+  - collectNestedOver 扫描这些表达式里的命名函数字面量名（scanNamedFuncLitsCollect）；
+  - emitExpr 对带 TypeHint 的命名 FunctionLiteral 生成 `aotEnvDefOverload(env, name, sig, fnv, hints, &goVar)`，
+    并且**返回新闭包本身**（对齐 evalFunctionLiteral 的返回值；普通绑定只在无绑定时写入）
+- 运行时：新增 `aotGILReleaseRestore()`（快照当前任务输出/取消上下文 → 解锁 → 返回恢复函数），aotBSleepCtx 改用它
+  （行为与之前一致：只有持有 GIL 时让出，醒来恢复上下文）；requests/os.exec/输入等仍不让出 GIL（与解释器一致，仅 sleep/while 每 1000 轮/server.listen 让出）
+- 测试/示例：`examples/aot_nested_overload_loop_demo.chpp`、`TestAOTParityNestedOverloadsLoop`（for 体内 fn 语句重载每轮、
+  表达式位置双 overlapped pick、与语句形式混合、循环内 let 的 typed 重载 + float 隐式转换；解释器与 AOT 输出逐行一致）
+- docs/AOT_PARITY.md（嵌套重载行去掉“for 体/表达式位置仍有限制”）、docs/AOT.md、docs/AUTONOMOUS_LOG.md、usage 同步
+
 ## 未发布 —— AOT 第 26 轮：export 语句
 
 - 支持 `export` 语句（对齐 `evalExportStatement`：就是 `Eval(Value, env)`）：
