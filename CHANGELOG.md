@@ -1,5 +1,19 @@
 # 更新日志
 
+## 未发布 —— AOT 第 33 轮：第三方包 import（~/.chronos/packages）
+
+- 支持解释器 `resolveModulePathPackage` 的第三方包解析：
+  - `<HOME>/.chronos/packages/<modPath>`：原路径文件（若存在且非目录）、`pkgDir + .chpp/.px`、`pkgDir/index.chpp|index.px`、
+    `pkgDir/manifest.json` 的 `main` 字段
+  - 解析顺序对齐解释器：本地模块文件 → 内置模块 → 第三方包；`as` 别名与绑定名规则不变
+  - 找到后走已有的 `aotModuleImporter.compileModule(full, filepath.Base(mod))`，包模块对象语义与本地模块一致（活绑定、type MODULE、Inspect、缺失成员文案）
+- aot.go：新增 `aotResolvePackageModule`（import "encoding/json" 解析 manifest）；`emitStmt ImportStatement` 调整为 local → builtin → package → 报错
+- 测试/示例：`examples/aot_package_cases/main.chpp` + `packages/{mylib/index.chpp, mylib2/manifest.json+lib.chpp, mypkg/sub.chpp}`；
+  `TestAOTParityPackageModules` 把示例 packages 树复制到临时 HOME/.chronos/packages 并设置 HOME/USERPROFILE 后对比
+  （index.chpp 目录包、manifest main、子路径 mypkg/sub、as 别名、包顶层 print、成员调用、缺失成员错误；解释器与 AOT 输出逐行一致）
+- 文档：AOT.md 模块行与不支持项更新（仅剩 process/ffi）；AOT_PARITY 新增第三方包行 ✅；usage、LOG、CHANGELOG 同步
+- 仍未实现：process 模块、ffi 模块、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
+
 ## 未发布 —— AOT 第 32 轮：本地模块文件
 
 - AOT 支持 `import` 本地 `.chpp`/`.px` 模块文件（对齐 `evalImportStatement` 的本地解析与 `object.Module` 语义）：

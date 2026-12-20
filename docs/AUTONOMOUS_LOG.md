@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-21（第三十五轮）AOT 功能对齐：第三方包 import（~/.chronos/packages）
+
+**做了什么**
+
+- 读 interpreter resolveModulePathPackage：home/.chronos/packages/<modPath> 原路径（文件）→ 循环 ext [".chpp",".chpp",".px"] 试
+  pkgDir+ext / pkgDir/index+ext → manifest.json {"main": ...}；evalImportStatement 优先级：本地文件 → 内置模块 → 第三方包
+- aot.go：新增 `aotResolvePackageModule`（含 encoding/json 解析 manifest）；ImportStatement 发射改为
+  local → builtin → package → 失败报错（保留 process/ffi 不支持提示）；找到包后用已有 compileModule(full, filepath.Base(mod))
+- 示例/测试：examples/aot_package_cases/main.chpp（import "mylib"、import "mylib2" as pk、import "mypkg/sub" as sub）；
+  packages/mylib/index.chpp（add/VER + print）、packages/mylib2/{manifest.json, lib.chpp}、packages/mypkg/sub.chpp；
+  TestAOTParityPackageModules：copyTreeForTest 复制到临时 HOME/.chronos/packages，t.Setenv HOME/USERPROFILE，aotCompareScript 比较
+  → PASS（2.38s）；TestAOTParityLocalModules 同步回归 PASS
+- 文档：AOT_PARITY 本地模块行去掉“不解析第三方包”限制并新增第三方包行 ✅；AOT.md 模块行/不支持项只剩 process/ffi；usage 增加第三方包 bullet；
+  CHANGELOG/LOG 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process 模块、ffi 模块、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发。
+
+---
+
 ## 2026-12-21（第三十四轮）AOT 功能对齐：本地模块文件
 
 **做了什么**

@@ -1,0 +1,11 @@
+// 第三方包导入（~/.chronos/packages）：对齐解释器优先级 本地文件 → 内置模块 → 包；
+// 支持 包目录 index.chpp / manifest.json 的 main / 子路径 mypkg/sub（+.chpp）；
+// 由 TestAOTParityPackageModules 把 packages/ 复制到临时 HOME/.chronos/packages 后对比
+import "mylib"
+import "mylib2" as pk
+import "mypkg/sub" as sub
+print("pkg:", mylib, type(mylib))
+print("mylib:", mylib.add(2, 3), mylib.VER)
+print("mylib2:", pk.hello("x"), pk, type(pk))
+print("sub:", sub.mul(4, 5), sub)
+try { mylib.nope() } catch (e) { print("err:", e) }

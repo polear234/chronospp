@@ -1,0 +1,2 @@
+print("mylib2 loaded")
+fn hello(s) { return "hi " + s }

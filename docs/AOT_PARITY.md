@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 32 轮：本地模块文件）
+最后更新：2026-12-21（AOT 第 33 轮：第三方包 import）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -64,7 +64,8 @@
 | `transaction`（出错回滚当前 env 变量值，不删快照后新定义的变量、不恢复常量；return/break/continue 穿透不回滚） | ✅ | `TestAOTParityTypedTransaction` |
 | `import "json"/"crypto"/"math"/"fs"/"os"`（含 `as` 别名；模块对象/成员/常量/属性与调用） | ✅ | `TestAOTParityModules`（examples/aot_modules/demo.chpp） |
 | `export` 语句（`export <表达式>`：求值结果成为语句结果/隐式返回值；`export fn f(...) {...}`：在当前 env 定义命名函数（含 typed 重载注册）；`export {a, b}` 名单仅返回 nil；函数体内 export 同样；对齐 `evalExportStatement` = `Eval(Value, env)`） | ✅ | `TestAOTParityExports` |
-| 本地模块文件（`import` 相对/绝对 `.chpp`/`.px`、省略扩展名、目录 `index.chpp`、`as` 别名、嵌套 import 按模块目录解析；模块独立 env 与 init 函数、成员读取/调用走 env 活绑定；`Module.Name = filepath.Base(import 字符串)`、type MODULE、Inspect `<module 名>`；缺失成员 `module NAME has no member: X`；函数值导出、模块顶层代码每次 import 执行；本地文件优先于内置模块；编译期循环 import 报 circular import detected） | ✅ | `TestAOTParityLocalModules`（examples/aot_local_modules/main.chpp）；限制：不解析 `~/.chronos/packages` 第三方包；同一 (完整路径\|import basename) 共用生成的 Go 变量/闭包，二次 import 重置模块 env 但两个实例的函数状态不独立 |
+| 本地模块文件（`import` 相对/绝对 `.chpp`/`.px`、省略扩展名、目录 `index.chpp`、`as` 别名、嵌套 import 按模块目录解析；模块独立 env 与 init 函数、成员读取/调用走 env 活绑定；`Module.Name = filepath.Base(import 字符串)`、type MODULE、Inspect `<module 名>`；缺失成员 `module NAME has no member: X`；函数值导出、模块顶层代码每次 import 执行；本地文件优先于内置模块；编译期循环 import 报 circular import detected） | ✅ | `TestAOTParityLocalModules`（examples/aot_local_modules/main.chpp）；限制：同一 (完整路径\|import basename) 共用生成的 Go 变量/闭包，二次 import 重置模块 env 但两个实例的函数状态不独立 |
+| 第三方包 import（`~/.chronos/packages`：`<modPath>` 原路径、目录 `index.chpp`/`index.px`、`manifest.json` 的 `main`、子路径 `mypkg/sub`（`+.chpp`）；导入优先级 本地文件 → 内置模块 → 第三方包；`as` 别名；包模块对象语义同本地模块） | ✅ | `TestAOTParityPackageModules`（示例 `examples/aot_package_cases/`，测试把 `packages/` 复制到临时 HOME 下） |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛；切片赋值仍编译期报错） |
 | 局部变量/参数/循环变量/catch 变量/嵌套函数声明与用户顶层函数同名（遮蔽函数名；标识符解析优先当前作用域变量，调用走 `aotCall`；函数内 let 局部、参数、for 变量、catch 变量、嵌套函数同名、闭包内局部均对齐） | ✅ | `TestAOTParityFuncNameShadow` |
@@ -148,6 +149,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

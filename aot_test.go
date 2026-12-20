@@ -318,6 +318,46 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// copyTreeForTest 递归复制目录（包导入测试把示例 packages 树放进临时 HOME/.chronos/packages）。
+func copyTreeForTest(t *testing.T, src, dst string) {
+	t.Helper()
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		s := filepath.Join(src, e.Name())
+		d := filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			copyTreeForTest(t, s, d)
+			continue
+		}
+		data, err := os.ReadFile(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestAOTParityPackageModules 对比第三方包导入（~/.chronos/packages）：index.chpp 目录、manifest.json main、
+// 子路径 mypkg/sub（+.chpp）、as 别名、包加载输出与缺失成员错误；导入优先级 本地 → 内置 → 包。
+func TestAOTParityPackageModules(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	home := t.TempDir()
+	copyTreeForTest(t, filepath.Join("examples", "aot_package_cases", "packages"), filepath.Join(home, ".chronos", "packages"))
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	aotCompareScript(t, filepath.Join("examples", "aot_package_cases", "main.chpp"))
+}
+
 // TestAOTParityLocalModules 对比本地模块文件：相对/省略扩展名 import、as 别名、嵌套模块按本文件目录解析、
 // 模块名/Inspect/type MODULE、成员活绑定读值与调用、函数值导出、缺失成员错误、模块顶层代码每次 import 执行。
 func TestAOTParityLocalModules(t *testing.T) {

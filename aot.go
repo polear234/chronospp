@@ -4,6 +4,7 @@ package main
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -125,6 +126,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
     - 数组二元运算：+ 拼接（含 +=），== 身份比较；数组之间其余算术/比较/!= 报「数组不支持 X 运算」
     - 未捕获错误的行号与调用栈（ERROR: msg (line N) + at fn() line + error: runtime error）
   - 本地模块文件 import（相对/绝对 .chpp/.px、as 别名、嵌套 import）
+  - 第三方包 import（~/.chronos/packages，支持 index.chpp / manifest.json / 子路径）
   - 不支持：import 其余模块（process/ffi）、任务内非 sleep 阻塞内建让出 GIL、UI 回调宿主触发等
 
 选项：
@@ -1122,6 +1124,44 @@ func aotResolveLocalModule(modPath, baseDir string) (string, bool) {
 	return "", false
 }
 
+// aotResolvePackageModule 对齐 interpreter.resolveModulePathPackage：
+// <HOME>/.chronos/packages/<modPath>：原路径文件 / +.chpp / +.px / 目录 index.chpp(index.px) / manifest.json 的 main。
+func aotResolvePackageModule(modPath string) (string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false
+	}
+	exists := func(p string) bool {
+		st, e := os.Stat(p)
+		return e == nil && !st.IsDir()
+	}
+	pkgDir := filepath.Join(home, ".chronos", "packages", modPath)
+	if exists(pkgDir) {
+		return pkgDir, true
+	}
+	for _, ext := range []string{".chpp", ".chpp", ".px"} {
+		if exists(pkgDir + ext) {
+			return pkgDir + ext, true
+		}
+		indexPath := filepath.Join(pkgDir, "index"+ext)
+		if exists(indexPath) {
+			return indexPath, true
+		}
+	}
+	mfPath := filepath.Join(pkgDir, "manifest.json")
+	if data, rerr := os.ReadFile(mfPath); rerr == nil {
+		var mf struct {
+			Main string `json:"main"`
+		}
+		if json.Unmarshal(data, &mf) == nil && mf.Main != "" {
+			mainPath := filepath.Join(pkgDir, mf.Main)
+			if exists(mainPath) {
+				return mainPath, true
+			}
+		}
+	}
+	return "", false
+}
 // compileModule 加载并编译一个本地模块文件（modName 为 import 路径的 basename，对齐解释器
 // Module.Name = filepath.Base(原 import 字符串)；缓存按 完整路径|modName；递归 import 时检测环）。
 // 生成的包级声明与 init 函数追加到 imp.extra，返回 init 函数名。
@@ -2087,13 +2127,26 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 				return nil
 			}
 		}
-		if !aotImportSupported(mod) {
-			return &aotError{line: aotNodeLine(st), msg: "AOT 暂不支持 import " + strconv.Quote(mod) + "（支持内置模块 json / crypto / math / fs / os / test / stream / requests / server / ui，以及本地 .chpp/.px 模块文件；process/ffi 仍不支持）"}
+		if aotImportSupported(mod) {
+			g.line("%s = aotBuiltinModule(%s)", goVar, strconv.Quote(mod))
+			g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), bind, goVar)
+			g.line("_res = %s", goVar)
+			return nil
 		}
-		g.line("%s = aotBuiltinModule(%s)", goVar, strconv.Quote(mod))
-		g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), bind, goVar)
-		g.line("_res = %s", goVar)
-		return nil
+		// 第三方包（~/.chronos/packages）：对齐解释器导入优先级 本地文件 → 内置模块 → 第三方包
+		if g.importer != nil {
+			if full, found := aotResolvePackageModule(mod); found {
+				initFn, err := g.importer.compileModule(full, filepath.Base(mod))
+				if err != nil {
+					return err
+				}
+				g.line("%s = %s()", goVar, initFn)
+				g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), bind, goVar)
+				g.line("_res = %s", goVar)
+				return nil
+			}
+		}
+		return &aotError{line: aotNodeLine(st), msg: "AOT 暂不支持 import " + strconv.Quote(mod) + "（支持内置模块 json / crypto / math / fs / os / test / stream / requests / server / ui，本地 .chpp/.px 模块文件与 ~/.chronos/packages 第三方包；process/ffi 仍不支持）"}
 	case *ast.ThrowStatement:
 		if st.Value == nil {
 			return &aotError{line: aotNodeLine(st), msg: "AOT: throw 缺少值"}

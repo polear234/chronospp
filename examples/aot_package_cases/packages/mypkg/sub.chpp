@@ -1,0 +1,2 @@
+print("sub loaded")
+fn mul(a, b) { return a * b }
