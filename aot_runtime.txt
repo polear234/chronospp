@@ -340,6 +340,8 @@ func aotTypeName(v any) string {
 		return "ERROR"
 	case *aotCancelSignal:
 		return "CANCEL"
+	case *aotUiElement:
+		return "UI_ELEMENT"
 	case int64:
 		return "INTEGER"
 	case float64:
@@ -388,6 +390,8 @@ func aotInspect(v any) string {
 		return "ERROR: " + x.msg
 	case *aotCancelSignal:
 		return "<canceled>"
+	case *aotUiElement:
+		return "<ui " + x.Tag + " id=" + x.ElemID + ">"
 	case int64:
 		return strconv.FormatInt(x, 10)
 	case float64:
@@ -1454,6 +1458,19 @@ func aotMethod(obj any, name string, args ...any) any {
 		return &aotArray{elems: vals}
 	}
 	switch o := obj.(type) {
+	case *aotUiElement:
+		switch name {
+		case "update", "set":
+			if len(args) < 1 {
+				aotFail(o.ElemID + ".update 需要一个字符串")
+			}
+			o.Text = aotInspect(args[0])
+			o.dirty = true
+			return o
+		case "id":
+			return o.ElemID
+		}
+		aotFail("UI 元素不支持方法 " + name)
 	case string:
 		switch name {
 		case "length":
@@ -2849,6 +2866,8 @@ func aotBuiltinModule(name string) any {
 		return aotRequestsModule()
 	case "server":
 		return aotServerModule()
+	case "ui":
+		return aotUiModule()
 	}
 	aotFail("cannot resolve import path: " + name)
 	return nil
@@ -5214,4 +5233,444 @@ func aotEnvOverCall(env *aotEnv, name string, args ...any) any {
 	}
 	aotFail("identifier not found: " + name)
 	return nil
+}
+
+// ── ui 模块（元素树 + HTML 渲染；渲染函数从 interpreter/builtin_ui.go 移植，类型改为 aotUiElement）──
+
+type aotUiElement struct {
+	Tag        string
+	Text       string
+	Attrs      map[string]string
+	Children   []*aotUiElement
+	CallbackID string
+	ElemID     string
+	dirty      bool
+}
+
+type aotUiState struct {
+	Root []*aotUiElement
+	Seq  int
+}
+
+var uiState = &aotUiState{}
+
+func resetUI() { uiState.Root = nil; uiState.Seq = 0 }
+
+func registerElement(el *aotUiElement) *aotUiElement {
+	uiState.Seq++
+	el.ElemID = fmt.Sprintf("e%d", uiState.Seq)
+	return el
+}
+
+func registerCallback(fn any) string {
+	uiState.Seq++
+	return fmt.Sprintf("cb_%d", uiState.Seq)
+}
+func GetUIHTML() string {
+	// 没有添加任何 UI 元素时返回空串，调用方据此判断是否要开界面
+	if len(uiState.Root) == 0 {
+		return ""
+	}
+	return generateHTML(uiState.Root)
+}
+
+// ── HTML 生成 ──────────────────────────────
+
+func generateHTML(elements []*aotUiElement) string {
+	var sb strings.Builder
+	sb.WriteString(`<!DOCTYPE html>
+<html><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+.chronos-ui * { box-sizing: border-box; margin: 0; padding: 0; }
+.chronos-ui { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: #f5f5f5; color: #333; padding: 16px; max-width: 600px; margin: 0 auto;
+  min-height: 100vh; }
+.chronos-ui h1 { font-size: 24px; margin-bottom: 16px; }
+.chronos-ui p, .chronos-ui .text { margin: 8px 0; line-height: 1.6; }
+.chronos-ui button { background: #007AFF; color: #fff; border: none; padding: 12px 24px;
+  border-radius: 8px; font-size: 16px; cursor: pointer; margin: 8px 0; }
+.chronos-ui button:active { background: #0056CC; }
+.chronos-ui input, .chronos-ui select { width: 100%; padding: 12px; border: 1px solid #ddd;
+  border-radius: 8px; font-size: 16px; margin: 8px 0; }
+.chronos-ui ul { margin: 8px 0; padding-left: 24px; }
+.chronos-ui li { margin: 4px 0; }
+.chronos-ui .progress-bar { width: 100%; height: 20px; background: #e0e0e0;
+  border-radius: 10px; margin: 8px 0; }
+.chronos-ui .progress-fill { height: 100%; background: #007AFF; border-radius: 10px;
+  transition: width 0.3s; }
+.chronos-ui .row { display: flex; gap: 8px; margin: 8px 0; }
+.chronos-ui .column { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.chronos-ui .card { background: #fff; border-radius: 12px; padding: 16px; margin: 8px 0;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+.chronos-ui .checkbox-label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.chronos-ui .checkbox-label input { width: auto; margin: 0; }
+.chronos-ui .slider-wrap { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.chronos-ui .slider { flex: 1; width: auto; margin: 0; height: 6px;
+  -webkit-appearance: none; appearance: none; background: #ddd; border-radius: 3px; outline: none; }
+.chronos-ui .slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+  width: 22px; height: 22px; border-radius: 50%; background: #007AFF; cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0,122,255,0.4); }
+.chronos-ui .slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%;
+  background: #007AFF; cursor: pointer; border: none; }
+.chronos-ui .slider-val { min-width: 42px; text-align: right; font-weight: 600;
+  font-size: 15px; color: #007AFF; font-variant-numeric: tabular-nums; }
+.chronos-ui label { font-weight: 500; margin: 4px 0; display: block; }
+.chronos-ui img { max-width: 100%; border-radius: 8px; margin: 8px 0; }
+</style>
+</head><body><div class="chronos-ui">
+`)
+
+	for _, el := range elements {
+		writeElement(&sb, el, 0)
+	}
+
+	// JavaScript 回调桥
+	sb.WriteString(`
+<script>
+function chronosCallback(id, value) {
+  // 尝试调用 WASM 桥
+  if (typeof Module !== 'undefined' && Module.chronosUICallback) {
+    Module.chronosUICallback(id, value);
+    return;
+  }
+  // 尝试调用全局桥
+  if (typeof window.chronosUICallback === 'function') {
+    window.chronosUICallback(id, value);
+    return;
+  }
+  // HTTP 桥（桌面端 chpp serve）
+  fetch('/__ui_callback', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id: id, value: value})
+  }).catch(function(){});
+}
+</script>
+</div></body></html>`)
+
+	return sb.String()
+}
+
+func writeElement(sb *strings.Builder, el *aotUiElement, depth int) {
+	indent := strings.Repeat("  ", depth)
+	attrs := ""
+	for k, v := range el.Attrs {
+		attrs += fmt.Sprintf(` %s="%s"`, k, v)
+	}
+
+	switch el.Tag {
+	case "title":
+		sb.WriteString(indent + "<h1 id='" + el.ElemID + "'>" + escHTML(el.Text) + "</h1>\n")
+	case "text":
+		sb.WriteString(indent + "<p class='text' id='" + el.ElemID + "'>" + escHTML(el.Text) + "</p>\n")
+	case "button":
+		cbID := el.CallbackID
+		if cbID != "" {
+			sb.WriteString(fmt.Sprintf(`%s<button id='%s' onclick="chronosCallback('%s', this.textContent)">%s</button>`+"\n",
+				indent, el.ElemID, cbID, escHTML(el.Text)))
+		} else {
+			sb.WriteString(indent + "<button id='" + el.ElemID + "'>" + escHTML(el.Text) + "</button>\n")
+		}
+	case "input":
+		label := el.Attrs["label"]
+		if label != "" {
+			sb.WriteString(indent + "<label>" + escHTML(label) + "</label>\n")
+		}
+		cbID := el.CallbackID
+		ph := el.Text
+		if ph == "" {
+			ph = "请输入..."
+		}
+		typ := el.Attrs["type"]
+		if typ == "" {
+			typ = "text"
+		}
+		if cbID != "" {
+			sb.WriteString(fmt.Sprintf(`%s<input type="%s" placeholder="%s" onchange="chronosCallback('%s', this.value)" />`+"\n",
+				indent, typ, escHTML(ph), cbID))
+		} else {
+			sb.WriteString(fmt.Sprintf(`%s<input type="%s" placeholder="%s" />`+"\n",
+				indent, typ, escHTML(ph)))
+		}
+	case "select":
+		label := el.Attrs["label"]
+		if label != "" {
+			sb.WriteString(indent + "<label>" + escHTML(label) + "</label>\n")
+		}
+		cbID := el.CallbackID
+		sb.WriteString(indent + "<select")
+		if cbID != "" {
+			sb.WriteString(fmt.Sprintf(` onchange="chronosCallback('%s', this.value)"`, cbID))
+		}
+		sb.WriteString(">\n")
+		for _, child := range el.Children {
+			sb.WriteString(indent + "  <option>" + escHTML(child.Text) + "</option>\n")
+		}
+		sb.WriteString(indent + "</select>\n")
+	case "checkbox":
+		cbID := el.CallbackID
+		checked := ""
+		if el.Attrs["checked"] == "true" {
+			checked = " checked"
+		}
+		sb.WriteString(fmt.Sprintf(`%s<div class="checkbox-label"><input type="checkbox" id='%s'%s`, indent, el.ElemID, checked))
+		if cbID != "" {
+			sb.WriteString(fmt.Sprintf(` onchange="chronosCallback('%s', this.checked ? '1' : '0')"`, cbID))
+		}
+		sb.WriteString(" /><span>" + escHTML(el.Text) + "</span></div>\n")
+	case "slider":
+		label := el.Attrs["label"]
+		if label != "" {
+			sb.WriteString(indent + "<label>" + escHTML(label) + "</label>\n")
+		}
+		cbID := el.CallbackID
+		min := el.Attrs["min"]
+		if min == "" {
+			min = "0"
+		}
+		max := el.Attrs["max"]
+		if max == "" {
+			max = "100"
+		}
+		val := el.Attrs["value"]
+		if val == "" {
+			val = "50"
+		}
+		// 滑块 + 实时数值显示
+		sb.WriteString(fmt.Sprintf(`%s<div class="slider-wrap"><input type="range" class="slider" id='%s' min="%s" max="%s" value="%s" step="1"`,
+			indent, el.ElemID, min, max, val))
+		if cbID != "" {
+			// 边滑边回调：立即更新数值显示，回调节流 80ms
+			sb.WriteString(fmt.Sprintf(` oninput="`+
+				`(function(el){`+
+				`  var out=el.parentNode.querySelector('.slider-val');`+
+				`  if(out)out.textContent=el.value;`+
+				`  if(window.__csTick)clearTimeout(window.__csTick);`+
+				`  window.__csTick=setTimeout(function(){chronosCallback('%s', el.value)},80);`+
+				`})(this)"`, cbID))
+		} else {
+			sb.WriteString(` oninput="(function(el){var out=el.parentNode.querySelector('.slider-val');if(out)out.textContent=el.value})(this)"`)
+		}
+		sb.WriteString(fmt.Sprintf(` /><span class="slider-val">%s</span></div>`+"\n", val))
+	case "list":
+		sb.WriteString(indent + "<ul>\n")
+		for _, child := range el.Children {
+			sb.WriteString(indent + "  <li>" + escHTML(child.Text) + "</li>\n")
+		}
+		sb.WriteString(indent + "</ul>\n")
+	case "progress":
+		val := el.Attrs["value"]
+		if val == "" {
+			val = "0"
+		}
+		sb.WriteString(fmt.Sprintf(`%s<div class="progress-bar" id='%s'><div class="progress-fill" style="width:%s%%"></div></div>`+"\n",
+			indent, el.ElemID, val))
+	case "image":
+		src := el.Attrs["src"]
+		sb.WriteString(fmt.Sprintf(`%s<img src="%s" alt="%s" />`+"\n", indent, src, escHTML(el.Text)))
+	case "row":
+		sb.WriteString(indent + "<div class='row'>\n")
+		for _, child := range el.Children {
+			writeElement(sb, child, depth+1)
+		}
+		sb.WriteString(indent + "</div>\n")
+	case "column":
+		sb.WriteString(indent + "<div class='column'>\n")
+		for _, child := range el.Children {
+			writeElement(sb, child, depth+1)
+		}
+		sb.WriteString(indent + "</div>\n")
+	case "card":
+		sb.WriteString(indent + "<div class='card'>\n")
+		for _, child := range el.Children {
+			writeElement(sb, child, depth+1)
+		}
+		sb.WriteString(indent + "</div>\n")
+	default:
+		sb.WriteString(indent + "<div>" + escHTML(el.Text) + "</div>\n")
+	}
+}
+
+func escHTML(s string) string {
+	s = strings.ReplaceAll(s, "&", "&amp;")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	s = strings.ReplaceAll(s, "\"", "&quot;")
+	return s
+}
+
+
+// aotUiModule 构造 ui 模块（对齐 newUiModule；回调只登记 ID，元素方法与 update/dirty 语义一致）
+func aotUiModule() *aotModule {
+	members := map[string]any{}
+	members["reset"] = func(args ...any) any {
+		resetUI()
+		return nil
+	}
+	members["title"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ui.title 需要文本")
+		}
+		el := registerElement(&aotUiElement{Tag: "title", Text: aotInspect(args[0])})
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["text"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ui.text 需要文本")
+		}
+		el := registerElement(&aotUiElement{Tag: "text", Text: aotInspect(args[0])})
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["button"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("ui.button 需要文本")
+		}
+		el := &aotUiElement{Tag: "button", Text: aotInspect(args[0])}
+		if len(args) > 1 {
+			if c, ok := args[1].(*aotClosure); ok {
+				el.CallbackID = registerCallback(c)
+			}
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["input"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "input", Text: "", Attrs: map[string]string{"type": "text"}}
+		if len(args) > 0 {
+			el.Text = aotInspect(args[0])
+		}
+		if len(args) > 1 {
+			if c, ok := args[1].(*aotClosure); ok {
+				el.CallbackID = registerCallback(c)
+			}
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["checkbox"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "checkbox", Attrs: map[string]string{}}
+		if len(args) > 0 {
+			el.Text = aotInspect(args[0])
+		}
+		if len(args) > 1 {
+			if b, ok := args[1].(bool); ok && b {
+				el.Attrs["checked"] = "true"
+			}
+		}
+		if len(args) > 2 {
+			if c, ok := args[2].(*aotClosure); ok {
+				el.CallbackID = registerCallback(c)
+			}
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["slider"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "slider", Attrs: map[string]string{"min": "0", "max": "100", "value": "50"}}
+		if len(args) > 0 {
+			el.Attrs["label"] = aotInspect(args[0])
+		}
+		if len(args) > 1 {
+			el.Attrs["min"] = aotInspect(args[1])
+		}
+		if len(args) > 2 {
+			el.Attrs["max"] = aotInspect(args[2])
+		}
+		if len(args) > 3 {
+			el.Attrs["value"] = aotInspect(args[3])
+		}
+		if len(args) > 4 {
+			if c, ok := args[4].(*aotClosure); ok {
+				el.CallbackID = registerCallback(c)
+			}
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["select"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "select", Attrs: map[string]string{}}
+		if len(args) > 0 {
+			el.Attrs["label"] = aotInspect(args[0])
+		}
+		if len(args) > 1 {
+			if arr, ok := args[1].(*aotArray); ok {
+				for _, item := range arr.elems {
+					el.Children = append(el.Children, &aotUiElement{Tag: "option", Text: aotInspect(item)})
+				}
+			}
+		}
+		if len(args) > 2 {
+			if c, ok := args[2].(*aotClosure); ok {
+				el.CallbackID = registerCallback(c)
+			}
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["list"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "list"}
+		if len(args) > 0 {
+			if arr, ok := args[0].(*aotArray); ok {
+				for _, item := range arr.elems {
+					el.Children = append(el.Children, &aotUiElement{Tag: "li", Text: aotInspect(item)})
+				}
+			}
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["progress"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "progress", Attrs: map[string]string{"value": "0"}}
+		if len(args) > 0 {
+			el.Attrs["value"] = aotInspect(args[0])
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["image"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "image", Attrs: map[string]string{}}
+		if len(args) > 0 {
+			el.Attrs["src"] = aotInspect(args[0])
+		}
+		if len(args) > 1 {
+			el.Text = aotInspect(args[1])
+		}
+		registerElement(el)
+		uiState.Root = append(uiState.Root, el)
+		return el
+	}
+	members["row"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "row"}
+		for _, a := range args {
+			if child, ok := a.(*aotUiElement); ok {
+				el.Children = append(el.Children, child)
+			}
+		}
+		uiState.Root = append(uiState.Root, el)
+		return nil
+	}
+	members["card"] = func(args ...any) any {
+		el := &aotUiElement{Tag: "card"}
+		for _, a := range args {
+			if child, ok := a.(*aotUiElement); ok {
+				el.Children = append(el.Children, child)
+			}
+		}
+		uiState.Root = append(uiState.Root, el)
+		return nil
+	}
+	members["show"] = func(args ...any) any { return GetUIHTML() }
+	members["html"] = func(args ...any) any { return GetUIHTML() }
+	return aotNewModule("ui", members)
 }

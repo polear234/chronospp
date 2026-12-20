@@ -36,7 +36,6 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		want string
 	}{
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
-		{"import ui", `import "ui"`, "不支持"},
 		{"import", `import "process"`, "不支持"},
 		{"import ffi", `import "ffi"`, "不支持"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
@@ -308,6 +307,12 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityUIModule 对比 ui 模块：所有元素构造函数、Seq 递增（元素/回调 ID）、元素方法 update/set/id、
+// type/Inspect、完整 HTML 渲染与 reset、错误文案。
+func TestAOTParityUIModule(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_ui_demo.chpp"))
 }
 
 // TestAOTParityNestedOverloads 对比函数/闭包/方法体内嵌套命名函数重载：fn 与 C 风格语句、if 块内定义、

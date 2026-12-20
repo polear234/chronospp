@@ -1,0 +1,43 @@
+// ui 模块：title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html/reset、
+// 元素 ID 与回调 ID 共用 Seq 的递增顺序、元素方法 update/set/id、类型 UI_ELEMENT 与 Inspect、
+// 完整 HTML 渲染输出（含内联 CSS/JS）与解释器逐字节一致，错误文案对齐
+
+import "ui"
+let t = ui.title("Hello <world> & \"x\"")
+print(t, type(t), t.id())
+let b = ui.button("Click me", fn() { print("clicked") })
+print(b, type(b))
+let inp = ui.input("name here", fn(v) { print("input", v) })
+inp.update("changed <i>")
+print(inp, inp.id(), inp.set("again"))
+let cb = ui.checkbox("Check", true, fn() {})
+print(cb)
+let cb2 = ui.checkbox("Unchecked", false)
+print(cb2)
+let sl = ui.slider("Volume", 0, 10, 5, fn(v) {})
+print(sl)
+let sl2 = ui.slider("S2")
+print(sl2)
+let sel = ui.select("Pick", ["a", "b <c>"], fn(v) {})
+print(sel)
+let lst = ui.list([1, "two", true])
+print(lst)
+let pg = ui.progress(75)
+print(pg)
+let im = ui.image("https://example.com/a.png", "alt <text>")
+print(im, im.id())
+let r = ui.row(t, b, ui.text("inside row"))
+print("row:", r)
+let c = ui.card(ui.text("card text"), t)
+print("card:", c)
+print("html:", ui.show() == ui.html(), len(ui.show()))
+print(ui.show())
+ui.reset()
+print("after reset len:", len(ui.show()), "[" + ui.show() + "]")
+let t2 = ui.title("second")
+print(t2.id())
+try { t.update() } catch (e) { print("upd err:", e) }
+try { t.unknownMethod() } catch (e) { print("meth err:", e) }
+try { ui.title() } catch (e) { print("title err:", e) }
+try { ui.text() } catch (e) { print("text err:", e) }
+try { ui.button() } catch (e) { print("btn err:", e) }

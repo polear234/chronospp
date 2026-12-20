@@ -112,7 +112,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
   - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示 / 运算符重载（operator+ - * / % < <= > >=）
   - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、C 风格返回类型标注（aotFuncResultCheck：转换+检查，void/any，显式/隐式 return 全覆盖）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
-  - stream 模块的 prints << / cout << / endl / flush / inputs >> 变量（按变量类型约束读一行输入；需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
+  - stream 模块的 prints << / cout << / endl / flush / inputs >> 变量（按变量类型约束读一行输入；需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块、ui 模块（元素树 / ID / 元素方法 / HTML 渲染）
   - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
   - 嵌套函数重载：函数/闭包/方法体（含 if/while/try 块）内的带类型标注命名函数注册进当前 env 的 overloads 表并按签名分派
   - 遮蔽内置名：变量/参数/循环变量/catch 变量可与内置函数同名（标识符解析优先当前作用域变量）
@@ -120,7 +120,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
-  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue/let、for 循环体/表达式位置的嵌套重载等
+  - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue/let、for 循环体/表达式位置的嵌套重载、UI 回调宿主触发等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -1017,7 +1017,7 @@ func aotImportBindName(is *ast.ImportStatement) string {
 // aotImportSupported AOT 目前支持的内置模块
 func aotImportSupported(name string) bool {
 	switch name {
-	case "json", "crypto", "math", "fs", "os", "test", "stream", "requests", "server":
+	case "json", "crypto", "math", "fs", "os", "test", "stream", "requests", "server", "ui":
 		return true
 	}
 	return false

@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-21（第二十六轮）AOT 功能对齐：ui 模块
+
+**做了什么**
+
+- 读 interpreter/builtin_ui.go：UIElement 字段、uiState（Root/Elements/Seq/Callbacks）、registerElement/registerCallback 的 Seq 递增、
+  各构造函数的参数与 Attrs、writeElement 渲染器（CSS/JS 内联模板）、escHTML、update/set/id 方法（evaluator.go UIElement 分支）
+- 运行时新增：
+  - aotUiElement/aotUiState/uiState、resetUI、registerElement、registerCallback
+  - 从 interpreter/builtin_ui.go 整段提取 GetUIHTML/generateHTML/writeElement/escHTML 并替换类型为 aotUiElement（渲染逐字节一致）
+  - aotUiModule：reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html（镜像参数 Inspect、Attrs、
+    callback 先注册再 registerElement 的 Seq 顺序、row/card 返回 nil 且不分配 ElemID）
+  - aotTypeName/aotInspect 支持 aotUiElement；aotMethod 支持 update/set/id 与错误文案
+- 生成器：aotImportSupported/aotBuiltinModule 加入 ui；TestAOTRejectsUnsupported 移除 import "ui"
+- 探针 ui_probe.chpp 覆盖所有元素构造、callback ID、元素 Inspect/type/ID、inp.update/inp.set/inp.id、
+  ui.show()==ui.html()、完整 HTML 文本（5093 字符）、ui.reset 后为空、新元素 ID 重新从 e1 开始、
+  t.update()/t.unknownMethod()/ui.title()/ui.text()/ui.button() 错误文案 → 解释器与 AOT 输出逐行一致
+- 测试/示例：examples/aot_ui_demo.chpp（41 行）、TestAOTParityUIModule
+- 限制：回调只登记 ID；CLI 下宿主不会触发 UI 回调（interpret 同样不触发）
+- docs/AOT.md（模块行、不支持项）、docs/AOT_PARITY.md（ui 行 ✅、UI 元素方法行拆分）、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、export 与本地模块文件、match 表达式边界、顶层 let 与顶层函数同名、错误堆栈帧、
+任务内其它阻塞内建让出 GIL、for 体/表达式位置嵌套重载等。
+
+---
+
 ## 2026-12-21（第二十五轮）AOT 功能对齐：嵌套函数重载
 
 **做了什么**

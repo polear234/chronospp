@@ -1,5 +1,20 @@
 # 更新日志
 
+## 未发布 —— AOT 第 24 轮：ui 模块
+
+- 支持 `import "ui"`：`reset`/`title`/`text`/`button`/`input`/`checkbox`/`slider`/`select`/`list`/`progress`/`image`/`row`/`card`/`show`/`html`
+  - 运行时新增 `aotUiElement` / `aotUiState` / `uiState`、`registerElement`（Seq++ → `eN`）、`registerCallback`（Seq++ → `cb_N`）、
+    `resetUI`、`aotUiModule`；HTML 渲染函数（`GetUIHTML`/`generateHTML`/`writeElement`/`escHTML`）从 `interpreter/builtin_ui.go`
+    整段移植并按 `aotUiElement` 适配（输出与解释器逐字节一致，约 5KB 含内联 CSS/JS）
+  - 元素方法与类型：`aotTypeName(*aotUiElement)="UI_ELEMENT"`、`aotInspect` → `<ui tag id=eN>`；
+    `aotMethod` 支持 `update`/`set`（改 Text + dirty，返回元素；缺参报 `<ElemID>.update 需要一个字符串`）与 `id`，其余报 `UI 元素不支持方法 X`
+  - 回调只登记 ID（宿主触发回调不属于 CLI 能力）
+- 生成器：`aotImportSupported`/`aotBuiltinModule` 加入 ui
+- 测试/示例：`examples/aot_ui_demo.chpp`、`TestAOTParityUIModule`（全部构造函数的 Inspect/type/ID、Seq 顺序含回调 ID、
+  update/set/id、完整 HTML 输出相等、reset 后 HTML 为空、各类错误文案；解释器与 AOT 输出逐行一致）
+- `TestAOTRejectsUnsupported` 移除 `import "ui"` 用例（改由 import process/ffi 等覆盖）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 23 轮：嵌套函数重载
 
 - 支持函数/闭包/方法体内（以及同 env 的 if/while/try/block 内）带类型标注参数的命名函数语句重载，
