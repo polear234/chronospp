@@ -187,16 +187,75 @@ func aotZeroValue(target string) any {
 
 // aotThrown 是可被 try/catch 捕获的错误；aotFail 通过 panic 传播它，
 // 顶层 main 用 aotTopRecover 兜底并保持与旧版一致的输出/退出码。
-type aotThrown struct{ msg string }
+// aotFrame 调用栈一帧（对齐解释器 object.StackFrame：函数名 + 函数体起始行）。
+type aotFrame struct {
+	fn   string
+	line int64
+}
+
+var aotCallStack []aotFrame
+
+// aotLine 当前语句行号（对齐解释器 Error.Line：出错表达式所在行，语句级近似）。
+var aotLine int64
+
+func aotPushFrame(fn string, line int64) {
+	aotCallStack = append(aotCallStack, aotFrame{fn: fn, line: line})
+}
+
+func aotPopFrame() {
+	if len(aotCallStack) > 0 {
+		aotCallStack = aotCallStack[:len(aotCallStack)-1]
+	}
+}
+
+func aotSnapshotFrames() []aotFrame {
+	if len(aotCallStack) == 0 {
+		return nil
+	}
+	out := make([]aotFrame, len(aotCallStack))
+	copy(out, aotCallStack)
+	return out
+}
+
+type aotThrown struct {
+	msg    string
+	line   int64
+	frames []aotFrame
+}
 
 func aotFail(msg string) {
-	panic(aotThrown{msg: msg})
+	panic(aotThrown{msg: msg, line: aotLine, frames: aotSnapshotFrames()})
+}
+
+// aotNewThrown 用于 throw 语句：解释器里 ThrowStatement 的 nodeLine 不参与补行号，
+// 所以错误没有 (line N)，只有调用栈帧。
+func aotNewThrown(msg string) aotThrown {
+	return aotThrown{msg: msg, frames: aotSnapshotFrames()}
+}
+
+// aotInspect 按解释器 Error.Inspect 输出：ERROR: msg (line N) + 从内到外的 at 帧。
+func (t aotThrown) inspect() string {
+	out := "ERROR: " + t.msg
+	if t.line > 0 {
+		out += fmt.Sprintf(" (line %d)", t.line)
+	}
+	for i := len(t.frames) - 1; i >= 0; i-- {
+		f := t.frames[i]
+		if f.fn == "" {
+			out += fmt.Sprintf("\n    at <top-level> line %d", f.line)
+		} else {
+			out += fmt.Sprintf("\n    at %s() line %d", f.fn, f.line)
+		}
+	}
+	return out
 }
 
 func aotTopRecover() {
 	if r := recover(); r != nil {
 		if t, ok := r.(aotThrown); ok {
-			fmt.Fprintln(os.Stderr, "ERROR: "+t.msg)
+			fmt.Fprintln(os.Stderr, t.inspect())
+			// 对齐 chpp run CLI 在运行错误后额外打印的一行
+			fmt.Fprintln(os.Stderr, "error: runtime error")
 			os.Exit(1)
 		}
 		panic(r)
@@ -5736,12 +5795,14 @@ func aotGILReleaseRestore() func() {
 	}
 	savedOut := aotCurOut
 	savedCancel := aotCurCancel
+	savedLine := aotLine
 	aotGIL.Unlock()
 	return func() {
 		aotGIL.Lock()
 		aotGILHeld.Store(true)
 		aotCurOut = savedOut
 		aotCurCancel = savedCancel
+		aotLine = savedLine
 	}
 }
 // ── match 表达式分支里的 return/break/continue 控制值（对齐解释器 ReturnValue/Break/Continue 对象）──

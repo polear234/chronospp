@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-12-21（第三十二轮）AOT 功能对齐：未捕获错误的行号与调用栈
+
+**做了什么**
+
+- 读解释器错误机制：Error.Line 在 Eval 出错最内层节点补（Filled 标记）；applyFunction 在函数结果首次为 error 时
+  快照 callStack（从内到外；pushFrame 仅函数调用，行号 = fn.Body.Token.Line）；方法调用不压帧；ThrowStatement 的
+  nodeLine 不参与补行号（throw 错误没有 (line N)）；Error.Inspect 输出 ERROR: msg (line N) + 倒序 at 帧；
+  chpp run 在最后额外打印 "error: runtime error"
+- 运行时（aot_runtime.txt）：
+  - aotFrame/aotCallStack/aotLine、aotPushFrame/aotPopFrame/aotSnapshotFrames；aotThrown{msg,line,frames}；
+    aotFail 记录 aotLine 与调用栈副本；aotNewThrown（throw 用，line 不设）；aotThrown.inspect()；aotTopRecover 打印
+    inspect + "error: runtime error"；aotGILReleaseRestore 快照/恢复 aotLine
+- 生成器（aot.go）：
+  - emitStmts 每条语句前 `aotLine = N`；genFunction/genClosureBody 函数体开头 push frame + defer pop（名字用
+    aotFuncMsgName，行号 Body.Token.Line）；genMethodBody 不压帧；throw 语句改成 aotNewThrown
+- 探针过程：
+  1) err_probe（undefined identifier）暴露 AOT 是编译期报 identifier not found（解释器运行时），此类错误不在本机制范围
+  2) err_probe 改用 `[1] - [2]`：输出完全一致（ERROR: ... (line 3) + at c() line 3 / at b() line 2 / at a() line 1）但解释器多一行
+     "error: runtime error" → 补尾行后一致
+  3) lambda 内错误、类方法（方法不压帧，帧只有调用函数）一致；throw 首次差异（AOT 多了 (line 6)）→ aotNewThrown 不设行号后一致
+- 测试：TestAOTParityErrorStacks（nested/lambda/method/throw/top 5 个子用例；用 runFile 捕获解释器输出 + 尾行与 AOT 二进制
+  CombinedOutput 逐字节比较、均非零退出）；示例 examples/aot_error_cases/error_stack_demo.chpp（6 行）
+- 文档：AOT_PARITY 新增未捕获错误行号/调用栈 ✅ 行；AOT.md 新增错误堆栈行；usage、CHANGELOG 同步
+- 限制：语句级行号近似（多行表达式内部节点可能差行）；start() 任务错误对象仍只有消息（不含行号/帧）
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./...（含新测试）/ wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、本地模块文件、顶层 let 与顶层函数同名、任务错误对象堆栈、UI 回调宿主触发等。
+
+---
+
 ## 2026-12-21（第三十一轮）AOT 功能对齐：数组二元运算 / 拼接
 
 **做了什么**

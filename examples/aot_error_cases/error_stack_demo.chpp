@@ -1,0 +1,7 @@
+// 未捕获错误的行号与调用栈：ERROR: msg (line N) + at fn() line 定义行（从内到外）+ CLI 尾行 error: runtime error
+// （函数帧与匿名函数、方法不压帧、throw 不补行号等语义与解释器一致；由 TestAOTParityErrorStacks 对比）
+
+fn a() { b() }
+fn b() { c() }
+fn c() { print([1] - [2]) }
+a()

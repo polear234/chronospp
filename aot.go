@@ -123,6 +123,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - export 语句（export 表达式 / export fn 定义函数 / export {a,b} 名单）
   - match 表达式分支里的 let/const、return/break/continue（return 产出 RETURN_VALUE 值对象、break/continue 产出 BREAK/CONTINUE 值对象；函数边界解一层 ReturnValue）
     - 数组二元运算：+ 拼接（含 +=），== 身份比较；数组之间其余算术/比较/!= 报「数组不支持 X 运算」
+    - 未捕获错误的行号与调用栈（ERROR: msg (line N) + at fn() line + error: runtime error）
   - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、UI 回调宿主触发等
 
 选项：
@@ -1123,6 +1124,8 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	}
 	g.line("func %s(%s) any {", goName, strings.Join(sigParts, ", "))
 	g.indent++
+	g.line("aotPushFrame(%s, %d)", strconv.Quote(aotFuncMsgName(fl)), fl.Body.Token.Line)
+	g.line("defer aotPopFrame()")
 	g.line("var _res any = nil")
 	g.line("_ = _res")
 	g.line("%s := aotNewEnv()", envGo)
@@ -1251,6 +1254,8 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	g.line("aotNewClosure(%s, func(vargs ...any) any {", strconv.Quote(aotFuncInspect(fl)))
 	g.indent++
 	g.line("aotArity(%s, %d, vargs...)", strconv.Quote(aotFuncMsgName(fl)), len(fl.Parameters))
+	g.line("aotPushFrame(%s, %d)", strconv.Quote(aotFuncMsgName(fl)), fl.Body.Token.Line)
+	g.line("defer aotPopFrame()")
 	g.line("%s := aotNewEnv()", envGo)
 	g.line("_ = %s", envGo)
 	for i, pg := range paramGos {
@@ -1474,6 +1479,10 @@ func (g *aotGen) emitOverloadDispatchers() error {
 
 func (g *aotGen) emitStmts(stmts []ast.Statement, inFunc bool, topLevel bool) error {
 	for _, s := range stmts {
+		// 语句级行号上下文（错误消息里的 (line N) 与解释器对齐）
+		if ln := aotNodeLine(s); ln > 0 {
+			g.line("aotLine = %d", ln)
+		}
 		if err := g.emitStmt(s, inFunc, topLevel); err != nil {
 			return err
 		}
@@ -1919,7 +1928,7 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		if err != nil {
 			return err
 		}
-		g.line("panic(aotThrown{msg: aotInspect(%s)})", val)
+		g.line("panic(aotNewThrown(aotInspect(%s)))", val)
 		return nil
 	case *ast.BlockStatement:
 		g.line("{")

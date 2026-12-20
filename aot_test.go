@@ -318,6 +318,52 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// TestAOTParityErrorStacks 对比未捕获运行错误的完整输出（stderr 合并）：行号 (line N)、
+// 从内到外的 at fn() line 定义行 调用栈、CLI 尾行 error: runtime error；覆盖嵌套函数、匿名函数、
+// 方法（不压帧）、throw（无行号）、顶层。
+func TestAOTParityErrorStacks(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	cases := []struct{ name, src string }{
+		{"nested", "fn a() { b() }\nfn b() { c() }\nfn c() { print([1] - [2]) }\na()\n"},
+		{"lambda", "fn outer() {\n    let f = fn() { print([1] - [2]) }\n    f()\n}\nouter()\n"},
+		{"method", "class Box {\n    fn m() { print([1] * [2]) }\n    fn n() { this.m() }\n}\nfn callMethod(b) { b.n() }\ncallMethod(new Box())\n"},
+		{"throw", "fn th() {\n    throw \"boom\"\n}\nth()\n"},
+		{"top", "print([1] % [2])\n"},
+	}
+	dir := t.TempDir()
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			srcPath := filepath.Join(dir, tc.name+".chpp")
+			if err := os.WriteFile(srcPath, []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var interpOut bytes.Buffer
+			oldOut := interpreter.SetOutput(&interpOut)
+			err := runFile(srcPath, &interpOut)
+			interpreter.SetOutput(oldOut)
+			if err == nil {
+				t.Fatalf("解释器预期运行错误，但成功返回")
+			}
+			want := interpOut.String() + "error: runtime error\n"
+			outPath := filepath.Join(dir, tc.name+".exe")
+			var stdout, stderr bytes.Buffer
+			if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+				t.Fatalf("cmdAOT failed code=%d: %s", code, stderr.String())
+			}
+			out, runErr := exec.Command(outPath).CombinedOutput()
+			if runErr == nil {
+				t.Fatalf("AOT 二进制预期非零退出，但成功返回\n%s", out)
+			}
+			if string(out) != want {
+				t.Errorf("未捕获错误输出不一致\n--- interp ---\n%s\n--- aot ---\n%s", want, string(out))
+			}
+		})
+	}
+}
+
 // TestAOTParityArrayOperators 对比数组二元运算与拼接：+ 拼接（空/混合/链式/+=）、== 身份比较、
 // !=/算术/比较运算符的「数组不支持 X 运算」错误、HASH + HASH type mismatch。
 func TestAOTParityArrayOperators(t *testing.T) {

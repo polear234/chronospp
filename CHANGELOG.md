@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— AOT 第 30 轮：未捕获错误的行号与调用栈
+
+- 运行时（aot_runtime.txt）：
+  - 新增 `aotFrame{fn, line}`、`aotCallStack`、`aotLine`、`aotPushFrame/aotPopFrame/aotSnapshotFrames`；
+    `aotThrown` 增加 `line` 与 `frames` 快照（`aotFail` 在创建时记录当前语句行与调用栈副本）
+  - 新增 `aotNewThrown(msg)`（throw 语句专用：不补行号，与解释器 ThrowStatement 一致）与 `(aotThrown) inspect()`：
+    `ERROR: msg (line N)` + 从内到外的 `at fn() line L`（空函数名为 `<top-level>`）；`aotTopRecover` 输出该文本并补
+    `error: runtime error` 尾行（对齐 chpp run CLI）
+  - `aotGILReleaseRestore` 快照/恢复也包含 `aotLine`（sleep 让出 GIL 期间其它任务改行号不影响本任务）
+- 生成器（aot.go）：
+  - `emitStmts` 在每条语句前生成 `aotLine = <语句行号>`（语句级行号近似解释器最内层错误节点行）
+  - genFunction 与 genClosureBody 生成的函数体开头生成 `aotPushFrame("名字/匿名函数", Body.Token.Line); defer aotPopFrame()`；
+    genMethodBody 不压帧（解释器方法调用不压帧）
+  - `throw` 语句改为 `panic(aotNewThrown(aotInspect(val)))`
+- 测试/示例：`examples/aot_error_cases/error_stack_demo.chpp`、`TestAOTParityErrorStacks`（5 个子用例：嵌套函数链、匿名函数、类方法、
+  throw、顶层错误；解释器 runFile 输出 + 尾行 vs AOT 二进制合并输出逐字节一致，均非零退出）
+- docs/AOT.md（新增错误堆栈行）、docs/AOT_PARITY.md（新增未捕获错误行号/调用栈 ✅ 行、头部/已完成更新）、usage、LOG 同步
+- 已知限制：语句级行号近似（多行表达式内部节点可能差行）；`start()` 任务错误对象仍只有消息无堆栈
+
 ## 未发布 —— AOT 第 29 轮：数组二元运算/拼接
 
 - `aotAdd`：两操作数均为 `*aotArray` 时拼接为新数组（`out := make([]any, 0, len+len); append(...)`，不修改原数组）
