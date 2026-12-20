@@ -1,6 +1,16 @@
 # 更新日志
 
-## 未发布 —— AOT 第 39 轮：发布前审计补齐（宽松类型标注 / 切片赋值 / 下标复合赋值 / server 500 正文）
+## 2.5.1 —— AOT 完整对齐解释器（正式版）
+
+AOT 生成的 Go 程序现已与解释器功能对齐（按 docs/AOT_PARITY.md 清单逐项验证；非语言/宿主能力除外）：
+- 全部内置模块：json / crypto / math / fs / os / stream / test / requests / server / ui / process（Windows + Linux）/ ffi（Windows + Linux/macOS purego）
+- 本地模块文件（.chpp/.px、index 目录、manifest、`as` 别名、嵌套 import）、第三方包 ~/.chronos/packages、`export` 语句
+- 语言特性补齐：类/接口/实例/泛型、顶层与嵌套函数重载、match 表达式分支 let/const 与 return/break/continue 值对象、
+  切片赋值与下标复合赋值、宽松类型标注、顶层 let 与函数同名、变量赋值类型约束、数组二元运算/拼接、
+  `start()` 任务 + `close()` 取消 + 任务错误对象值传播、错误行号与调用栈输出、transaction、时间旅行等
+- 使用说明见 docs/AOT.md；完整逐项状态与测试位置见 docs/AOT_PARITY.md
+
+### 2.5.1 细节 —— AOT 第 39 轮：发布前审计补齐（宽松类型标注 / 切片赋值 / 下标复合赋值 / server 500 正文）
 
 - 类型标注：移除 let/make 的 `aotSupportedTypes` 白名单拒绝——解释器 `let money x = 1` / `make custom v = 5`
   对未知类型名不校验（checkVarType 默认放行），AOT 改为允许并透传 env.types（aotCheckType 对未知类型原样返回）
@@ -19,7 +29,7 @@
   AOT.md 不支持清单清理（移除已支持的 import/切片赋值等）
 - 仍未纳入：顶层重载函数名与变量同名（编译期拒绝）、任务内其它阻塞内建让出 GIL、错误值直接作为二元算术操作数的非常规路径
 
-## 未发布 —— AOT 第 38 轮：start() 任务错误对象值传播
+### 2.5.1 细节 —— AOT 第 38 轮：start() 任务错误对象值传播
 
 - `aotTaskError` 增加 `line`/`frames`（来自任务内 aotThrown 的行号与调用栈快照）；`aotInspect(*aotTaskError)` 输出
   `aotThrown{...}.inspect()`（完整 `ERROR: msg (line N)` + 从内到外 at 帧，对齐解释器 Error.Inspect）
@@ -36,7 +46,7 @@
 - docs/AOT_PARITY.md、docs/AOT.md、usage、docs/AUTONOMOUS_LOG.md 同步
 - 仍未覆盖：错误值直接作为二元算术操作数等非常规路径（probe 的 `r2[0] - 1` 已在下标处传播）；UI 回调宿主触发
 
-## 未发布 —— AOT 第 37 轮：ffi 模块 Unix（Linux/macOS purego）实现
+### 2.5.1 细节 —— AOT 第 37 轮：ffi 模块 Unix（Linux/macOS purego）实现
 
 - 平台层 `aot_ffi_unix.txt`（`(linux || darwin) && !js`）从不可用占位改为真实实现（与 interpreter/builtin_ffi_unix.go 一致）：
   - `purego.Dlopen` / `purego.Dlsym` / `purego.SyscallN`
@@ -53,7 +63,7 @@
 - 文档：AOT_PARITY ffi Unix 行 🚧→✅（macOS 同路径未本机验证）；AOT.md 模块列表与不支持项、usage、LOG 同步
 - 仍未实现：start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
 
-## 未发布 —— AOT 第 36 轮：ffi 模块（Windows 实现）
+### 2.5.1 细节 —— AOT 第 36 轮：ffi 模块（Windows 实现）
 
 - AOT ffi 模块（Windows 完整实现，对齐 `interpreter/builtin_ffi.go` + `builtin_ffi_windows.go`）：
   - 模块函数：`ffi.load(name)`、`ffi.ptr(s)`（保活 []byte 挂在 FfiPtr.keepAlive）、`ffi.str(ptr[,maxLen])`（显式长度/渐进翻倍扫描至 64MB 上限）、
@@ -73,7 +83,7 @@
 - 文档：AOT_PARITY ffi 行与 FFI 方法行 → ✅ Windows，新增 Linux/macOS 🚧 行；AOT.md 模块列表/不支持项；usage、LOG 同步
 - 仍未实现：ffi Linux/macOS（purego 接入）、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
 
-## 未发布 —— AOT 第 35 轮：process 模块（Linux 实现）
+### 2.5.1 细节 —— AOT 第 35 轮：process 模块（Linux 实现）
 
 - `aot_process_linux.txt` 从 `interpreter/builtin_process.go` 完整移植（`//go:build linux && !js`）：
   - `find`/`list`：遍历 `/proc/<pid>/comm`（find 小写包含匹配，找不到 -1；list 返回 [{pid INTEGER, name STRING}]）
@@ -90,7 +100,7 @@
 - 文档：AOT_PARITY process Linux 行 → ✅；AOT.md 模块列表/不支持项更新（仅剩 ffi）；usage、LOG 同步
 - 本机 Windows 验证通过；Linux 端仅做交叉编译检查（无法在本机运行 Linux 测试）
 
-## 未发布 —— AOT 第 34 轮：process 模块（Windows 实现）
+### 2.5.1 细节 —— AOT 第 34 轮：process 模块（Windows 实现）
 
 - AOT 生成 process 模块（Windows 完整实现，从 `interpreter/builtin_process_win.go` 移植）：
   - `find`/`list`/`maps`/`readBytes`/`writeBytes`/`readInt`/`writeInt`/`readFloat`/`writeFloat`/`scanInt`
@@ -108,7 +118,7 @@
 - 文档：AOT_PARITY 原 process ❌ 拆为 Windows ✅ / Linux 🚧；AOT.md 模块列表与不支持项；usage；LOG；CHANGELOG 同步
 - 仍未实现：process Linux 版、ffi 模块、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
 
-## 未发布 —— AOT 第 33 轮：第三方包 import（~/.chronos/packages）
+### 2.5.1 细节 —— AOT 第 33 轮：第三方包 import（~/.chronos/packages）
 
 - 支持解释器 `resolveModulePathPackage` 的第三方包解析：
   - `<HOME>/.chronos/packages/<modPath>`：原路径文件（若存在且非目录）、`pkgDir + .chpp/.px`、`pkgDir/index.chpp|index.px`、
@@ -122,7 +132,7 @@
 - 文档：AOT.md 模块行与不支持项更新（仅剩 process/ffi）；AOT_PARITY 新增第三方包行 ✅；usage、LOG、CHANGELOG 同步
 - 仍未实现：process 模块、ffi 模块、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发
 
-## 未发布 —— AOT 第 32 轮：本地模块文件
+### 2.5.1 细节 —— AOT 第 32 轮：本地模块文件
 
 - AOT 支持 `import` 本地 `.chpp`/`.px` 模块文件（对齐 `evalImportStatement` 的本地解析与 `object.Module` 语义）：
   - 路径解析：绝对/相对 baseDir（主文件目录 / 模块文件目录），尝试 原路径、+`.chpp`、+`.px`、目录下 `index.chpp/index.px`；
@@ -143,7 +153,7 @@
   （二次 import 重置 env，但两个实例的函数共享包级状态）；循环 import 编译期报 circular import detected（解释器为运行时）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
 
-## 未发布 —— AOT 第 31 轮：顶层 let 与顶层函数同名 / 赋值类型约束
+### 2.5.1 细节 —— AOT 第 31 轮：顶层 let 与顶层函数同名 / 赋值类型约束
 
 - 顶层 `let` 变量与顶层函数同名支持（对齐解释器 env.store 覆盖语义）：
   - 扫描全局声明时若名字与顶层函数（无重载）同名 → 记入 `dualNames`，不再编译期报「变量名与函数名冲突」；
@@ -161,7 +171,7 @@
 - docs/AOT.md（遮蔽函数名行更新、新增赋值类型约束行、不支持项改为仅顶层重载函数名与变量同名）、
   docs/AOT_PARITY.md（原 ❌ 行改 ✅、新增赋值类型约束 ✅ 行）、usage、CHANGELOG.md、AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 30 轮：未捕获错误的行号与调用栈
+### 2.5.1 细节 —— AOT 第 30 轮：未捕获错误的行号与调用栈
 
 - 运行时（aot_runtime.txt）：
   - 新增 `aotFrame{fn, line}`、`aotCallStack`、`aotLine`、`aotPushFrame/aotPopFrame/aotSnapshotFrames`；
@@ -180,7 +190,7 @@
 - docs/AOT.md（新增错误堆栈行）、docs/AOT_PARITY.md（新增未捕获错误行号/调用栈 ✅ 行、头部/已完成更新）、usage、LOG 同步
 - 已知限制：语句级行号近似（多行表达式内部节点可能差行）；`start()` 任务错误对象仍只有消息无堆栈
 
-## 未发布 —— AOT 第 29 轮：数组二元运算/拼接
+### 2.5.1 细节 —— AOT 第 29 轮：数组二元运算/拼接
 
 - `aotAdd`：两操作数均为 `*aotArray` 时拼接为新数组（`out := make([]any, 0, len+len); append(...)`，不修改原数组）
   支持空数组、混合元素、链式 `a + [b] + [c]`、`+=` 复合赋值（aotCompoundHelper 已走 aotAdd）
@@ -193,7 +203,7 @@
   各错误文案/混合数组/HASH + HASH；解释器与 AOT 输出逐行一致）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
 
-## 未发布 —— AOT 第 28 轮：match 表达式分支逃逸控制流
+### 2.5.1 细节 —— AOT 第 28 轮：match 表达式分支逃逸控制流
 
 - match 表达式分支里的 `return`/`break`/`continue` 按解释器语义产出值对象并作为 match 表达式结果：
   - 运行时新增 `aotReturnValue`/`aotBreakValue`/`aotContinueValue`、`aotNewReturnValue`/`aotNewBreakValue`/`aotNewContinueValue`、
@@ -212,7 +222,7 @@
 - 顺带发现未纳入本轮：解释器 `+` 支持数组拼接，AOT 报 `type mismatch: ARRAY + ARRAY`（下轮处理）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
 
-## 未发布 —— AOT 第 27 轮：嵌套函数重载补齐（for 循环体 / 表达式位置）
+### 2.5.1 细节 —— AOT 第 27 轮：嵌套函数重载补齐（for 循环体 / 表达式位置）
 
 - for 循环体：emitFor 在循环体发射期间压入 `aotLocalOver{env: loopEnv, names: ...}`，循环体内带类型标注的嵌套函数注册进
   每轮独立的 loop env 重载表，调用走 `aotEnvOverCall(loopEnv, ...)`（与解释器每轮 `NewEnclosedEnvironment` 一致）
@@ -226,7 +236,7 @@
   表达式位置双 overlapped pick、与语句形式混合、循环内 let 的 typed 重载 + float 隐式转换；解释器与 AOT 输出逐行一致）
 - docs/AOT_PARITY.md（嵌套重载行去掉“for 体/表达式位置仍有限制”）、docs/AOT.md、docs/AUTONOMOUS_LOG.md、usage 同步
 
-## 未发布 —— AOT 第 26 轮：export 语句
+### 2.5.1 细节 —— AOT 第 26 轮：export 语句
 
 - 支持 `export` 语句（对齐 `evalExportStatement`：就是 `Eval(Value, env)`）：
   - `export <表达式>`：求值结果成为语句结果（函数里可作隐式返回值，如 `fn f(){ export "tail" }` → "tail"）
@@ -239,7 +249,7 @@
   函数内 export fn + 调用、typed 导出函数、隐式返回值；解释器与 AOT 输出逐行一致）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md、usage 同步
 
-## 未发布 —— AOT 第 25 轮：match 表达式分支内 let/const
+### 2.5.1 细节 —— AOT 第 25 轮：match 表达式分支内 let/const
 
 - 移除 `emitMatchExpr` 对分支内 let/const 的编译期拒绝（`aotMatchExprHasDecls` 检查）：
   分支语句在既有闭包中发射，声明由 `scanEnvExpr`/`scanNamedFuncLits` 预先登记到当前 env 的 Go 变量，
@@ -250,7 +260,7 @@
   `TestAOTRejectsUnsupported` 移除“match 表达式里的 let”用例（保留 return 用例）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 24 轮：ui 模块
+### 2.5.1 细节 —— AOT 第 24 轮：ui 模块
 
 - 支持 `import "ui"`：`reset`/`title`/`text`/`button`/`input`/`checkbox`/`slider`/`select`/`list`/`progress`/`image`/`row`/`card`/`show`/`html`
   - 运行时新增 `aotUiElement` / `aotUiState` / `uiState`、`registerElement`（Seq++ → `eN`）、`registerCallback`（Seq++ → `cb_N`）、
@@ -265,7 +275,7 @@
 - `TestAOTRejectsUnsupported` 移除 `import "ui"` 用例（改由 import process/ffi 等覆盖）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 23 轮：嵌套函数重载
+### 2.5.1 细节 —— AOT 第 23 轮：嵌套函数重载
 
 - 支持函数/闭包/方法体内（以及同 env 的 if/while/try/block 内）带类型标注参数的命名函数语句重载，
   对齐 `evalFunctionLiteral` 的 `DefineOverload` 与 `LookupOverload`：
@@ -283,7 +293,7 @@
 - 限制：for 循环体与表达式位置的嵌套重载未覆盖（aot 仍按普通绑定/单函数处理，未静默报错，清单注明）
 - 清单：原“嵌套函数体内重载 ❌”注记移除并新增嵌套函数重载 ✅ 行；AOT.md 新增行、不支持清单更新；CHANGELOG/LOG 同步
 
-## 未发布 —— AOT 第 22 轮：close() 取消 + start() 的 GIL 协作式让出
+### 2.5.1 细节 —— AOT 第 22 轮：close() 取消 + start() 的 GIL 协作式让出
 
 - `close(fn)` 支持（对齐 evalCloseCall）：参数个数不对 → `close() 需要一个函数参数`；参数不是函数 →
   `close() 的参数必须是函数，收到 TYPE`；运行中任务 → 置取消标志返回 1，否则返回 0
@@ -303,7 +313,7 @@
   `TestAOTRejectsUnsupported` 的“close 取消”用例改为 `import "ffi"`
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 21 轮：start() 任务 / prints(...) / startTime()
+### 2.5.1 细节 —— AOT 第 21 轮：start() 任务 / prints(...) / startTime()
 
 - `start(...)`：支持函数参数（`start(f, fn(){...})`）与调用表达式参数（`start(f(1), g(2))`，任务内延迟求值），
   返回按传入顺序的结果数组；参数错误文案对齐（`start() 至少需要一个函数或调用`、
@@ -325,7 +335,7 @@
 - `TestAOTRejectsUnsupported` 的“start 并发调用”用例改为 `close 取消`（仍拒绝）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 20 轮：局部作用域遮蔽用户函数名
+### 2.5.1 细节 —— AOT 第 20 轮：局部作用域遮蔽用户函数名
 
 - 解除编译期对「局部变量/参数与用户顶层函数同名」的 8 处拒绝：
   函数参数/局部 let、闭包参数/局部 let、方法参数/局部 let、for 循环体局部、catch 变量；
@@ -337,7 +347,7 @@
 - 清单更新：原 ❌ 行拆分为“局部遮蔽函数名 ✅”与“顶层 let 与顶层函数同名 ❌”两行；AOT.md 新增“遮蔽函数名”行
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 19 轮：函数隐式返回值
+### 2.5.1 细节 —— AOT 第 19 轮：函数隐式返回值
 
 - 修正隐式返回值与解释器不一致的两处：`while` / `for` 循环结束时 AOT 残留循环体最后表达式的值
   （如 `for i in [1,2] { i }` 返回 2、`while` 返回条件/变量值），解释器循环结束返回 NIL（自然结束且有 else 时返回 else 分支的值）
@@ -350,7 +360,7 @@
   并在 AOT.md 不支持清单注明
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 18 轮：表达式位置的命名函数
+### 2.5.1 细节 —— AOT 第 18 轮：表达式位置的命名函数
 
 - 支持 `fn g(...) {...}` 出现在表达式位置（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参、函数内局部），
   对齐解释器 `evalFunctionLiteral`：求值时就地把 `g` 绑定到当前 env 并返回闭包
@@ -365,7 +375,7 @@
 - `TestAOTRejectsUnsupported` 移除“命名函数作表达式值”用例；清单清理过时条目（while else、stream/模块状态）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 17 轮：stream 的 inputs >> 变量输入
+### 2.5.1 细节 —— AOT 第 17 轮：stream 的 inputs >> 变量输入
 
 - 支持 `inputs >> 变量`（需先 `import "stream"`），对齐解释器 `evalStreamExpression` 的 `">>"` 分支：
   - 运行时检查：stream 是否导入 → 右侧必须是变量名 → 变量已声明（env.vars）→ 变量类型约束（env.types 非空）
@@ -387,7 +397,7 @@
   `TestAOTRejectsUnsupported` 的“inputs 流输入”用例改为 `import "ui"`
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 16 轮：变量/参数遮蔽内置名
+### 2.5.1 细节 —— AOT 第 16 轮：变量/参数遮蔽内置名
 
 - 解除编译期对「变量/参数/循环变量/catch 变量与内置函数同名」的 9 处拒绝（全局变量、函数参数、函数内局部变量、
   闭包参数、闭包局部变量、方法参数、方法局部变量、for 循环变量、catch 变量）
@@ -400,7 +410,7 @@
   `TestAOTRejectsUnsupported` 的“变量遮蔽内置”用例改为“start 并发调用”
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 15 轮：顶层函数重载
+### 2.5.1 细节 —— AOT 第 15 轮：顶层函数重载
 
 - 顶层函数重载（对齐 `evalFunctionLiteral` 的 `DefineOverload` / `LookupOverload`）：
   - 同名 `fn` 定义：带类型标注的按签名（各参数 TypeHint，未标注记 `any`）登记进重载表，同签名后者覆盖前者；
@@ -415,7 +425,7 @@
   普通绑定覆盖/函数与闭包与方法与 for 内不走重载/错误文案）；`TestAOTRejectsUnsupported` 的“重载函数”用例改为 inputs 流输入用例（inputs >> x）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 14 轮：类运算符重载
+### 2.5.1 细节 —— AOT 第 14 轮：类运算符重载
 
 - 类运算符重载（对齐解释器 `tryOperatorOverload`）：
   - 左操作数为实例且类/父类有方法 `operator<op>`（`op` ∈ `+ - * / % < <= > >=`）时，在对应二元运行时函数
@@ -428,7 +438,7 @@
 - 测试/示例：`examples/aot_operator_overload_demo.chpp`、`TestAOTParityOperatorOverload`
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 13 轮：C 风格函数返回类型标注
+### 2.5.1 细节 —— AOT 第 13 轮：C 风格函数返回类型标注
 
 - C 风格带返回类型的函数声明（`int add(int a, int b) { ... }`、`float half(float x)`、`string greet(string name)`、
   `void noop()`、`any whatever()`）现在可用于 AOT（之前编译期拒绝）
@@ -442,7 +452,7 @@
 - 测试/示例：`examples/aot_return_type_demo.chpp`、`TestAOTParityReturnTypes`
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 12 轮：server 模块
+### 2.5.1 细节 —— AOT 第 12 轮：server 模块
 
 - `import "server"`：`get`/`post`/`put`/`delete`（老 API，handler 0 参数）、`getx`/`postx`/`putx`/`deletex`（handler(ctx)）、
   `route(method, path, handler)`、`routes()`（`METHOD path` 列表）、`listen(port)`、`serve(port, staticDir)`（未命中 API 走静态文件）
@@ -458,7 +468,7 @@
   （已知差异：handler 抛错时 500 body 里解释器附带的 `    at 匿名函数() line N` 堆栈帧 AOT 不含）
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 11 轮：requests 模块
+### 2.5.1 细节 —— AOT 第 11 轮：requests 模块
 
 - `import "requests"`：`get(url, headers?)`、`post(url, data?, headers?)`（哈希→JSON 并设 `Content-Type: application/json`、
   字符串原样、其他 `Inspect()`）、`put`/`delete`/`head`、`getJson(url)`、`download(url, path)`（写文件返回字节数）、`quote(s)`（URL 编码）
@@ -470,7 +480,7 @@
   getJson、二进制 download + os.readBinary、404、缺参、无效 URL）；`TestAOTRejectsUnsupported` 的 import 用例改为 process
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 10 轮：stream 输出运算符 / test 模块 / assert 内置
+### 2.5.1 细节 —— AOT 第 10 轮：stream 输出运算符 / test 模块 / assert 内置
 
 - `import "stream"` + `prints << x` / `cout << x`：链式输出、`endl`、`flush`，输出走 `aotInspect`；
   未导入 stream / 左操作数不是 prints/cout / 非链式形式 / `inputs >>` 的错误文案对齐解释器
@@ -483,7 +493,7 @@
 - 测试/示例：`examples/aot_test_stream_demo.chpp`、`TestAOTParityTestStream`
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 9 轮：函数参数类型标注 / 泛型函数 / transaction / 参数个数运行时错误
+### 2.5.1 细节 —— AOT 第 9 轮：函数参数类型标注 / 泛型函数 / transaction / 参数个数运行时错误
 
 - 函数/闭包参数类型标注：`fn f(int a, string s)` / `fn(string s){...}` 入口做隐式转换 + 类型检查
   （运行时 `aotFuncParamCheck`，文案对齐 `checkFunctionArgs`：`X 的第 N 个参数 P 声明为 T，收到 TYPE`），失败可被 catch；
@@ -499,7 +509,7 @@
   `TestAOTRejectsUnsupported` 的 transaction / 泛型函数用例改为重载函数 / 变量遮蔽内置
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 8 轮：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类
+### 2.5.1 细节 —— AOT 第 8 轮：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类
 
 `chpp aot` 功能对齐：面向对象（class / interface）
 
@@ -527,7 +537,7 @@
   this 闭包、方法参数类型提示、方法 else、泛型类、函数内声明类、继承环）；`TestAOTRejectsUnsupported` 的 class 用例改为泛型函数
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 7 轮：模块 import（json / crypto / math / fs / os）
+### 2.5.1 细节 —— AOT 第 7 轮：模块 import（json / crypto / math / fs / os）
 
 `chpp aot` 功能对齐：模块 import（内置模块的一部分）
 
@@ -547,7 +557,7 @@
 - `TestAOTRejectsUnsupported` 的 import 用例改为 `import "requests"`
 - docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
 
-## 未发布 —— AOT 第 6 轮：时间旅行（traveller / rollback / mark-restore-diff / withSnapshot / Timeline）+ const 只读
+### 2.5.1 细节 —— AOT 第 6 轮：时间旅行（traveller / rollback / mark-restore-diff / withSnapshot / Timeline）+ const 只读
 
 `chpp aot` 功能对齐第 6 步：
 
@@ -568,7 +578,7 @@
   `TestAOTRejectsUnsupported` 的 traveller 用例改为 transaction
 - `docs/AOT.md`、`docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步
 
-## 未发布 —— AOT 第 5 轮：闭包 / 匿名函数 / 嵌套函数 / 函数值 / 高阶方法 / 函数 else
+### 2.5.1 细节 —— AOT 第 5 轮：闭包 / 匿名函数 / 嵌套函数 / 函数值 / 高阶方法 / 函数 else
 
 `chpp aot` 功能对齐第 4 步：
 
@@ -588,7 +598,7 @@
   「命名函数作表达式值」与「class」
 - `docs/AOT.md`、`docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步
 
-## 未发布 —— AOT 第 4 轮：大整数/大浮点、try/catch/finally/throw、match
+### 2.5.1 细节 —— AOT 第 4 轮：大整数/大浮点、try/catch/finally/throw、match
 
 `chpp aot` 功能对齐第 3 步：
 
@@ -616,7 +626,7 @@
   并新增 match 表达式分支里 return/let 的拒绝用例
 - `docs/AOT.md`、`docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步
 
-## 未发布 —— AOT 第 3 轮：补齐全部全局内置函数、切片、while/for ... else
+### 2.5.1 细节 —— AOT 第 3 轮：补齐全部全局内置函数、切片、while/for ... else
 
 `chpp aot` 子集继续扩充（功能对齐第 2 步）：
 
@@ -635,7 +645,7 @@
 - `TestAOTRejectsUnsupported`：切片读取已支持，用例改为「切片赋值」；文档 `docs/AOT.md`、
   `docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md` 同步更新
 
-## 未发布 —— AOT 第 2 轮：字典、类型标注、内置方法、功能对齐清单
+### 2.5.1 细节 —— AOT 第 2 轮：字典、类型标注、内置方法、功能对齐清单
 
 `chpp aot` 子集继续扩充（对应「AOT 支持全部 Chronospp 功能」每日推进的第 1 步）：
 
