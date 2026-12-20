@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— AOT 第 20 轮：局部作用域遮蔽用户函数名
+
+- 解除编译期对「局部变量/参数与用户顶层函数同名」的 8 处拒绝：
+  函数参数/局部 let、闭包参数/局部 let、方法参数/局部 let、for 循环体局部、catch 变量；
+  顶层 `let` 与顶层函数同名仍保留拒绝（AOT 顶层变量预登记与函数提升的顺序语义与解释器不同）
+- 生成器本来就在 emitExpr/emitCall 里先 lookupVar 再查 g.funcs，放开后局部变量/参数/循环变量/catch 变量/
+  嵌套函数声明与顶层函数同名时按当前作用域变量解析（调用走 aotCall）
+- 测试/示例：`examples/aot_funcname_shadow_demo.chpp`、`TestAOTParityFuncNameShadow`（函数内 let 局部与函数同名的
+  fn 调用与变量、参数遮蔽、嵌套函数与顶层函数同名、闭包内局部、for/catch 变量同名；解释器与 AOT 输出逐行一致）
+- 清单更新：原 ❌ 行拆分为“局部遮蔽函数名 ✅”与“顶层 let 与顶层函数同名 ❌”两行；AOT.md 新增“遮蔽函数名”行
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 19 轮：函数隐式返回值
 
 - 修正隐式返回值与解释器不一致的两处：`while` / `for` 循环结束时 AOT 残留循环体最后表达式的值

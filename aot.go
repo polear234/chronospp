@@ -113,6 +113,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - stream 模块的 prints << / cout << / endl / flush / inputs >> 变量（按变量类型约束读一行输入；需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
   - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
   - 遮蔽内置名：变量/参数/循环变量/catch 变量可与内置函数同名（标识符解析优先当前作用域变量）
+  - 局部遮蔽用户函数名：函数内 let 局部 / 参数 / for 变量 / catch 变量 / 嵌套函数声明与顶层 fn 同名时按变量解析（顶层 let 同名仍拒绝）
   - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
   - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、prints(...) 调用、嵌套函数重载、start/close、match 表达式分支里的 return/break/continue/let 等
@@ -1048,9 +1049,6 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 		if seenParam[p.Value] {
 			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持同名参数: " + p.Value}
 		}
-		if _, isFn := g.funcs[p.Value]; isFn {
-			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
-		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
@@ -1066,9 +1064,6 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 		}
 		if seen[name] {
 			return nil
-		}
-		if _, isFn := g.funcs[name]; isFn {
-			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + name}
 		}
 		seen[name] = true
 		localNames = append(localNames, name)
@@ -1181,9 +1176,6 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 		if seenParam[p.Value] {
 			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持同名参数: " + p.Value}
 		}
-		if _, isFn := g.funcs[p.Value]; isFn {
-			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
-		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
@@ -1198,9 +1190,6 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 		}
 		if seen[name] {
 			return nil
-		}
-		if _, isFn := g.funcs[name]; isFn {
-			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + name}
 		}
 		seen[name] = true
 		localNames = append(localNames, name)
@@ -1566,9 +1555,6 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 		if seenParam[p.Value] {
 			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持同名参数: " + p.Value}
 		}
-		if _, isFn := g.funcs[p.Value]; isFn {
-			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
-		}
 		seenParam[p.Value] = true
 		goP := g.newName("p")
 		g.setVar(p.Value, goP)
@@ -1583,9 +1569,6 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 		}
 		if seen[nm] {
 			return nil
-		}
-		if _, isFn := g.funcs[nm]; isFn {
-			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + nm}
 		}
 		seen[nm] = true
 		localNames = append(localNames, nm)
@@ -1967,9 +1950,6 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 		if seen[name] {
 			return nil
 		}
-		if _, isFn := g.funcs[name]; isFn {
-			return &aotError{line: aotNodeLine(fe), msg: "AOT 不支持与函数同名的变量: " + name}
-		}
 		seen[name] = true
 		bodyLocals = append(bodyLocals, name)
 		return nil
@@ -2246,9 +2226,6 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 			}
 			if seen[name] {
 				return nil
-			}
-			if _, isFn := g.funcs[name]; isFn {
-				return &aotError{line: aotNodeLine(ts), msg: "AOT 不支持与函数同名的变量: " + name}
 			}
 			seen[name] = true
 			catchLocals = append(catchLocals, name)

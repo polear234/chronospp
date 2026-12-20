@@ -310,6 +310,12 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityFuncNameShadow 对比局部作用域遮蔽用户顶层函数名：函数内 let 局部、参数、for 变量、
+// catch 变量、嵌套函数声明与顶层 fn 同名时按变量解析（含闭包内局部）。
+func TestAOTParityFuncNameShadow(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_funcname_shadow_demo.chpp"))
+}
+
 // TestAOTParityImplicitReturns 对比函数隐式返回值：表达式语句/if/try/match/transaction 结尾，
 // while/for 返回 nil（含 else 时返回 else 分支最后值、break 返回 nil），顶层 while/for else 仍正常执行。
 func TestAOTParityImplicitReturns(t *testing.T) {

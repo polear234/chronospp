@@ -1,0 +1,33 @@
+// 局部作用域遮蔽用户顶层函数名：函数内 let 局部变量、参数、for 循环变量、catch 变量、嵌套函数声明
+// 与顶层 fn 同名时按当前作用域变量解析（调用走 aotCall）；闭包内局部同样生效（AOT 与解释器输出一致）
+
+fn a() { return "fn a" }
+fn b() { return "fn b" }
+print(a(), b())
+fn h() {
+    let a = 1
+    let b = fn(x) { return x * 2 }
+    return a + b(5)
+}
+print(h())
+fn par(b) { return b + 10 }
+print(par(5))
+let arr = [1, 2]
+for a in arr { print("loop a", a) }
+try { throw 7 } catch (b) { print("catch b", b) }
+let closure = fn() { let a = 3; return a * 2 }
+print(closure())
+fn outer(x) {
+    fn inner2() { return x + 1 }
+    let b = inner2()
+    return b
+}
+print(outer(4))
+fn named() { return "top" }
+fn usesNested() {
+    fn named() { return "local" }
+    return named()
+}
+print(named(), usesNested())
+fn paramTest(a) { return a(10) }
+print(paramTest(fn(x) { return x + 1 }))

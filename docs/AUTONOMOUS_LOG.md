@@ -6,6 +6,32 @@
 
 ---
 
+## 2026-12-21（第二十二轮）AOT 功能对齐：局部作用域遮蔽用户函数名
+
+**做了什么**
+
+- 上轮发现的限制（局部 let 与顶层 fn 同名被 AOT 拒绝）本轮处理：解除 aot.go 中 8 处「局部变量/参数与函数同名」拒绝
+  （genFunction/genClosureBody/genMethodBody 的参数与 addLocal、emitFor 的循环体局部、catch 局部）；
+  保留顶层全局变量扫描的「变量名与函数名冲突」拒绝（顶层 let 覆盖顶层函数涉及声明顺序与函数提升，暂不支持）
+- 核对 emitCall 顺序：lookupVar → 重载分派(仅 envStack==1) → g.funcs → 特判/内置；局部作用域 envStack>1 且 lookupVar
+  命中同名局部变量，因此走 aotCall 变量，与解释器按当前作用域解析一致
+- 探针 fnshadow_probe.chpp 覆盖：函数内 let a=1 / let b=fn...、参数 b 遮蔽、for a in arr、catch (b)、
+  闭包内 let a、嵌套函数与顶层函数同名、参数传函数值调用 → 解释器与 AOT 输出逐行一致
+- 测试/示例：examples/aot_funcname_shadow_demo.chpp（32 行）、TestAOTParityFuncNameShadow
+- 清单：原 ❌ 行拆成「局部遮蔽函数名 ✅」+「顶层 let 与顶层函数同名 ❌」；AOT.md 新增遮蔽函数名行、更新不支持清单
+- CHANGELOG 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、嵌套函数重载、
+match 表达式边界、顶层 let 与顶层函数同名、错误堆栈帧等。
+
+---
+
 ## 2026-12-21（第二十一轮）AOT 功能对齐：函数隐式返回值
 
 **做了什么**
