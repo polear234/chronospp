@@ -1,4 +1,4 @@
-// process 模块（Windows 实现，平台文件由 chpp aot 生成；Linux 待移植）：
+// process 模块（Windows / Linux 实现，平台文件由 chpp aot 生成）：
 // 模块 Inspect/type、list() 形状（pid INTEGER / name STRING）、find 不存在进程返回 -1、各函数参数校验错误文案、无效 PID 的 OS 错误文案
 
 import "process"

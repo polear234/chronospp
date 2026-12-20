@@ -137,7 +137,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
     - 未捕获错误的行号与调用栈（ERROR: msg (line N) + at fn() line + error: runtime error）
   - 本地模块文件 import（相对/绝对 .chpp/.px、as 别名、嵌套 import）
   - 第三方包 import（~/.chronos/packages，支持 index.chpp / manifest.json / 子路径）
-  - process 模块（Windows 实现：find/list/maps/readBytes/writeBytes/readInt/writeInt/readFloat/writeFloat/scanInt；Linux 版待移植）
+  - process 模块（Windows / Linux 实现：find/list/maps/readBytes/writeBytes/readInt/writeInt/readFloat/writeFloat/scanInt）
   - 不支持：import ffi 模块、任务内非 sleep 阻塞内建让出 GIL、UI 回调宿主触发等
 
 选项：

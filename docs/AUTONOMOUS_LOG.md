@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-21（第三十七轮）AOT 功能对齐：process 模块（Linux 实现）
+
+**做了什么**
+
+- 读 interpreter/builtin_process.go（448 行）：find/list 读 /proc/<pid>/comm；maps 解析 /proc/pid/maps；
+  readBytes/writeBytes 走 /proc/pid/mem，失败回退 process_vm_readv/writev 系统调用（架构号 amd64/arm64/386/arm）；
+  readInt/writeInt/readFloat/writeFloat 小端；scanInt 扫 rw 映射 1MB 分块（>64MB 跳过，上限 10001 条）
+- 重写 aot_process_linux.txt（linux&&!js）为完整 Linux 实现，全部 object 类型换 AOT 运行时类型，newError → aotFail；
+  地址指针转换用从解释器移植的 unsafe.Slice+unsafe.Add 写法；aotProcInt 对齐 toInt（含 string ParseInt base 0）；
+  同时把 Windows 侧 aotProcInt 从 Sscanf 改为 ParseInt base 0 并补 strconv import
+- 测试：TestAOTParityProcessModuleWindows → TestAOTParityProcessModule（windows/linux 运行，其它跳过）；
+  示例注释更新为 Windows/Linux；本机 Windows 运行通过；Linux 产物做 GOOS=linux 交叉编译检查（见下）
+- 文档：AOT_PARITY 两行（Windows ✅ / Linux 🚧→✅）、AOT.md 模块列表与不支持项、usage、CHANGELOG/LOG 同步
+
+**验证**
+
+- 本地 Windows：go build / go vet / go test ./...（含新的 TestAOTParityProcessModule）/ wasm 构建全绿
+- Linux：用生成的 main.go + aot_process_linux.go 做 GOOS=linux GOARCH=amd64 go build 编译检查
+
+**下轮继续**
+
+剩余：ffi 模块、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发。
+
+---
+
 ## 2026-12-21（第三十六轮）AOT 功能对齐：process 模块（Windows 实现）
 
 **做了什么**

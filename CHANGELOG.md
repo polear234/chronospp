@@ -1,5 +1,22 @@
 # 更新日志
 
+## 未发布 —— AOT 第 35 轮：process 模块（Linux 实现）
+
+- `aot_process_linux.txt` 从 `interpreter/builtin_process.go` 完整移植（`//go:build linux && !js`）：
+  - `find`/`list`：遍历 `/proc/<pid>/comm`（find 小写包含匹配，找不到 -1；list 返回 [{pid INTEGER, name STRING}]）
+  - `maps`：解析 `/proc/pid/maps` → [{start, end, size, perms, path}]；非整数 PID 报 `process.maps 的 PID 要是整数`
+  - `readBytes`：pid/addr < 0 或 size <= 0 或 >65536 → `process.readBytes 参数无效`；`/proc/pid/mem` ReadAt，失败回退
+    `process_vm_readv` 系统调用（amd64=310/arm64=270/386=347/arm=376，错误 `读取失败（需要 root 或 ptrace 权限）: errno`）
+  - `writeBytes`：`/proc/pid/mem` WriteAt，失败回退 `process_vm_writev`（311/271/348/377）；返回写入字节数
+  - `readInt`/`writeInt`/`readFloat`/`writeFloat`：小端 int32 / float32（math.Float32frombits/bits）
+  - `scanInt`：只扫 `/proc/pid/maps` 中 `rw` 前缀区，1MB 分块读，结果 [{addr, value}]，上限 >10000 返回；映射读取失败报
+    `scanInt: 无法读取内存映射: ...`；地址指针转换对齐 `addrToPtr`（unsafe.Slice + unsafe.Add）
+  - 错误文案/参数校验对齐解释器 Linux 实现；`aotProcInt` 对齐 `toInt`（string 用 ParseInt base 0）——Windows 侧同步修正
+- 平台文件占位替换为真实 Linux 实现；`TestAOTParityProcessModuleWindows` 更名为 `TestAOTParityProcessModule`
+  （Windows/Linux 运行，其它平台跳过）；示例 `examples/aot_process_cases/main.chpp` 在 Windows/Linux 均可对比
+- 文档：AOT_PARITY process Linux 行 → ✅；AOT.md 模块列表/不支持项更新（仅剩 ffi）；usage、LOG 同步
+- 本机 Windows 验证通过；Linux 端仅做交叉编译检查（无法在本机运行 Linux 测试）
+
 ## 未发布 —— AOT 第 34 轮：process 模块（Windows 实现）
 
 - AOT 生成 process 模块（Windows 完整实现，从 `interpreter/builtin_process_win.go` 移植）：

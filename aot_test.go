@@ -319,12 +319,12 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
-// TestAOTParityProcessModuleWindows 对比 process 模块（Windows 实现）：模块 Inspect/type、list 形状、
-// find 缺失进程 -1、各函数参数校验错误文案、无效 PID 的 OpenProcess 错误文案。
-// 仅 Windows 运行（Linux 版 process 模块尚未移植，平台文件当前为占位错误）。
-func TestAOTParityProcessModuleWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("process 模块 AOT 实现目前仅 Windows（Linux 待移植）")
+// TestAOTParityProcessModule 对比 process 模块（Windows 与 Linux 实现）：模块 Inspect/type、list 形状、
+// find 缺失进程 -1、各函数参数校验错误文案、无效 PID 的打开进程/内存映射错误文案。
+// 其它平台（解释器本身不支持 process）跳过。
+func TestAOTParityProcessModule(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("process 模块仅 Windows/Linux 有实现")
 	}
 	aotCompareScript(t, filepath.Join("examples", "aot_process_cases", "main.chpp"))
 }

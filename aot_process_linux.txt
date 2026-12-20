@@ -2,24 +2,392 @@
 
 package main
 
-// Linux 版 process 模块尚未移植（下轮实现）；当前对齐 interpreter 其它系统的「暂不支持当前系统」错误文案。
+// AOT 生成的 process 模块（Linux 实现，从 interpreter/builtin_process.go 移植）。
 
-var aotProcessUnavailableNames = []string{"find", "list", "maps", "readBytes", "writeBytes", "readInt", "writeInt", "readFloat", "writeFloat", "scanInt"}
+import (
+	"fmt"
+	"math"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"unsafe"
+)
 
-func aotProcessModuleLinuxPendingImpl() *aotModule {
-	members := map[string]any{}
-	for _, n := range aotProcessUnavailableNames {
-		name := n
-		members[name] = func(args ...any) any {
-			aotFail("process." + name + " 暂不支持当前系统")
+func init() { aotProcessModuleFactory = aotProcessModuleLinuxImpl }
+
+// aotProcInt 对齐解释器 toInt：int/float/string（按 0 进制解析字符串）→ int64，其它 0。
+func aotProcInt(v any) int64 {
+	switch x := v.(type) {
+	case int64:
+		return x
+	case float64:
+		return int64(x)
+	case string:
+		if n, err := strconv.ParseInt(strings.TrimSpace(x), 0, 64); err == nil {
+			return int64(n)
+		}
+		return 0
+	}
+	return 0
+}
+
+func aotProcReadProcessMemory(pid int, addr uintptr, size int) ([]byte, error) {
+	f, err := os.OpenFile(fmt.Sprintf("/proc/%d/mem", pid), os.O_RDONLY, 0)
+	if err == nil {
+		defer f.Close()
+		buf := make([]byte, size)
+		if _, err := f.ReadAt(buf, int64(addr)); err == nil {
+			return buf, nil
+		}
+	}
+	var sysReadv uintptr
+	switch runtime.GOARCH {
+	case "amd64":
+		sysReadv = 310
+	case "arm64":
+		sysReadv = 270
+	case "386":
+		sysReadv = 347
+	case "arm":
+		sysReadv = 376
+	default:
+		return nil, fmt.Errorf("读取失败（不支持的架构 %s）", runtime.GOARCH)
+	}
+	local := make([]byte, size)
+	localIov := syscall.Iovec{Base: &local[0], Len: uint64(size)}
+	remoteIov := syscall.Iovec{Base: aotProcAddrToPtr(addr), Len: uint64(size)}
+	_, _, errno := syscall.Syscall6(
+		sysReadv,
+		uintptr(pid),
+		uintptr(unsafe.Pointer(&localIov)), 1,
+		uintptr(unsafe.Pointer(&remoteIov)), 1,
+		0,
+	)
+	if errno != 0 {
+		return nil, fmt.Errorf("读取失败（需要 root 或 ptrace 权限）: %v", errno)
+	}
+	return local, nil
+}
+
+func aotProcWriteProcessMemory(pid int, addr uintptr, data []byte) error {
+	f, err := os.OpenFile(fmt.Sprintf("/proc/%d/mem", pid), os.O_WRONLY, 0)
+	if err == nil {
+		defer f.Close()
+		if _, err := f.WriteAt(data, int64(addr)); err == nil {
 			return nil
 		}
 	}
-	return aotNewModule("process", members)
+	var sysWritev uintptr
+	switch runtime.GOARCH {
+	case "amd64":
+		sysWritev = 311
+	case "arm64":
+		sysWritev = 271
+	case "386":
+		sysWritev = 348
+	case "arm":
+		sysWritev = 377
+	default:
+		return fmt.Errorf("写入失败（不支持的架构 %s）", runtime.GOARCH)
+	}
+	localIov := syscall.Iovec{Base: &data[0], Len: uint64(len(data))}
+	remoteIov := syscall.Iovec{Base: aotProcAddrToPtr(addr), Len: uint64(len(data))}
+	_, _, errno := syscall.Syscall6(
+		sysWritev,
+		uintptr(pid),
+		uintptr(unsafe.Pointer(&localIov)), 1,
+		uintptr(unsafe.Pointer(&remoteIov)), 1,
+		0,
+	)
+	if errno != 0 {
+		return fmt.Errorf("写入失败（需要 root 或 ptrace 权限）: %v", errno)
+	}
+	return nil
 }
 
-func init() {
-	if aotProcessModuleFactory == nil {
-		aotProcessModuleFactory = aotProcessModuleLinuxPendingImpl
+// aotProcAddrToPtr 把整数地址转成字节指针（对齐 interpreter addrToPtr，用 unsafe.Slice 绕过 vet 警告）。
+func aotProcAddrToPtr(addr uintptr) *byte {
+	if addr == 0 {
+		return nil
 	}
+	s := unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(nil), addr)), 1)
+	return &s[0]
+}
+
+// aotProcScanMemory 遍历可写内存区执行扫描（对齐 interpreter scanMemory）。
+func aotProcScanMemory(pid int, target int32) *aotArray {
+	mapsPath := fmt.Sprintf("/proc/%d/maps", pid)
+	data, err := os.ReadFile(mapsPath)
+	if err != nil {
+		aotFail(fmt.Sprintf("scanInt: 无法读取内存映射: %v", err))
+	}
+	results := []any{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		perms := fields[1]
+		if !strings.HasPrefix(perms, "rw") {
+			continue
+		}
+		addrs := strings.Split(fields[0], "-")
+		if len(addrs) != 2 {
+			continue
+		}
+		start, err1 := strconv.ParseInt(addrs[0], 16, 64)
+		end, err2 := strconv.ParseInt(addrs[1], 16, 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		size := end - start
+		if size <= 0 || size > 64*1024*1024 {
+			continue
+		}
+		const chunk = 1024 * 1024
+		for off := int64(0); off < size; off += chunk {
+			readSize := int64(chunk)
+			if off+readSize > size {
+				readSize = size - off
+			}
+			buf, rerr := aotProcReadProcessMemory(pid, uintptr(start+off), int(readSize))
+			if rerr != nil {
+				continue
+			}
+			base := uintptr(start + off)
+			for i := 0; i+4 <= len(buf); i++ {
+				val := int32(uint32(buf[i]) | uint32(buf[i+1])<<8 | uint32(buf[i+2])<<16 | uint32(buf[i+3])<<24)
+				if val == target {
+					results = append(results, aotOsHash("addr", int64(base)+int64(i), "value", int64(val)))
+					if len(results) > 10000 {
+						return &aotArray{elems: results}
+					}
+				}
+			}
+		}
+	}
+	return &aotArray{elems: results}
+}
+
+func aotProcessModuleLinuxImpl() *aotModule {
+	members := map[string]any{}
+
+	// process.find(name) → PID，找不到返回 -1
+	members["find"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("process.find 需要进程名")
+		}
+		name := strings.ToLower(aotInspect(args[0]))
+		entries, err := os.ReadDir("/proc")
+		if err != nil {
+			aotFail(fmt.Sprintf("process.find: 无法读取 /proc: %v", err))
+		}
+		for _, e := range entries {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil {
+				continue
+			}
+			comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+			if err != nil {
+				continue
+			}
+			if strings.Contains(strings.ToLower(strings.TrimSpace(string(comm))), name) {
+				return int64(pid)
+			}
+		}
+		return int64(-1)
+	}
+
+	// process.list() → 数组 [{pid, name}, ...]
+	members["list"] = func(args ...any) any {
+		entries, err := os.ReadDir("/proc")
+		if err != nil {
+			aotFail(fmt.Sprintf("process.list: %v", err))
+		}
+		out := []any{}
+		for _, e := range entries {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil {
+				continue
+			}
+			comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+			if err != nil {
+				continue
+			}
+			out = append(out, aotOsHash("pid", int64(pid), "name", strings.TrimSpace(string(comm))))
+		}
+		return &aotArray{elems: out}
+	}
+
+	// process.maps(pid) → 数组 [{start, end, size, perms, path}, ...]
+	members["maps"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("process.maps 需要 PID")
+		}
+		pidv, ok := args[0].(int64)
+		if !ok {
+			aotFail("process.maps 的 PID 要是整数")
+		}
+		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pidv))
+		if err != nil {
+			aotFail(fmt.Sprintf("process.maps: %v", err))
+		}
+		out := []any{}
+		for _, line := range strings.Split(string(data), "\n") {
+			if line == "" {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			addrs := strings.Split(fields[0], "-")
+			if len(addrs) != 2 {
+				continue
+			}
+			start, err1 := strconv.ParseInt(addrs[0], 16, 64)
+			end, err2 := strconv.ParseInt(addrs[1], 16, 64)
+			if err1 != nil || err2 != nil {
+				continue
+			}
+			path := ""
+			if len(fields) >= 6 {
+				path = fields[5]
+			}
+			out = append(out, aotOsHash(
+				"start", start,
+				"end", end,
+				"size", end-start,
+				"perms", fields[1],
+				"path", path,
+			))
+		}
+		return &aotArray{elems: out}
+	}
+
+	// process.readBytes(pid, addr, size) → 字节数组
+	members["readBytes"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.readBytes 需要 PID、地址、长度")
+		}
+		pid := aotProcInt(args[0])
+		addr := aotProcInt(args[1])
+		size := aotProcInt(args[2])
+		if pid < 0 || addr < 0 || size <= 0 || size > 65536 {
+			aotFail("process.readBytes 参数无效")
+		}
+		data, err := aotProcReadProcessMemory(int(pid), uintptr(addr), int(size))
+		if err != nil {
+			aotFail(fmt.Sprintf("process.readBytes: %v", err))
+		}
+		elems := make([]any, len(data))
+		for i, b := range data {
+			elems[i] = int64(b)
+		}
+		return &aotArray{elems: elems}
+	}
+
+	// process.writeBytes(pid, addr, bytes) → 写入字节数
+	members["writeBytes"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.writeBytes 需要 PID、地址、字节数组")
+		}
+		pid := aotProcInt(args[0])
+		addr := aotProcInt(args[1])
+		arr, ok := args[2].(*aotArray)
+		if !ok {
+			aotFail("process.writeBytes 第三个参数要是字节数组")
+		}
+		data := make([]byte, len(arr.elems))
+		for i, e := range arr.elems {
+			data[i] = byte(aotProcInt(e))
+		}
+		if err := aotProcWriteProcessMemory(int(pid), uintptr(addr), data); err != nil {
+			aotFail(fmt.Sprintf("process.writeBytes: %v", err))
+		}
+		return int64(len(data))
+	}
+
+	// process.readInt(pid, addr) → int32（小端）
+	members["readInt"] = func(args ...any) any {
+		if len(args) < 2 {
+			aotFail("process.readInt 需要 PID 和地址")
+		}
+		pid := aotProcInt(args[0])
+		addr := aotProcInt(args[1])
+		data, err := aotProcReadProcessMemory(int(pid), uintptr(addr), 4)
+		if err != nil {
+			aotFail(fmt.Sprintf("process.readInt: %v", err))
+		}
+		val := int32(uint32(data[0]) | uint32(data[1])<<8 | uint32(data[2])<<16 | uint32(data[3])<<24)
+		return int64(val)
+	}
+
+	// process.writeInt(pid, addr, value)
+	members["writeInt"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.writeInt 需要 PID、地址、值")
+		}
+		pid := aotProcInt(args[0])
+		addr := aotProcInt(args[1])
+		val := int32(aotProcInt(args[2]))
+		data := []byte{byte(val), byte(val >> 8), byte(val >> 16), byte(val >> 24)}
+		if err := aotProcWriteProcessMemory(int(pid), uintptr(addr), data); err != nil {
+			aotFail(fmt.Sprintf("process.writeInt: %v", err))
+		}
+		return nil
+	}
+
+	// process.readFloat(pid, addr) → float32
+	members["readFloat"] = func(args ...any) any {
+		if len(args) < 2 {
+			aotFail("process.readFloat 需要 PID 和地址")
+		}
+		pid := aotProcInt(args[0])
+		addr := aotProcInt(args[1])
+		data, err := aotProcReadProcessMemory(int(pid), uintptr(addr), 4)
+		if err != nil {
+			aotFail(fmt.Sprintf("process.readFloat: %v", err))
+		}
+		bits := uint32(data[0]) | uint32(data[1])<<8 | uint32(data[2])<<16 | uint32(data[3])<<24
+		return float64(math.Float32frombits(bits))
+	}
+
+	// process.writeFloat(pid, addr, value)
+	members["writeFloat"] = func(args ...any) any {
+		if len(args) < 3 {
+			aotFail("process.writeFloat 需要 PID、地址、值")
+		}
+		pid := aotProcInt(args[0])
+		addr := aotProcInt(args[1])
+		var f float64
+		if fl, ok := args[2].(float64); ok {
+			f = fl
+		} else {
+			f = float64(aotProcInt(args[2]))
+		}
+		bits := math.Float32bits(float32(f))
+		data := []byte{byte(bits), byte(bits >> 8), byte(bits >> 16), byte(bits >> 24)}
+		if err := aotProcWriteProcessMemory(int(pid), uintptr(addr), data); err != nil {
+			aotFail(fmt.Sprintf("process.writeFloat: %v", err))
+		}
+		return nil
+	}
+
+	// process.scanInt(pid, value) → 数组 [{addr, value}, ...]
+	members["scanInt"] = func(args ...any) any {
+		if len(args) < 2 {
+			aotFail("process.scanInt 需要 PID 和要查找的值")
+		}
+		pid := aotProcInt(args[0])
+		target := int32(aotProcInt(args[1]))
+		return aotProcScanMemory(int(pid), target)
+	}
+
+	return aotNewModule("process", members)
 }
