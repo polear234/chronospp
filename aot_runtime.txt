@@ -2713,6 +2713,10 @@ func aotBuiltinModule(name string) any {
 		return aotFsModule()
 	case "os":
 		return aotOsModule()
+	case "test":
+		return aotTestModule()
+	case "stream":
+		return aotStreamModule()
 	}
 	aotFail("cannot resolve import path: " + name)
 	return nil
@@ -3944,5 +3948,146 @@ func aotEnvRestoreMark(env *aotEnv, m *aotEnvMark) {
 // aotCallWrongArity 对齐 checkFunctionArgs 的参数个数错误（参数已按从左到右求值）。
 func aotCallWrongArity(args []any, name string, want int) any {
 	aotFail(fmt.Sprintf("%s 需要 %d 个参数，收到 %d 个", name, want, len(args)))
+	return nil
+}
+
+// ── test 模块与 assert 内置 / stream 模块 ─────────────────────────
+
+// 断言在 chpp test 上下文外（AOT 产物直接运行）行为对齐解释器 Assert：
+// 条件为真返回 nil，否则报错「断言失败: <msg>」。
+func aotBAssert(args ...any) any {
+	if len(args) < 1 || len(args) > 2 {
+		aotFail("assert 需要 1-2 个参数")
+	}
+	cond := aotLogicalTruthy(args[0])
+	msg := "断言失败"
+	if len(args) == 2 {
+		if s, ok := args[1].(string); ok {
+			msg = s
+		}
+	}
+	if !cond && msg == "断言失败" {
+		msg = fmt.Sprintf("期望为真，实际 %s", aotInspect(args[0]))
+	}
+	if !cond {
+		aotFail("断言失败: " + msg)
+	}
+	return nil
+}
+
+func aotBAssertEq(args ...any) any {
+	if len(args) < 2 || len(args) > 3 {
+		aotFail("assertEq 需要 2-3 个参数（实际值, 期望值[, 提示]）")
+	}
+	ok := aotObjectsEqual(args[0], args[1])
+	msg := fmt.Sprintf("期望 %s，实际 %s", aotInspect(args[1]), aotInspect(args[0]))
+	if len(args) == 3 {
+		if s, ok2 := args[2].(string); ok2 {
+			msg = s + "：" + msg
+		}
+	}
+	if !ok {
+		aotFail("断言失败: " + msg)
+	}
+	return nil
+}
+
+func aotBAssertThrows(args ...any) any {
+	if len(args) != 1 {
+		aotFail("assertThrows 需要 1 个参数（函数）")
+	}
+	fn, ok := args[0].(*aotClosure)
+	if !ok {
+		aotFail("assertThrows 的参数必须是函数")
+	}
+	thrown := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(aotThrown); ok {
+					thrown = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		fn.fn()
+	}()
+	if !thrown {
+		aotFail("断言失败: 期望抛出错误，但没有")
+	}
+	return nil
+}
+
+// aotTestModule：AOT 产物不在 chpp test 测试运行器上下文里，
+// test.run 只校验参数后跳过执行（对齐 runTestCase 的 activeTestState == nil 分支）。
+func aotTestModule() *aotModule {
+	return aotNewModule("test", map[string]any{
+		"run": func(args ...any) any {
+			if len(args) != 2 {
+				aotFail("test.run 需要 2 个参数（名称, 测试函数）")
+			}
+			if _, ok := args[0].(string); !ok {
+				aotFail("test.run 的第一个参数必须是测试名称（字符串）")
+			}
+			if _, ok := args[1].(*aotClosure); !ok {
+				aotFail("test.run 的第二个参数必须是函数")
+			}
+			return nil
+		},
+		"skip": func(args ...any) any { return nil },
+	})
+}
+
+// stream 模块：prints << / cout << / endl / flush 的数据流输出运算符。
+// 解释器通过 env 里是否绑定了 stream 模块来判断是否已导入；AOT 用运行时标志近似。
+var aotStreamReady bool
+
+func aotStreamModule() *aotModule {
+	aotStreamReady = true
+	return aotNewModule("stream", map[string]any{"__stream_loaded__": true})
+}
+
+func aotStreamCheck(op string) {
+	if !aotStreamReady {
+		aotFail(op + ` 需要先导入 stream 模块，在文件开头写 import "stream"`)
+	}
+}
+
+func aotStreamBadLeft(name string) any {
+	aotStreamCheck("prints <<")
+	aotFail("数据流输出请用 prints << 值，收到 " + name + " <<")
+	return nil
+}
+
+func aotStreamBadForm() any {
+	aotStreamCheck("prints <<")
+	aotFail("数据流输出要写成 prints << 值")
+	return nil
+}
+
+func aotStreamPrint(v any) any {
+	aotStreamCheck("prints <<")
+	fmt.Fprint(os.Stdout, aotInspect(v))
+	return nil
+}
+
+func aotStreamPrintEndl() any {
+	aotStreamCheck("prints <<")
+	fmt.Fprint(os.Stdout, "\n")
+	return nil
+}
+
+func aotStreamFlush() any {
+	aotStreamCheck("prints <<")
+	if f, ok := any(os.Stdout).(interface{ Sync() error }); ok {
+		f.Sync()
+	}
+	return nil
+}
+
+func aotStreamSeq(a, b any) any {
+	_ = a
+	_ = b
 	return nil
 }

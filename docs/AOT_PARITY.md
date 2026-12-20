@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 9 轮：函数参数类型标注 / 泛型函数 / transaction / 参数个数运行时错误）
+最后更新：2026-12-20（AOT 第 10 轮：stream 输出运算符 / test 模块 / assert 内置）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -28,7 +28,8 @@
 | 算术 `+ - * / % **` | ✅ | 语义对齐（int/float/string/bool 混合规则） |
 | 比较 `< <= > >= == !=` | ✅ | |
 | 逻辑 `&& \|\| and or !`、一元 `-` | ✅ | 不短路、真值规则对齐解释器 |
-| 流运算符 `<<` / 输入 `>>` | ❌ | stream 模块未接入 |
+| 流运算符 `<<`（`prints <<` / `cout <<`，链式、`endl`、`flush`，需先 `import "stream"`；未导入/左操作数非法/形式错误的文案对齐） | ✅ | `TestAOTParityTestStream` |
+| 流运算符 `>>`（`inputs >> 变量`，需要变量类型信息） | ❌ | 编译期报错「AOT 暂不支持 inputs >>」 |
 | 运算符重载 | ❌ | |
 | `if/else if/else` | ✅ | |
 | `while` | ✅ | 循环 `else` ❌（见下） |
@@ -86,7 +87,8 @@
 | `sort(arr)` 单参数（数字升序，其它按 Inspect 字符串比较） | ✅ `TestAOTParityBuiltinsSlicesLoops` |
 | `sort(arr, cmp)` 比较器 | ✅ `TestAOTParityClosures` |
 | `map` `filter` `forEach` `reduce` `find`（全局函数形式，evalCall 特判） | ✅ `TestAOTParityClosures` |
-| `prints`（无换行输出，evalCall 特判） | ❌ |
+| `assert` / `assertEq` / `assertThrows` 内置（断言失败报错、可被 catch，文案对齐） | ✅ | `TestAOTParityTestStream` |
+| `prints(...)` 函数调用形式（仅 `start()` 任务输出缓冲内有效） | ❌ | 依赖 start/close 并发 |
 | `withSnapshot` `mark` `restore` `diff` `Timeline`（evalCall 特判） | ✅ `TestAOTParityTimeTravel` |
 | `start` `close`（evalCall 特判） | ❌ |
 | 其他内置（以 interpreter/builtins.go 为准） | ✅ 全部覆盖（builtins.go 30 个全局内置已全支持） |
@@ -113,9 +115,9 @@
 | `os`（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/getenv/setenv/cwd/chdir/run/exec） | ✅ | `TestAOTParityModules` |
 | `math`（sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt + PI/E/inf） | ✅ | `TestAOTParityModules` |
 | `requests` | ❌ | |
-| `stream` | ❌ | 含 `<<` / `>>` |
+| `stream`（模块占位 `__stream_loaded__` + `prints <<` / `cout <<` / `endl` / `flush`；`inputs >>` ❌） | 🚧 | `TestAOTParityTestStream` |
 | `process` | ❌ | |
-| `test` | ❌ | |
+| `test`（`test.run(name, fn)` 校验参数后跳过执行、`test.skip(name)` 返回 nil；AOT 产物不在 chpp test 运行器上下文里，`chpp test` 是 CLI 能力） | ✅ | `TestAOTParityTestStream` |
 | `ui` | ❌ | |
 | `server` | ❌ | |
 | `ffi` | ❌ | 本身也依赖运行时 |
@@ -132,7 +134,7 @@
 
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
-3. 其它边界语义（重载、函数隐式返回、`prints`、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）。
+3. 其它边界语义（重载、函数隐式返回、`inputs >>`、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

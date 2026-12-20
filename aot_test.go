@@ -299,3 +299,9 @@ func TestAOTParityClasses(t *testing.T) {
 func TestAOTParityTypedTransaction(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_typed_transaction_demo.chpp"))
 }
+
+// TestAOTParityTestStream 对比 stream 模块（prints << / cout << / endl / flush）、
+// test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
+func TestAOTParityTestStream(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}

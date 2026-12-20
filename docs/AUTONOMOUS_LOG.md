@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-20（第十二轮）AOT 功能对齐：stream 输出运算符 / test 模块 / assert 内置
+
+**做了什么**
+
+- 运行时（aot_runtime.txt）：
+  - `aotStreamReady` 标志 + `aotStreamModule()`（含 `__stream_loaded__`）+ `aotStreamCheck/aotStreamBadLeft/aotStreamBadForm/
+    aotStreamPrint/aotStreamPrintEndl/aotStreamFlush/aotStreamSeq`，输出用 fmt.Fprint(os.Stdout, aotInspect(v))
+  - `aotTestModule()`：test.run 校验参数（2 个、名称字符串、函数）后返回 nil；test.skip 返回 nil
+  - `aotBAssert/aotBAssertEq/aotBAssertThrows` 对齐 builtin_testing.go 断言语义（错误文案「断言失败: …」、assertThrows 捕获 aotThrown）
+  - aotBuiltinModule 增加 test / stream
+- 生成器（aot.go）：
+  - `emitStreamExpr`：InfixExpression `<<`/`>>` 拦截；`prints <<`/`cout <<`/链式/endl/flush；`>>` 编译期拒绝
+  - aotBuiltinHelpers 增加 assert / assertEq / assertThrows（值形式自动获得 BUILTIN 闭包）；aotImportSupported 增加 test/stream
+  - usage 文案更新
+- 测试/示例：`examples/aot_test_stream_demo.chpp`（20 行）、`TestAOTParityTestStream`
+- 文档：AOT.md（清理过时的「不支持」清单，现已只列真正缺口）/ AOT_PARITY.md / CHANGELOG 同步
+
+**验证**
+
+- 在 workspace 本地 Go 环境（TEMP/TMP/GOCACHE/GOPATH/GOTMPDIR 指向 workspace\.aot-tmp）下 build/vet/test 全绿
+- stream_probe.chpp 解释器与 AOT 输出逐行一致；noimp / badleft / badform 三个错误场景也逐一对比一致
+
+**下轮继续**
+
+剩余：模块 requests/process/ui/server/ffi 与 export/本地模块文件、start/close、inputs >>、prints(...) 调用、重载、
+函数返回类型标注、match 表达式边界、变量遮蔽内置名、表达式位置命名函数等。
+
+---
+
 ## 2026-12-20（第十一轮）AOT 功能对齐：函数参数类型标注 / 泛型函数 / transaction
 
 **做了什么**

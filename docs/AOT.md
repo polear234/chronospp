@@ -32,23 +32,21 @@ chpp aot --help
 | 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；参数类型标注（`fn f(int a, string s)`：调用时隐式转换 + 类型检查，失败可被 catch，文案对齐 `checkFunctionArgs`）、泛型函数 `fn id<T>(x)`（解释器忽略类型参数，AOT 同样忽略）、参数个数错误为运行时错误（参数先求值）；函数返回类型标注 / 重载 ❌ |
 | 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）、高阶方法 `map/filter/forEach/reduce/find`（方法形式与全局函数形式）；切片表达式已支持（见上） |
 | 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
-| 内置 | **全部全局内置（2026-12-19 补齐）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`withSnapshot`/`mark`/`restore`/`diff`/`Timeline`；`prints`/`start`/`close` ❌ |
+| 内置 | **全部全局内置（2026-12-19 补齐；含 `assert` / `assertEq` / `assertThrows`）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`withSnapshot`/`mark`/`restore`/`diff`/`Timeline`；`prints`/`start`/`close` ❌ |
 | 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等）、数组高阶方法、traveller 方法（`rollback/history/at/changes/step/reset`）、`Timeline.commit/undo`；UI/FFI 方法 ❌ |
 | 时间旅行 | `x.rollback()`（traveller 走自身历史，普通变量走环境历史）、`x.step/history/changes/current/value` 属性、`mark/restore/diff`、`withSnapshot(targets, callback)`、`Timeline(target)` |
 | 类 / 接口 | `class Name [extends Super] [implements I1, I2] { methods; props = expr }`（方法可写 `fn m(...)` 或 `m(...)`）、`interface Name { fn m(...) }`、`new C(args)` / `new C<T>(args)` / 直接 `C(args)` 构造、继承链方法查找与 `super.m(...)`/`super.prop`、`this`（含嵌套闭包捕获）、字段读写与复合赋值、绑定方法值 `obj.m`、未绑定 `C.m`、方法参数类型提示（隐式转换；实例调用不检查个数/类型，`C.m` 与 `new` 路径对齐解释器）、方法 `else` 分支、泛型类特化（类型实参替换参数类型提示，init 参数类型推断字段类型）、implements 检查、继承环检测；接口/类/实例/方法 `type()` 与 Inspect 对齐 |
 | 事务 | `transaction { ... }`：进入前记录当前 env 变量值快照（不含历史栈），体内抛错（`throw` / 运行时错误）时恢复快照并继续向上传播；`return`/`break`/`continue` 控制流穿透事务而不回滚（对齐 `evalTransactionStatement`） |
-| 模块 import | **`import "json"` / `"crypto"` / `"math"` / `"fs"` / `"os"`（支持 `as` 别名）**：模块值 type=MODULE、`<module 名>`；成员调用与属性读取、常量（如 `math.PI`、`math.inf`）；`json.parse/stringify/pretty/valid`、`crypto.md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/hexEncode/hexDecode/randomBytes`、`math` 全套 + PI/E/inf、`fs` 全套、`os` 全套（含 `os.run`/`os.exec`）；只解析内置模块，不读取本地 `.chpp` 模块文件 |
+| 模块 import | **`import "json"` / `"crypto"` / `"math"` / `"fs"` / `"os"` / `"test"` / `"stream"`（支持 `as` 别名）**：模块值 type=MODULE、`<module 名>`；成员调用与属性读取、常量（如 `math.PI`、`math.inf`）；`json.parse/stringify/pretty/valid`、`crypto.md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/hexEncode/hexDecode/randomBytes`、`math` 全套 + PI/E/inf、`fs` 全套、`os` 全套（含 `os.run`/`os.exec`）、`test.run/test.skip`（校验参数后跳过，AOT 产物不在 chpp test 上下文）、`stream`（`prints <<` / `cout <<` / `endl` / `flush`；`inputs >>` ❌）；只解析内置模块，不读取本地 `.chpp` 模块文件 |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
 
 **不支持**（编译期报错）：
 
-- `import` / 模块 / `export`
-- 类、接口、`new`、`this`、`super`、属性访问、实例方法调用
-- 重载、函数返回类型标注、表达式位置的命名函数
-- `transaction`
+- `export` / 本地模块文件（AOT 只解析内置模块）
+- `import` 其余模块：`requests` `process` `ui` `server` `ffi`；`inputs >>`（需要变量类型信息）；`prints(...)` 调用形式（仅 `start()` 任务输出缓冲内有效）
+- `start()` / `close()` 并发与取消
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
-- `start()` / `close()` 并发与取消、`prints <<` / `inputs >>` 流运算符（需要 `import "stream"`）
-- `export` / 本地模块文件 / `import` 其余模块（`requests` `process` `stream` `test` `ui` `server` `ffi`）/ UI / FFI（尚未实现）
+- 重载、函数返回类型标注、表达式位置的命名函数
 - `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
 - 变量/参数与内置函数同名（解释器允许遮蔽，AOT 编译期拒绝）
 

@@ -27,8 +27,11 @@ var aotRuntimeSrc string
 
 // aotBuiltinHelpers 内置函数名 → 生成代码里调用的运行时函数名。
 var aotBuiltinHelpers = map[string]string{
-	"print":   "aotBPrint",
-	"println": "aotBPrint",
+	"print":        "aotBPrint",
+	"println":      "aotBPrint",
+	"assert":       "aotBAssert",
+	"assertEq":     "aotBAssertEq",
+	"assertThrows": "aotBAssertThrows",
 	"str":     "aotBStr",
 	"string":  "aotBStr",
 	"int":     "aotBInt",
@@ -107,7 +110,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
   - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示
   - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
-  - 不支持：import 其余模块（requests/process/stream/test/ui/server/ffi）与本地模块文件、重载、start/close、prints、match 表达式分支里的 return/break/continue/let 等
+  - stream 模块的 prints << / cout << / endl / flush（需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置
+  - 不支持：import 其余模块（requests/process/ui/server/ffi）与本地模块文件、inputs >>、prints(...) 调用、重载、start/close、match 表达式分支里的 return/break/continue/let 等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -732,7 +736,7 @@ func aotImportBindName(is *ast.ImportStatement) string {
 // aotImportSupported AOT 目前支持的内置模块
 func aotImportSupported(name string) bool {
 	switch name {
-	case "json", "crypto", "math", "fs", "os":
+	case "json", "crypto", "math", "fs", "os", "test", "stream":
 		return true
 	}
 	return false
@@ -993,6 +997,49 @@ func (g *aotGen) emitStmts(stmts []ast.Statement, inFunc bool, topLevel bool) er
 		}
 	}
 	return nil
+}
+
+// emitStreamExpr 生成 stream 模块的数据流表达式：
+//   prints << x / cout << x / 链式 prints << a << b / endl / flush
+//   inputs >> name（AOT 暂不支持，需要变量类型信息）
+func (g *aotGen) emitStreamExpr(x *ast.InfixExpression) (string, error) {
+	if x.Operator == ">>" {
+		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 inputs >>（需要变量类型信息）"}
+	}
+	leftInner := ""
+	if id, ok := x.Left.(*ast.Identifier); ok {
+		if id.Value != "prints" && id.Value != "cout" {
+			return "aotStreamBadLeft(" + strconv.Quote(id.Value) + ")", nil
+		}
+	} else if inner, ok := x.Left.(*ast.InfixExpression); ok && inner.Operator == "<<" {
+		v, err := g.emitStreamExpr(inner)
+		if err != nil {
+			return "", err
+		}
+		leftInner = v
+	} else {
+		return "aotStreamBadForm()", nil
+	}
+	outExpr := ""
+	if id, ok := x.Right.(*ast.Identifier); ok {
+		switch id.Value {
+		case "endl":
+			outExpr = "aotStreamPrintEndl()"
+		case "flush":
+			outExpr = "aotStreamFlush()"
+		}
+	}
+	if outExpr == "" {
+		v, err := g.emitExpr(x.Right)
+		if err != nil {
+			return "", err
+		}
+		outExpr = "aotStreamPrint(" + v + ")"
+	}
+	if leftInner == "" {
+		return outExpr, nil
+	}
+	return "aotStreamSeq(" + leftInner + ", " + outExpr + ")", nil
 }
 
 // emitInterfaceLiteral 生成接口值创建表达式并绑定到 env。
@@ -2278,6 +2325,9 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		}
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持的前缀运算符: " + x.Operator}
 	case *ast.InfixExpression:
+		if x.Operator == "<<" || x.Operator == ">>" {
+			return g.emitStreamExpr(x)
+		}
 		return g.emitInfix(x)
 	case *ast.CallExpression:
 		return g.emitCall(x)

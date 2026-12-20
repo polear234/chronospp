@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— AOT 第 10 轮：stream 输出运算符 / test 模块 / assert 内置
+
+- `import "stream"` + `prints << x` / `cout << x`：链式输出、`endl`、`flush`，输出走 `aotInspect`；
+  未导入 stream / 左操作数不是 prints/cout / 非链式形式 / `inputs >>` 的错误文案对齐解释器
+  （`aotStreamBadLeft` / `aotStreamBadForm` / `aotStreamPrint` / `aotStreamPrintEndl` / `aotStreamFlush` / `aotStreamSeq`）；
+  `inputs >>` 编译期拒绝（需要变量类型信息）
+- `import "test"`：`test.run(name, fn)` 校验参数后跳过执行、`test.skip` 返回 nil（AOT 产物不在 chpp test 运行器上下文）；
+- 全局内置 `assert` / `assertEq` / `assertThrows`（之前在解释器 builtin_testing.go 的 init 里注册，AOT 缺失）：
+  `aotBAssert` / `aotBAssertEq` / `aotBAssertThrows`，断言失败报「断言失败: <msg>」可被 catch，文案对齐
+- 生成器：`emitStreamExpr`（InfixExpression `<<` 拦截）、`aotImportSupported` 增加 test/stream、builtin 表增加三个断言
+- 测试/示例：`examples/aot_test_stream_demo.chpp`、`TestAOTParityTestStream`
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 9 轮：函数参数类型标注 / 泛型函数 / transaction / 参数个数运行时错误
 
 - 函数/闭包参数类型标注：`fn f(int a, string s)` / `fn(string s){...}` 入口做隐式转换 + 类型检查

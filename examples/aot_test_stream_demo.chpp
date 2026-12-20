@@ -1,0 +1,21 @@
+// stream 模块（prints << / cout << / endl / flush）、test 模块（test.run / test.skip，AOT 产物直接运行时跳过）、
+// assert / assertEq / assertThrows 内置演示（AOT 与解释器输出一致）
+
+import "stream"
+prints << "hello" << " " << 42 << endl
+cout << "line2" << endl << "done" << flush
+prints << nil << endl
+import "test"
+print(type(test), type(stream))
+test.run("skipped?", fn() { print("should not run") })
+test.skip("some")
+print(assert(true, "ok?"))
+assertEq(1 + 1, 2)
+try { assertEq("a", "b", "custom") } catch (e) { print("ae:", e) }
+try { assert(false) } catch (e) { print("a1:", e) }
+try { assert(0) } catch (e) { print("a2:", e) }
+assertThrows(fn() { throw "x" })
+assertThrows(fn() { assertEq(1, 2) })
+try { assertThrows(fn() { return 1 }) } catch (e) { print("at:", e) }
+try { assertThrows(1) } catch (e) { print("at2:", e) }
+print("end")
