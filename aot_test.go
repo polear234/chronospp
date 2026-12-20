@@ -310,6 +310,12 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityNestedOverloads 对比函数/闭包/方法体内嵌套命名函数重载：fn 与 C 风格语句、if 块内定义、
+// 精确/可隐式转换/any 分派、类型/函数值、递归、let 遮蔽调用。
+func TestAOTParityNestedOverloads(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_nested_overload_demo.chpp"))
+}
+
 // TestAOTParityCloseCancel 对比 close(fn) 取消运行中任务：while 任务被取消后返回 partial 结果、
 // close 返回 1/0、参数错误、任务 else 仍执行、sleep 任务并行（GIL 让出）。
 func TestAOTParityCloseCancel(t *testing.T) {

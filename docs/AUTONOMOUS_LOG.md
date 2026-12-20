@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-21（第二十五轮）AOT 功能对齐：嵌套函数重载
+
+**做了什么**
+
+- 探针 nested_ov_probe.chpp 先确认解释器语义：函数/闭包/方法体内 `fn pick(int a)` + `fn pick(string s)`
+  （含 C 风格 `int pick2(int a)`、if 块内定义、any 兜底、递归 store 绑定、type(pick) 为 FUNCTION）→ 期望输出
+- 运行时（aot_runtime.txt）：
+  - aotEnv 增加 overloads map；aotOverEntry{fn, hints}；aotEnvDefOverload（按签名登记、只在无普通绑定时写 store）；
+    aotEnvOverCall（精确 > 可隐式转换（排序确定）> 全 any > 普通绑定/identifier not found）
+- 生成器（aot.go）：
+  - aotGen.localOver 栈 + aotLocalOver{env, names}；genFunction/genClosureBody/genMethodBody 压栈弹栈；
+  - nestedOverNames/collectNestedOver：扫描直接语句里的带 TypeHint 命名函数语句（递归进 if/while/try/txn/match，不进 for 体与函数体）
+  - emitCall 在当前函数 env 命中局部重载名时生成 aotEnvOverCall(env, "name", args...)
+  - emitStmt 嵌套命名函数语句：typed → aotEnvDefOverload(env, name, sig, closure, []string{hints}, &goVar)
+- 探针覆盖 outer(pick int/string)、outer2(C 风格)、outer3(if flag 分支内调用 int/float)、outer4(any 兜底)、innerRec(递归阶乘)、
+  cl(闭包体重载)、Box.run(方法体重载)、shadow(let v = r(7)) → 解释器与 AOT 输出逐行一致
+- 测试/示例：examples/aot_nested_overload_demo.chpp（55 行）、TestAOTParityNestedOverloads
+- 明确限制：for 循环体与表达式位置的嵌套重载未覆盖（按普通绑定）
+- 清单：顶层重载行去掉“嵌套函数体内重载 ❌”注记；新增“嵌套函数重载 ✅”行；AOT.md 更新；CHANGELOG/LOG
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、match 表达式边界、顶层 let 与顶层函数同名、错误堆栈帧、
+任务内其它阻塞内建让出 GIL、for 体/表达式位置嵌套重载等。
+
+---
+
 ## 2026-12-21（第二十四轮）AOT 功能对齐：close() 取消 + start() GIL 协作式让出
 
 **做了什么**

@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— AOT 第 23 轮：嵌套函数重载
+
+- 支持函数/闭包/方法体内（以及同 env 的 if/while/try/block 内）带类型标注参数的命名函数语句重载，
+  对齐 `evalFunctionLiteral` 的 `DefineOverload` 与 `LookupOverload`：
+  - 运行时：`aotEnv.overloads map[string]map[string]*aotOverEntry`（`{fn, hints}`）；
+    `aotEnvDefOverload(env, name, sig, closure, hints, &storeVar)`：按签名登记（同签名后者覆盖），
+    只有名字还没有普通绑定时才写入 store（与解释器一致：后续重载不覆盖已存在绑定）；
+    `aotEnvOverCall(env, name, args...)`：精确类型 > 可隐式转换（定义层排序确定）> 全 any 签名 > 普通绑定，
+    都没有 → identifier not found
+  - 生成器：新增 `localOver []aotLocalOver{env, names}`（genFunction/genClosureBody/genMethodBody 压栈弹栈）；
+    `nestedOverNames/collectNestedOver` 递归收集函数体（进 if/while/try/transaction/match，不进 for 体与嵌套函数体）
+    中带类型标注的命名函数名；emitCall 在当前函数 env 命中这些名字时生成 `aotEnvOverCall(env, "name", args...)`；
+    emitStmt 的嵌套命名函数语句对带 TypeHint 的定义生成 `aotEnvDefOverload`（fn 与 C 风格语句都覆盖）
+- 测试/示例：`examples/aot_nested_overload_demo.chpp`、`TestAOTParityNestedOverloads`
+  （fn/C 风格、if 块内定义、精确/float 隐式转换/any、type(pick) 为 FUNCTION、函数内递归阶乘、闭包/方法体内重载、let 调用；解释器与 AOT 输出逐行一致）
+- 限制：for 循环体与表达式位置的嵌套重载未覆盖（aot 仍按普通绑定/单函数处理，未静默报错，清单注明）
+- 清单：原“嵌套函数体内重载 ❌”注记移除并新增嵌套函数重载 ✅ 行；AOT.md 新增行、不支持清单更新；CHANGELOG/LOG 同步
+
 ## 未发布 —— AOT 第 22 轮：close() 取消 + start() 的 GIL 协作式让出
 
 - `close(fn)` 支持（对齐 evalCloseCall）：参数个数不对 → `close() 需要一个函数参数`；参数不是函数 →

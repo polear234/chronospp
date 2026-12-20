@@ -114,12 +114,13 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、C 风格返回类型标注（aotFuncResultCheck：转换+检查，void/any，显式/隐式 return 全覆盖）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
   - stream 模块的 prints << / cout << / endl / flush / inputs >> 变量（按变量类型约束读一行输入；需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
   - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
+  - 嵌套函数重载：函数/闭包/方法体（含 if/while/try 块）内的带类型标注命名函数注册进当前 env 的 overloads 表并按签名分派
   - 遮蔽内置名：变量/参数/循环变量/catch 变量可与内置函数同名（标识符解析优先当前作用域变量）
   - 局部遮蔽用户函数名：函数内 let 局部 / 参数 / for 变量 / catch 变量 / 嵌套函数声明与顶层 fn 同名时按变量解析（顶层 let 同名仍拒绝）
   - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
-  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、嵌套函数重载、match 表达式分支里的 return/break/continue/let 等
+  - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue/let、for 循环体/表达式位置的嵌套重载等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -335,6 +336,14 @@ type aotGen struct {
 	overGo map[*ast.FunctionLiteral]string
 	// 函数名 → 重载分派函数 Go 名
 	overDisp map[string]string
+	// 当前正在生成的函数 env 的局部重载函数名（按函数嵌套栈）
+	localOver []aotLocalOver
+}
+
+// aotLocalOver 记录一个函数 env（envGo）里那些作为命名函数语句定义、带类型标注参数的重载名。
+type aotLocalOver struct {
+	env   string
+	names map[string]bool
 }
 
 // aotRetInfo 记录当前所在函数的返回类型标注，用于在 return 出口做检查/隐式转换。
@@ -1040,7 +1049,9 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
 	g.retStack = append(g.retStack, aotRetInfo{typ: fl.ReturnType, name: aotFuncMsgName(fl)})
+	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNames(fl)})
 	defer func() {
+		g.localOver = g.localOver[:len(g.localOver)-1]
 		g.retStack = g.retStack[:len(g.retStack)-1]
 		g.envStack = g.envStack[:len(g.envStack)-1]
 		g.popScope()
@@ -1168,7 +1179,9 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
 	g.retStack = append(g.retStack, aotRetInfo{typ: fl.ReturnType, name: aotFuncMsgName(fl)})
+	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNames(fl)})
 	defer func() {
+		g.localOver = g.localOver[:len(g.localOver)-1]
 		g.retStack = g.retStack[:len(g.retStack)-1]
 		g.envStack = g.envStack[:len(g.envStack)-1]
 		g.popScope()
@@ -1243,6 +1256,86 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	g.indent--
 	g.line("})")
 	return nil
+}
+
+// nestedOverNames 收集函数体（同一 env 作用域，递归进入 if/while/try/transaction/match 块，
+// 不进入 for 循环体与嵌套函数体）中带类型标注参数的命名函数语句的名字集合。
+func (g *aotGen) nestedOverNames(fl *ast.FunctionLiteral) map[string]bool {
+	names := map[string]bool{}
+	if fl == nil || fl.Body == nil {
+		return names
+	}
+	g.collectNestedOver(fl.Body.Statements, names)
+	return names
+}
+
+func (g *aotGen) collectNestedOver(stmts []ast.Statement, names map[string]bool) {
+	for _, st := range stmts {
+		switch s := st.(type) {
+		case *ast.ExpressionStatement:
+			if s.Expression == nil {
+				continue
+			}
+			if f, ok := s.Expression.(*ast.FunctionLiteral); ok {
+				if f.Name != "" {
+					typed := false
+					for _, p := range f.Parameters {
+						if p.TypeHint != "" {
+							typed = true
+							break
+						}
+					}
+					if typed {
+						names[f.Name] = true
+					}
+				}
+				continue
+			}
+			g.collectNestedOverExpr(s.Expression, names)
+		case *ast.TryStatement:
+			if s.Body != nil {
+				g.collectNestedOver(s.Body.Statements, names)
+			}
+			// catch 有独立 catchEnv，不并入当前 env
+			if s.FinallyBody != nil {
+				g.collectNestedOver(s.FinallyBody.Statements, names)
+			}
+		case *ast.TransactionStatement:
+			if s.Body != nil {
+				g.collectNestedOver(s.Body.Statements, names)
+			}
+		}
+	}
+}
+
+func (g *aotGen) collectNestedOverExpr(e ast.Expression, names map[string]bool) {
+	switch x := e.(type) {
+	case *ast.IfExpression:
+		if x.Consequence != nil {
+			g.collectNestedOver(x.Consequence.Statements, names)
+		}
+		if x.Alternative != nil {
+			g.collectNestedOver(x.Alternative.Statements, names)
+		}
+	case *ast.WhileExpression:
+		if x.Body != nil {
+			g.collectNestedOver(x.Body.Statements, names)
+		}
+		if x.Alternative != nil {
+			g.collectNestedOver(x.Alternative.Statements, names)
+		}
+	case *ast.MatchExpression:
+		for _, c := range x.Cases {
+			if c.Body != nil {
+				g.collectNestedOver(c.Body.Statements, names)
+			}
+		}
+		if x.Default != nil {
+			g.collectNestedOver(x.Default.Statements, names)
+		}
+	case *ast.AssignExpression:
+		g.collectNestedOverExpr(x.Value, names)
+	}
 }
 
 // emitOverloadDispatchers 生成每个重载函数名的 Go 分派函数：
@@ -1542,11 +1635,13 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 	g.pushScope()
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
+	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNames(fl)})
 	thisGo := g.newName("__this")
 	superGo := g.newName("__super")
 	g.thisStack = append(g.thisStack, thisGo)
 	g.superStack = append(g.superStack, superGo)
 	defer func() {
+		g.localOver = g.localOver[:len(g.localOver)-1]
 		g.thisStack = g.thisStack[:len(g.thisStack)-1]
 		g.superStack = g.superStack[:len(g.superStack)-1]
 		g.envStack = g.envStack[:len(g.envStack)-1]
@@ -1760,6 +1855,30 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 				closure, err := g.emitClosureExpr(fl)
 				if err != nil {
 					return err
+				}
+				typed := false
+				for _, p := range fl.Parameters {
+					if p.TypeHint != "" {
+						typed = true
+						break
+					}
+				}
+				if typed {
+					// 带类型标注参数的嵌套函数：注册进当前 env 的重载表；只有名字尚无绑定时才写普通绑定
+					sigParts := make([]string, len(fl.Parameters))
+					hintLits := make([]string, len(fl.Parameters))
+					for i, p := range fl.Parameters {
+						if p.TypeHint != "" {
+							sigParts[i] = p.TypeHint
+							hintLits[i] = strconv.Quote(p.TypeHint)
+						} else {
+							sigParts[i] = "any"
+							hintLits[i] = `"any"`
+						}
+					}
+					g.line("aotEnvDefOverload(%s, %q, %q, %s, []string{%s}, &%s)", g.currentEnv(), fl.Name, strings.Join(sigParts, ","), closure, strings.Join(hintLits, ", "), goVar)
+					g.line("_res = %s", goVar)
+					return nil
 				}
 				g.line("%s = %s", goVar, closure)
 				g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, goVar)
@@ -3023,6 +3142,16 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 		return "aotCall(" + callee + ", " + args + ")", nil
 	}
 	name := id.Value
+	if n := len(g.localOver); n > 0 {
+		lo := g.localOver[n-1]
+		if lo.names[name] && lo.env == g.currentEnv() {
+			// 当前函数 env 里有重载表：按运行时分派（精确 > 可隐式转换 > any > 普通绑定）
+			if args == "" {
+				return "aotEnvOverCall(" + lo.env + ", " + strconv.Quote(name) + ")", nil
+			}
+			return "aotEnvOverCall(" + lo.env + ", " + strconv.Quote(name) + ", " + args + ")", nil
+		}
+	}
 	if goVar, isVar := g.lookupVar(name); isVar {
 		// 变量里存的是函数值（闭包/内置值）
 		if args == "" {

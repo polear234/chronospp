@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 22 轮：close() 取消 + start() GIL 协作式让出）
+最后更新：2026-12-21（AOT 第 23 轮：嵌套函数重载）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -45,7 +45,8 @@
 | 类方法的参数类型提示（`fn m(int a)` / `fn init(T v)`，隐式转换；实例方法调用不检查个数/类型、`C.m` 调用检查，对齐解释器） | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp） |
 | 普通函数 / 闭包的参数类型标注（`fn f(int a, string s)`：隐式转换 + 类型检查，错误文案对齐 `checkFunctionArgs`；`C.m` 与函数直接调用检查，实例方法调用不检查） | ✅ | `TestAOTParityTypedTransaction` |
 | 函数返回类型标注、C 风格 typed 函数（`int add(int a, int b) { ... }`：返回出口 `aotFuncResultCheck` 隐式转换 + 类型检查，`void` 不允许非 nil 返回值，`any` 跳过检查；显式 return / try 内 return / 循环内 return / 末尾隐式返回值均覆盖，错误文案对齐 `applyFunction`） | ✅ | `TestAOTParityReturnTypes` |
-| 顶层函数重载（有类型标注参数的同名 `fn` 定义按签名登记，同签名后者覆盖；普通绑定 = 最后一次无类型标注定义，否则最早的有类型标注定义；顶层环境调用按「精确类型 > 可隐式转换（int→float 等）> 全 any 签名 > 普通绑定兜底」分派；函数/闭包/方法/for/catch 内部环境看不到重载表，走普通绑定并做参数隐式转换与检查，对齐解释器 `env.HasOverloads` 只查当前 env） | ✅ | `TestAOTParityFunctionOverloads`（嵌套/方法环境的重载不可见、普通绑定覆盖、错误文案均对比）；嵌套函数体内重载 ❌ |
+| 顶层函数重载（有类型标注参数的同名 `fn` 定义按签名登记，同签名后者覆盖；普通绑定 = 最后一次无类型标注定义，否则最早的有类型标注定义；顶层环境调用按「精确类型 > 可隐式转换（int→float 等）> 全 any 签名 > 普通绑定兜底」分派；函数/闭包/方法/for/catch 内部环境看不到重载表，走普通绑定并做参数隐式转换与检查，对齐解释器 `env.HasOverloads` 只查当前 env） | ✅ | `TestAOTParityFunctionOverloads`（嵌套/方法环境的重载不可见、普通绑定覆盖、错误文案均对比） |
+| 嵌套函数重载（函数/闭包/方法体内带类型标注参数的命名函数语句：注册进当前 env.overloads，同签名后者覆盖，普通绑定只在无绑定时写入；函数 env 内调用走 `aotEnvOverCall`：精确 > 可隐式转换 > 全 any > 普通绑定；支持 fn/C 风格语句与 if/while/try/block 内定义；for 循环体与表达式位置嵌套重载仍有限制） | ✅ | `TestAOTParityNestedOverloads` |
 | 泛型类（`class Box<T>`、`new Box<int>(5)`：参数类型提示替换、init 参数推断字段类型、错误文案） | ✅ | `TestAOTParityClasses` |
 | 泛型函数（`fn id<T>(x)`：解释器忽略 TypeParams，AOT 同样忽略） | ✅ | `TestAOTParityTypedTransaction` |
 | 函数参数个数不匹配（运行时错误，参数先求值，可被 catch） | ✅ | `TestAOTParityTypedTransaction` |
@@ -140,7 +141,7 @@
 
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
-3. 其它边界语义（match 表达式分支的逃逸控制流/let、嵌套函数重载、变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）。
+3. 其它边界语义（match 表达式分支的逃逸控制流/let、变量与用户函数同名等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

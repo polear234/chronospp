@@ -1,0 +1,57 @@
+// 嵌套函数重载：函数/闭包/方法体内带类型标注参数的命名函数语句（fn 与 C 风格均可，含 if 块内定义）
+// 注册进当前 env 的重载表、同签名后者覆盖、普通绑定只在无绑定时写入；调用按「精确 > 可隐式转换 > any > 普通绑定」分派；
+// 递归（store 绑定首个定义）与 let 变量遮蔽调用均与解释器一致
+
+fn outer() {
+    fn pick(int a) { return a * 10 }
+    fn pick(string s) { return "s:" + s }
+    return [pick(3), pick("x"), type(pick)]
+}
+print(outer())
+fn outer2() {
+    int pick2(int a) { return a + 1 }
+    string pick2(string s) { return "[" + s + "]" }
+    return [pick2(4), pick2("y")]
+}
+print(outer2())
+fn outer3(flag) {
+    fn q(int a) { return a + 100 }
+    fn q(float a) { return a - 0.5 }
+    if flag {
+        return [q(1), q(1.5)]
+    }
+    return [q(1.2), q(2)]
+}
+print(outer3(true), outer3(false))
+fn outer4() {
+    fn p(int x) { return "int:" + str(x) }
+    fn p(any x) { return "any:" + str(x) }
+    return [p(2), p("a"), p(2.5)]
+}
+print(outer4())
+fn innerRec() {
+    fn fact(int n) { if n <= 1 { return 1 }; return n * fact(n - 1) }
+    return fact(5)
+}
+print(innerRec())
+let cl = fn() {
+    fn k(int a) { return a + 1 }
+    fn k(string s) { return "C" + s }
+    return [k(1), k("z")]
+}
+print(cl())
+class Box {
+    fn run() {
+        fn k(int a) { return a + 2 }
+        fn k(string s) { return "M" + s }
+        return [k(1), k("z")]
+    }
+}
+print(new Box().run())
+fn shadow() {
+    fn r(int a) { return a }
+    fn r(string s) { return "R" + s }
+    let v = r(7)
+    return v
+}
+print(shadow())

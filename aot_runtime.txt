@@ -2403,8 +2403,9 @@ type aotEnv struct {
 	hist   map[string][]any
 	consts map[string]bool
 	types  map[string]string
-	out    *bytes.Buffer // start() 任务的输出缓冲（函数 env 创建时从当前任务上下文复制）
-	cancel *atomic.Bool  // start() 任务的取消标志（同上）
+	out       *bytes.Buffer // start() 任务的输出缓冲（函数 env 创建时从当前任务上下文复制）
+	cancel    *atomic.Bool  // start() 任务的取消标志（同上）
+	overloads map[string]map[string]*aotOverEntry
 }
 
 func aotNewEnv() *aotEnv {
@@ -5133,3 +5134,84 @@ func aotStartTime(args ...any) any {
 type aotCancelSignal struct{}
 
 func aotCanceledValue() any { return &aotCancelSignal{} }
+// ── 嵌套函数重载（函数体局部 env 的 overloads 表，对齐 Environment.DefineOverload/LookupOverload）──
+
+type aotOverEntry struct {
+	fn    *aotClosure
+	hints []string
+}
+
+// aotEnvDefOverload 对齐 evalFunctionLiteral 的带参数类型定义：注册进 env.overloads，
+// 只有名字还没有普通绑定时才写入 store（与解释器一致：后续重载不覆盖已存在绑定）。
+func aotEnvDefOverload(env *aotEnv, name, sig string, fnv any, hints []string, store *any) {
+	if env == nil {
+		return
+	}
+	c, _ := fnv.(*aotClosure)
+	if env.overloads == nil {
+		env.overloads = map[string]map[string]*aotOverEntry{}
+	}
+	if env.overloads[name] == nil {
+		env.overloads[name] = map[string]*aotOverEntry{}
+	}
+	env.overloads[name][sig] = &aotOverEntry{fn: c, hints: hints}
+	if _, exists := env.vars[name]; !exists && store != nil {
+		*store = fnv
+		env.vars[name] = store
+		delete(env.hist, name)
+	}
+}
+
+// aotEnvOverCall 在当前 env 有 name 的重载表时按「精确 > 可隐式转换 > 全 any」分派，
+// 没匹配上或没有重载表时调用普通绑定（env.vars[name]）；都没有则 identifier not found。
+func aotEnvOverCall(env *aotEnv, name string, args ...any) any {
+	if env != nil && env.overloads != nil {
+		if ov := env.overloads[name]; len(ov) > 0 {
+			exact := make([]string, len(args))
+			for i, a := range args {
+				exact[i] = aotOverArgName(a)
+			}
+			if e, ok := ov[strings.Join(exact, ",")]; ok && e != nil && e.fn != nil {
+				return aotCall(e.fn, args...)
+			}
+			keys := make([]string, 0, len(ov))
+			for k := range ov {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				e := ov[k]
+				if e == nil || e.fn == nil || len(e.hints) != len(args) {
+					continue
+				}
+				ok := true
+				for i, h := range e.hints {
+					if h == "" || h == "any" {
+						continue
+					}
+					if !aotOverCanConvert(args[i], h) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					return aotCall(e.fn, args...)
+				}
+			}
+			anySig := make([]string, len(args))
+			for i := range anySig {
+				anySig[i] = "any"
+			}
+			if e, ok := ov[strings.Join(anySig, ",")]; ok && e != nil && e.fn != nil {
+				return aotCall(e.fn, args...)
+			}
+		}
+	}
+	if env != nil {
+		if p, ok := env.vars[name]; ok && p != nil {
+			return aotCall(*p, args...)
+		}
+	}
+	aotFail("identifier not found: " + name)
+	return nil
+}
