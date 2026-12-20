@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— AOT 第 11 轮：requests 模块
+
+- `import "requests"`：`get(url, headers?)`、`post(url, data?, headers?)`（哈希→JSON 并设 `Content-Type: application/json`、
+  字符串原样、其他 `Inspect()`）、`put`/`delete`/`head`、`getJson(url)`、`download(url, path)`（写文件返回字节数）、`quote(s)`（URL 编码）
+- 响应哈希：`status`/`ok`/`text`/`url`/`headers`（键小写，多值 `, ` 连接）；默认 `User-Agent: Chronospp/1.0`；30s 超时；
+  错误文案对齐解释器（`requests 需要 URL`、`无效的 URL`、`请求失败`、`download: HTTP N` 等）
+- 生成器：`aotImportSupported` 加入 requests、`aotBuiltinModule` 加入 requests；生成 Go 源码 import 增加 `bytes`/`crypto/tls`/`io`/`net/http`/`net/url`
+- 运行时：`aotRequestsModule` / `aotJsonParseText`
+- 测试：`TestAOTParityRequests`（进程内 httptest 服务器覆盖 GET/quote/UA、POST 哈希/字符串、PUT/DELETE/HEAD、
+  getJson、二进制 download + os.readBinary、404、缺参、无效 URL）；`TestAOTRejectsUnsupported` 的 import 用例改为 process
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 10 轮：stream 输出运算符 / test 模块 / assert 内置
 
 - `import "stream"` + `prints << x` / `cout << x`：链式输出、`endl`、`flush`，输出走 `aotInspect`；

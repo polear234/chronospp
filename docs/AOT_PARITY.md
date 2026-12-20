@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 10 轮：stream 输出运算符 / test 模块 / assert 内置）
+最后更新：2026-12-20（AOT 第 11 轮：requests 模块）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -114,7 +114,7 @@
 | `fs`（read/write/append/exists/isDir/size/list/mkdir/remove/rename/join/base/dir/ext/abs） | ✅ | `TestAOTParityModules` |
 | `os`（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/getenv/setenv/cwd/chdir/run/exec） | ✅ | `TestAOTParityModules` |
 | `math`（sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt + PI/E/inf） | ✅ | `TestAOTParityModules` |
-| `requests` | ❌ | |
+| `requests`（`get`/`post`（哈希→JSON + Content-Type、字符串、自定义头）/`put`/`delete`/`head`/`getJson`/`download`（写文件返回字节数）/`quote`；响应哈希 status/ok/text/url/headers（小写键）；默认 UA `Chronospp/1.0`；30s 超时；`无关参数内建错误文案对齐`） | ✅ | `TestAOTParityRequests`（进程内 httptest 本地服务器，含 404 / 缺参 / 无效 URL / 二进制下载） |
 | `stream`（模块占位 `__stream_loaded__` + `prints <<` / `cout <<` / `endl` / `flush`；`inputs >>` ❌） | 🚧 | `TestAOTParityTestStream` |
 | `process` | ❌ | |
 | `test`（`test.run(name, fn)` 校验参数后跳过执行、`test.skip(name)` 返回 nil；AOT 产物不在 chpp test 运行器上下文里，`chpp test` 是 CLI 能力） | ✅ | `TestAOTParityTestStream` |
@@ -135,6 +135,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（重载、函数隐式返回、`inputs >>`、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

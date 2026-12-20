@@ -2717,6 +2717,8 @@ func aotBuiltinModule(name string) any {
 		return aotTestModule()
 	case "stream":
 		return aotStreamModule()
+	case "requests":
+		return aotRequestsModule()
 	}
 	aotFail("cannot resolve import path: " + name)
 	return nil
@@ -4090,4 +4092,188 @@ func aotStreamSeq(a, b any) any {
 	_ = a
 	_ = b
 	return nil
+}
+
+// ── requests 模块（对齐 builtin_requests.go）──────────────────────
+
+func aotJsonParseText(s string) any {
+	var v any
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		aotFail(fmt.Sprintf("JSON 解析失败: %v", err))
+	}
+	return aotGoToValue(v)
+}
+
+func aotRequestsModule() *aotModule {
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: false},
+		},
+	}
+	makeResponse := func(resp *http.Response, body []byte) any {
+		hdr := &aotHash{m: map[aotHashKey]aotHashPair{}}
+		for k, vals := range resp.Header {
+			lk := strings.ToLower(k)
+			hk, _ := aotHashKeyOf(lk)
+			hdr.m[hk] = aotHashPair{Key: lk, Value: strings.Join(vals, ", ")}
+		}
+		return aotOsHash(
+			"status", int64(resp.StatusCode),
+			"ok", resp.StatusCode >= 200 && resp.StatusCode < 300,
+			"text", string(body),
+			"url", resp.Request.URL.String(),
+			"headers", hdr,
+		)
+	}
+	extractHeaders := func(o any) map[string]string {
+		out := map[string]string{}
+		if h, ok := o.(*aotHash); ok {
+			for _, pair := range h.m {
+				out[aotInspect(pair.Key)] = aotInspect(pair.Value)
+			}
+		}
+		return out
+	}
+	doRequest := func(method, rawURL string, headers map[string]string, body io.Reader) any {
+		req, err := http.NewRequest(method, rawURL, body)
+		if err != nil {
+			aotFail(fmt.Sprintf("requests: 无效的 URL: %v", err))
+		}
+		if _, ok := headers["User-Agent"]; !ok {
+			req.Header.Set("User-Agent", "Chronospp/1.0")
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			aotFail(fmt.Sprintf("requests: 请求失败: %v", err))
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		if err != nil {
+			aotFail(fmt.Sprintf("requests: 读取响应失败: %v", err))
+		}
+		return makeResponse(resp, data)
+	}
+	members := map[string]any{}
+	members["get"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("requests.get 需要 URL")
+		}
+		headers := map[string]string{}
+		if len(args) > 1 {
+			headers = extractHeaders(args[1])
+		}
+		return doRequest("GET", aotInspect(args[0]), headers, nil)
+	}
+	members["post"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("requests.post 需要 URL")
+		}
+		u := aotInspect(args[0])
+		headers := map[string]string{}
+		var body io.Reader
+		if len(args) > 1 && args[1] != nil {
+			switch v := args[1].(type) {
+			case *aotHash:
+				m := map[string]any{}
+				for _, pair := range v.m {
+					m[aotInspect(pair.Key)] = aotObjectToGo(pair.Value)
+				}
+				b, err := json.Marshal(m)
+				if err != nil {
+					aotFail(fmt.Sprintf("requests.post: 序列化失败: %v", err))
+				}
+				body = bytes.NewReader(b)
+				headers["Content-Type"] = "application/json"
+			case string:
+				body = strings.NewReader(v)
+			default:
+				body = strings.NewReader(aotInspect(args[1]))
+			}
+		}
+		if len(args) > 2 {
+			for k, val := range extractHeaders(args[2]) {
+				headers[k] = val
+			}
+		}
+		return doRequest("POST", u, headers, body)
+	}
+	for _, method := range []string{"put", "delete", "head"} {
+		m := strings.ToUpper(method)
+		name := method
+		members[name] = func(args ...any) any {
+			if len(args) < 1 {
+				aotFail("requests." + name + " 需要 URL")
+			}
+			u := aotInspect(args[0])
+			headers := map[string]string{}
+			var body io.Reader
+			if len(args) > 1 && args[1] != nil && m != "HEAD" {
+				body = strings.NewReader(aotInspect(args[1]))
+			}
+			if len(args) > 2 {
+				for k, v := range extractHeaders(args[2]) {
+					headers[k] = v
+				}
+			}
+			return doRequest(m, u, headers, body)
+		}
+	}
+	members["getJson"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("requests.getJson 需要 URL")
+		}
+		u := aotInspect(args[0])
+		headers := map[string]string{"Accept": "application/json"}
+		resp := doRequest("GET", u, headers, nil)
+		h, ok := resp.(*aotHash)
+		if !ok {
+			aotFail("requests.getJson: 内部错误")
+		}
+		text := ""
+		if hk, ok := aotHashKeyOf("text"); ok {
+			if pair, found := h.m[hk]; found {
+				text = aotInspect(pair.Value)
+			}
+		}
+		return aotJsonParseText(text)
+	}
+	members["download"] = func(args ...any) any {
+		if len(args) < 2 {
+			aotFail("requests.download 需要 URL 和目标路径")
+		}
+		u := aotInspect(args[0])
+		path := aotInspect(args[1])
+		req, err := http.NewRequest("GET", u, nil)
+		if err != nil {
+			aotFail(fmt.Sprintf("requests.download: %v", err))
+		}
+		req.Header.Set("User-Agent", "Chronospp/1.0")
+		resp, err := client.Do(req)
+		if err != nil {
+			aotFail(fmt.Sprintf("requests.download: %v", err))
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			aotFail(fmt.Sprintf("requests.download: HTTP %d", resp.StatusCode))
+		}
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			aotFail(fmt.Sprintf("requests.download: %v", err))
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			aotFail(fmt.Sprintf("requests.download: %v", err))
+		}
+		return int64(len(data))
+	}
+	members["quote"] = func(args ...any) any {
+		if len(args) < 1 {
+			aotFail("requests.quote 需要字符串")
+		}
+		return url.QueryEscape(aotInspect(args[0]))
+	}
+	return aotNewModule("requests", members)
 }

@@ -2,6 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +38,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"命名函数作表达式值", "let f = fn g() { return 1 }", "命名函数"},
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"重载函数", "fn f() { return 1 }\nfn f(a) { return a }", "重载"},
-		{"import", `import "requests"`, "不支持"},
+		{"import", `import "process"`, "不支持"},
 		{"变量遮蔽内置", `let len = 1`, "内置"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
@@ -304,4 +309,95 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityRequests 对比 requests 模块：quote、get（默认 UA、响应哈希字段 headers/url/status/text）、
+// post（哈希→JSON+Content-Type、字符串、自定义头）、put/delete/head、getJson、download（二进制字节数+文件内容）、
+// 404 错误、参数缺失错误、无效 URL 错误。用进程内 httptest 服务器，不依赖外网。
+func TestAOTParityRequests(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprintf(w, "ua=%s|q=%s", r.Header.Get("User-Agent"), r.URL.Query().Get("q"))
+	})
+	mux.HandleFunc("/json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"a": 1, "b": []any{"x", true}})
+	})
+	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"method": r.Method, "body": string(b),
+			"ct": r.Header.Get("Content-Type"), "x": r.Header.Get("X-Test"),
+		})
+	})
+	mux.HandleFunc("/bin", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte{0, 1, 2, 3, 255})
+	})
+	mux.HandleFunc("/404", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	dlPath := filepath.ToSlash(filepath.Join(t.TempDir(), "dl.bin"))
+	dlBad := filepath.ToSlash(filepath.Join(t.TempDir(), "dl_bad.bin"))
+	tmpl := `import "requests"
+import "os"
+let base = "__BASE__"
+let r = requests.get(base + "/get?q=" + requests.quote("a b"))
+print(r["status"], r["ok"], r["url"], r["text"], type(r["headers"]))
+print(r["headers"]["content-type"])
+let p = requests.post(base + "/echo", {"k": 1}, {"X-Test": "yes"})
+print(p["status"], p["text"])
+let p2 = requests.post(base + "/echo", "raw body")
+print(p2["text"])
+let pu = requests.put(base + "/echo", "put-data", {"X-Test": "u"})
+print(pu["text"])
+let dlr = requests.delete(base + "/echo")
+print(dlr["status"], dlr["text"])
+let hd = requests.head(base + "/get")
+print(hd["status"], hd["text"] == "")
+let j = requests.getJson(base + "/json")
+print(type(j), j["a"], j["b"])
+print(requests.download(base + "/bin", "__DL__"))
+print(os.readBinary("__DL__"))
+os.remove("__DL__")
+try { requests.download(base + "/404", "__DLBAD__") } catch (e) { print("404:", e) }
+try { requests.get() } catch (e) { print("noarg:", e) }
+try { requests.get("http://[::1") } catch (e) { print("badurl:", e) }
+print(requests.quote("a b&c=d/中文"))
+`
+	script := strings.NewReplacer("__BASE__", srv.URL, "__DLBAD__", dlBad, "__DL__", dlPath).Replace(tmpl)
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "requests_probe.chpp")
+	if err := os.WriteFile(srcPath, []byte(script), 0o644); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v\nout=%s", err, interpOut.String())
+	}
+	outPath := filepath.Join(dir, "aot_out.exe")
+	var stdout, stderr bytes.Buffer
+	if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdAOT failed code=%d stderr=%s", code, stderr.String())
+	}
+	out, err := exec.Command(outPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run aot binary: %v\n%s", err, out)
+	}
+	if string(out) != interpOut.String() {
+		t.Errorf("AOT output differs from interpreter:\n--- interp ---\n%s\n--- aot ---\n%s", interpOut.String(), string(out))
+	}
+	if !strings.Contains(interpOut.String(), "uint8array") && !strings.Contains(interpOut.String(), "0, 1, 2, 3, 255") {
+		t.Errorf("download/readBinary verification missing in output:\n%s", interpOut.String())
+	}
 }

@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-20（第十三轮）AOT 功能对齐：requests 模块
+
+**做了什么**
+
+- 运行时 `aotRequestsModule()`（aot_runtime.txt）逐函数对齐 interpreter/builtin_requests.go：
+  - get(url, headers?) / post(url, data?, headers?)（哈希→ JSON map + Content-Type: application/json、字符串原样、
+    其他 Inspect）/ put/delete/head（HEAD 忽略 body）/ getJson（Accept: application/json + 解析 text）/ download（非 200 报错、
+    写文件、返回字节数）/ quote（url.QueryEscape）
+  - 响应哈希 status/ok/text/url/headers（键小写、多值 ", " 连接）；默认 UA Chronospp/1.0；client 30s 超时 + 默认 TLS 校验
+  - 所有错误文案对齐解释器（requests.get 需要 URL / 无效的 URL / 请求失败 / 读取响应失败 / download: HTTP N 等）
+  - 新增 `aotJsonParseText` 共用 JSON 解析
+- 生成器：aotImportSupported / aotBuiltinModule 加入 requests；生成 Go 导入新增 bytes、crypto/tls、io、net/http、net/url
+- 测试：`TestAOTParityRequests` 在进程内起 httptest 服务器（/get /json /echo /bin /404），脚本覆盖 GET+quote+默认 UA、
+  POST 哈希 JSON+自定义头、POST 字符串、PUT、DELETE、HEAD、getJson、download 二进制 + os.readBinary、404 错误、
+  缺参错误、无效 URL 错误，解释器与 AOT 产物输出逐行比较；解释器端本地手工探测外部 https://example.com 成功
+  （本会话 AOT 产物访问外网被环境阻断：read tcp ... forcibly closed，但访问本机 httptest 正常）
+- TestAOTRejectsUnsupported 的 import 用例 requests → process
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地工作区 Go 环境（TEMP/TMP/GOCACHE/GOPATH/GOTMPDIR 指向 workspace\.aot-tmp）下：
+  go build -o chpp.exe . / go vet ./... / go test ./... / GOOS=js GOARCH=wasm go build 全绿
+
+**下轮继续**
+
+剩余大项：process / ui / server / ffi 模块、export 与本地模块文件、start/close 并发 + prints(...) 调用、
+inputs >>、重载、函数返回类型标注、match 表达式边界、变量遮蔽内置名、表达式位置命名函数、运算符重载等。
+
+---
+
 ## 2026-12-20（第十二轮）AOT 功能对齐：stream 输出运算符 / test 模块 / assert 内置
 
 **做了什么**
