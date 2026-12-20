@@ -475,6 +475,59 @@ func TestAOTParityTopLetFnShadow(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_top_let_fn_demo.chpp"))
 }
 
+// TestAOTParityTopFunctionBindings 对比顶层函数绑定的运行时语义：
+// 重载函数名与顶层 let/const 同名（let 在重载前/后、多类型重载 + 变量、let + 类型重载 + 无类型定义）、
+// 顶层无类型函数重复定义（普通绑定按语句顺序切换、值读取为当前定义）、类型重载优先于普通绑定、
+// 函数体内引用同名变量（重载表只在当前 env 可见）、前向引用（定义语句执行前调用/读取报错，可 catch）、
+// 函数/闭包体内的前向引用按调用时刻的绑定状态解析。
+func TestAOTParityTopFunctionBindings(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_top_binding_demo.chpp"))
+}
+
+// TestAOTParityTopForwardErrors 对比顶层函数前向引用的未捕获运行错误完整输出：
+// 直接调用未定义的顶层函数、读取未定义函数值、函数体调用尚未定义的后续函数。
+func TestAOTParityTopForwardErrors(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	cases := []struct{ name, src string }{
+		{"top_call", "print(f(1))\nfn f(x) { return x }\n"},
+		{"top_value", "print(g)\nfn g(x) { return x }\n"},
+		{"nested_caller", "fn caller() { return later() }\nprint(caller())\nfn later() { return 42 }\n"},
+		{"top_var", "print(x)\nlet x = 1\n"},
+	}
+	dir := t.TempDir()
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			srcPath := filepath.Join(dir, tc.name+".chpp")
+			if err := os.WriteFile(srcPath, []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var interpOut bytes.Buffer
+			oldOut := interpreter.SetOutput(&interpOut)
+			err := runFile(srcPath, &interpOut)
+			interpreter.SetOutput(oldOut)
+			if err == nil {
+				t.Fatalf("解释器预期运行错误，但成功返回")
+			}
+			want := interpOut.String() + "error: runtime error\n"
+			outPath := filepath.Join(dir, tc.name+".exe")
+			var stdout, stderr bytes.Buffer
+			if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+				t.Fatalf("cmdAOT failed code=%d: %s", code, stderr.String())
+			}
+			out, runErr := exec.Command(outPath).CombinedOutput()
+			if runErr == nil {
+				t.Fatalf("AOT 二进制预期非零退出，但成功返回\n%s", out)
+			}
+			if string(out) != want {
+				t.Errorf("未捕获错误输出不一致\n--- interp ---\n%s\n--- aot ---\n%s", want, string(out))
+			}
+		})
+	}
+}
+
 // TestAOTParityErrorStacks 对比未捕获运行错误的完整输出（stderr 合并）：行号 (line N)、
 // 从内到外的 at fn() line 定义行 调用栈、CLI 尾行 error: runtime error；覆盖嵌套函数、匿名函数、
 // 方法（不压帧）、throw（无行号）、顶层。

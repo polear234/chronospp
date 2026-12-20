@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-12-21（第四十二轮）AOT 顶层函数绑定运行时语义（重载+变量同名 / 重复定义 / 前向引用）
+
+**做了什么**
+
+- 补齐 AOT_PARITY 第 73 行遗留缺口「顶层重载函数名与顶层变量同名仍编译期拒绝」并顺带修复探针发现的三个动态绑定差异：
+  1. 重载函数名与顶层 let/const 同名：移除编译期拒绝；typed 顶层函数语句运行时 `aotEnvDefOverload` 注册重载表且仅无普通绑定时写普通绑定，
+     untyped 定义覆盖普通绑定为该次定义的闭包；顶层调用改走运行时 `aotEnvOverCall`（精确 > 可隐式转换 > any > 当前普通绑定），
+     函数/闭包/循环内部只看普通绑定 `aotEnvCallDual`；let/const 与函数共用全局变量槽与活绑定
+  2. 顶层函数普通绑定按语句顺序：每个定义生成 `aotDefValN` 闭包变量；重复无类型定义之间调用/读值使用当前定义；
+     类型重载优先于普通绑定；移除静态 `aotDispN` 分派函数生成
+  3. 前向引用：唯一无类型定义且不与顶层变量同名的简单函数用 `aotTopDefN` 定义标志 + `aotTopCallN` 直调包装快路径，
+     定义前调用报 `identifier not found`；顶层 let/const/import 变量读值改走 mainEnv 活绑定（`aotEnvReadDual`），
+     声明前读取报 `identifier not found`（原先静默 nil）；函数/闭包内按调用时刻绑定状态解析；start 任务名解析新增 `aotEnvReadSoft`
+- 探针发现并记录新的未支持项：未声明直接赋值 `x = 5` / 函数内 `y = 7` 解释器会在当前 env 隐式创建变量，
+  AOT 编译期报 `identifier not found`（带行号，明确报错非静默）→ 记入 AOT_PARITY ❌ 与 AOT.md 不支持清单，列下轮候选
+- 示例/测试：`examples/aot_top_binding_demo.chpp`（9 组场景：let 先后、const、混合重载/无类型、重复定义、前向调用/值/变量读取、函数体内前向引用）；
+  `TestAOTParityTopFunctionBindings`、`TestAOTParityTopForwardErrors`（top_call / top_value / nested_caller / top_var 未捕获错误输出对比）
+- 文档：AOT_PARITY 更新第 73 行 + 新增顶层绑定顺序/前向引用/隐式创建变量 ❌ 行 + 清理 pp/ 与 FFI purego 过期说明 + 重写第 6 节剩余项；
+  AOT.md 新增「顶层绑定顺序 / 前向引用」行、更新同名绑定行、清理不支持清单重复项与 server 500/import 说明；CHANGELOG 顶部新增未发布条目
+
+**验证**
+
+- 本地 Windows：`go build -o chpp.exe .` / `go vet ./...` / `go test ./...` 全绿（chronospp 127.9s，interpreter/lexer/parser cached ok）
+- 探针脚本全部对齐：over_let / over_let_after / mixed / untyped_after_typed / let_then_mixed / inside_fn / fwd / mixed_call_between / caller_forward
+  / top_var_in_closure_before_decl（输出与退出码一致）；示例 demo 经 `chpp run` 与 `chpp aot` 产物逐字节输出一致（exit 0）
+- `scripts/aot_bench.chpp` 输出一致；9 轮交替 A/B（每轮各 3 次取均值）中位数 baseline 0.314s vs 新 0.312s（-0.6%，噪声范围内等价）
+
+**下轮建议**
+
+- 补「未声明直接赋值隐式创建变量」：顶层/函数内赋值目标扫描，运行时 env.Set 创建绑定，并对比解释器函数内局部赋值返回后不可见语义
+- 之后看本地模块二次 import 状态独立、任务内阻塞内建让出 GIL
+- 本轮改动提交后推送远程 master 并打 preview tag（不发布正式版）
+
+---
 ## 2026-12-21（第四十一轮）AOT 发布前审计补齐
 
 **做了什么（全量核对 docs/AOT_PARITY.md 剩余项/占位项）**

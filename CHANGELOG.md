@@ -1,5 +1,35 @@
 # 更新日志
 
+## 未发布 —— AOT 第 40 轮：顶层函数绑定运行时语义（重载+变量同名 / 重复定义 / 前向引用）
+
+- 顶层重载函数名与顶层 let/const 变量同名不再编译期拒绝：
+  - 重载表与普通绑定分离：带类型标注参数的顶层函数语句在运行时调用 `aotEnvDefOverload` 注册进 `env.overloads`
+    （该定义的 `aotDefValN` 闭包 + 签名 + hints），且只在名字尚无普通绑定时把普通绑定设为该函数值；
+    无类型定义无条件把普通绑定覆盖为该次定义的闭包（对齐解释器 `evalFunctionLiteral`）
+  - let/const 与函数同名时共用全局变量槽与顶层 env 活绑定；顶层调用的重载分派改用运行时 `aotEnvOverCall`
+    （参数先求值，按运行时已注册的重载表精确 > 可隐式转换 > any > 当前普通绑定）；函数/闭包/for 循环内部环境只看普通绑定
+    （`aotEnvCallDual`，对齐解释器只查当前 env 的 overloads）；值读取走 `aotEnvReadDual`
+  - 声明顺序任意均对齐：let 在重载前/后、多类型重载 + let、let + 类型重载 + 无类型定义、const 同名、重载值读取/未命中错误
+- 顶层函数普通绑定按执行顺序生效 / 重复定义中间调用：
+  - 每个顶层函数定义生成一个 `aotDefValN` 闭包变量，顶层函数语句按定义顺序更新普通绑定；无类型重复定义之间
+    调用与值读取使用当前定义；类型重载优先于普通绑定、未命中走当前普通绑定（修复原先静态普通绑定取最后定义导致中间调用不一致）
+  - 移除静态重载分派函数生成（`emitOverloadDispatchers` 不再调用），统一运行时注册/分派
+- 简单顶层函数快路径 + 前向引用：
+  - 唯一无类型标注定义且不与顶层变量同名的函数：生成 `aotTopDefN` 定义标志 + `aotTopCallN` 直调包装
+    （`aotTopDefined` 检查），保持直接 Go 调用速度；定义语句执行前调用报 `identifier not found`
+  - 重载/重复定义/与变量同名走运行时 env 绑定；函数/闭包体内按调用时刻绑定状态解析
+  - 顶层 let/const/import 变量读值走 mainEnv 活绑定（`aotEnvReadDual`）：声明语句执行前读取报 `identifier not found`
+    （修复原先直接读 Go 零值 nil 的静默差异）；赋值仍写同一个 Go 变量槽
+  - `start()` 任务名解析用新增 `aotEnvReadSoft`（缺失返回 nil，对齐解释器 Eval 失败只让 named=nil）
+  - 运行时新增 `aotEnvReadSoft` / `aotTopDefined`；顶层函数/变量/重载表均按运行时 env 活绑定
+- 测试/示例：新增 `examples/aot_top_binding_demo.chpp`、`TestAOTParityTopFunctionBindings`、
+  `TestAOTParityTopForwardErrors`（未捕获错误完整输出对比：top_call / top_value / nested_caller / top_var）
+- 性能：`scripts/aot_bench.chpp` 输出与基线一致（fib(27)=196418、sum(300000)=44999850000）；9 轮交替 A/B（每轮各 3 次取均值）
+  中位数 baseline 0.314s vs 新 0.312s（-0.6%，噪声范围内等价）
+- 文档清理：AOT_PARITY 清除 `pp/` ❓ 占位、FFI Windows 行的 purego 过期说明、补齐新行；AOT.md 清理不支持清单与重复项、
+  更新 server 500 / import 说明；记录未支持项「未声明直接赋值在当前 env 隐式创建变量」（编译期报 identifier not found，带行号）
+- 仍未支持 / 下轮候选：隐式变量创建（`x = 5` 未声明直接赋值）、本地模块二次 import 的函数状态独立、
+  `start()` 任务内其它阻塞内建让出 GIL、错误值直接作为二元算术操作数的非常规路径
 ## 2.5.1 —— AOT 完整对齐解释器（正式版）
 
 AOT 生成的 Go 程序现已与解释器功能对齐（按 docs/AOT_PARITY.md 清单逐项验证；非语言/宿主能力除外）：

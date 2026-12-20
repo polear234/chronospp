@@ -1,0 +1,80 @@
+// AOT 顶层函数绑定运行时语义：重载函数名与变量同名、重复定义、前向引用。
+// 对齐解释器 evalFunctionLiteral / evalCallExpression(env.HasOverloads) / evalIdentifier 的动态绑定。
+
+// 1) let 在带类型标注的重载定义之前：普通绑定保持变量值，重载表照常生效
+let f = 5
+fn f(int x) { return x + 1 }
+print("1 read:", f)
+print("1 call int:", f(1))
+try { print("1 call string:", f("a")) } catch (e) { print("1 call string err:", e) }
+try { print("1 call float:", f(1.5)) } catch (e) { print("1 call float err:", e) }
+
+// 2) let 在重载定义之后：定义先绑定普通绑定，随后 let 覆盖它；重载仍可用
+fn g(int x) { return "g-int:" + str(x) }
+print("2 before let:", g)
+let g = 7
+print("2 read:", g)
+print("2 call int:", g(1))
+try { print("2 call string:", g("x")) } catch (e) { print("2 call string err:", e) }
+fn readG() { return g }
+fn callG() { return g(1) }
+print("2 inside read:", readG())
+try { print("2 inside call:", callG()) } catch (e) { print("2 inside call err:", e) }
+
+// 3) 多个类型重载 + let 在中间：重载表保留，普通绑定为变量
+fn h(int x) { return "h-int" }
+let h = 9
+fn h(float y) { return "h-float" }
+print("3 read:", h)
+print("3 call int:", h(1))
+print("3 call float:", h(2.5))
+try { print("3 call string:", h("z")) } catch (e) { print("3 call string err:", e) }
+
+// 4) let + 类型重载 + 无类型定义：无类型定义覆盖普通绑定，重载表不受影响
+let u = 5
+fn u(int x) { return "u-int" }
+fn u(z) { return "u-any:" + str(z) }
+print("4 read:", u)
+print("4 call int:", u(1))
+print("4 call float:", u(2.5))
+
+// 5) 顶层无类型函数重复定义：普通绑定按语句顺序切换，中间调用使用当前定义
+fn r(x) { return "r1:" + str(x) }
+print("5 first:", r(1))
+fn r(y) { return "r2:" + str(y) }
+print("5 second:", r(1))
+print("5 value:", r)
+
+// 6) 类型重载 + 因此后定义的无类型函数：重载优先于普通绑定，未匹配时走普通绑定
+fn m(int x) { return "m-int" }
+print("6 before untyped int:", m(1))
+try { print("6 before untyped float:", m(2.5)) } catch (e) { print("6 before untyped float err:", e) }
+fn m(z) { return "m-any" }
+print("6 after untyped int:", m(1))
+print("6 after untyped float:", m(2.5))
+print("6 value:", m)
+
+// 7) const 与重载同名：常量绑定不能被重载定义覆盖，重载照常生效
+const k = 11
+fn k(int x) { return x * 2 }
+print("7 read:", k)
+print("7 call:", k(4))
+try { k = 12 } catch (e) { print("7 const err:", e) }
+
+// 8) 前向引用：在顶层 fn 定义语句执行之前调用/读取是运行错误（可被 catch），定义后可正常使用
+try { print("8 forward call:", q(1)) } catch (e) { print("8 forward call err:", e) }
+try { print("8 forward fn value:", q) } catch (e) { print("8 forward value err:", e) }
+try { print("8 forward var read:", qv) } catch (e) { print("8 forward var err:", e) }
+fn q(x) { return x * 3 }
+let qv = "later-value"
+print("8 after:", q(2), qv)
+
+// 9) 函数体里的前向引用同样按调用时刻的绑定状态解析
+fn caller() { return later() }
+try { print("9 caller early:", caller()) } catch (e) { print("9 caller early err:", e) }
+let caller2 = fn() { return later() }
+try { print("9 lambda early:", caller2()) } catch (e) { print("9 lambda early err:", e) }
+fn later() { return 42 }
+print("9 after later:", caller())
+print("9 lambda after:", caller2())
+print("done")

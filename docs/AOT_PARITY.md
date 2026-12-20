@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（正式版 2.5.1；AOT 第 39 轮：发布前审计补齐）
+最后更新：2026-12-21（AOT 第 40 轮：顶层函数绑定运行时语义：重载+变量同名 / 重复定义 / 前向引用 / 顶层变量声明前读取）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -23,6 +23,7 @@
 | `let` / `make` 变量声明（含无类型标注） | ✅ | |
 | 类型标注 `int/float/string/bool/array/dict/big int/big float/any`（含隐式转换、零值声明 `make int x`；`any` 不做类型检查） | ✅ | `TestAOTParityDictTypesMethods`、`TestAOTParityBigNumbers`、`TestAOTParityStreamInput`、`TestAOTParityLooseTypesAndIndexAssign`（白名单外类型名如 let money x=1 / make custom v=5 同样允许，解释器不校验未知类型，AOT 透传 env.types 不做强制检查） |
 | `let` 变量重新声明（同环境覆盖） | ✅ | Go 赋值 |
+| 未声明直接赋值在当前 env 隐式创建变量（解释器 `evalAssignTarget` 变量不存在时 `env.Set`：顶层 `x = 5; print(x)`、函数内 `y = 7` 返回后不可见） | ❌ | 未支持：AOT 编译期报 `identifier not found: X`（带行号，非静默）；下轮计划：扫描赋值目标、运行时 `env.Set` 创建绑定与存在性检查 |
 | `const` 只读约束（重复赋值报错 `cannot reassign to constant: X`，可被 catch） | ✅ | `TestAOTParityTimeTravel` |
 | `traveller` 变量声明（`let/make traveller ...`，含 `traveller int`/`traveller dict`）与 traveller 值 | ✅ | `TestAOTParityTimeTravel`；按变量登记历史栈（上限 100 步） |
 | 算术 `+ - * / % **` | ✅ | 语义对齐（int/float/string/bool 混合规则） |
@@ -70,7 +71,9 @@
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛）。切片赋值按解释器语义：`a[low:upper] = v` 按低界当普通下标赋值（上界忽略）、`a[:] = v` 报 `array index must be integer` |
 | 下标复合赋值（`a[0] += 5` / `-=` / `*=` / `/=`、`h["k"] += 4`；对象与下标各求值一次，读取旧值→运算→写回；字符串/越界/缺失键错误文案对齐） | ✅ | `TestAOTParityLooseTypesAndIndexAssign` |
 | 局部变量/参数/循环变量/catch 变量/嵌套函数声明与用户顶层函数同名（遮蔽函数名；标识符解析优先当前作用域变量，调用走 `aotCall`；函数内 let 局部、参数、for 变量、catch 变量、嵌套函数同名、闭包内局部均对齐） | ✅ | `TestAOTParityFuncNameShadow` |
-| 顶层 `let` 变量与用户顶层函数同名（共用同一全局变量槽与顶层 env 活绑定：顶层函数语句执行时写入函数值并 aotEnvDefine，let 后定义覆盖；读值/调用走 `aotEnvReadDual`/`aotEnvCallDual`（未绑定时 identifier not found、覆盖为非函数时 not a function: TYPE）；函数体内引用同名同样动态解析；局部遮蔽优先；顶层重载函数名与变量同名仍编译期拒绝） | ✅ | `TestAOTParityTopLetFnShadow` |
+| 顶层 `let`/`const` 变量与用户顶层函数同名（含带类型标注的重载）：普通绑定与重载表分离，共用全局变量槽与顶层 env 活绑定；带类型标注的顶层函数语句注册进 `env.overloads` 且仅在无普通绑定时绑定函数值（`aotEnvDefOverload`），无类型定义无条件覆盖普通绑定为该次定义的闭包；顶层重载调用走运行时 `env.overloads` 分派（精确 > 可隐式转换 > any > 普通绑定，`aotEnvOverCall`），值读取/未命中调用走当前普通绑定（`aotEnvReadDual`/`aotEnvCallDual`）；函数/闭包/循环内部环境只看普通绑定；声明顺序任意（let 先/后、多类型重载 + 变量、let + 重载 + 无类型定义、const 同名均对齐） | ✅ | `TestAOTParityTopLetFnShadow`、`TestAOTParityTopFunctionBindings`（examples/aot_top_binding_demo.chpp） |
+| 顶层函数普通绑定按执行顺序生效 / 重复定义中间调用 / 值读取当前定义（无类型定义覆盖普通绑定；类型重载表保留并优先；`fn f(int x)` 后 `fn f(z)` 混合顺序下值与调用均对齐） | ✅ | `TestAOTParityTopFunctionBindings`（demo 第 5、6 节） |
+| 顶层函数与变量的前向引用（定义/声明语句执行前调用或读值报 `identifier not found`，可被 catch；函数/闭包体内按调用时刻绑定状态解析；单一定义无类型简单函数走定义标志 + 直调包装快路径；顶层 let/const/import 变量读值走 mainEnv 活绑定） | ✅ | `TestAOTParityTopFunctionBindings`（demo 第 8、9 节）、`TestAOTParityTopForwardErrors`（未捕获错误完整输出对比：top_call / top_value / nested_caller / top_var） |
 | 变量赋值类型约束（显式标注或 let 初值推断的 env.types：赋值前 `aotCheckType` 隐式转换 int/float/string/big 等并校验，错误 `type mismatch: declared X, got Y`，失败不改原值） | ✅ | `TestAOTParityTopLetFnShadow`、`TestAOTParityTypedTransaction` |
 | 变量/参数/循环变量/catch 变量与内置函数同名（遮蔽内置；含求值器特判名 sort/map/filter/forEach/reduce/find/start/close/startTime/mark/restore/diff/withSnapshot/Timeline 等；标识符解析优先当前作用域变量，调用走 aotCall，未被遮蔽的内置仍可用） | ✅ | `TestAOTParityShadowBuiltins` |
 | 字符串：下标（rune）、`+`、与数字拼接、`* int`、比较 | ✅ | |
@@ -87,7 +90,7 @@
 | `start()` 任务（函数参数、调用表达式参数延迟求值、结果数组按传入顺序、任务独立输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、参数错误/嵌套 start 文案；任务用共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文） | ✅ | `TestAOTParityStartTasks`；其它阻塞内建（requests/fs/process 等）暂不让出 GIL，wall-clock 并行度小于解释器；任务内抛错以 ERROR 值放进结果数组（Inspect 含任务出错行号与调用栈；错误值传播语义见下一行） |
 | `start()` 任务错误对象（值传播语义：结果数组中的 ERROR 值在被下标取出 / `let` 赋值 / `type`/`print`/`str`/`len` / 传入函数调用时继续传播，保留任务出错行号与调用栈；`try/catch` 只取消息；`str(r)`/`print(r)` 整个数组显示元素完整 Error.Inspect；`for` 迭代变量用于 `print`/调用时传播、未使用不传播；错误对象 type=ERROR；未知崩溃 `start(): 任务 N 崩溃: ...`；错误值作为二元算术操作数等非常规路径未逐一覆盖） | ✅ | `TestAOTParityTaskErrorValues` |
 | `close(fn)` 取消运行中任务（`while`/`for` 循环内响应取消标志：循环返回 CANCELED 值、跳过 else、后续语句继续；close 返回 1/0；`close()` 无参/多参、非函数参数错误文案对齐；任务 else 仍执行） | ✅ | `TestAOTParityCloseCancel` |
-| `pp/`（如存在）等其他顶层语法 | ❓ | 待盘点（以 ast/parser 为准） |
+| 其它顶层语法盘点 | ✅ | parser 顶层语句：Let / Const / Return / Expression(含 fn / if / while / for / match / 赋值等) / Block / Break / Continue / Transaction / Import / Export / Try / Throw；全部覆盖（切片赋值/下标复合赋值见数组行与下行） |
 
 ## 2. 内置函数
 
@@ -137,7 +140,7 @@
 | `test`（`test.run(name, fn)` 校验参数后跳过执行、`test.skip(name)` 返回 nil；AOT 产物不在 chpp test 运行器上下文里，`chpp test` 是 CLI 能力） | ✅ | `TestAOTParityTestStream` |
 | `ui`（`reset`/`title`/`text`/`button`/`input`/`checkbox`/`slider`/`select`/`list`/`progress`/`image`/`row`/`card`/`show`/`html`；元素 ID 与回调 ID 共用 Seq；元素方法 `update`/`set`/`id`；type=UI_ELEMENT、Inspect `<ui tag id=eN>`；完整 HTML 渲染（内联 CSS/JS）与解释器逐字节一致；回调只登记 ID，宿主触发回调不是 CLI 能力） | ✅ | `TestAOTParityUIModule` |
 | `server`（`get`/`post`/`put`/`delete`/`route`/`getx`/`postx`/`putx`/`deletex` 路由注册与覆盖规则、`:param` 路径匹配、`routes()`、`listen(port)`、`serve(port, dir)` 静态目录；请求上下文 method/path/query/headers(小写)/params/body(1MB 上限)；响应 hash {status, headers, body}（字符串 text/plain、其它 JSON）、非 hash 走 text/plain、nil→200 空、handler 出错→500 `ERROR: msg`；请求处理串行（互斥锁，对齐 GIL 语义）） | ✅ | 路由注册/参数校验离线对比：`TestAOTParityServer`；实际 HTTP 行为本机用解释器与 AOT 两个进程逐端点对比（10 个端点 status/Content-Type/body 全一致；500 响应正文对齐解释器 Error.Inspect（ERROR: msg (line N) + 调用栈帧）） |
-| `ffi`（Windows：`load`/`ptr`/`str`/`deref`/`alloc`、lib `call`/`declare`/`symbols`、类型 FFI_LIB/FFI_PTR、指针保活、整数 ABI syscall、Windows 浮点注册失败行为、错误文案对齐；AOT 生成 `aot_ffi_windows.go` 平台层） | ✅ Windows | `TestAOTParityFFIModuleWindows`（仅 Windows；Linux/macOS 待接 purego） |
+| `ffi`（Windows：`load`/`ptr`/`str`/`deref`/`alloc`、lib `call`/`declare`/`symbols`、类型 FFI_LIB/FFI_PTR、指针保活、整数 ABI syscall、Windows 浮点注册失败行为、错误文案对齐；AOT 生成 `aot_ffi_windows.go` 平台层） | ✅ Windows | `TestAOTParityFFIModuleWindows`（仅 Windows；Linux/macOS 见下一行 purego 实现） |
 | `ffi`（Linux/macOS 真实 FFI：平台层 `aot_ffi_unix.go` 用 purego（Dlopen/Dlsym/SyscallN、1/2 纯浮点参数 RegisterLibFunc 包装、其它回退整数 ABI）；cmdAOT 在 linux/darwin 为生成模块写 go.mod require purego v0.8.3 + go.sum；其它非 Windows 平台报不可用错误） | ✅ Linux（CI 端到端）/ macOS 同路径 | `TestAOTParityFFIModuleUnix`（仅 Linux 运行：libm sqrt/cos/pow、libc strlen、ptr/str/alloc/deref）；本机 Windows 交叉编译检查通过 |
 
 ## 5. 非语言 / CLI 特性（不作为必须对齐项）
@@ -149,11 +152,13 @@
 | 解释器 `--version` 等 | 不适用 |
 | UI 回调宿主触发（`ui.button`/`input` 等注册的 fn 由宿主 UI 桥调用） | 宿主能力，不是 CLI 语言语义：解释器 CLI 也只在 `ui` 模块里登记回调 ID 并渲染 onclick；AOT 已登记 ID 并渲染相同 HTML |
 
-## 6. 当前优先顺序建议（每轮挑一个）
+## 6. 当前剩余项（每轮挑一个）
 
-1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
-2. **并发**（`start/close`）
-3. 其它边界语义（变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）、process 模块 Windows 实现（第 34 轮）、process 模块 Linux 实现（第 35 轮）、ffi 模块 Windows 实现（第 36 轮）、ffi 模块 Unix（purego）实现（第 37 轮）、start() 任务错误对象值传播（第 38 轮）、发布前审计补齐：宽松类型标注 / 切片赋值 / 下标复合赋值 / server 500 正文（第 39 轮）。
+1. 未声明直接赋值隐式创建变量（`x = 5` / 函数内 `y = 7`）——当前 AOT 编译期报 identifier not found（见第 1 节对应 ❌ 行）
+2. 本地模块二次 import 的函数状态独立（同一 完整路径|import basename 共用生成的 Go 变量/闭包，见本地模块行限制）
+3. `start()` 任务内其它阻塞内建让出 GIL（requests/fs/process 等，见 start 行说明）
+4. 错误值直接作为二元算术操作数等非常规路径（任务错误对象主要传播路径已支持）
+
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）、process 模块 Windows 实现（第 34 轮）、process 模块 Linux 实现（第 35 轮）、ffi 模块 Windows 实现（第 36 轮）、ffi 模块 Unix（purego）实现（第 37 轮）、start() 任务错误对象值传播（第 38 轮）、发布前审计补齐：宽松类型标注 / 切片赋值 / 下标复合赋值 / server 500 正文（第 39 轮）。、顶层函数绑定运行时语义：重载+变量同名 / 重复定义 / 前向引用 / 顶层变量声明前读取（第 40 轮）
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

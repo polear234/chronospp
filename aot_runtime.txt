@@ -5912,6 +5912,24 @@ func aotEnvReadDual(env *aotEnv, name string) any {
 	return nil
 }
 
+// aotEnvReadSoft 与 aotEnvReadDual 相同，但未绑定时返回 nil（start() 任务名解析用：
+// 解释器 evalStartCall 里 Eval(id) 失败不报错，只让 named 为 nil）。
+func aotEnvReadSoft(env *aotEnv, name string) any {
+	if env != nil {
+		if p, ok := env.vars[name]; ok && p != nil {
+			return *p
+		}
+	}
+	return nil
+}
+
+// aotTopDefined 检查简单顶层函数的定义标志：在执行定义语句之前调用/读取报 identifier not found。
+func aotTopDefined(flag bool, name string) {
+	if !flag {
+		aotFail("identifier not found: " + name)
+	}
+}
+
 func aotEnvCallDual(env *aotEnv, name string, args ...any) any {
 	if env != nil {
 		if p, ok := env.vars[name]; ok && p != nil {

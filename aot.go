@@ -27,6 +27,7 @@ import (
 var aotRuntimeSrc string
 
 // 生成的 process 模块平台文件源码
+//
 //go:embed aot_process_windows.txt
 var aotProcessWindowsSrc string
 
@@ -53,47 +54,47 @@ var aotBuiltinHelpers = map[string]string{
 	"assert":       "aotBAssert",
 	"assertEq":     "aotBAssertEq",
 	"assertThrows": "aotBAssertThrows",
-	"str":     "aotBStr",
-	"string":  "aotBStr",
-	"int":     "aotBInt",
-	"float":   "aotBFloat",
-	"bool":    "aotBBool",
-	"type":    "aotBType",
-	"len":     "aotBLen",
-	"abs":     "aotBAbs",
-	"min":     "aotBMin",
-	"max":     "aotBMax",
-	"floor":   "aotBFloor",
-	"ceil":    "aotBCeil",
-	"round":   "aotBRound",
-	"sqrt":    "aotBSqrt",
-	"pow":     "aotBPow",
-	"push":    "aotBPush",
-	"range":      "aotBRange",
-	"keys":       "aotBKeys",
-	"values":     "aotBValues",
-	"pop":        "aotBPop",
-	"shift":      "aotBShift",
-	"unshift":    "aotBUnshift",
-	"unique":     "aotBUnique",
-	"flatten":    "aotBFlatten",
-	"zip":        "aotBZip",
-	"enumerate":  "aotBEnumerate",
-	"sum":        "aotBSum",
-	"product":    "aotBProduct",
-	"random":     "aotBRandom",
-	"sleep":      "aotBSleep",
-	"now":        "aotBNow",
-	"elapsed":    "aotBElapsed",
-	"input":      "aotBInput",
-	"inputInt":   "aotBInputInt",
-	"inputFloat": "aotBInputFloat",
-	"sort":       "aotBSort",
-	"map":        "aotBMap",
-	"filter":     "aotBFilter",
-	"forEach":    "aotBForEach",
-	"reduce":     "aotBReduce",
-	"find":       "aotBFind",
+	"str":          "aotBStr",
+	"string":       "aotBStr",
+	"int":          "aotBInt",
+	"float":        "aotBFloat",
+	"bool":         "aotBBool",
+	"type":         "aotBType",
+	"len":          "aotBLen",
+	"abs":          "aotBAbs",
+	"min":          "aotBMin",
+	"max":          "aotBMax",
+	"floor":        "aotBFloor",
+	"ceil":         "aotBCeil",
+	"round":        "aotBRound",
+	"sqrt":         "aotBSqrt",
+	"pow":          "aotBPow",
+	"push":         "aotBPush",
+	"range":        "aotBRange",
+	"keys":         "aotBKeys",
+	"values":       "aotBValues",
+	"pop":          "aotBPop",
+	"shift":        "aotBShift",
+	"unshift":      "aotBUnshift",
+	"unique":       "aotBUnique",
+	"flatten":      "aotBFlatten",
+	"zip":          "aotBZip",
+	"enumerate":    "aotBEnumerate",
+	"sum":          "aotBSum",
+	"product":      "aotBProduct",
+	"random":       "aotBRandom",
+	"sleep":        "aotBSleep",
+	"now":          "aotBNow",
+	"elapsed":      "aotBElapsed",
+	"input":        "aotBInput",
+	"inputInt":     "aotBInputInt",
+	"inputFloat":   "aotBInputFloat",
+	"sort":         "aotBSort",
+	"map":          "aotBMap",
+	"filter":       "aotBFilter",
+	"forEach":      "aotBForEach",
+	"reduce":       "aotBReduce",
+	"find":         "aotBFind",
 }
 
 // aotSpecialBuiltins 这些名字是求值器特判（不是 builtins.go 里的内置对象），
@@ -110,7 +111,6 @@ var aotSupportedTypes = map[string]bool{
 }
 
 // aotUnsupportedMethods 有些方法名依赖函数值/实例/时间旅行/UI/FFI，编译期直接拒绝。
-
 
 const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输出.go>]
 
@@ -291,7 +291,7 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: 写出 aot_ffi_other.go 失败: %v\n", err)
 		return 1
 	}
-		if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_windows.go"), []byte(aotProcessWindowsSrc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_windows.go"), []byte(aotProcessWindowsSrc), 0o644); err != nil {
 		fmt.Fprintf(stderr, "error: 写出 aot_process_windows.go 失败: %v\n", err)
 		return 1
 	}
@@ -318,7 +318,7 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	
+
 	cmd := exec.Command(goBin, "build", "-trimpath", "-o", absOut, ".")
 	cmd.Dir = tmpDir
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -376,24 +376,24 @@ type aotFlow struct {
 }
 
 type aotGen struct {
-	funcs     map[string]*ast.FunctionLiteral
-	funcGo    map[string]string
-	funcVal   map[string]string
-	topStmts  map[ast.Statement]bool
-	scopes    []map[string]string
-	envs      []map[string]string
-	travs     []map[string]bool
-	varTypes  []map[string]string
-	envStack  []string
-	thisStack []string
+	funcs      map[string]*ast.FunctionLiteral
+	funcGo     map[string]string
+	funcVal    map[string]string
+	topStmts   map[ast.Statement]bool
+	scopes     []map[string]string
+	envs       []map[string]string
+	travs      []map[string]bool
+	varTypes   []map[string]string
+	envStack   []string
+	thisStack  []string
 	superStack []string
-	mainEnv   string
-	fresh     int
-	out       strings.Builder
-	indent    int
-	loopDepth int
-	flows     []*aotFlow
-	retStack  []aotRetInfo
+	mainEnv    string
+	fresh      int
+	out        strings.Builder
+	indent     int
+	loopDepth  int
+	flows      []*aotFlow
+	retStack   []aotRetInfo
 	// 顶层函数重载：函数名 → 有类型标注的定义（同签名后者覆盖前者，定义顺序）
 	overloads map[string][]*ast.FunctionLiteral
 	// 每个顶层函数的 Go 函数名（含非普通绑定的重载候选）
@@ -403,10 +403,17 @@ type aotGen struct {
 	// 当前正在生成的函数 env 的局部重载函数名（按函数嵌套栈）
 	localOver []aotLocalOver
 	// match 表达式分支里的 return/break/continue 以值对象形式返回（对齐解释器 ReturnValue/Break/Continue 对象）
-	matchBranch    int
-	matchLoopBase  int
+	matchBranch   int
+	matchLoopBase int
 	// 顶层 let/const 变量与顶层函数同名的名字（运行时按 env 动态绑定解析）
 	dualNames map[string]bool
+	// 每个顶层函数定义对应的 Go 变量（保存该定义的函数值闭包，用于运行时普通绑定/重载表登记）
+	topDefVals map[*ast.FunctionLiteral]string
+	// 简单顶层函数：唯一无类型标注定义且不与顶层 let/const 同名 → 直调快路径
+	topSimple map[string]*ast.FunctionLiteral
+	// 简单顶层函数的直调包装 Go 名与定义标志 Go 名
+	topFast     map[string]string
+	topDefFlags map[string]string
 	// 本地模块编译：生成名统一加前缀、按模块文件目录解析相对 import、共享 importer
 	namePrefix string
 	baseDir    string
@@ -424,6 +431,15 @@ func (g *aotGen) isDualGlobal(name string) bool {
 	}
 	cur, ok2 := g.lookupVar(name)
 	return ok2 && cur == gv
+}
+
+// isTopGlobalVar 判断 goVar 是否就是顶层作用域里 name 的全局变量槽。
+func (g *aotGen) isTopGlobalVar(name, goVar string) bool {
+	if len(g.scopes) == 0 {
+		return false
+	}
+	gv, ok := g.scopes[0][name]
+	return ok && gv == goVar
 }
 
 // aotLocalOver 记录一个函数 env（envGo）里那些作为命名函数语句定义、带类型标注参数的重载名。
@@ -909,19 +925,23 @@ func aotCompile(prog *ast.Program) (string, error) {
 
 func newAotGen(namePrefix, mainEnv, baseDir string, imp *aotModuleImporter) *aotGen {
 	return &aotGen{
-		namePrefix: namePrefix,
-		funcs:      make(map[string]*ast.FunctionLiteral),
-		funcGo:     make(map[string]string),
-		funcVal:    make(map[string]string),
-		overloads:  make(map[string][]*ast.FunctionLiteral),
-		overGo:     make(map[*ast.FunctionLiteral]string),
-		overDisp:   make(map[string]string),
-		dualNames:  make(map[string]bool),
-		topStmts:   make(map[ast.Statement]bool),
-		mainEnv:    mainEnv,
-		envStack:   []string{mainEnv},
-		baseDir:    baseDir,
-		importer:   imp,
+		namePrefix:  namePrefix,
+		funcs:       make(map[string]*ast.FunctionLiteral),
+		funcGo:      make(map[string]string),
+		funcVal:     make(map[string]string),
+		overloads:   make(map[string][]*ast.FunctionLiteral),
+		overGo:      make(map[*ast.FunctionLiteral]string),
+		overDisp:    make(map[string]string),
+		dualNames:   make(map[string]bool),
+		topDefVals:  make(map[*ast.FunctionLiteral]string),
+		topSimple:   make(map[string]*ast.FunctionLiteral),
+		topFast:     make(map[string]string),
+		topDefFlags: make(map[string]string),
+		topStmts:    make(map[ast.Statement]bool),
+		mainEnv:     mainEnv,
+		envStack:    []string{mainEnv},
+		baseDir:     baseDir,
+		importer:    imp,
 	}
 }
 
@@ -1058,6 +1078,14 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 			fnIdx++
 		}
 	}
+	// 每个顶层函数定义一个函数值变量（运行时按定义顺序更新普通绑定/重载表）
+	dvIdx := 0
+	for _, name := range fnOrder {
+		for _, d := range defsByName[name] {
+			g.topDefVals[d.fl] = fmt.Sprintf("%saotDefVal%d", g.namePrefix, dvIdx)
+			dvIdx++
+		}
+	}
 
 	// 2) 全局（顶层）变量
 	g.pushScope()
@@ -1070,9 +1098,7 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 		if _, isFn := g.funcs[name]; isFn {
 			// 顶层变量与顶层函数同名：解释器里是同一个 env 绑定（后定义者覆盖），
 			// AOT 里让变量与函数共用该全局变量槽，读/调用时按 env 动态解析。
-			if len(g.overloads[name]) > 0 {
-				return &aotError{msg: "AOT 暂不支持：顶层重载函数名与变量同名: " + name}
-			}
+			// 重载表与普通绑定是分开的：重载函数最多登记 env.overloads，只有名字无普通绑定时才绑定函数值。
 			g.dualNames[name] = true
 		}
 		seen[name] = true
@@ -1081,6 +1107,19 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	// 简单顶层函数：唯一无类型标注定义、不与顶层 let/const 同名。
+	// 这类函数用「定义标志 + 直调包装」保持快路径，同时前向引用（未执行定义就调用/读取）报 identifier not found，
+	// 与解释器按语句顺序定义顶层函数的行为一致。
+	sIdx := 0
+	for _, name := range names {
+		defs := defsByName[name]
+		if len(defs) == 1 && !defs[0].hasTyped && !g.dualNames[name] {
+			g.topSimple[name] = defs[0].fl
+			g.topFast[name] = fmt.Sprintf("%saotTopCall%d", g.namePrefix, sIdx)
+			g.topDefFlags[name] = fmt.Sprintf("%saotTopDef%d", g.namePrefix, sIdx)
+			sIdx++
+		}
 	}
 	globalGo := make([]string, 0, len(globalNames))
 	for _, n := range globalNames {
@@ -1099,9 +1138,6 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 			}
 		}
 	}
-	if err := g.emitOverloadDispatchers(); err != nil {
-		return "", err
-	}
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "\nvar %s = aotNewEnv()\n", g.mainEnv)
@@ -1119,6 +1155,39 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 			"var %s any = aotNewClosure(%s, func(args ...any) any { aotArity(%s, %d, args...); return %s(%s) })\n",
 			g.funcVal[name], strconv.Quote(aotFuncInspect(fl)), strconv.Quote(aotFuncMsgName(fl)),
 			len(fl.Parameters), g.funcGo[name], strings.Join(callArgs, ", "))
+	}
+	// 每个顶层函数定义对应的函数值（运行时普通绑定/重载表登记使用）
+	for _, name := range fnOrder {
+		for _, d := range defsByName[name] {
+			fl := d.fl
+			callArgs := make([]string, 0, len(fl.Parameters))
+			for i := range fl.Parameters {
+				callArgs = append(callArgs, fmt.Sprintf("args[%d]", i))
+			}
+			fmt.Fprintf(&sb,
+				"var %s any = aotNewClosure(%s, func(args ...any) any { aotArity(%s, %d, args...); return %s(%s) })\n",
+				g.topDefVals[fl], strconv.Quote(aotFuncInspect(fl)), strconv.Quote(aotFuncMsgName(fl)),
+				len(fl.Parameters), g.overGo[fl], strings.Join(callArgs, ", "))
+		}
+	}
+	// 简单顶层函数的定义标志 + 直调包装（核对依赖顺序：未定义前调用会报 identifier not found）
+	for _, name := range names {
+		fl, ok := g.topSimple[name]
+		if !ok {
+			continue
+		}
+		flag, fast := g.topDefFlags[name], g.topFast[name]
+		fmt.Fprintf(&sb, "var %s bool\n", flag)
+		params := make([]string, 0, len(fl.Parameters))
+		pargs := make([]string, 0, len(fl.Parameters))
+		for i := range fl.Parameters {
+			params = append(params, fmt.Sprintf("p%d any", i))
+			pargs = append(pargs, fmt.Sprintf("p%d", i))
+		}
+		fmt.Fprintf(&sb,
+			"func %s(%s) any {\n\tif !%s {\n\t\taotFail(%s)\n\t}\n\treturn %s(%s)\n}\n",
+			fast, strings.Join(params, ", "), flag, strconv.Quote("identifier not found: "+name),
+			g.funcGo[name], strings.Join(pargs, ", "))
 	}
 	sb.WriteString("\n")
 	return sb.String(), nil
@@ -1219,6 +1288,7 @@ func aotResolvePackageModule(modPath string) (string, bool) {
 	}
 	return "", false
 }
+
 // compileModule 加载并编译一个本地模块文件（modName 为 import 路径的 basename，对齐解释器
 // Module.Name = filepath.Base(原 import 字符串)；缓存按 完整路径|modName；递归 import 时检测环）。
 // 生成的包级声明与 init 函数追加到 imp.extra，返回 init 函数名。
@@ -1647,12 +1717,13 @@ func (g *aotGen) collectNestedOverExpr(e ast.Expression, names map[string]bool) 
 }
 
 // emitOverloadDispatchers 生成每个重载函数名的 Go 分派函数：
-//   func aotDispN(args []any) any {
-//     精确签名匹配 → 候选(aotFnX)
-//     可隐式转换匹配（定义顺序）
-//     全 any 签名兜底
-//     都没匹配 → 调普通绑定 aotFnValM（解释器会继续走普通调用）
-//   }
+//
+//	func aotDispN(args []any) any {
+//	  精确签名匹配 → 候选(aotFnX)
+//	  可隐式转换匹配（定义顺序）
+//	  全 any 签名兜底
+//	  都没匹配 → 调普通绑定 aotFnValM（解释器会继续走普通调用）
+//	}
 func (g *aotGen) emitOverloadDispatchers() error {
 	names := make([]string, 0, len(g.overDisp))
 	for name := range g.overDisp {
@@ -1749,8 +1820,9 @@ func (g *aotGen) emitStmts(stmts []ast.Statement, inFunc bool, topLevel bool) er
 }
 
 // emitStreamExpr 生成 stream 模块的数据流表达式：
-//   prints << x / cout << x / 链式 prints << a << b / endl / flush
-//   inputs >> name（按运行时 env 里记录的类型约束读一行输入并赋值）
+//
+//	prints << x / cout << x / 链式 prints << a << b / endl / flush
+//	inputs >> name（按运行时 env 里记录的类型约束读一行输入并赋值）
 func (g *aotGen) emitStreamExpr(x *ast.InfixExpression) (string, error) {
 	if x.Operator == ">>" {
 		// inputs >> name：右侧必须是变量名；运行时先查 stream 是否导入，
@@ -2230,9 +2302,51 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 			if fl.Name == "" {
 				// 匿名函数字面量作表达式语句：走下面的通用表达式路径（生成闭包并赋给 _res）
 			} else if topLevel {
-				// 顶层命名函数已经生成为 Go 函数；这里把函数值绑定进顶层 env（对齐解释器 env.Define）
+				// 顶层命名函数已经生成为 Go 函数；这里按解释器 evalFunctionLiteral 的运行时语义登记：
+				//   带类型标注参数 → 注册进 env.overloads，且只有名字尚无普通绑定时才绑定该函数值；
+				//   无类型标注     → 覆盖普通绑定为本次定义的函数值。
+				// 顶层 let/const 与函数同名时共用顶层全局变量槽 gv（动态读取/调用走 env 活绑定）。
+				if valName, ok := g.topDefVals[fl]; ok {
+					sigParts := make([]string, len(fl.Parameters))
+					hintLits := make([]string, len(fl.Parameters))
+					typed := false
+					for i, p := range fl.Parameters {
+						if p.TypeHint != "" {
+							typed = true
+							sigParts[i] = p.TypeHint
+							hintLits[i] = strconv.Quote(p.TypeHint)
+						} else {
+							sigParts[i] = "any"
+							hintLits[i] = `"any"`
+						}
+					}
+					if typed {
+						store := "&" + valName
+						if g.dualNames[fl.Name] {
+							gv, ok := g.scopes[0][fl.Name]
+							if !ok || gv == "" {
+								return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的顶层同名变量 " + fl.Name}
+							}
+							store = "&" + gv
+						}
+						g.line("aotEnvDefOverload(%s, %q, %q, %s, []string{%s}, %s)", g.currentEnv(), fl.Name, strings.Join(sigParts, ","), valName, strings.Join(hintLits, ", "), store)
+					} else if g.dualNames[fl.Name] {
+						gv, ok := g.scopes[0][fl.Name]
+						if !ok || gv == "" {
+							return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的顶层同名变量 " + fl.Name}
+						}
+						g.line("%s = %s", gv, valName)
+						g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, gv)
+					} else {
+						g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, valName)
+					}
+					if flag, ok := g.topDefFlags[fl.Name]; ok {
+						g.line("%s = true", flag)
+					}
+					return nil
+				}
+				// 兜底（未走静态收集的顶层定义）：旧行为
 				if g.dualNames[fl.Name] {
-					// 与顶层 let 同名：共用该全局变量槽（env.vars 指向 &gv），后续 let/赋值覆写它
 					gv, ok := g.lookupVar(fl.Name)
 					if !ok {
 						return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的顶层同名变量 " + fl.Name}
@@ -3323,12 +3437,20 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 	case *ast.NilLiteral:
 		return "nil", nil
 	case *ast.Identifier:
-		if g.isDualGlobal(x.Value) {
-			// 顶层 let 与函数同名：读值走顶层 env 当前绑定（对齐解释器 env.Get）
-			return "aotEnvReadDual(" + g.mainEnv + ", " + strconv.Quote(x.Value) + ")", nil
-		}
 		goVar, ok := g.lookupVar(x.Value)
+		if _, isFn := g.funcs[x.Value]; isFn {
+			// 顶层函数名（含与顶层 let/const 同名）：值读取走顶层 env 当前普通绑定（对齐解释器 env.Get）。
+			// 只有当前作用域用局部变量遮蔽它时（goVar 不是顶层全局槽）才直接读局部变量。
+			if !ok || g.isTopGlobalVar(x.Value, goVar) {
+				return "aotEnvReadDual(" + g.mainEnv + ", " + strconv.Quote(x.Value) + ")", nil
+			}
+		}
 		if ok {
+			if g.isTopGlobalVar(x.Value, goVar) {
+				// 顶层变量读值走顶层 env 活绑定：let/const/import 声明语句执行前读取会报
+				// identifier not found（对齐解释器），执行后读取当前值；赋值仍直接写同一个 Go 变量槽。
+				return "aotEnvReadDual(" + g.mainEnv + ", " + strconv.Quote(x.Value) + ")", nil
+			}
 			return goVar, nil
 		}
 		if _, isFn := g.funcs[x.Value]; isFn {
@@ -3643,12 +3765,34 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			return "aotEnvOverCall(" + lo.env + ", " + strconv.Quote(name) + ", " + args + ")", nil
 		}
 	}
-	if g.isDualGlobal(name) {
-		// 顶层 let 与函数同名：调用按顶层 env 当前绑定（对齐解释器 env.HasOverloads/env.Get）
-		if args == "" {
-			return "aotEnvCallDual(" + g.mainEnv + ", " + strconv.Quote(name) + ")", nil
+	if _, isTopFn := g.funcs[name]; isTopFn {
+		goVar, isVar := g.lookupVar(name)
+		topRef := !isVar || g.isTopGlobalVar(name, goVar)
+		if topRef {
+			// 顶层函数名（含与顶层 let/const 同名）：
+			//  - 简单函数（唯一无类型标注定义且不与顶层变量同名）→ 带定义标志的直调包装（快路径，
+			//    同时保证在执行定义语句之前调用会报 identifier not found，对齐解释器按语句顺序绑定）；
+			//  - 其它（重载/重复定义/与变量同名）：顶层环境按运行时 env.overloads 分派后回退普通绑定
+			//    （aotEnvOverCall），函数/闭包/循环等内部环境只看普通绑定（aotEnvCallDual），
+			//    完全对齐解释器「重载表只在当前 env 可见」。
+			if fl, isFast := g.topSimple[name]; isFast {
+				if len(ce.Arguments) != len(fl.Parameters) {
+					list := "[]any{}"
+					if args != "" {
+						list = "[]any{" + args + "}"
+					}
+					return "func() any { aotTopDefined(" + g.topDefFlags[name] + ", " + strconv.Quote(name) + "); return aotCallWrongArity(" + list + ", " + strconv.Quote(name) + ", " + strconv.Itoa(len(fl.Parameters)) + ") }()", nil
+				}
+				return g.topFast[name] + "(" + args + ")", nil
+			}
+			if len(g.envStack) == 1 && len(g.overloads[name]) > 0 {
+				return "aotEnvOverCall(" + g.mainEnv + ", " + strconv.Quote(name) + ", " + args + ")", nil
+			}
+			if args == "" {
+				return "aotEnvCallDual(" + g.mainEnv + ", " + strconv.Quote(name) + ")", nil
+			}
+			return "aotEnvCallDual(" + g.mainEnv + ", " + strconv.Quote(name) + ", " + args + ")", nil
 		}
-		return "aotEnvCallDual(" + g.mainEnv + ", " + strconv.Quote(name) + ", " + args + ")", nil
 	}
 	if goVar, isVar := g.lookupVar(name); isVar {
 		// 变量里存的是函数值（闭包/内置值）
@@ -3656,26 +3800,6 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			return "aotCall(" + goVar + ")", nil
 		}
 		return "aotCall(" + goVar + ", " + args + ")", nil
-	}
-	if disp, isOver := g.overDisp[name]; isOver && len(g.envStack) == 1 {
-		// 顶层环境里调用重载函数：参数先求值，再按「精确 > 可隐式转换 > any」分派
-		// （对齐 evalCallExpression 的 env.HasOverloads 分支；函数/闭包/for/catch 内部环境没有重载表，走普通绑定）
-		list := "[]any{}"
-		if args != "" {
-			list = "[]any{" + args + "}"
-		}
-		return disp + "(" + list + ")", nil
-	}
-	if fl, ok := g.funcs[name]; ok {
-		if len(ce.Arguments) != len(fl.Parameters) {
-			// 与解释器一致：参数个数不匹配是运行时错误（可被 try/catch 捕获），参数先求值
-			list := "[]any{}"
-			if args != "" {
-				list = "[]any{" + args + "}"
-			}
-			return "aotCallWrongArity(" + list + ", " + strconv.Quote(name) + ", " + strconv.Itoa(len(fl.Parameters)) + ")", nil
-		}
-		return g.funcGo[name] + "(" + args + ")", nil
 	}
 	// 求值器特判的时间旅行 API（不是 builtins.go 里的内置对象，不能当值）
 	switch name {
@@ -3744,6 +3868,7 @@ func (g *aotGen) emitBlockClosure(stmts []ast.Statement) (string, error) {
 //   - 参数是调用表达式：延迟到任务内求值（任务体内生成该调用），可带自己的 else（任务完成后执行）
 //   - 其它参数：先求值，必须是函数（*aotClosure），否则报「start() 第 N 个参数不是函数或函数调用，收到 类型」
 //   - start() 的 else：所有任务完成、输出刷出后执行（结果仍是结果数组）
+//
 // 任务由运行时 aotStartRun 用互斥锁串行执行，每个任务输出进自己的缓冲，按任务顺序整段刷出。
 func (g *aotGen) emitStartCall(ce *ast.CallExpression) (string, error) {
 	var b strings.Builder
@@ -3770,9 +3895,13 @@ func (g *aotGen) emitStartCall(ce *ast.CallExpression) (string, error) {
 				nameExpr := "nil"
 				if fid, ok2 := call.Function.(*ast.Identifier); ok2 {
 					if goVar, isVar := g.lookupVar(fid.Value); isVar {
-						nameExpr = goVar
+						if _, isFn := g.funcs[fid.Value]; isFn && g.isTopGlobalVar(fid.Value, goVar) {
+							nameExpr = "aotEnvReadSoft(" + g.mainEnv + ", " + strconv.Quote(fid.Value) + ")"
+						} else {
+							nameExpr = goVar
+						}
 					} else if _, isFn := g.funcs[fid.Value]; isFn {
-						nameExpr = g.funcVal[fid.Value]
+						nameExpr = "aotEnvReadSoft(" + g.mainEnv + ", " + strconv.Quote(fid.Value) + ")"
 					}
 				}
 				elseExpr := "nil"
