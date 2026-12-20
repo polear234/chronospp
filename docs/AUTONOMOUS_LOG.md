@@ -6,6 +6,38 @@
 
 ---
 
+## 2026-12-20（第十四轮）AOT 功能对齐：server 模块
+
+**做了什么**
+
+- 运行时（aot_runtime.txt）新增 `aotServerModule()` 及配套：
+  - `aotServerRoute` 路由表（method/path/handler/wantsReq）+ `aotServerMatchPath`（`:param`）
+  - `aotServerRegister`：参数/类型校验与覆盖规则（x 版本覆盖旧版，非 x 不覆盖已有 x 版）
+  - `aotServerRequestContext`：method/path/query/headers(小写,首值)/params/body(1MB 上限) 请求上下文哈希
+  - `aotServerWriteResponse`：对齐 writeResponse（nil→200 空；hash {status,headers,body}，字符串 text/plain、其它 JSON；
+    非 hash text/plain+Inspect；无 body 只写状态码）
+  - `aotServerInvoke`：handler 调用用互斥锁串行（对齐 GIL 语义），recover aotThrown → 500 `ERROR: msg`
+  - `aotServerBuildMux` / `aotServerListen`：未命中 API 走静态目录（serve）、404 `not found: <path>`、打印监听行
+- 生成器（aot.go）：aotImportSupported/aotBuiltinModule 加入 server；生成 Go 导入新增 sync
+- 测试/示例：`examples/aot_server_demo.chpp`、`TestAOTParityServer`（路由注册、覆盖、routes 计数、错误文案，离线对比）
+- 手工 e2e：写 `server_app.chpp`（9 个路由 /hello /ctx/:name /echo /json /obj /empty /plain /boom /nil），
+  分别用 `chpp run` 与 AOT 产物各起一个进程（18091 端口），curl 测 10 个请求（含 404）：
+  status / Content-Type / body 全部一致，唯一差异是 /boom 的 500 body 中解释器带 `    at 匿名函数() line 17`
+  堆栈帧而 AOT 只有 `ERROR: kaboom\n`（已记录在 AOT_PARITY.md）
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境（TEMP/TMP/GOCACHE/GOPATH/GOTMPDIR=workspace\.aot-tmp）下
+  go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、inputs >>、重载、
+函数返回类型标注、match 表达式边界、变量遮蔽内置名、表达式位置命名函数、错误堆栈帧（at ... line N）等。
+
+---
+
 ## 2026-12-20（第十三轮）AOT 功能对齐：requests 模块
 
 **做了什么**

@@ -311,6 +311,12 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityServer 对比 server 模块的路由注册（get/post/put/delete/route/getx/postx）、
+// routes() 计数、覆盖规则与参数校验错误文案（不阻塞的离线部分；HTTP 服务行为用本地手工验证）。
+func TestAOTParityServer(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_server_demo.chpp"))
+}
+
 // TestAOTParityRequests 对比 requests 模块：quote、get（默认 UA、响应哈希字段 headers/url/status/text）、
 // post（哈希→JSON+Content-Type、字符串、自定义头）、put/delete/head、getJson、download（二进制字节数+文件内容）、
 // 404 错误、参数缺失错误、无效 URL 错误。用进程内 httptest 服务器，不依赖外网。

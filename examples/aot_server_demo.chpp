@@ -1,0 +1,25 @@
+// server 模块：路由注册 get/post/put/delete/route/getx/postx 等、routes() 计数、覆盖规则（x 版本覆盖旧版本，反之不覆盖）、
+// 参数校验错误（AOT 与解释器输出一致）
+
+import "server"
+let h = fn() { return "hi" }
+let hx = fn(ctx) { return ctx["method"] }
+print(server.get("/a", h))
+print(server.post("/b/:id", h))
+print(server.route("put", "/c", h))
+print(server.getx("/d", hx))
+print(server.postx("/e", hx))
+print(len(server.routes()))
+print(server.getx("/a", hx))
+print(server.get("/a", h))
+print(len(server.routes()))
+try { server.get("/x") } catch (e) { print("e1:", e) }
+try { server.get(1, h) } catch (e) { print("e2:", e) }
+try { server.get("/x", 1) } catch (e) { print("e3:", e) }
+try { server.route("get", "/x") } catch (e) { print("e4:", e) }
+try { server.route(1, "/x", h) } catch (e) { print("e5:", e) }
+print(len(server.routes()))
+try { server.listen("abc") } catch (e) { print("e6:", e) }
+try { server.serve(8080) } catch (e) { print("e7:", e) }
+try { server.serve(8080, 1) } catch (e) { print("e8:", e) }
+print(type(server))

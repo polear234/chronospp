@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— AOT 第 12 轮：server 模块
+
+- `import "server"`：`get`/`post`/`put`/`delete`（老 API，handler 0 参数）、`getx`/`postx`/`putx`/`deletex`（handler(ctx)）、
+  `route(method, path, handler)`、`routes()`（`METHOD path` 列表）、`listen(port)`、`serve(port, staticDir)`（未命中 API 走静态文件）
+- 路由语义对齐：`:param` 路径参数、带 context 版本覆盖旧版本而反过来不覆盖、错误文案逐条对齐
+  （server.get 需要 2 个参数（路径, 处理函数）/ 路径必须是字符串 / 处理函数必须是 fn / server.route 需要 3 个参数… 等）
+- 请求上下文哈希：method/path/query/headers（键小写取首值）/params/body（1MB 上限）
+- 响应规则对齐 `writeResponse`：nil→200 空；hash {status, headers, body}（字符串走 text/plain、其它 JSON 序列化、
+  无 body 时只写状态码）；非 hash 走 text/plain + Inspect；handler 运行时错误→500 `ERROR: msg`
+- 请求处理用互斥锁串行（对齐解释器 GIL 语义，避免并发读/写 env 的竞态）
+- 生成 Go 源码新增导入 `sync`；`aotImportSupported` / `aotBuiltinModule` 加入 server
+- 测试/示例：`examples/aot_server_demo.chpp`、`TestAOTParityServer`（路由注册、覆盖规则、routes 计数、参数错误文案）；
+  本机另用两个进程（chpp run 与 AOT 产物）做了 10 个 HTTP 端点的实测对比：status / Content-Type / body 一致
+  （已知差异：handler 抛错时 500 body 里解释器附带的 `    at 匿名函数() line N` 堆栈帧 AOT 不含）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 11 轮：requests 模块
 
 - `import "requests"`：`get(url, headers?)`、`post(url, data?, headers?)`（哈希→JSON 并设 `Content-Type: application/json`、

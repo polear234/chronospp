@@ -2719,6 +2719,8 @@ func aotBuiltinModule(name string) any {
 		return aotStreamModule()
 	case "requests":
 		return aotRequestsModule()
+	case "server":
+		return aotServerModule()
 	}
 	aotFail("cannot resolve import path: " + name)
 	return nil
@@ -4276,4 +4278,318 @@ func aotRequestsModule() *aotModule {
 		return url.QueryEscape(aotInspect(args[0]))
 	}
 	return aotNewModule("requests", members)
+}
+
+// ── server 模块（对齐 builtin_server.go）───────────────────────────
+
+type aotServerRoute struct {
+	method   string
+	path     string
+	handler  *aotClosure
+	wantsReq bool
+}
+
+var (
+	aotServerMu     sync.Mutex
+	aotServerCallMu sync.Mutex
+	aotServerRoutes map[string]*aotServerRoute
+)
+
+func aotServerMatchPath(pattern, path string) (map[string]string, bool) {
+	if pattern == path {
+		return map[string]string{}, true
+	}
+	pp := strings.Split(strings.Trim(pattern, "/"), "/")
+	ap := strings.Split(strings.Trim(path, "/"), "/")
+	if len(pp) != len(ap) {
+		return nil, false
+	}
+	params := map[string]string{}
+	for i, seg := range pp {
+		if strings.HasPrefix(seg, ":") {
+			if ap[i] == "" {
+				return nil, false
+			}
+			params[seg[1:]] = ap[i]
+			continue
+		}
+		if seg != ap[i] {
+			return nil, false
+		}
+	}
+	return params, true
+}
+
+func aotServerRegister(method string, args []any, wantsReq bool) any {
+	if len(args) != 2 {
+		aotFail(fmt.Sprintf("server.%s 需要 2 个参数（路径, 处理函数）", strings.ToLower(method)))
+	}
+	path, ok := args[0].(string)
+	if !ok {
+		aotFail("路径必须是字符串")
+	}
+	handler, ok := args[1].(*aotClosure)
+	if !ok {
+		aotFail("处理函数必须是 fn")
+	}
+	aotServerMu.Lock()
+	if aotServerRoutes == nil {
+		aotServerRoutes = map[string]*aotServerRoute{}
+	}
+	key := method + " " + path
+	// 带 context 的版本覆盖旧版本；反过来不覆盖
+	if old, exists := aotServerRoutes[key]; exists && old.wantsReq && !wantsReq {
+		aotServerMu.Unlock()
+		return nil
+	}
+	aotServerRoutes[key] = &aotServerRoute{method: method, path: path, handler: handler, wantsReq: wantsReq}
+	aotServerMu.Unlock()
+	return nil
+}
+
+func aotServerRequestContext(r *http.Request, params map[string]string) *aotHash {
+	body := ""
+	if r.Body != nil {
+		b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err == nil {
+			body = string(b)
+		}
+		r.Body.Close()
+	}
+	query := &aotHash{m: map[aotHashKey]aotHashPair{}}
+	for k, vs := range r.URL.Query() {
+		if len(vs) > 0 {
+			hk, _ := aotHashKeyOf(k)
+			query.m[hk] = aotHashPair{Key: k, Value: vs[0]}
+		}
+	}
+	headers := &aotHash{m: map[aotHashKey]aotHashPair{}}
+	for k, vs := range r.Header {
+		if len(vs) > 0 {
+			lk := strings.ToLower(k)
+			hk, _ := aotHashKeyOf(lk)
+			headers.m[hk] = aotHashPair{Key: lk, Value: vs[0]}
+		}
+	}
+	ps := &aotHash{m: map[aotHashKey]aotHashPair{}}
+	for k, v := range params {
+		hk, _ := aotHashKeyOf(k)
+		ps.m[hk] = aotHashPair{Key: k, Value: v}
+	}
+	return aotOsHash(
+		"method", r.Method,
+		"path", r.URL.Path,
+		"query", query,
+		"headers", headers,
+		"params", ps,
+		"body", body,
+	)
+}
+
+func aotServerPlainOf(o any) any {
+	switch v := o.(type) {
+	case nil:
+		return nil
+	case string, int64, float64, bool:
+		return v
+	case *aotArray:
+		out := make([]any, 0, len(v.elems))
+		for _, e := range v.elems {
+			out = append(out, aotServerPlainOf(e))
+		}
+		return out
+	case *aotHash:
+		out := map[string]any{}
+		for _, pair := range v.m {
+			if ks, ok := pair.Key.(string); ok {
+				out[ks] = aotServerPlainOf(pair.Value)
+			}
+		}
+		return out
+	}
+	return aotInspect(o)
+}
+
+func aotServerWriteResponse(w http.ResponseWriter, res any) {
+	if res == nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if h, ok := res.(*aotHash); ok {
+		status := http.StatusOK
+		if hk, ok := aotHashKeyOf("status"); ok {
+			if pair, found := h.m[hk]; found {
+				if i, ok := pair.Value.(int64); ok {
+					status = int(i)
+				}
+			}
+		}
+		if hk, ok := aotHashKeyOf("headers"); ok {
+			if pair, found := h.m[hk]; found {
+				if hd, ok := pair.Value.(*aotHash); ok {
+					for _, hp := range hd.m {
+						ks, ok1 := hp.Key.(string)
+						vs, ok2 := hp.Value.(string)
+						if ok1 && ok2 {
+							w.Header().Set(ks, vs)
+						}
+					}
+				}
+			}
+		}
+		ct := w.Header().Get("Content-Type")
+		if hk, ok := aotHashKeyOf("body"); ok {
+			if pair, found := h.m[hk]; found {
+				if s, ok := pair.Value.(string); ok {
+					if ct == "" {
+						w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+					}
+					w.WriteHeader(status)
+					fmt.Fprint(w, s)
+					return
+				}
+				if ct == "" {
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				}
+				w.WriteHeader(status)
+				if b, err := json.Marshal(aotServerPlainOf(pair.Value)); err == nil {
+					w.Write(b)
+				}
+				return
+			}
+		}
+		w.WriteHeader(status)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprint(w, aotInspect(res))
+}
+
+func aotServerInvoke(fn *aotClosure, req *aotHash) (res any, errMsg string, failed bool) {
+	aotServerCallMu.Lock()
+	defer aotServerCallMu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			if t, ok := r.(aotThrown); ok {
+				errMsg = t.msg
+				failed = true
+				return
+			}
+			panic(r)
+		}
+	}()
+	if req == nil {
+		res = fn.fn()
+	} else {
+		res = fn.fn(req)
+	}
+	return
+}
+
+func aotServerBuildMux(routes []*aotServerRoute, staticDir *string) http.Handler {
+	var fileHandler http.Handler
+	if staticDir != nil {
+		fileHandler = http.FileServer(http.Dir(*staticDir))
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var matched *aotServerRoute
+		var params map[string]string
+		for _, rt := range routes {
+			if rt.method != r.Method {
+				continue
+			}
+			if p, ok := aotServerMatchPath(rt.path, r.URL.Path); ok {
+				matched = rt
+				params = p
+				break
+			}
+		}
+		if matched == nil {
+			if fileHandler != nil {
+				fileHandler.ServeHTTP(w, r)
+				return
+			}
+			http.Error(w, "not found: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		var ctx *aotHash
+		if matched.wantsReq {
+			ctx = aotServerRequestContext(r, params)
+		}
+		res, errMsg, failed := aotServerInvoke(matched.handler, ctx)
+		if failed {
+			http.Error(w, "ERROR: "+errMsg, http.StatusInternalServerError)
+			return
+		}
+		aotServerWriteResponse(w, res)
+	})
+}
+
+func aotServerListen(args []any, staticDir *string) any {
+	if len(args) != 1 {
+		aotFail("server.listen 需要 1 个参数（端口）")
+	}
+	port, ok := args[0].(int64)
+	if !ok {
+		aotFail("server.listen 的端口必须是整数")
+	}
+	aotServerMu.Lock()
+	routes := make([]*aotServerRoute, 0, len(aotServerRoutes))
+	for _, v := range aotServerRoutes {
+		routes = append(routes, v)
+	}
+	aotServerMu.Unlock()
+	if len(routes) == 0 {
+		aotFail("server.listen 之前至少要先注册一个路由（server.get / server.post）")
+	}
+	handler := aotServerBuildMux(routes, staticDir)
+	fmt.Printf("监听 http://localhost:%d（%d 个路由）\n", port, len(routes))
+	if err := http.ListenAndServe(fmt.Sprintf(":%d", port), handler); err != nil {
+		aotFail(fmt.Sprintf("server.listen 失败: %v", err))
+	}
+	return nil
+}
+
+func aotServerModule() *aotModule {
+	members := map[string]any{}
+	for _, m := range []string{"get", "post", "put", "delete"} {
+		mm := m
+		wants := false
+		members[mm] = func(args ...any) any { return aotServerRegister(strings.ToUpper(mm), args, wants) }
+	}
+	for _, m := range []string{"get", "post", "put", "delete"} {
+		mm := m
+		members[mm+"x"] = func(args ...any) any { return aotServerRegister(strings.ToUpper(mm), args, true) }
+	}
+	members["route"] = func(args ...any) any {
+		if len(args) != 3 {
+			aotFail("server.route 需要 3 个参数（方法, 路径, 处理函数）")
+		}
+		m, ok := args[0].(string)
+		if !ok {
+			aotFail("server.route 的方法必须是字符串")
+		}
+		return aotServerRegister(strings.ToUpper(m), args[1:], true)
+	}
+	members["routes"] = func(args ...any) any {
+		aotServerMu.Lock()
+		out := make([]any, 0, len(aotServerRoutes))
+		for _, rt := range aotServerRoutes {
+			out = append(out, rt.method+" "+rt.path)
+		}
+		aotServerMu.Unlock()
+		return &aotArray{elems: out}
+	}
+	members["listen"] = func(args ...any) any { return aotServerListen(args, nil) }
+	members["serve"] = func(args ...any) any {
+		if len(args) != 2 {
+			aotFail("server.serve 需要 2 个参数（端口, 静态目录）")
+		}
+		d, ok := args[1].(string)
+		if !ok {
+			aotFail("server.serve 的静态目录必须是字符串")
+		}
+		return aotServerListen(args[:1], &d)
+	}
+	return aotNewModule("server", members)
 }

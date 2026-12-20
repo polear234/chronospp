@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 11 轮：requests 模块）
+最后更新：2026-12-20（AOT 第 12 轮：server 模块）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -119,7 +119,7 @@
 | `process` | ❌ | |
 | `test`（`test.run(name, fn)` 校验参数后跳过执行、`test.skip(name)` 返回 nil；AOT 产物不在 chpp test 运行器上下文里，`chpp test` 是 CLI 能力） | ✅ | `TestAOTParityTestStream` |
 | `ui` | ❌ | |
-| `server` | ❌ | |
+| `server`（`get`/`post`/`put`/`delete`/`route`/`getx`/`postx`/`putx`/`deletex` 路由注册与覆盖规则、`:param` 路径匹配、`routes()`、`listen(port)`、`serve(port, dir)` 静态目录；请求上下文 method/path/query/headers(小写)/params/body(1MB 上限)；响应 hash {status, headers, body}（字符串 text/plain、其它 JSON）、非 hash 走 text/plain、nil→200 空、handler 出错→500 `ERROR: msg`；请求处理串行（互斥锁，对齐 GIL 语义）） | ✅ | 路由注册/参数校验离线对比：`TestAOTParityServer`；实际 HTTP 行为本机用解释器与 AOT 两个进程逐端点对比（10 个端点 status/Content-Type/body 全一致；已知差异：500 响应 body 里解释器附带的 `    at 匿名函数() line N` 堆栈帧 AOT 不含） |
 | `ffi` | ❌ | 本身也依赖运行时 |
 
 ## 5. 非语言 / CLI 特性（不作为必须对齐项）
@@ -135,6 +135,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（重载、函数隐式返回、`inputs >>`、`prints(...)` 调用、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。
