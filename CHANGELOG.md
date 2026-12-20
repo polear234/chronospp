@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布 —— AOT 第 25 轮：match 表达式分支内 let/const
+
+- 移除 `emitMatchExpr` 对分支内 let/const 的编译期拒绝（`aotMatchExprHasDecls` 检查）：
+  分支语句在既有闭包中发射，声明由 `scanEnvExpr`/`scanNamedFuncLits` 预先登记到当前 env 的 Go 变量，
+  `aotEnvDefine` 运行时定义在当前 env（对齐解释器 `Eval(c.Body, env)`：变量保留到 match 之后）
+- 支持：分支内 `let`/`const`、嵌套 match 表达式、函数内 match 分支声明、while/for 循环内每轮重新定义、各分支值作为表达式结果
+- 仍拒绝：分支内 `return`/`break`/`continue`（解释器会产出 ReturnValue/Break 对象作为分支值，语义特殊，清单单列 ❌）
+- 测试/示例：`examples/aot_match_expr_demo.chpp`、`TestAOTParityMatchExprDecls`；
+  `TestAOTRejectsUnsupported` 移除“match 表达式里的 let”用例（保留 return 用例）
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 24 轮：ui 模块
 
 - 支持 `import "ui"`：`reset`/`title`/`text`/`button`/`input`/`checkbox`/`slider`/`select`/`list`/`progress`/`image`/`row`/`card`/`show`/`html`

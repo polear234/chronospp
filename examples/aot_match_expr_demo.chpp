@@ -1,0 +1,33 @@
+// match 表达式分支内的 let/const 声明：变量在当前 env 定义并保留到 match 之后、嵌套 match、
+// 函数内分支声明、循环内每轮重新定义、各分支值作为表达式结果（AOT 与解释器输出一致）
+
+let r = match (1) { case 1: { let t = 5; t + 2 } default: { 0 } }
+print(r, t)
+let s = match (2) { case 1: { 10 } default: { let z = 3; z * 4 } }
+print(s, z)
+fn f(x) {
+    let v = match (x) {
+        case 1: { let a = x * 10; a + 1 }
+        case 2: { const b = 7; b + x }
+        default: { let c = "d" + str(x); c }
+    }
+    return [v, type(v)]
+}
+print(f(1), f(2), f(5))
+let nested = match (1) {
+    case 1: {
+        let inner = match (2) { case 2: { let q = 9; q * q } default: { 0 } }
+        inner + 1
+    }
+    default: { 0 }
+}
+print("nested:", nested, inner)
+fn g(flag) {
+    let w = 0
+    while w < 2 {
+        let out = match (w) { case 0: { let m = "zero"; m } default: { let n = "other"; n } }
+        print(w, out, m)
+        w = w + 1
+    }
+}
+g(true)

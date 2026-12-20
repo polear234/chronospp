@@ -54,7 +54,7 @@ chpp aot --help
 - `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL、任务内错误对象的完整传播语义（见下方 start 行）
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
 - 顶层 `let` 变量与顶层函数同名（局部变量/参数/循环变量/catch 变量遮蔽函数名已支持；嵌套函数重载已支持）
-- `match` 表达式分支里的 `return`/`break`/`continue`/`let`（编译期报错，可改成语句形式）
+- `match` 表达式分支里的 `return`/`break`/`continue`（编译期报错，可改成语句形式；分支里的 let/const 已支持）
 - 无（遮蔽内置名已支持；见下表）
 
 > 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。

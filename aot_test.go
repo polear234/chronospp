@@ -42,7 +42,6 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
 		{"match 表达式里的 return", "fn f(v) {\n  let x = match (v) { case 1: { return 1 } default: { 2 } }\n  return x\n}", "match 表达式"},
-		{"match 表达式里的 let", "fn f(v) {\n  let x = match (v) { case 1: { let a = 1 } default: { 2 } }\n  return x\n}", "match 表达式"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -307,6 +306,12 @@ func TestAOTParityTypedTransaction(t *testing.T) {
 // test 模块（test.run/test.skip）、assert/assertEq/assertThrows 内置。
 func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
+}
+
+// TestAOTParityMatchExprDecls 对比 match 表达式分支内 let/const：当前 env 定义并保留、嵌套 match、
+// 函数内分支、循环内每轮定义、分支值作为结果。
+func TestAOTParityMatchExprDecls(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_match_expr_demo.chpp"))
 }
 
 // TestAOTParityUIModule 对比 ui 模块：所有元素构造函数、Seq 递增（元素/回调 ID）、元素方法 update/set/id、

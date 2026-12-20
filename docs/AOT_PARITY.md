@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 24 轮：ui 模块）
+最后更新：2026-12-21（AOT 第 25 轮：match 表达式分支内 let/const）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -56,7 +56,8 @@
 | `new` 实例化、直接 `C(args)` 构造、`new C<T>(args)` | ✅ | `TestAOTParityClasses` |
 | `try/catch/finally`、`throw`（含运行时错误可被 catch、catch 变量、finally 覆盖/忽略 return、嵌套） | ✅ | `TestAOTParityTryThrowMatch`（examples/aot_try_match_demo.chpp）；catch 分支 let 归 catchEnv 独立作用域 |
 | `match` 语句形式（case 顺序求值、default、分支内 return/break/continue） | ✅ | `TestAOTParityTryThrowMatch` |
-| `match` 表达式形式（作值/条件/参数） | 🚧 | 分支内 `return`/`break`/`continue`/`let` 编译期拒绝（可用语句形式）；其余对齐 |
+| `match` 表达式形式（作值/条件/参数；分支内 `let`/`const` 在当前 env 定义并保留到 match 之后，支持嵌套 match、函数内分支、循环内每轮定义、分支值作为结果） | ✅ | `TestAOTParityMatchExprDecls`（`TestAOTParityTryThrowMatch` 覆盖其余）；分支内 `return`/`break`/`continue` 仍编译期拒绝（解释器中它们会产出 ReturnValue/Break 对象作为值，语义特殊，另见下） |
+| `match` 表达式分支内的 `return`/`break`/`continue` | ❌ | 解释器把 ReturnValue/Break 对象当分支值/被忽略；AOT 编译期拒绝，可改用 match 语句形式 |
 | `objectsEqual` 严格相等（match、`indexOf`/`contains`/`unique` 等类型严格相等，int 与 float 不相等） | ✅ | `TestAOTParityTryThrowMatch`（`[1,2].contains(1.0)`、`unique([1, 1.0, 1])`） |
 | `transaction`（出错回滚当前 env 变量值，不删快照后新定义的变量、不恢复常量；return/break/continue 穿透不回滚） | ✅ | `TestAOTParityTypedTransaction` |
 | `import "json"/"crypto"/"math"/"fs"/"os"`（含 `as` 别名；模块对象/成员/常量/属性与调用） | ✅ | `TestAOTParityModules`（examples/aot_modules/demo.chpp） |
@@ -142,7 +143,7 @@
 
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
-3. 其它边界语义（match 表达式分支的逃逸控制流/let、变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）。
+3. 其它边界语义（match 表达式分支的 return/break/continue、变量与用户函数同名等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

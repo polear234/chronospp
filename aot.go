@@ -120,7 +120,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
-  - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue/let、for 循环体/表达式位置的嵌套重载、UI 回调宿主触发等
+  - 不支持：import 其余模块（process/ffi）与本地模块文件、任务内非 sleep 阻塞内建让出 GIL、match 表达式分支里的 return/break/continue、for 循环体/表达式位置的嵌套重载、UI 回调宿主触发等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -2677,15 +2677,9 @@ func (g *aotGen) emitMatchExpr(me *ast.MatchExpression) (string, error) {
 		if c.Body != nil && aotHasEscapingControl(c.Body.Statements, 0) {
 			return "", &aotError{line: aotNodeLine(me), msg: "AOT: match 表达式分支里的 return/break/continue 暂不支持（可改成语句形式）"}
 		}
-		if c.Body != nil && aotMatchExprHasDecls(c.Body.Statements, 0) {
-			return "", &aotError{line: aotNodeLine(me), msg: "AOT: match 表达式分支里的 let/const 暂不支持（可改成语句形式）"}
-		}
 	}
 	if me.Default != nil && aotHasEscapingControl(me.Default.Statements, 0) {
 		return "", &aotError{line: aotNodeLine(me), msg: "AOT: match 表达式分支里的 return/break/continue 暂不支持（可改成语句形式）"}
-	}
-	if me.Default != nil && aotMatchExprHasDecls(me.Default.Statements, 0) {
-		return "", &aotError{line: aotNodeLine(me), msg: "AOT: match 表达式分支里的 let/const 暂不支持（可改成语句形式）"}
 	}
 	valExpr, err := g.emitExpr(me.Value)
 	if err != nil {

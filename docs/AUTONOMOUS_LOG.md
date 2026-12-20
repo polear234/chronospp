@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-12-21（第二十七轮）AOT 功能对齐：match 表达式分支内 let/const
+
+**做了什么**
+
+- 先探针确认解释器：match 表达式分支内 let t=5 后 t+2 → 7 且 t 保留到 match 之后；const 同样；
+  分支默认值、函数内分支 let、嵌套 match、循环内每轮 let 均正常
+- 修改 aot.go：emitMatchExpr 移除分支 `aotMatchExprHasDecls` 的两处拒绝（其余逻辑不变）；
+  分支内声明变量由 scanNamedFuncLits/scanEnvExpr 预登记到当前 env，emitStmts 用 inFunc=false 在闭包中执行
+  语句并 aotEnvDefine 到 g.currentEnv()；分支表达式结果写 `_res` 后 return
+- 探针 match_expr_probe.chpp 覆盖：顶层 let r= match{let t=5; t+2} 与后续 print(t)；default 分支 let z；
+  fn f(x) 三分支 let/const/字符串；嵌套 match 变量 inner/q 保留；while 循环内每轮 let m/n 重新定义
+  → 解释器与 AOT 输出逐行一致
+- 示例/测试：examples/aot_match_expr_demo.chpp（27 行）、TestAOTParityMatchExprDecls；
+  TestAOTRejectsUnsupported 去掉“match 表达式里的 let”（保留 return 拒绝）
+- 仍拒绝并在清单单列：分支内 return/break/continue（解释器返回特殊对象作为值）
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、export 与本地模块文件、match 表达式分支逃逸、顶层 let 与顶层函数同名、错误堆栈帧、
+任务内其它阻塞内建让出 GIL、for 体/表达式位置嵌套重载等。
+
+---
+
 ## 2026-12-21（第二十六轮）AOT 功能对齐：ui 模块
 
 **做了什么**
