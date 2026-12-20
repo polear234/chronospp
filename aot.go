@@ -85,9 +85,7 @@ var aotSupportedTypes = map[string]bool{
 }
 
 // aotUnsupportedMethods 有些方法名依赖函数值/实例/时间旅行/UI/FFI，编译期直接拒绝。
-var aotUnsupportedMethods = map[string]bool{
-	"update": true, "set": true, "id": true, "call": true, "declare": true,
-}
+
 
 const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输出.go>]
 
@@ -107,7 +105,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 内置：全部全局内置（print/println/str/int/float/bool/len/abs/min/max/floor/ceil/round/sqrt/pow/type/push/pop/shift/unshift/range/keys/values/unique/flatten/zip/enumerate/sum/product/random/sleep/now/elapsed/input/inputInt/inputFloat/sort 单参数形式）
   - 方法：string/array/hash 的内置方法（upper/lower/trim/split/.../keys/get/has/...）
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
-  - 不支持：import 其余模块（requests/process/stream/test/ui/server/ffi）与本地模块文件、类、事务、start/close、prints、match 表达式分支里的 return/break/continue/let 等
+  - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示
+  - 不支持：import 其余模块（requests/process/stream/test/ui/server/ffi）与本地模块文件、泛型函数、事务、start/close、prints、match 表达式分支里的 return/break/continue/let 等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -307,6 +306,8 @@ type aotGen struct {
 	envs      []map[string]string
 	travs     []map[string]bool
 	envStack  []string
+	thisStack []string
+	superStack []string
 	mainEnv   string
 	fresh     int
 	out       strings.Builder
@@ -563,6 +564,18 @@ func (g *aotGen) scanEnvExpr(e ast.Expression, add func(name string) error) erro
 		}
 		if x.Default != nil {
 			if err := g.scanEnvDecls(x.Default.Statements, add); err != nil {
+				return err
+			}
+		}
+	case *ast.ClassLiteral:
+		if x.Name != nil {
+			if err := add(x.Name.Value); err != nil {
+				return err
+			}
+		}
+	case *ast.InterfaceLiteral:
+		if x.Name != nil {
+			if err := add(x.Name.Value); err != nil {
 				return err
 			}
 		}
@@ -871,6 +884,15 @@ func (g *aotGen) emitClosureExpr(fl *ast.FunctionLiteral) (string, error) {
 }
 
 func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
+	// 函数体是独立控制流边界：外层 try/循环的 flow 不能影响函数里的 return/break
+	savedFlows := g.flows
+	savedLoopDepth := g.loopDepth
+	g.flows = nil
+	g.loopDepth = 0
+	defer func() {
+		g.flows = savedFlows
+		g.loopDepth = savedLoopDepth
+	}()
 	g.pushScope()
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
@@ -967,6 +989,243 @@ func (g *aotGen) emitStmts(stmts []ast.Statement, inFunc bool, topLevel bool) er
 			return err
 		}
 	}
+	return nil
+}
+
+// emitInterfaceLiteral 生成接口值创建表达式并绑定到 env。
+func (g *aotGen) emitInterfaceLiteral(il *ast.InterfaceLiteral) (string, error) {
+	if il.Name == nil {
+		return "", &aotError{line: aotNodeLine(il), msg: "interface 缺少名字"}
+	}
+	goVar, ok := g.lookupVar(il.Name.Value)
+	if !ok {
+		return "", &aotError{line: aotNodeLine(il), msg: "AOT 内部错误：未登记的接口名 " + il.Name.Value}
+	}
+	methods := make([]string, 0, len(il.Methods))
+	for _, m := range il.Methods {
+		methods = append(methods, strconv.Quote(m.Name))
+	}
+	tmp := g.newName("__iface")
+	return fmt.Sprintf("(func() any {\n\t%s := &aotInterface{name: %s, methods: []string{%s}}\n\t%s = %s\n\taotEnvDefine(%s, %q, &%s)\n\treturn %s\n})()",
+		tmp, strconv.Quote(il.Name.Value), strings.Join(methods, ", "),
+		goVar, tmp, g.currentEnv(), il.Name.Value, goVar, tmp), nil
+}
+
+// emitClassLiteral 生成类值创建表达式：方法生成为隐藏 (receiver, definingClass, args...) 协议的闭包，
+// 属性表达式在类定义处求值；类名绑定到 env。
+func (g *aotGen) emitClassLiteral(cl *ast.ClassLiteral) (string, error) {
+	if cl.Name == nil {
+		return "", &aotError{line: aotNodeLine(cl), msg: "AOT: class 缺少名字"}
+	}
+	name := cl.Name.Value
+	goVar, ok := g.lookupVar(name)
+	if !ok {
+		return "", &aotError{line: aotNodeLine(cl), msg: "AOT 内部错误：未登记的类名 " + name}
+	}
+	superExpr := "nil"
+	if cl.SuperClass != nil {
+		v, err := g.emitExpr(cl.SuperClass)
+		if err != nil {
+			return "", err
+		}
+		superExpr = v
+	}
+	ifaceVals := make([]string, 0, len(cl.Interfaces))
+	ifaceNames := make([]string, 0, len(cl.Interfaces))
+	for _, id := range cl.Interfaces {
+		ifaceNames = append(ifaceNames, strconv.Quote(id.Value))
+		if v, exists := g.lookupVar(id.Value); exists {
+			ifaceVals = append(ifaceVals, v)
+		} else {
+			ifaceVals = append(ifaceVals, "nil")
+		}
+	}
+	methodNames := make([]string, 0, len(cl.Methods))
+	for mn := range cl.Methods {
+		methodNames = append(methodNames, mn)
+	}
+	sort.Strings(methodNames)
+	methodEntries := make([]string, 0, len(methodNames))
+	metaEntries := make([]string, 0, len(methodNames))
+	for _, mn := range methodNames {
+		fl := cl.Methods[mn]
+		closure, err := g.emitMethodClosure(mn, fl)
+		if err != nil {
+			return "", err
+		}
+		methodEntries = append(methodEntries, strconv.Quote(mn)+": "+closure)
+		params := make([]string, 0, len(fl.Parameters))
+		for _, p := range fl.Parameters {
+			params = append(params, "{"+strconv.Quote(p.Value)+", "+strconv.Quote(p.TypeHint)+"}")
+		}
+		metaEntries = append(metaEntries, strconv.Quote(mn)+": {name: "+strconv.Quote(mn)+", params: []aotParamMeta{"+strings.Join(params, ", ")+"}, ret: "+strconv.Quote(fl.ReturnType)+"}")
+	}
+	propNames := make([]string, 0, len(cl.Properties))
+	for pn := range cl.Properties {
+		propNames = append(propNames, pn)
+	}
+	sort.Strings(propNames)
+	propEntries := make([]string, 0, len(propNames))
+	for _, pn := range propNames {
+		v, err := g.emitExpr(cl.Properties[pn])
+		if err != nil {
+			return "", err
+		}
+		propEntries = append(propEntries, strconv.Quote(pn)+": "+v)
+	}
+	tp := make([]string, 0, len(cl.TypeParams))
+	for _, t := range cl.TypeParams {
+		tp = append(tp, strconv.Quote(t))
+	}
+	tmp := g.newName("__cls")
+	var b strings.Builder
+	fmt.Fprintf(&b, "(func() any {\n\t%s := aotClassMake(%s, %s, []any{%s}, []string{%s}, map[string]*aotClosure{%s}, map[string]*aotMethodMeta{%s}, map[string]any{%s}, []string{%s})\n",
+		tmp, strconv.Quote(name), superExpr, strings.Join(ifaceVals, ", "), strings.Join(ifaceNames, ", "),
+		strings.Join(methodEntries, ", "), strings.Join(metaEntries, ", "), strings.Join(propEntries, ", "), strings.Join(tp, ", "))
+	fmt.Fprintf(&b, "\t%s = %s\n\taotEnvDefine(%s, %q, &%s)\n\treturn %s\n})()",
+		goVar, tmp, g.currentEnv(), name, goVar, tmp)
+	return b.String(), nil
+}
+
+// emitNewExpression 生成 new C(args) / new C<T>(args)。
+func (g *aotGen) emitNewExpression(ne *ast.NewExpression) (string, error) {
+	cls, err := g.emitExpr(ne.Class)
+	if err != nil {
+		return "", err
+	}
+	args := make([]string, 0, len(ne.Arguments)+2)
+	args = append(args, cls)
+	if len(ne.TypeArgs) > 0 {
+		tp := make([]string, 0, len(ne.TypeArgs))
+		for _, t := range ne.TypeArgs {
+			tp = append(tp, strconv.Quote(t))
+		}
+		args = append(args, "[]string{"+strings.Join(tp, ", ")+"}")
+	} else {
+		args = append(args, "nil")
+	}
+	for _, a := range ne.Arguments {
+		v, err := g.emitExpr(a)
+		if err != nil {
+			return "", err
+		}
+		args = append(args, v)
+	}
+	return "aotNewExpr(" + strings.Join(args, ", ") + ")", nil
+}
+
+// emitMethodClosure 把类方法生成为闭包表达式；隐藏参数协议：vargs[0]=receiver, vargs[1]=定义类, 其后是用户参数。
+func (g *aotGen) emitMethodClosure(name string, fl *ast.FunctionLiteral) (string, error) {
+	if len(fl.TypeParams) > 0 {
+		return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持泛型方法"}
+	}
+	body, err := g.capture(func() error {
+		return g.genMethodBody(name, fl)
+	})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace("aotNewClosure(" + strconv.Quote(aotFuncInspect(fl)) + ", func(vargs ...any) any {\n" + body + "\t})\n"), nil
+}
+
+func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
+	// 方法体是独立控制流边界：外层 try/循环的 flow 不能影响方法里的 return/break
+	savedFlows := g.flows
+	savedLoopDepth := g.loopDepth
+	g.flows = nil
+	g.loopDepth = 0
+	defer func() {
+		g.flows = savedFlows
+		g.loopDepth = savedLoopDepth
+	}()
+	g.pushScope()
+	envGo := g.newName("__env")
+	g.envStack = append(g.envStack, envGo)
+	thisGo := g.newName("__this")
+	superGo := g.newName("__super")
+	g.thisStack = append(g.thisStack, thisGo)
+	g.superStack = append(g.superStack, superGo)
+	defer func() {
+		g.thisStack = g.thisStack[:len(g.thisStack)-1]
+		g.superStack = g.superStack[:len(g.superStack)-1]
+		g.envStack = g.envStack[:len(g.envStack)-1]
+		g.popScope()
+	}()
+	seenParam := map[string]bool{}
+	paramGos := make([]string, 0, len(fl.Parameters))
+	for _, p := range fl.Parameters {
+		if seenParam[p.Value] {
+			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持同名参数: " + p.Value}
+		}
+		if _, isFn := g.funcs[p.Value]; isFn {
+			return &aotError{line: aotNodeLine(p), msg: "参数名与函数名冲突（AOT 暂不支持）: " + p.Value}
+		}
+		if aotBuiltinHelpers[p.Value] != "" {
+			return &aotError{line: aotNodeLine(p), msg: "参数名与内置函数冲突（AOT 暂不支持）: " + p.Value}
+		}
+		seenParam[p.Value] = true
+		goP := g.newName("p")
+		g.setVar(p.Value, goP)
+		paramGos = append(paramGos, goP)
+	}
+	var localNames []string
+	seen := map[string]bool{}
+	addLocal := func(nm string) error {
+		if _, ok := g.currentScope()[nm]; ok {
+			return nil
+		}
+		if seen[nm] {
+			return nil
+		}
+		if _, isFn := g.funcs[nm]; isFn {
+			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与函数同名的变量: " + nm}
+		}
+		if aotBuiltinHelpers[nm] != "" {
+			return &aotError{line: aotNodeLine(fl), msg: "AOT 不支持与内置函数同名的变量: " + nm}
+		}
+		seen[nm] = true
+		localNames = append(localNames, nm)
+		return nil
+	}
+	if err := g.scanEnvDecls(fl.Body.Statements, addLocal); err != nil {
+		return err
+	}
+	if fl.Alternative != nil {
+		if err := g.scanEnvDecls(fl.Alternative.Statements, addLocal); err != nil {
+			return err
+		}
+	}
+	localGos := make([]string, 0, len(localNames))
+	for _, nm := range localNames {
+		localGos = append(localGos, g.defineVar(nm))
+	}
+	g.markTravellers(fl.Body.Statements)
+	if fl.Alternative != nil {
+		g.markTravellers(fl.Alternative.Statements)
+	}
+	g.line("%s := aotNewEnv()", envGo)
+	g.line("_ = %s", envGo)
+	g.line("%s := aotArgAt(vargs, 0)", thisGo)
+	g.line("%s := aotArgAt(vargs, 1)", superGo)
+	g.line("_ = %s", thisGo)
+	g.line("_ = %s", superGo)
+	for i, pg := range paramGos {
+		g.line("%s := aotArgAt(vargs, %d)", pg, i+2)
+		g.line("aotEnvDefine(%s, %q, &%s)", envGo, fl.Parameters[i].Value, pg)
+	}
+	g.line("var _res any = nil")
+	g.line("_ = _res")
+	for _, lv := range localGos {
+		g.line("var %s any", lv)
+		g.line("_ = %s", lv)
+	}
+	if err := g.emitFuncAlternative(fl); err != nil {
+		return err
+	}
+	if err := g.emitStmts(fl.Body.Statements, true, false); err != nil {
+		return err
+	}
+	g.line("return _res")
 	return nil
 }
 
@@ -1889,8 +2148,34 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		g.line("aotIndexSet(%s, %s, %s)", obj, idx, tmp)
 		g.line("_res = %s", tmp)
 		return nil
+	case *ast.PropertyExpression:
+		if _, isSuper := target.Object.(*ast.SuperExpression); isSuper {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 暂不支持给 super 属性赋值"}
+		}
+		objExpr, err := g.emitExpr(target.Object)
+		if err != nil {
+			return err
+		}
+		rhsVar := g.newName("__rhs")
+		objVar := g.newName("__obj")
+		g.line("%s := %s", rhsVar, rhs)
+		g.line("%s := %s", objVar, objExpr)
+		if ae.Token.Type == token.ASSIGN {
+			g.line("aotFieldSet(%s, %q, %s)", objVar, target.Property, rhsVar)
+			g.line("_res = %s", rhsVar)
+			return nil
+		}
+		op := aotCompoundHelper(ae.Token.Type)
+		if op == "" {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
+		}
+		newVar := g.newName("__new")
+		g.line("%s := %s(aotFieldGet(%s, %q), %s)", newVar, op, objVar, target.Property, rhsVar)
+		g.line("aotFieldSet(%s, %q, %s)", objVar, target.Property, newVar)
+		g.line("_res = %s", newVar)
+		return nil
 	default:
-		return &aotError{line: aotNodeLine(ae), msg: "AOT 只支持给变量或数组下标赋值"}
+		return &aotError{line: aotNodeLine(ae), msg: "AOT 只支持给变量、属性或下标赋值"}
 	}
 }
 
@@ -2038,6 +2323,15 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		if len(argParts) > 0 {
 			argSuffix = ", " + strings.Join(argParts, ", ")
 		}
+		// super.method(...) 特殊处理：从当前方法所属类的父类开始查找
+		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
+			thisExpr, superExpr := "nil", "nil"
+			if len(g.thisStack) > 0 {
+				thisExpr = g.thisStack[len(g.thisStack)-1]
+				superExpr = g.superStack[len(g.superStack)-1]
+			}
+			return "aotSuperCall(" + thisExpr + ", " + superExpr + ", " + strconv.Quote(x.Method) + argSuffix + ")", nil
+		}
 		if id, ok := x.Object.(*ast.Identifier); ok {
 			if goVar, exists := g.lookupVar(id.Value); exists {
 				if g.isTrav(id.Value) {
@@ -2060,9 +2354,6 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 				}
 			}
 		}
-		if aotUnsupportedMethods[x.Method] {
-			return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持方法 " + x.Method + "()（依赖 UI/FFI）"}
-		}
 		obj, err := g.emitExpr(x.Object)
 		if err != nil {
 			return "", err
@@ -2072,6 +2363,14 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		parts = append(parts, argParts...)
 		return "aotMethod(" + strings.Join(parts, ", ") + ")", nil
 	case *ast.PropertyExpression:
+		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
+			thisExpr, superExpr := "nil", "nil"
+			if len(g.thisStack) > 0 {
+				thisExpr = g.thisStack[len(g.thisStack)-1]
+				superExpr = g.superStack[len(g.superStack)-1]
+			}
+			return "aotSuperLookup(" + thisExpr + ", " + superExpr + ", " + strconv.Quote(x.Property) + ")", nil
+		}
 		if id, ok := x.Object.(*ast.Identifier); ok {
 			if goVar, exists := g.lookupVar(id.Value); exists && g.isTrav(id.Value) {
 				return "aotTravProperty(&" + goVar + ", " + strconv.Quote(x.Property) + ")", nil
@@ -2083,13 +2382,18 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		}
 		return "aotProperty(" + obj + ", " + strconv.Quote(x.Property) + ")", nil
 	case *ast.ClassLiteral:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 class"}
+		return g.emitClassLiteral(x)
+	case *ast.InterfaceLiteral:
+		return g.emitInterfaceLiteral(x)
 	case *ast.NewExpression:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 new"}
+		return g.emitNewExpression(x)
 	case *ast.ThisExpression:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 this"}
+		if len(g.thisStack) > 0 {
+			return "aotThisGet(" + g.thisStack[len(g.thisStack)-1] + ")", nil
+		}
+		return "aotThisGet(nil)", nil
 	case *ast.SuperExpression:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 暂不支持 super"}
+		return "aotSuperFail(\"'super' must be followed by a method/property access\")", nil
 	case *ast.MatchExpression:
 		return g.emitMatchExpr(x)
 	}

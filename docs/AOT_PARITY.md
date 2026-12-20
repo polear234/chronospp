@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 7 轮：模块 import —— json / crypto / math / fs / os）
+最后更新：2026-12-20（AOT 第 8 轮：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -40,12 +40,15 @@
 | 匿名函数 / 嵌套命名函数 / 闭包（含闭包捕获、变量递归） | ✅ | `TestAOTParityClosures`（examples/aot_closures_demo.chpp）；按 Go 词法捕获，循环体内的闭包每轮独立 |
 | 函数隐式返回值 | 🚧 | 最后一条为表达式语句时可对齐；控制结构结尾可能与解释器不同 |
 | 函数 `else` 分支（`fn f() {...} else {...}`） | ✅ | `TestAOTParityClosures`（函数体执行完后运行，含提前 return；返回值不受影响） |
-| 函数返回类型 / 参数类型标注、C 风格 typed 函数 | ❌ | |
-| 重载 / 泛型 | ❌ | |
+| 类方法的参数类型提示（`fn m(int a)` / `fn init(T v)`，隐式转换；实例方法调用不检查个数/类型、`C.m` 调用检查，对齐解释器） | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp） |
+| 普通函数的参数类型标注 / 返回类型标注、C 风格 typed 函数 | ❌ | |
+| 重载 | ❌ | |
+| 泛型类（`class Box<T>`、`new Box<int>(5)`：参数类型提示替换、init 参数推断字段类型、错误文案） | ✅ | `TestAOTParityClasses` |
+| 泛型函数（`fn id<T>(x)`） | ❌ | 编译期报错「AOT 不支持泛型函数」 |
 | 把函数当值传递 / 调用变量里的函数（命名函数、匿名函数、内置函数值） | ✅ | `TestAOTParityClosures`；内置函数值 type 为 BUILTIN、Inspect 为 builtin function；`sort`/`map` 等求值器特判名字不能当值（与解释器一致） |
-| 类 `class` / 继承 / 方法 / `this` / `super` / 接口 / 泛型特化 | ❌ | |
-| 实例属性访问、实例方法调用 | ❌ | |
-| `new` 实例化 | ❌ | |
+| 类 `class` / 继承 / 方法 / `this` / `super` / 接口 `interface` / implements 检查 / 继承环检测 / 泛型类特化 | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp）；方法 else、绑定方法值、未绑定 `C.m`、方法参数类型提示 |
+| 实例属性访问、实例方法调用、字段赋值/复合赋值、字段上的可调用值 | ✅ | `TestAOTParityClasses` |
+| `new` 实例化、直接 `C(args)` 构造、`new C<T>(args)` | ✅ | `TestAOTParityClasses` |
 | `try/catch/finally`、`throw`（含运行时错误可被 catch、catch 变量、finally 覆盖/忽略 return、嵌套） | ✅ | `TestAOTParityTryThrowMatch`（examples/aot_try_match_demo.chpp）；catch 分支 let 归 catchEnv 独立作用域 |
 | `match` 语句形式（case 顺序求值、default、分支内 return/break/continue） | ✅ | `TestAOTParityTryThrowMatch` |
 | `match` 表达式形式（作值/条件/参数） | 🚧 | 分支内 `return`/`break`/`continue`/`let` 编译期拒绝（可用语句形式）；其余对齐 |
@@ -95,6 +98,7 @@
 | array 高阶方法：`map filter forEach reduce find` | ✅ `TestAOTParityClosures` |
 | hash：`length keys values has remove get` | ✅ 全部 |
 | traveller 的方法（rollback/history/at/changes/step/reset）、timeline 的 commit/undo | ✅ `TestAOTParityTimeTravel` |
+| 用户类方法（实例方法/绑定方法值/未绑定类方法/super 方法） | ✅ `TestAOTParityClasses` |
 | UI / FFI 的方法 | ❌ |
 
 ## 4. 标准库模块（import）
@@ -124,10 +128,9 @@
 
 ## 6. 当前优先顺序建议（每轮挑一个）
 
-1. **类 / 接口 / 实例 / 方法 / `new` / `this` / `super` / 泛型 / 重载**
-2. **模块 import**（json → crypto → fs → requests → os → math → process → stream → test → ui → server → ffi）
-3. **并发**（`start/close`）
-4. 其它边界语义（`transaction`、函数隐式返回、`prints`、类型标注/重载/泛型函数、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）。
+1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
+2. **并发**（`start/close`）
+3. 其它边界语义（`transaction`、泛型函数、普通函数类型标注、重载、函数隐式返回、`prints`、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

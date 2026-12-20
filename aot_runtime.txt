@@ -362,6 +362,14 @@ func aotTypeName(v any) string {
 		return "TIMELINE"
 	case *aotModule:
 		return "MODULE"
+	case *aotClass:
+		return "CLASS"
+	case *aotInterface:
+		return "INTERFACE"
+	case *aotInstance:
+		return "INSTANCE"
+	case *aotBoundMethod:
+		return "METHOD"
 	case *aotRange:
 		return "RANGE"
 	}
@@ -409,6 +417,14 @@ func aotInspect(v any) string {
 		return "<timeline>"
 	case *aotModule:
 		return "<module " + x.name + ">"
+	case *aotClass:
+		return "<class " + x.name + ">"
+	case *aotInterface:
+		return "<interface " + x.name + ">"
+	case *aotInstance:
+		return "<instance of " + x.class.name + ">"
+	case *aotBoundMethod:
+		return "<method " + x.name + ">"
 	case *aotRange:
 		n := x.Len()
 		if n > 1000 {
@@ -803,6 +819,22 @@ func aotEqVal(a, b any) bool {
 		if bv, ok := b.(*aotBuiltinFn); ok {
 			return av == bv
 		}
+	case *aotClass:
+		if bv, ok := b.(*aotClass); ok {
+			return av == bv
+		}
+	case *aotInterface:
+		if bv, ok := b.(*aotInterface); ok {
+			return av == bv
+		}
+	case *aotInstance:
+		if bv, ok := b.(*aotInstance); ok {
+			return av == bv
+		}
+	case *aotBoundMethod:
+		if bv, ok := b.(*aotBoundMethod); ok {
+			return av == bv
+		}
 	}
 	return false
 }
@@ -853,6 +885,14 @@ func aotObjectsEqual(a, b any) bool {
 		return av == b.(*aotClosure)
 	case *aotBuiltinFn:
 		return av == b.(*aotBuiltinFn)
+	case *aotClass:
+		return av == b.(*aotClass)
+	case *aotInterface:
+		return av == b.(*aotInterface)
+	case *aotInstance:
+		return av == b.(*aotInstance)
+	case *aotBoundMethod:
+		return av == b.(*aotBoundMethod)
 	}
 	return false
 }
@@ -1698,6 +1738,26 @@ func aotMethod(obj any, name string, args ...any) any {
 			return fn(args...)
 		}
 		return aotCall(val, args...)
+	case *aotInstance:
+		if m, meta, defClass := aotFindMethod(o.class, name); m != nil {
+			return aotInvokeMethod(o, m, meta, defClass, args...)
+		}
+		if field, ok := o.fields[name]; ok {
+			// 字段上的可调用值（闭包/内置函数/绑定方法）：普通调用。
+			// 方法体内定义的闭包按 Go 词法已捕获 this（对应解释器的闭包环境）。
+			return aotCall(field, args...)
+		}
+		aotFail("method not found: " + name)
+	case *aotClass:
+		if m, ok := o.methods[name]; ok {
+			if pub, ok := o.pub[name]; ok {
+				return aotCall(pub, args...)
+			}
+			return aotInvokeMethod(nil, m, o.metas[name], nil, args...)
+		}
+		aotFail("method not found: " + name)
+	case *aotBoundMethod:
+		return aotInvokeMethod(o.receiver, o.fn, o.meta, o.class, args...)
 	case *aotTimeline:
 		if len(args) != 0 {
 			aotFail(name + " takes no arguments")
@@ -2145,6 +2205,10 @@ func aotCall(fn any, args ...any) any {
 		return f.fn(args...)
 	case *aotBuiltinFn:
 		return f.fn(args...)
+	case *aotClass:
+		return aotInstantiate(f, args)
+	case *aotBoundMethod:
+		return aotInvokeMethod(f.receiver, f.fn, f.meta, f.class, args...)
 	}
 	aotFail("not a function: " + aotTypeName(fn))
 	return nil
@@ -2446,6 +2510,25 @@ func aotProperty(v any, prop string) any {
 			if fn, ok := val.(func(args ...any) any); ok {
 				return &aotBuiltinFn{fn: fn}
 			}
+			return val
+		}
+		return nil
+	case *aotInstance:
+		if val, ok := o.fields[prop]; ok {
+			return val
+		}
+		if m, meta, defClass := aotFindMethod(o.class, prop); m != nil {
+			return &aotBoundMethod{fn: m, meta: meta, receiver: o, class: defClass, name: prop}
+		}
+		return nil
+	case *aotClass:
+		if m, ok := o.methods[prop]; ok {
+			if pub, ok := o.pub[prop]; ok {
+				return pub
+			}
+			return m
+		}
+		if val, ok := o.properties[prop]; ok {
 			return val
 		}
 		return nil
@@ -3387,3 +3470,425 @@ func aotOsModule() *aotModule {
 	})
 }
 
+
+// ── 类 / 接口 / 实例 / 方法 ─────────────────────────────────────
+
+type aotParamMeta struct {
+	name string
+	hint string
+}
+
+type aotMethodMeta struct {
+	name   string
+	params []aotParamMeta
+	ret    string
+}
+
+type aotClass struct {
+	name       string
+	super      *aotClass
+	methods    map[string]*aotClosure
+	pub        map[string]*aotClosure
+	metas      map[string]*aotMethodMeta
+	properties map[string]any
+	typeParams []string
+	typeArgs   []string
+	fieldTypes map[string]string
+}
+
+type aotInterface struct {
+	name    string
+	methods []string
+}
+
+type aotInstance struct {
+	class      *aotClass
+	fields     map[string]any
+	fieldTypes map[string]string
+}
+
+type aotBoundMethod struct {
+	fn       *aotClosure
+	meta     *aotMethodMeta
+	receiver any
+	class    *aotClass
+	name     string
+}
+
+func aotArgAt(args []any, i int) any {
+	if i < len(args) {
+		return args[i]
+	}
+	return nil
+}
+
+// aotCoerceType 对齐解释器 coerceToType
+func aotCoerceType(t string, v any) any {
+	switch t {
+	case "int":
+		switch x := v.(type) {
+		case string:
+			if n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64); err == nil {
+				return n
+			}
+		case float64:
+			return int64(x)
+		}
+	case "float":
+		switch x := v.(type) {
+		case string:
+			if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil {
+				return f
+			}
+		case int64:
+			return float64(x)
+		}
+	case "big int", "long", "long long", "big big int":
+		switch x := v.(type) {
+		case int64:
+			return &aotBigInt{v: big.NewInt(x)}
+		case float64:
+			return &aotBigInt{v: big.NewInt(int64(x))}
+		case string:
+			if n, ok := new(big.Int).SetString(strings.TrimSpace(x), 10); ok {
+				return &aotBigInt{v: n}
+			}
+		}
+	case "big float", "long double":
+		switch x := v.(type) {
+		case float64:
+			return &aotBigFloat{v: new(big.Float).SetPrec(256).SetFloat64(x)}
+		case int64:
+			return &aotBigFloat{v: new(big.Float).SetPrec(256).SetFloat64(float64(x))}
+		case *aotBigInt:
+			return &aotBigFloat{v: new(big.Float).SetPrec(256).SetInt(x.v)}
+		case string:
+			if f, ok := new(big.Float).SetPrec(256).SetString(strings.TrimSpace(x)); ok {
+				return &aotBigFloat{v: f}
+			}
+		}
+	}
+	return v
+}
+
+// aotTypeOK 对齐解释器 checkVarType 的类型判定
+func aotTypeOK(t string, v any) bool {
+	got := aotTypeName(v)
+	switch t {
+	case "int":
+		return got == "INTEGER"
+	case "big int", "long", "long long", "big big int":
+		return got == "BIGINT" || got == "INTEGER"
+	case "big float", "long double":
+		return got == "BIGFLOAT" || got == "FLOAT" || got == "INTEGER" || got == "BIGINT"
+	case "float":
+		return got == "FLOAT" || got == "INTEGER"
+	case "string":
+		return got == "STRING"
+	case "bool":
+		return got == "BOOLEAN"
+	case "array":
+		return got == "ARRAY"
+	case "dict":
+		return got == "HASH"
+	}
+	return true
+}
+
+// aotCoerceParams 对齐 extendFunctionEnv 的参数绑定：缺参补 nil、多参忽略、类型提示只做隐式转换
+func aotCoerceParams(meta *aotMethodMeta, args []any) []any {
+	if meta == nil {
+		return args
+	}
+	out := make([]any, len(meta.params))
+	for i, pm := range meta.params {
+		var val any
+		if i < len(args) {
+			val = args[i]
+		}
+		if pm.hint != "" && val != nil {
+			val = aotCoerceType(pm.hint, val)
+		}
+		out[i] = val
+	}
+	return out
+}
+
+// aotCheckFunctionArgs 对齐 checkFunctionArgs：个数与类型提示检查
+func aotCheckFunctionArgs(meta *aotMethodMeta, name string, args []any) {
+	if meta == nil {
+		return
+	}
+	if len(args) != len(meta.params) {
+		aotFail(fmt.Sprintf("%s 需要 %d 个参数，收到 %d 个", name, len(meta.params), len(args)))
+	}
+	for i, pm := range meta.params {
+		if pm.hint == "" || i >= len(args) {
+			continue
+		}
+		val := args[i]
+		if val == nil {
+			continue
+		}
+		converted := aotCoerceType(pm.hint, val)
+		if !aotTypeOK(pm.hint, converted) {
+			aotFail(fmt.Sprintf("%s 的第 %d 个参数 %s 声明为 %s，收到 %s", name, i+1, pm.name, pm.hint, aotTypeName(val)))
+		}
+	}
+}
+
+func aotFindMethod(class *aotClass, name string) (*aotClosure, *aotMethodMeta, *aotClass) {
+	for c := class; c != nil; c = c.super {
+		if m, ok := c.methods[name]; ok {
+			var meta *aotMethodMeta
+			if c.metas != nil {
+				meta = c.metas[name]
+			}
+			return m, meta, c
+		}
+	}
+	return nil, nil, nil
+}
+
+// aotInvokeMethod 对齐 applyFunction(*object.Method)：不检查个数/类型，只做隐式转换
+func aotInvokeMethod(receiver any, fn *aotClosure, meta *aotMethodMeta, defClass *aotClass, args ...any) any {
+	coerced := aotCoerceParams(meta, args)
+	callArgs := make([]any, 0, 2+len(coerced))
+	callArgs = append(callArgs, receiver, defClass)
+	callArgs = append(callArgs, coerced...)
+	return fn.fn(callArgs...)
+}
+
+// aotMakePubMethod 生成 ClassName.method 这种未绑定函数值（对齐 Function 调用：检查个数/类型）
+func aotMakePubMethod(fn *aotClosure, meta *aotMethodMeta, name string) *aotClosure {
+	return aotNewClosure(fn.sig, func(args ...any) any {
+		aotCheckFunctionArgs(meta, name, args)
+		coerced := aotCoerceParams(meta, args)
+		callArgs := make([]any, 0, 2+len(coerced))
+		callArgs = append(callArgs, nil, nil)
+		callArgs = append(callArgs, coerced...)
+		result := fn.fn(callArgs...)
+		if meta != nil && meta.ret != "" && meta.ret != "void" && meta.ret != "any" {
+			checked := aotCoerceType(meta.ret, result)
+			if !aotTypeOK(meta.ret, checked) {
+				aotFail(fmt.Sprintf("%s 声明返回 %s，实际返回 %s", name, meta.ret, aotTypeName(result)))
+			}
+			return checked
+		}
+		if meta != nil && meta.ret == "void" && result != nil {
+			aotFail(fmt.Sprintf("%s 声明为 void，不应有返回值", name))
+		}
+		return result
+	})
+}
+
+func aotClassMake(name string, super any, ifaces []any, ifaceNames []string, methods map[string]*aotClosure, metas map[string]*aotMethodMeta, props map[string]any, typeParams []string) *aotClass {
+	var superClass *aotClass
+	if super != nil {
+		sc, ok := super.(*aotClass)
+		if !ok {
+			aotFail("superclass must be a class, got " + aotTypeName(super))
+		}
+		seen := map[*aotClass]bool{}
+		for c := sc; c != nil; c = c.super {
+			if c.name == name {
+				aotFail(fmt.Sprintf("inheritance cycle detected: class %s extends %s", name, sc.name))
+			}
+			if seen[c] {
+				aotFail(fmt.Sprintf("inheritance cycle detected: class %s extends %s", name, sc.name))
+			}
+			seen[c] = true
+		}
+		superClass = sc
+	}
+	class := &aotClass{
+		name:       name,
+		super:      superClass,
+		methods:    methods,
+		metas:      metas,
+		properties: props,
+		typeParams: typeParams,
+	}
+	class.pub = map[string]*aotClosure{}
+	for mn, mc := range methods {
+		class.pub[mn] = aotMakePubMethod(mc, metas[mn], mn)
+	}
+	for i, iv := range ifaces {
+		ident := ""
+		if i < len(ifaceNames) {
+			ident = ifaceNames[i]
+		}
+		if iv == nil {
+			aotFail(fmt.Sprintf("类 %s 声明实现接口 %s，但该接口不存在", name, ident))
+		}
+		iface, ok := iv.(*aotInterface)
+		if !ok {
+			aotFail(fmt.Sprintf("%s 不是接口（%s）", ident, aotTypeName(iv)))
+		}
+		for _, methodName := range iface.methods {
+			if _, _, defClass := aotFindMethod(class, methodName); defClass == nil {
+				aotFail(fmt.Sprintf("类 %s 声明实现接口 %s，但缺少方法 %s()", name, iface.name, methodName))
+			}
+		}
+	}
+	return class
+}
+
+func aotInstantiate(class *aotClass, args []any) any {
+	inst := &aotInstance{class: class, fields: map[string]any{}, fieldTypes: class.fieldTypes}
+	for k, v := range class.properties {
+		inst.fields[k] = v
+	}
+	if init, meta, defClass := aotFindMethod(class, "init"); init != nil {
+		aotInvokeMethod(inst, init, meta, defClass, args...)
+	}
+	return inst
+}
+
+func aotNewExpr(cls any, typeArgs []string, args ...any) any {
+	class, ok := cls.(*aotClass)
+	if !ok {
+		aotFail("new requires a class, got " + aotTypeName(cls))
+	}
+	if len(class.typeParams) > 0 {
+		if len(typeArgs) == 0 {
+			aotFail(fmt.Sprintf("泛型类 %s 需要类型参数，写成 new %s<%s>(...)", class.name, class.name, strings.Join(class.typeParams, ", ")))
+		}
+		if len(typeArgs) != len(class.typeParams) {
+			aotFail(fmt.Sprintf("%s 需要 %d 个类型参数，收到 %d 个", class.name, len(class.typeParams), len(typeArgs)))
+		}
+		return aotInstantiate(aotSpecializeClass(class, typeArgs), args)
+	}
+	if len(typeArgs) > 0 {
+		aotFail(class.name + " 不是泛型类，不能带类型参数")
+	}
+	return aotInstantiate(class, args)
+}
+
+func aotSpecializeClass(class *aotClass, typeArgs []string) *aotClass {
+	subst := make(map[string]string, len(class.typeParams))
+	for i, tp := range class.typeParams {
+		if i < len(typeArgs) {
+			subst[tp] = typeArgs[i]
+		}
+	}
+	replace := func(typeName string) string {
+		if v, ok := subst[typeName]; ok {
+			return v
+		}
+		if strings.HasSuffix(typeName, "*") {
+			base := strings.TrimSuffix(typeName, "*")
+			if v, ok := subst[base]; ok {
+				return v + "*"
+			}
+		}
+		return typeName
+	}
+	metas := make(map[string]*aotMethodMeta, len(class.metas))
+	for name, m := range class.metas {
+		params := make([]aotParamMeta, len(m.params))
+		for i, p := range m.params {
+			params[i] = aotParamMeta{name: p.name, hint: replace(p.hint)}
+		}
+		metas[name] = &aotMethodMeta{name: m.name, params: params, ret: replace(m.ret)}
+	}
+	fieldTypes := map[string]string{}
+	if im, ok := class.metas["init"]; ok {
+		for _, p := range im.params {
+			if p.hint == "" {
+				continue
+			}
+			replaced := replace(p.hint)
+			if replaced != p.hint {
+				fieldTypes[p.name] = replaced
+			}
+		}
+	}
+	specName := class.name + "<" + strings.Join(typeArgs, ", ") + ">"
+	return &aotClass{
+		name:       specName,
+		super:      class.super,
+		methods:    class.methods,
+		pub:        class.pub,
+		metas:      metas,
+		properties: class.properties,
+		typeParams: class.typeParams,
+		typeArgs:   typeArgs,
+		fieldTypes: fieldTypes,
+	}
+}
+
+func aotFieldGet(obj any, prop string) any {
+	inst, ok := obj.(*aotInstance)
+	if !ok {
+		aotFail("cannot access property of " + aotTypeName(obj))
+	}
+	if val, ok := inst.fields[prop]; ok {
+		return val
+	}
+	return nil
+}
+
+func aotFieldSet(obj any, prop string, val any) any {
+	inst, ok := obj.(*aotInstance)
+	if !ok {
+		aotFail("cannot access property of " + aotTypeName(obj))
+	}
+	if ft := inst.fieldTypes[prop]; ft != "" && ft != "any" {
+		converted := aotCoerceType(ft, val)
+		if !aotTypeOK(ft, converted) {
+			aotFail(fmt.Sprintf("字段 %s 声明为 %s，收到 %s", prop, ft, aotTypeName(val)))
+		}
+		val = converted
+	}
+	inst.fields[prop] = val
+	return val
+}
+
+func aotThisGet(v any) any {
+	if v == nil {
+		aotFail("'this' used outside of method")
+	}
+	return v
+}
+
+func aotSuperFail(msg string) any {
+	aotFail(msg)
+	return nil
+}
+
+func aotSuperLookup(thisVal any, superVal any, name string) any {
+	if thisVal == nil {
+		aotFail("'super' used outside of method")
+	}
+	inst, ok := thisVal.(*aotInstance)
+	if !ok {
+		aotFail("'super' used outside of instance method")
+	}
+	var curClass *aotClass
+	if sc, ok := superVal.(*aotClass); ok {
+		curClass = sc
+	}
+	if curClass == nil {
+		curClass = inst.class
+	}
+	if curClass.super == nil {
+		aotFail(fmt.Sprintf("class %s has no superclass", curClass.name))
+	}
+	if m, meta, defClass := aotFindMethod(curClass.super, name); m != nil {
+		return &aotBoundMethod{fn: m, meta: meta, receiver: inst, class: defClass, name: name}
+	}
+	if val, ok := curClass.super.properties[name]; ok {
+		return val
+	}
+	aotFail("superclass has no member: " + name)
+	return nil
+}
+
+func aotSuperCall(thisVal any, superVal any, name string, args ...any) any {
+	m := aotSuperLookup(thisVal, superVal, name)
+	if bm, ok := m.(*aotBoundMethod); ok {
+		return aotInvokeMethod(bm.receiver, bm.fn, bm.meta, bm.class, args...)
+	}
+	return aotCall(m, args...)
+}

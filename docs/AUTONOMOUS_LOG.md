@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-12-20（第十轮）AOT 功能对齐：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类
+
+**做了什么**
+
+- 运行时（aot_runtime.txt）新增类系统：aotClass / aotInterface / aotInstance / aotBoundMethod、
+  aotParamMeta / aotMethodMeta、aotCoerceType / aotTypeOK / aotCoerceParams / aotCheckFunctionArgs、
+  aotFindMethod / aotInvokeMethod / aotMakePubMethod、aotClassMake / aotInstantiate / aotNewExpr /
+  aotSpecializeClass、aotFieldGet / aotFieldSet、aotThisGet / aotSuperFail / aotSuperLookup / aotSuperCall、
+  aotArgAt；aotTypeName / aotInspect / aotCall / aotMethod / aotProperty / aotEqVal / aotObjectsEqual 支持新类型
+- 生成器：aotGen 增加 thisStack / superStack；emitClassLiteral / emitInterfaceLiteral / emitNewExpression /
+  emitMethodClosure / genMethodBody；super 的属性/方法调用特判；this 编译为 aotThisGet(thisVar)；
+  emitAssign 支持 PropertyExpression；scanEnvExpr 收集类/接口名；移除 aotUnsupportedMethods 静态拒绝
+- 关键修复：genClosureBody / genMethodBody 重置 g.flows 与 g.loopDepth（try 块内定义类/方法时，
+  外层 try flow 泄漏导致方法里的 return 生成裸 return，Go 编译失败 "not enough return values"）
+- 发现语义细节并对齐：
+  - 方法调用（实例/绑定方法）不检查参数个数与类型（缺参 nil、多参忽略），只做隐式转换；`C.m` 与普通函数调用一样检查
+  - 字段闭包调用按普通函数调用（闭包词法捕获 this），解释器里 this 绑定到 receiver，常见情况一致
+  - 子类实例不会复制父类属性（instantiate 只复制 class.Properties）——探针里 Parent2.get 的 this.tag 为 nil，与解释器一致
+  - 类体内方法可写 `fn m(...)` 或 `m(...)`；属性名不能叫 `fn`（词法关键字）
+- 测试/示例：`examples/aot_class_demo.chpp`（208 行）、`TestAOTParityClasses`；rejection 用例 class → 泛型函数
+- 文档：AOT.md / AOT_PARITY.md / CHANGELOG 同步
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` / `go test ./...` 全绿
+- class_probe.chpp（继承、super 方法/属性、绑定与未绑定方法、接口 implements、this 闭包、
+  方法参数类型提示、方法 else、泛型类 GB<int>/Pair<int,string>、泛型错误文案、函数内声明类、继承环、
+  实例方法多参/缺参）解释器与 AOT 输出逐行一致
+
+**下轮继续**
+
+剩余：模块 requests/process/stream/test/ui/server/ffi 与 export/本地模块文件、泛型函数、普通函数类型标注、
+start/close 并发、transaction、prints、match 表达式边界、变量遮蔽内置名等。
+
+---
+
 ## 2026-12-20（第九轮）AOT 功能对齐：模块 import（json / crypto / math / fs / os）
 
 **做了什么**

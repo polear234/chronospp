@@ -34,7 +34,7 @@ func TestAOTRejectsUnsupported(t *testing.T) {
 		{"不支持的类型标注", `let money x = 1`, "类型标注"},
 		{"transaction", `transaction { let x = 1 }`, "不支持"},
 		{"import", `import "requests"`, "不支持"},
-		{"class", `class A { foo() { return 1 } }`, "class"},
+		{"泛型函数", `fn id<T>(x) { return x }`, "泛型函数"},
 		{"if 当值", `let x = if true { 1 } else { 2 }`, "if"},
 		{"切片赋值", `let a = [1, 2, 3]
 a[0:2] = [9]`, "切片"},
@@ -286,4 +286,10 @@ func TestAOTParityTimeTravel(t *testing.T) {
 func TestAOTParityModules(t *testing.T) {
 	// 放在独立目录：examples/ 下已有本地模块文件 math.chpp，会遮蔽内置 math 模块
 	aotCompareScript(t, filepath.Join("examples", "aot_modules", "demo.chpp"))
+}
+
+// TestAOTParityClasses 对比类/接口/实例/方法/new/this/super/泛型类：继承、字段、绑定方法、
+// implements 检查、方法参数类型提示、方法 else、泛型特化 new Box<int>(x)、函数内声明类等。
+func TestAOTParityClasses(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_class_demo.chpp"))
 }

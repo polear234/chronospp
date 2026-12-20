@@ -1,0 +1,208 @@
+// 类 / 接口 / 实例 / 方法 / new / this / super / 泛型类 演示（AOT 与解释器输出一致）
+
+class Animal {
+    name = "?"
+    fn init(n) {
+        this.name = n
+    }
+    fn speak() {
+        return this.name + " makes a sound"
+    }
+    fn describe() {
+        return "I am " + this.name
+    }
+}
+let a = new Animal("Rex")
+print(a.name, a.speak(), a.describe(), type(a), type(Animal))
+print(str(a), str(Animal), str(a.speak))
+
+class Dog extends Animal {
+    legs = 4
+    fn init(n) {
+        super.init(n)
+    }
+    fn speak() {
+        return this.name + " barks"
+    }
+    fn info() {
+        return super.describe() + " with " + str(this.legs) + " legs"
+    }
+}
+let d = new Dog("Fido")
+print(d.name, d.legs, d.speak(), d.info())
+print(d.describe())
+
+class Cat extends Animal {
+    fn speak() {
+        return super.speak() + "!"
+    }
+}
+print(new Cat("Tom").speak())
+
+let c2 = Animal("Direct")
+print(c2.name, c2.speak())
+
+class Box {
+    items = []
+    count = 0
+}
+let b1 = new Box()
+let b2 = new Box()
+push(b1.items, 1)
+print(b1.items, b2.items, b1.count, b2.count)
+let b3 = new Box()
+b3.count += 5
+print(b3.count)
+b3.count = 7
+print(b3.count)
+
+let f = a.speak
+print(type(f), str(f), f())
+let g = d.describe
+print(g())
+let cf = Animal.speak
+print(type(cf), str(cf))
+try { print(cf("x")) } catch (e) { print("unbound:", e) }
+
+interface Greeter {
+    fn greet(name)
+}
+class Person implements Greeter {
+    fn greet(who) {
+        return "Hello " + who
+    }
+}
+print(new Person().greet("World"))
+try {
+    class Bad implements Greeter {
+        fn other() { return 1 }
+    }
+} catch (e) { print("iface err:", e) }
+try {
+    class Bad2 implements Missing {
+    }
+} catch (e) { print("missing iface:", e) }
+print(type(Greeter), str(Greeter))
+
+try { print(this) } catch (e) { print("this err:", e) }
+try { print(super) } catch (e) { print("super err:", e) }
+
+class Typed {
+    fn add(int a, int b) {
+        return a + b
+    }
+    fn tostr(string v) {
+        return "v=" + v
+    }
+}
+let t = new Typed()
+print(t.add(2, 3), t.tostr("hi"))
+print(t.add(1.9, "4"))
+try { print(Typed.add("x", 2)) } catch (e) { print("typed err:", e) }
+
+class Alt {
+    fn run() {
+        return 1
+    } else {
+        print("alt ran")
+    }
+}
+print(new Alt().run())
+
+class GB<T> {
+    v = 0
+    fn init(T v) {
+        this.v = v
+    }
+    fn get() {
+        return this.v
+    }
+    fn set(T v) {
+        this.v = v
+    }
+}
+let gb = new GB<int>(5)
+print(gb.v, gb.get(), type(gb), str(gb))
+gb.set(7)
+print(gb.v)
+try { gb.set("nope") } catch (e) { print("gen field err:", e) }
+try { new GB(1) } catch (e) { print("gen err1:", e) }
+try { new GB<int, string>(1) } catch (e) { print("gen err2:", e) }
+try { new Animal<int>("x") } catch (e) { print("nongen err:", e) }
+class Pair<A, B> {
+    a = 0
+    b = 0
+    fn init(A x, B y) {
+        this.a = x
+        this.b = y
+    }
+}
+let pp = new Pair<int, string>(1, "z")
+print(pp.a, pp.b, str(pp))
+// super property access
+class Parent2 {
+    tag = "P"
+    fn get() { return "parent" }
+}
+class Child2 extends Parent2 {
+    fn get() {
+        return super.tag + "|" + super.get()
+    }
+}
+print(new Child2().get())
+
+// closure capturing this
+class Adder {
+    n = 0
+    fn maker() {
+        return fn(d) {
+            this.n = this.n + d
+            return this.n
+        }
+    }
+}
+let ad = new Adder()
+let inc = ad.maker()
+print(inc(2), inc(3), ad.n)
+
+// method as field closure
+class Holder {
+    fn init() {
+        this.callback = fn(x) { return x * 2 }
+    }
+}
+let hd = new Holder()
+print(hd.callback(21), hd.callback)
+
+// inheritance cycle via redeclaration
+class CA {
+    fn f() { return "a" }
+}
+class CB extends CA {
+    fn g() { return "b" }
+}
+try {
+    class CA extends CB {
+        fn h() { return "c" }
+    }
+} catch (e) { print("cycle:", e) }
+print(new CA().f(), new CB().g())
+
+// class declared inside a function
+fn makeCounter(start) {
+    class LocalCounter {
+        n = 0
+        fn init(s) { this.n = s }
+        fn inc() { this.n += 1; return this.n }
+    }
+    let c = new LocalCounter(start)
+    return c
+}
+let lc = makeCounter(10)
+print(lc.inc(), lc.inc(), type(lc))
+
+// method called with too many / too few args via instance (interpreter ignores extras, fills nil)
+class One {
+    fn f(a) { return a }
+}
+print(new One().f(1, 2), new One().f())

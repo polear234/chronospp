@@ -1,5 +1,33 @@
 # 更新日志
 
+## 未发布 —— AOT 第 8 轮：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类
+
+`chpp aot` 功能对齐：面向对象（class / interface）
+
+- 运行时 `aotClass` / `aotInterface` / `aotInstance` / `aotBoundMethod` + `aotParamMeta` / `aotMethodMeta`：
+  - `aotClassMake`（父类必须是类、继承环检测、implements 检查：接口不存在/不是接口/缺方法）
+  - `aotInstantiate`（复制类属性到实例字段、调用 init）、`aotNewExpr`（new 泛型检查与错误文案）、
+    `aotSpecializeClass`（T→实参 替换方法参数类型提示/返回类型，从 init 参数推断字段类型，类名 `Box<int>`）
+  - 方法协议：方法闭包隐藏参数 `(receiver, definingClass, args...)`；`aotFindMethod` 沿继承链查找；
+    `aotInvokeMethod` 对齐 `applyFunction(*object.Method)`（缺参 nil、多参忽略、参数类型只做隐式转换不报错）；
+    `aotMakePubMethod` 生成 `C.m` 未绑定函数值（检查个数/类型/返回类型、void 检查）
+  - `aotProperty` / `aotMethod` / `aotCall` / `aotEqVal` / `aotObjectsEqual` 支持类、接口、实例、绑定方法
+  - `aotSuperLookup` / `aotSuperCall`（从定义类父类起查找；`class X has no superclass` / `superclass has no member` 等文案）、
+    `aotThisGet`、`aotFieldGet` / `aotFieldSet`（字段类型检查）
+- 生成器（aot.go）：
+  - `emitClassLiteral`（类定义表达式：父类、接口、方法闭包、方法元信息、属性、泛型参数；类名绑定到 env）、
+    `emitInterfaceLiteral`、`emitNewExpression`
+  - `emitMethodClosure` / `genMethodBody`：方法体生成隐藏 this/super Go 变量（`thisStack`/`superStack`），
+    嵌套闭包按词法捕获 this；支持方法参数类型提示、方法 else、方法内局部变量、traveller 标记
+  - `emitExpr` 支持 ThisExpression / SuperExpression / 类 / 接口 / new；PropertyExpression 与 MethodCallExpression 处理 super
+  - `emitAssign` 新增 PropertyExpression 目标（`this.x = v`、`obj.x += v`，含字段类型检查）
+  - `scanEnvExpr` 收集 ClassLiteral / InterfaceLiteral 名字；移除 aotUnsupportedMethods 静态拒绝（改为按类型运行时分派）
+  - **修复**：闭包体/方法体生成时重置 `g.flows` 与 `g.loopDepth`（此前 try 块内生成闭包/方法会把外层 flow 泄漏进去，
+    导致 return 生成裸 `return` 而编译失败）
+- 测试/示例：`examples/aot_class_demo.chpp`、`TestAOTParityClasses`（继承、super、绑定/未绑定方法、接口、
+  this 闭包、方法参数类型提示、方法 else、泛型类、函数内声明类、继承环）；`TestAOTRejectsUnsupported` 的 class 用例改为泛型函数
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 7 轮：模块 import（json / crypto / math / fs / os）
 
 `chpp aot` 功能对齐：模块 import（内置模块的一部分）
