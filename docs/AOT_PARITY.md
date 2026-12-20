@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 30 轮：未捕获错误的行号与调用栈）
+最后更新：2026-12-21（AOT 第 31 轮：顶层 let 与顶层函数同名 / 赋值类型约束）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -68,7 +68,8 @@
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛；切片赋值仍编译期报错） |
 | 局部变量/参数/循环变量/catch 变量/嵌套函数声明与用户顶层函数同名（遮蔽函数名；标识符解析优先当前作用域变量，调用走 `aotCall`；函数内 let 局部、参数、for 变量、catch 变量、嵌套函数同名、闭包内局部均对齐） | ✅ | `TestAOTParityFuncNameShadow` |
-| 顶层 `let` 变量与用户顶层函数同名（解释器允许覆盖 env.store；AOT 因顶层变量预登记与函数提升的顺序语义差异仍编译期拒绝「变量名与函数名冲突」） | ❌ | 仅影响顶层作用域；局部遮蔽已支持 |
+| 顶层 `let` 变量与用户顶层函数同名（共用同一全局变量槽与顶层 env 活绑定：顶层函数语句执行时写入函数值并 aotEnvDefine，let 后定义覆盖；读值/调用走 `aotEnvReadDual`/`aotEnvCallDual`（未绑定时 identifier not found、覆盖为非函数时 not a function: TYPE）；函数体内引用同名同样动态解析；局部遮蔽优先；顶层重载函数名与变量同名仍编译期拒绝） | ✅ | `TestAOTParityTopLetFnShadow` |
+| 变量赋值类型约束（显式标注或 let 初值推断的 env.types：赋值前 `aotCheckType` 隐式转换 int/float/string/big 等并校验，错误 `type mismatch: declared X, got Y`，失败不改原值） | ✅ | `TestAOTParityTopLetFnShadow`、`TestAOTParityTypedTransaction` |
 | 变量/参数/循环变量/catch 变量与内置函数同名（遮蔽内置；含求值器特判名 sort/map/filter/forEach/reduce/find/start/close/startTime/mark/restore/diff/withSnapshot/Timeline 等；标识符解析优先当前作用域变量，调用走 aotCall，未被遮蔽的内置仍可用） | ✅ | `TestAOTParityShadowBuiltins` |
 | 字符串：下标（rune）、`+`、与数字拼接、`* int`、比较 | ✅ | |
 | 字典：下标读（缺省 nil）、下标写、`len`、`for k in d` | ✅ | |
@@ -147,6 +148,6 @@
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
 3. 其它边界语义（变量与用户函数同名等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）。
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

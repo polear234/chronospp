@@ -116,7 +116,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 函数重载：顶层同名 fn 带类型标注的定义按签名登记（精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法内走普通绑定）
   - 嵌套函数重载：函数/闭包/方法体（含 if/while/try 块）内的带类型标注命名函数注册进当前 env 的 overloads 表并按签名分派
   - 遮蔽内置名：变量/参数/循环变量/catch 变量可与内置函数同名（标识符解析优先当前作用域变量）
-  - 局部遮蔽用户函数名：函数内 let 局部 / 参数 / for 变量 / catch 变量 / 嵌套函数声明与顶层 fn 同名时按变量解析（顶层 let 同名仍拒绝）
+  - 局部遮蔽用户函数名：函数内 let 局部 / 参数 / for 变量 / catch 变量 / 嵌套函数声明与顶层 fn 同名时按变量解析
   - 表达式位置的命名函数（let f = fn g(n) {...}：求值时把 g 绑定到当前 env 并返回闭包，可递归/引用）
   - 类型标注 any（不做类型检查）
   - start(...) 任务（函数参数 / 调用表达式参数延迟求值 / 每任务输出缓冲按顺序刷出 / 任务内 prints(...) / 每任务 else / start else）、startTime()/startTime(n)、close(fn) 取消（while/for 每 1000 轮让出 GIL 并检查取消，sleep 让出 GIL）
@@ -345,6 +345,21 @@ type aotGen struct {
 	// match 表达式分支里的 return/break/continue 以值对象形式返回（对齐解释器 ReturnValue/Break/Continue 对象）
 	matchBranch    int
 	matchLoopBase  int
+	// 顶层 let/const 变量与顶层函数同名的名字（运行时按 env 动态绑定解析）
+	dualNames map[string]bool
+}
+
+// isDualGlobal 判断当前引用的 name 是否是「顶层 let 同名函数」的全局变量（本地遮蔽不算）。
+func (g *aotGen) isDualGlobal(name string) bool {
+	if !g.dualNames[name] {
+		return false
+	}
+	gv, ok := g.scopes[0][name]
+	if !ok {
+		return false
+	}
+	cur, ok2 := g.lookupVar(name)
+	return ok2 && cur == gv
 }
 
 // aotLocalOver 记录一个函数 env（envGo）里那些作为命名函数语句定义、带类型标注参数的重载名。
@@ -832,6 +847,7 @@ func aotCompile(prog *ast.Program) (string, error) {
 		overloads: make(map[string][]*ast.FunctionLiteral),
 		overGo:    make(map[*ast.FunctionLiteral]string),
 		overDisp:  make(map[string]string),
+		dualNames: make(map[string]bool),
 		topStmts:  make(map[ast.Statement]bool),
 		mainEnv:   "aotMainEnv",
 		envStack:  []string{"aotMainEnv"},
@@ -945,7 +961,12 @@ func aotCompile(prog *ast.Program) (string, error) {
 			return nil
 		}
 		if _, isFn := g.funcs[name]; isFn {
-			return &aotError{msg: "变量名与函数名冲突（AOT 暂不支持）: " + name}
+			// 顶层变量与顶层函数同名：解释器里是同一个 env 绑定（后定义者覆盖），
+			// AOT 里让变量与函数共用该全局变量槽，读/调用时按 env 动态解析。
+			if len(g.overloads[name]) > 0 {
+				return &aotError{msg: "AOT 暂不支持：顶层重载函数名与变量同名: " + name}
+			}
+			g.dualNames[name] = true
 		}
 		seen[name] = true
 		globalNames = append(globalNames, name)
@@ -1949,7 +1970,17 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 				// 匿名函数字面量作表达式语句：走下面的通用表达式路径（生成闭包并赋给 _res）
 			} else if topLevel {
 				// 顶层命名函数已经生成为 Go 函数；这里把函数值绑定进顶层 env（对齐解释器 env.Define）
-				g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, g.funcVal[fl.Name])
+				if g.dualNames[fl.Name] {
+					// 与顶层 let 同名：共用该全局变量槽（env.vars 指向 &gv），后续 let/赋值覆写它
+					gv, ok := g.lookupVar(fl.Name)
+					if !ok {
+						return &aotError{line: aotNodeLine(st), msg: "AOT 内部错误：未登记的顶层同名变量 " + fl.Name}
+					}
+					g.line("%s = %s", gv, g.funcVal[fl.Name])
+					g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, gv)
+				} else {
+					g.line("aotEnvDefine(%s, %q, &%s)", g.currentEnv(), fl.Name, g.funcVal[fl.Name])
+				}
 				return nil
 			} else {
 				// 嵌套命名函数声明：绑定到当前 env 的变量，支持递归（闭包内按名字引用同一变量）
@@ -3015,6 +3046,10 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 	case *ast.NilLiteral:
 		return "nil", nil
 	case *ast.Identifier:
+		if g.isDualGlobal(x.Value) {
+			// 顶层 let 与函数同名：读值走顶层 env 当前绑定（对齐解释器 env.Get）
+			return "aotEnvReadDual(aotMainEnv, " + strconv.Quote(x.Value) + ")", nil
+		}
 		goVar, ok := g.lookupVar(x.Value)
 		if ok {
 			return goVar, nil
@@ -3330,6 +3365,13 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			}
 			return "aotEnvOverCall(" + lo.env + ", " + strconv.Quote(name) + ", " + args + ")", nil
 		}
+	}
+	if g.isDualGlobal(name) {
+		// 顶层 let 与函数同名：调用按顶层 env 当前绑定（对齐解释器 env.HasOverloads/env.Get）
+		if args == "" {
+			return "aotEnvCallDual(aotMainEnv, " + strconv.Quote(name) + ")", nil
+		}
+		return "aotEnvCallDual(aotMainEnv, " + strconv.Quote(name) + ", " + args + ")", nil
 	}
 	if goVar, isVar := g.lookupVar(name); isVar {
 		// 变量里存的是函数值（闭包/内置值）

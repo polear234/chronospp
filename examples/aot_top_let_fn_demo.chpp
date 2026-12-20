@@ -1,0 +1,38 @@
+// 顶层 let 与顶层函数同名：解释器里共用同一个 env 绑定，后执行者覆盖；
+// 调用/读值按顶层 env 活绑定动态解析（fn 后 let 覆盖 → not a function / 类型变化；let 后 fn → 函数）；
+// 赋值类型约束：let 初值推断的 int/string/float/bool 等在赋值时隐式转换并校验；函数体内引用同名也走动态绑定（AOT 与解释器输出一致）
+
+fn f() { return "fn" }
+print("f0:", f(), type(f))
+let f = 5
+try { print("f1:", f()) } catch (e) { print("f1 err:", e) }
+print("f val:", f, type(f))
+try { f = fn() { return "new" } } catch (e) { print("assign err:", e) }
+print("f val2:", f, type(f))
+fn g() { return 1 }
+let g = fn() { return 2 }
+print("g:", g(), type(g))
+fn h() { return "hfn" }
+print("h0:", h())
+let h = 7
+print("h int:", h, type(h))
+// coerce
+let a = 5
+a = "7"
+print("a:", a, type(a))
+let s = "hi"
+try { s = 5 } catch (e) { print("s err:", e) }
+print("s:", s, type(s))
+let fl = 1.5
+fl = 2
+print("fl:", fl, type(fl))
+let bl = true
+try { bl = 1 } catch (e) { print("bl err:", e) }
+print("bl:", bl)
+fn outerfn() { return "outer" }
+fn useOuter() { return outerfn() }
+print("useOuter:", useOuter())
+let outerfn = 42
+print("outerfn:", outerfn)
+try { print("call:", outerfn()) } catch (e) { print("call err:", e) }
+try { print("useOuter2:", useOuter()) } catch (e) { print("useOuter2 err:", e) }

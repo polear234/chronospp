@@ -40,7 +40,8 @@ chpp aot --help
 | 时间旅行 | `x.rollback()`（traveller 走自身历史，普通变量走环境历史）、`x.step/history/changes/current/value` 属性、`mark/restore/diff`、`withSnapshot(targets, callback)`、`Timeline(target)` |
 | 类 / 接口 | `class Name [extends Super] [implements I1, I2] { methods; props = expr }`（方法可写 `fn m(...)` 或 `m(...)`）、`interface Name { fn m(...) }`、`new C(args)` / `new C<T>(args)` / 直接 `C(args)` 构造、继承链方法查找与 `super.m(...)`/`super.prop`、`this`（含嵌套闭包捕获）、字段读写与复合赋值、绑定方法值 `obj.m`、未绑定 `C.m`、方法参数类型提示（隐式转换；实例调用不检查个数/类型，`C.m` 与 `new` 路径对齐解释器）、方法 `else` 分支、泛型类特化（类型实参替换参数类型提示，init 参数类型推断字段类型）、implements 检查、继承环检测；接口/类/实例/方法 `type()` 与 Inspect 对齐 |
 | 嵌套函数重载 | 函数/闭包/方法体内（含 if/while/try/block 内与 for 循环体每轮独立 env）带类型标注参数的命名函数注册进当前 env 的 overloads 表（同签名后者覆盖，普通绑定只在无绑定时写入）；同一 env 内调用按「精确 > 可隐式转换 > 全 any > 普通绑定」分派；语句形式（fn/C 风格）与表达式位置 `let f = fn pick(int a) {...}`（注册重载、返回新闭包）都支持 |
-| 遮蔽函数名 | 函数/闭包/方法参数、局部 `let`、`for` 循环变量、`catch` 变量、嵌套函数声明可与用户顶层函数同名：按当前作用域变量解析（调用走 `aotCall`）；顶层 `let` 与顶层函数同名仍编译期拒绝 |
+| 遮蔽函数名 | 函数/闭包/方法参数、局部 `let`、`for` 循环变量、`catch` 变量、嵌套函数声明可与用户顶层函数同名：按当前作用域变量解析（调用走 `aotCall`）。顶层 `let` 与顶层函数同名也支持：共用同一全局变量槽与顶层 env 活绑定（函数语句写入函数值并 aotEnvDefine、let 覆盖），读值/调用走 `aotEnvReadDual`/`aotEnvCallDual` 动态解析（未绑定 identifier not found、覆盖为非函数 not a function: TYPE）；顶层重载函数名与变量同名仍编译期拒绝 |
+| 赋值类型约束 | 显式标注或 let 初值推断的 env.types 在赋值前经 `aotCheckType` 隐式转换（string "7"→int 7、int→float 等）并校验，失败报 `type mismatch: declared X, got Y` 且不改原值 |
 | 隐式返回值 | 函数体最后一条为表达式语句 / if / try / match / transaction / 赋值时返回其值；while/for 循环结束返回 nil（自然结束且有 else 时返回 else 分支最后值，break 返回 nil） |
 | start / close | `start(fn(...), ...)` / `start(f, ...)`：函数参数、调用表达式参数延迟求值、结果数组按顺序、每任务输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、`startTime()`/`startTime(n)`；参数错误/嵌套 start 文案对齐。任务共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文）；其它阻塞内建暂不让出 GIL；任务内抛错以 ERROR 值放结果数组（无堆栈行）；`close(fn)` 取消运行中任务（循环内响应取消标志，循环返回 CANCELED 值跳过 else，close 返回 1/0；无参/多参/非函数错误文案对齐） |
 | 命名函数表达式 | 表达式位置的 `fn g(...) {...}`（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参）：求值时生成闭包、把 g 绑定到当前 env 并返回闭包；支持递归（闭包按名字捕获外层变量，调用时取最新绑定）、后续按 g 引用、参数类型标注、函数内局部定义、共享外层变量 |
@@ -57,7 +58,7 @@ chpp aot --help
 - `import` 其余模块：`process` `ffi`
 - `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL、任务内错误对象的完整传播语义（见下方 start 行）
 - 切片赋值 `a[0:2] = [...]`（切片读取已支持）
-- 顶层 `let` 变量与顶层函数同名（局部变量/参数/循环变量/catch 变量遮蔽函数名已支持；嵌套函数重载已支持）
+- 顶层重载函数名与顶层变量同名（AOT 编译期拒绝「AOT 暂不支持：顶层重载函数名与变量同名」；普通顶层函数同名变量已支持）
 - （match 表达式分支里的 let/const、return/break/continue 均已支持，见下方 match 行）
 - 无（遮蔽内置名已支持；见下表）
 

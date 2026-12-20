@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— AOT 第 31 轮：顶层 let 与顶层函数同名 / 赋值类型约束
+
+- 顶层 `let` 变量与顶层函数同名支持（对齐解释器 env.store 覆盖语义）：
+  - 扫描全局声明时若名字与顶层函数（无重载）同名 → 记入 `dualNames`，不再编译期报「变量名与函数名冲突」；
+    与顶层重载函数同名仍编译期拒绝（`AOT 暂不支持：顶层重载函数名与变量同名`）
+  - 顶层命名函数语句对 dual 名：把函数值写入该全局变量槽并 aotEnvDefine 顶层 env（与 let 共用指针）
+  - `aotEnvReadDual`/`aotEnvCallDual`（c runtime）：按顶层 env 的活绑定读取/调用；未绑定 → `identifier not found: name`，
+    覆盖为非函数 → `not a function: TYPE`；函数体内引用自动动态解析；局部遮蔽优先（`isDualGlobal` 比较 lookupVar 与全局槽）
+  - 解释器函数语句不提升：在函数语句执行前调用/读取该名字在 dual 路径下得到 identifier not found（与解释器一致）
+- 赋值类型约束/隐式转换对齐：`aotEnvAssign` 在写入前若 env.types[name] 非空则 `val = aotCheckType(type, val)`：
+  - 隐式转换（"7"→int 7、int→float、float→int 等）并校验，失败报 `type mismatch: declared X, got Y` 且不改原值
+  - 覆盖 let 初值推断（int/float/string/bool）与显式类型标注变量的赋值（含 dual 行 `let f = 5; f = fn()` → declared int, got FUNCTION）
+- 测试/示例：`examples/aot_top_let_fn_demo.chpp`、`TestAOTParityTopLetFnShadow`
+  （fn 后 let 覆盖调用报 not a function、let 后 fn 函数生效、let 初值推断 + 赋值失败不改值、函数体内引用同名动态绑定、
+  a="7" 转 int、s=5/bl=1 类型错误、fl=2 变 float、fn 同名后被 42 覆盖等；解释器与 AOT 输出逐行一致）
+- docs/AOT.md（遮蔽函数名行更新、新增赋值类型约束行、不支持项改为仅顶层重载函数名与变量同名）、
+  docs/AOT_PARITY.md（原 ❌ 行改 ✅、新增赋值类型约束 ✅ 行）、usage、CHANGELOG.md、AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 30 轮：未捕获错误的行号与调用栈
 
 - 运行时（aot_runtime.txt）：

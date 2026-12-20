@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-21（第三十三轮）AOT 功能对齐：顶层 let 与顶层函数同名 / 赋值类型约束
+
+**做了什么**
+
+- 探针确认解释器：顶层 fn 不提升（先调用 identifier not found）；`fn f; let f=5; f()` → not a function: INTEGER；
+  `let f=5; f = fn()` → type mismatch: declared int, got FUNCTION 且值保持 5；`fn g; let g = fn(){...}` → g() 返回新函数；
+  普通 `let x=5; x="str"` 同样因推断类型 int 报错
+- 生成器（aot.go）：
+  - 新增 `dualNames map[string]bool`、`isDualGlobal(name)`（比较 lookupVar 与全局槽）；全局扫描遇到同名顶层函数不再报错，
+    标记 dual（若有顶层重载则仍拒绝）；顶层命名函数语句对 dual 名写全局槽并 aotEnvDefine；emitCall/emitExpr Identifier
+    命中 dual 时走 aotEnvCallDual/aotEnvReadDual
+  - usage 去掉「顶层 let 同名仍拒绝」
+- 运行时（aot_runtime.txt）：aotEnvReadDual/aotEnvCallDual；aotEnvAssign 增加 env.types 校验：
+  `val = aotCheckType(vt, val)`（隐式转换 + 类型错误，失败不改原值）
+- 探针 top_let_probe.chpp 第一版差异：赋值 `f = fn(){}` AOT 允许而解释器报 declared int → 补 aotEnvAssign 类型校验后一致；
+  扩展探针覆盖 a="7"→int 7、s=5 错、fl=2→float、bl=1 错、函数体内引用同名动态绑定（useOuter/outerfn）→ 输出逐行一致
+- 测试/示例：examples/aot_top_let_fn_demo.chpp（38 行）、TestAOTParityTopLetFnShadow；全量 go test 通过（含既有类型标注测试）
+- 文档：AOT_PARITY 原“顶层 let 与函数同名 ❌”改 ✅ 并新增赋值类型约束 ✅；AOT.md 遮蔽函数名行更新/新增赋值类型约束行；
+  CHANGELOG/LOG 同步
+- 限制：顶层重载函数名与变量同名仍编译期拒绝
+
+**验证**
+
+- 本地 workspace Go 环境：go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ffi 模块、本地模块文件、start() 任务错误对象（错误值传播语义）、UI 回调宿主触发等。
+
+---
+
 ## 2026-12-21（第三十二轮）AOT 功能对齐：未捕获错误的行号与调用栈
 
 **做了什么**

@@ -318,6 +318,12 @@ func TestAOTParityExports(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_export_demo.chpp"))
 }
 
+// TestAOTParityTopLetFnShadow 对比顶层 let 与顶层函数同名（共享 env 绑定、动态读值/调用、
+// 赋值类型约束与隐式转换、函数体内动态引用）以及普通 let 变量的赋值类型检查。
+func TestAOTParityTopLetFnShadow(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_top_let_fn_demo.chpp"))
+}
+
 // TestAOTParityErrorStacks 对比未捕获运行错误的完整输出（stderr 合并）：行号 (line N)、
 // 从内到外的 at fn() line 定义行 调用栈、CLI 尾行 error: runtime error；覆盖嵌套函数、匿名函数、
 // 方法（不压帧）、throw（无行号）、顶层。

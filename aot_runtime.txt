@@ -2602,6 +2602,12 @@ func aotEnvAssign(env *aotEnv, name string, p *any, val any) any {
 	if env.consts[name] {
 		aotFail("cannot reassign to constant: " + name)
 	}
+	// 对齐解释器 evalAssignExpression：变量有类型约束（显式标注或 let 初值推断）时先隐式转换再校验
+	if env.types != nil {
+		if vt := env.types[name]; vt != "" {
+			val = aotCheckType(vt, val)
+		}
+	}
 	if _, ok := env.vars[name]; !ok {
 		env.vars[name] = p
 	}
@@ -5824,4 +5830,25 @@ func aotUnwrapReturnVal(v any) any {
 		return rv.v
 	}
 	return v
+}
+// aotEnvReadDual / aotEnvCallDual 用于「顶层 let 变量与顶层函数同名」：
+// 解释器里二者共用同一个 env 绑定，AOT 用顶层 env 的活绑定指针动态读取/调用。
+func aotEnvReadDual(env *aotEnv, name string) any {
+	if env != nil {
+		if p, ok := env.vars[name]; ok && p != nil {
+			return *p
+		}
+	}
+	aotFail("identifier not found: " + name)
+	return nil
+}
+
+func aotEnvCallDual(env *aotEnv, name string, args ...any) any {
+	if env != nil {
+		if p, ok := env.vars[name]; ok && p != nil {
+			return aotCall(*p, args...)
+		}
+	}
+	aotFail("identifier not found: " + name)
+	return nil
 }
