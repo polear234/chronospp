@@ -1,0 +1,62 @@
+// 函数参数类型标注 / 泛型函数（解释器忽略类型参数）/ transaction 回滚演示（AOT 与解释器输出一致）
+
+fn add(int a, int b) {
+    return a + b
+}
+print(add(2, 3), add(1.9, "4"))
+try { print(add("x", 1)) } catch (e) { print("typed err:", e) }
+try { print(add(1)) } catch (e) { print("arity:", e) }
+let typed = fn(string s) { return "[" + s + "]" }
+print(typed("ok"))
+try { typed(5) } catch (e) { print("closure typed err:", e) }
+
+fn id<T>(x) { return x }
+print(id(5), id("s"))
+fn swap<A, B>(a, b) { return [b, a] }
+print(swap(1, "two"))
+
+let tx = 1
+transaction {
+    tx = 2
+    let inner = 10
+    print("in tx", tx)
+}
+print("after tx", tx, inner)
+try {
+    transaction {
+        tx = 99
+        throw "oops"
+    }
+} catch (e) { print("tx caught:", e, tx) }
+fn txfn() {
+    transaction {
+        tx = 77
+        throw "boom2"
+    }
+    return tx
+}
+try { print(txfn()) } catch (e) { print("txfn err:", e, tx) }
+fn txreturn() {
+    transaction {
+        tx = 55
+        return "returned"
+    }
+}
+print(txreturn(), tx)
+let total = 0
+for i in [1, 2, 3] {
+    transaction {
+        total = total + i
+        if i == 2 {
+            break
+        }
+    }
+}
+print("total", total)
+let y = 1
+try {
+    transaction {
+        y = 5
+        let z = y + nil
+    }
+} catch (e) { print("tx runtime:", y) }

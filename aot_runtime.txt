@@ -3892,3 +3892,57 @@ func aotSuperCall(thisVal any, superVal any, name string, args ...any) any {
 	}
 	return aotCall(m, args...)
 }
+
+// ── 函数参数类型检查 / transaction 环境快照 ─────────────────────
+
+// aotFuncParamCheck 对齐 checkFunctionArgs 的单参数检查：hint 为空或值为 nil 直接返回；
+// 先隐式转换，再校验类型，失败则 panic aotThrown（错误文案对齐解释器）。
+func aotFuncParamCheck(hint string, v any, name string, idx int, pname string) any {
+	if hint == "" || v == nil {
+		return v
+	}
+	converted := aotCoerceType(hint, v)
+	if !aotTypeOK(hint, converted) {
+		aotFail(fmt.Sprintf("%s 的第 %d 个参数 %s 声明为 %s，收到 %s", name, idx, pname, hint, aotTypeName(v)))
+	}
+	return converted
+}
+
+// aotEnvMark / aotEnvSnapshotMark / aotEnvRestoreMark 对齐 Environment.SnapshotMark/RestoreMark：
+// 记录当前 env 各变量当前值（不含历史栈），恢复时跳过常量、不删除快照后新定义的变量。
+type aotEnvMark struct {
+	vars map[string]any
+}
+
+func aotEnvSnapshotMark(env *aotEnv) *aotEnvMark {
+	m := &aotEnvMark{vars: map[string]any{}}
+	if env == nil {
+		return m
+	}
+	for name, p := range env.vars {
+		if p != nil {
+			m.vars[name] = *p
+		}
+	}
+	return m
+}
+
+func aotEnvRestoreMark(env *aotEnv, m *aotEnvMark) {
+	if env == nil || m == nil {
+		return
+	}
+	for name, val := range m.vars {
+		if env.consts[name] {
+			continue
+		}
+		if p, ok := env.vars[name]; ok && p != nil {
+			*p = val
+		}
+	}
+}
+
+// aotCallWrongArity 对齐 checkFunctionArgs 的参数个数错误（参数已按从左到右求值）。
+func aotCallWrongArity(args []any, name string, want int) any {
+	aotFail(fmt.Sprintf("%s 需要 %d 个参数，收到 %d 个", name, want, len(args)))
+	return nil
+}

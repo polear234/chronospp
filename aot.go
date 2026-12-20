@@ -106,7 +106,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 方法：string/array/hash 的内置方法（upper/lower/trim/split/.../keys/get/has/...）
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
   - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示
-  - 不支持：import 其余模块（requests/process/stream/test/ui/server/ffi）与本地模块文件、泛型函数、事务、start/close、prints、match 表达式分支里的 return/break/continue/let 等
+  - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
+  - 不支持：import 其余模块（requests/process/stream/test/ui/server/ffi）与本地模块文件、重载、start/close、prints、match 表达式分支里的 return/break/continue/let 等
 
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
@@ -457,6 +458,10 @@ func (g *aotGen) markTravellers(stmts []ast.Statement) {
 			if st.FinallyBody != nil {
 				g.markTravellers(st.FinallyBody.Statements)
 			}
+		case *ast.TransactionStatement:
+			if st.Body != nil {
+				g.markTravellers(st.Body.Statements)
+			}
 		}
 	}
 }
@@ -514,6 +519,13 @@ func (g *aotGen) scanEnvDecls(stmts []ast.Statement, add func(name string) error
 			}
 			if st.FinallyBody != nil {
 				if err := g.scanEnvDecls(st.FinallyBody.Statements, add); err != nil {
+					return err
+				}
+			}
+		case *ast.TransactionStatement:
+			// transaction 体在外部 env 执行，声明的变量归当前 env
+			if st.Body != nil {
+				if err := g.scanEnvDecls(st.Body.Statements, add); err != nil {
 					return err
 				}
 			}
@@ -607,16 +619,9 @@ func aotCompile(prog *ast.Program) (string, error) {
 		if !ok || fl.Name == "" {
 			continue
 		}
-		if len(fl.TypeParams) > 0 {
-			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持泛型函数"}
-		}
+		// 解释器忽略函数的泛型参数（TypeParams 不参与求值）；参数类型标注在函数入口做检查/隐式转换
 		if fl.ReturnType != "" {
 			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持函数返回类型标注"}
-		}
-		for _, p := range fl.Parameters {
-			if p.TypeHint != "" {
-				return "", &aotError{line: aotNodeLine(p), msg: "AOT 不支持参数类型标注"}
-			}
 		}
 		if _, exists := g.funcs[fl.Name]; exists {
 			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持重复/重载函数: " + fl.Name}
@@ -763,9 +768,6 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	seenParam := map[string]bool{}
 	paramGos := make([]string, 0, len(fl.Parameters))
 	for _, p := range fl.Parameters {
-		if p.TypeHint != "" {
-			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持参数类型标注"}
-		}
 		if seenParam[p.Value] {
 			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持同名参数: " + p.Value}
 		}
@@ -828,6 +830,9 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	g.line("%s := aotNewEnv()", envGo)
 	g.line("_ = %s", envGo)
 	for i, p := range fl.Parameters {
+		if p.TypeHint != "" {
+			g.line("%s = aotFuncParamCheck(%s, %s, %s, %d, %s)", paramGos[i], strconv.Quote(p.TypeHint), paramGos[i], strconv.Quote(aotFuncMsgName(fl)), i+1, strconv.Quote(p.Value))
+		}
 		g.line("aotEnvDefine(%s, %q, &%s)", envGo, p.Value, paramGos[i])
 	}
 	for _, lv := range localGos {
@@ -865,9 +870,7 @@ func (g *aotGen) emitFuncAlternative(fl *ast.FunctionLiteral) error {
 // emitClosureExpr 把 FunctionLiteral 生成为 aotNewClosure(...) 表达式字符串。
 // 匿名函数和嵌套命名函数都走这里；闭包按 Go 词法捕获外层变量（对应解释器的环境引用捕获）。
 func (g *aotGen) emitClosureExpr(fl *ast.FunctionLiteral) (string, error) {
-	if len(fl.TypeParams) > 0 {
-		return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持泛型函数"}
-	}
+	// 解释器忽略函数的泛型参数（FunctionLiteral.TypeParams 不参与求值），AOT 同样忽略
 	if fl.ReturnType != "" {
 		return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持函数返回类型标注"}
 	}
@@ -903,9 +906,6 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	seenParam := map[string]bool{}
 	paramGos := make([]string, 0, len(fl.Parameters))
 	for _, p := range fl.Parameters {
-		if p.TypeHint != "" {
-			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持参数类型标注"}
-		}
 		if seenParam[p.Value] {
 			return &aotError{line: aotNodeLine(p), msg: "AOT 不支持同名参数: " + p.Value}
 		}
@@ -963,6 +963,9 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	g.line("_ = %s", envGo)
 	for i, pg := range paramGos {
 		g.line("%s := vargs[%d]", pg, i)
+		if fl.Parameters[i].TypeHint != "" {
+			g.line("%s = aotFuncParamCheck(%s, %s, %s, %d, %s)", pg, strconv.Quote(fl.Parameters[i].TypeHint), pg, strconv.Quote(aotFuncMsgName(fl)), i+1, strconv.Quote(fl.Parameters[i].Value))
+		}
 		g.line("aotEnvDefine(%s, %q, &%s)", envGo, fl.Parameters[i].Value, pg)
 	}
 	g.line("var _res any = nil")
@@ -1116,9 +1119,6 @@ func (g *aotGen) emitNewExpression(ne *ast.NewExpression) (string, error) {
 
 // emitMethodClosure 把类方法生成为闭包表达式；隐藏参数协议：vargs[0]=receiver, vargs[1]=定义类, 其后是用户参数。
 func (g *aotGen) emitMethodClosure(name string, fl *ast.FunctionLiteral) (string, error) {
-	if len(fl.TypeParams) > 0 {
-		return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持泛型方法"}
-	}
 	body, err := g.capture(func() error {
 		return g.genMethodBody(name, fl)
 	})
@@ -1387,8 +1387,53 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 		}
 		g.line("_res = %s", val)
 		return nil
+	case *ast.TransactionStatement:
+		return g.emitTransactionStatement(st, inFunc)
 	}
 	return &aotError{line: aotNodeLine(s), msg: fmt.Sprintf("AOT 暂不支持的语句（%T）", s)}
+}
+
+// emitTransactionStatement 生成 transaction { ... }：开始前记录当前 env 值快照，
+// 体抛出运行时错误/aotThrown 时恢复快照并继续向上抛（对齐 evalTransactionStatement）。
+func (g *aotGen) emitTransactionStatement(ts *ast.TransactionStatement, inFunc bool) error {
+	if ts.Body == nil {
+		return &aotError{line: aotNodeLine(ts), msg: "AOT: 不完整的 transaction"}
+	}
+	kindVar := g.newName("__ctrlKind")
+	valVar := g.newName("__ctrlVal")
+	snap := g.newName("__snap")
+	g.line("{")
+	g.indent++
+	g.line("%s := int(0)", kindVar)
+	g.line("var %s any", valVar)
+	g.line("_ = %s", kindVar)
+	g.line("_ = %s", valVar)
+	g.line("%s := aotEnvSnapshotMark(%s)", snap, g.currentEnv())
+	g.line("func() {")
+	g.indent++
+	g.line("defer func() {")
+	g.indent++
+	g.line("if r := recover(); r != nil {")
+	g.indent++
+	g.line("aotEnvRestoreMark(%s, %s)", g.currentEnv(), snap)
+	g.line("panic(r)")
+	g.indent--
+	g.line("}")
+	g.indent--
+	g.line("}()")
+	g.line("_res = nil")
+	g.flows = append(g.flows, &aotFlow{kind: "try", loopBase: g.loopDepth, ctrlKind: kindVar, ctrlVal: valVar})
+	err := g.emitStmts(ts.Body.Statements, inFunc, false)
+	g.flows = g.flows[:len(g.flows)-1]
+	if err != nil {
+		return err
+	}
+	g.indent--
+	g.line("}()")
+	g.emitPendingControl(kindVar, valVar, inFunc)
+	g.indent--
+	g.line("}")
+	return nil
 }
 
 func (g *aotGen) emitIf(ie *ast.IfExpression, inFunc bool) error {
@@ -2480,8 +2525,12 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 	}
 	if fl, ok := g.funcs[name]; ok {
 		if len(ce.Arguments) != len(fl.Parameters) {
-			return "", &aotError{line: aotNodeLine(ce),
-				msg: fmt.Sprintf("函数 %s 期望 %d 个参数，实际给了 %d 个", name, len(fl.Parameters), len(ce.Arguments))}
+			// 与解释器一致：参数个数不匹配是运行时错误（可被 try/catch 捕获），参数先求值
+			list := "[]any{}"
+			if args != "" {
+				list = "[]any{" + args + "}"
+			}
+			return "aotCallWrongArity(" + list + ", " + strconv.Quote(name) + ", " + strconv.Itoa(len(fl.Parameters)) + ")", nil
 		}
 		return g.funcGo[name] + "(" + args + ")", nil
 	}

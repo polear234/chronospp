@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-20（AOT 第 8 轮：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类）
+最后更新：2026-12-20（AOT 第 9 轮：函数参数类型标注 / 泛型函数 / transaction / 参数个数运行时错误）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -41,10 +41,12 @@
 | 函数隐式返回值 | 🚧 | 最后一条为表达式语句时可对齐；控制结构结尾可能与解释器不同 |
 | 函数 `else` 分支（`fn f() {...} else {...}`） | ✅ | `TestAOTParityClosures`（函数体执行完后运行，含提前 return；返回值不受影响） |
 | 类方法的参数类型提示（`fn m(int a)` / `fn init(T v)`，隐式转换；实例方法调用不检查个数/类型、`C.m` 调用检查，对齐解释器） | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp） |
-| 普通函数的参数类型标注 / 返回类型标注、C 风格 typed 函数 | ❌ | |
-| 重载 | ❌ | |
+| 普通函数 / 闭包的参数类型标注（`fn f(int a, string s)`：隐式转换 + 类型检查，错误文案对齐 `checkFunctionArgs`；`C.m` 与函数直接调用检查，实例方法调用不检查） | ✅ | `TestAOTParityTypedTransaction` |
+| 函数返回类型标注、C 风格 typed 函数 | ❌ | parser 仅对类方法解析返回类型（类方法返回类型在 `C.m` 调用时检查） |
+| 重载 | ❌ | 顶层重名函数编译期报错 |
 | 泛型类（`class Box<T>`、`new Box<int>(5)`：参数类型提示替换、init 参数推断字段类型、错误文案） | ✅ | `TestAOTParityClasses` |
-| 泛型函数（`fn id<T>(x)`） | ❌ | 编译期报错「AOT 不支持泛型函数」 |
+| 泛型函数（`fn id<T>(x)`：解释器忽略 TypeParams，AOT 同样忽略） | ✅ | `TestAOTParityTypedTransaction` |
+| 函数参数个数不匹配（运行时错误，参数先求值，可被 catch） | ✅ | `TestAOTParityTypedTransaction` |
 | 把函数当值传递 / 调用变量里的函数（命名函数、匿名函数、内置函数值） | ✅ | `TestAOTParityClosures`；内置函数值 type 为 BUILTIN、Inspect 为 builtin function；`sort`/`map` 等求值器特判名字不能当值（与解释器一致） |
 | 类 `class` / 继承 / 方法 / `this` / `super` / 接口 `interface` / implements 检查 / 继承环检测 / 泛型类特化 | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp）；方法 else、绑定方法值、未绑定 `C.m`、方法参数类型提示 |
 | 实例属性访问、实例方法调用、字段赋值/复合赋值、字段上的可调用值 | ✅ | `TestAOTParityClasses` |
@@ -53,7 +55,7 @@
 | `match` 语句形式（case 顺序求值、default、分支内 return/break/continue） | ✅ | `TestAOTParityTryThrowMatch` |
 | `match` 表达式形式（作值/条件/参数） | 🚧 | 分支内 `return`/`break`/`continue`/`let` 编译期拒绝（可用语句形式）；其余对齐 |
 | `objectsEqual` 严格相等（match、`indexOf`/`contains`/`unique` 等类型严格相等，int 与 float 不相等） | ✅ | `TestAOTParityTryThrowMatch`（`[1,2].contains(1.0)`、`unique([1, 1.0, 1])`） |
-| `transaction` | ❌ | |
+| `transaction`（出错回滚当前 env 变量值，不删快照后新定义的变量、不恢复常量；return/break/continue 穿透不回滚） | ✅ | `TestAOTParityTypedTransaction` |
 | `import "json"/"crypto"/"math"/"fs"/"os"`（含 `as` 别名；模块对象/成员/常量/属性与调用） | ✅ | `TestAOTParityModules`（examples/aot_modules/demo.chpp） |
 | `export` / 本地模块文件 / 其余内置模块（requests process stream test ui server ffi） | ❌ | AOT 只解析内置模块，不读取本地 `.chpp` 模块文件 |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
@@ -130,7 +132,7 @@
 
 1. **模块 import 剩余部分**（requests → process → stream → test → ui → server → ffi）与 export / 本地模块文件
 2. **并发**（`start/close`）
-3. 其它边界语义（`transaction`、泛型函数、普通函数类型标注、重载、函数隐式返回、`prints`、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）。
+3. 其它边界语义（重载、函数隐式返回、`prints`、match 表达式分支的逃逸控制流/let、变量遮蔽内置名、表达式位置的命名函数等）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）。
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

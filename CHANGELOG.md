@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— AOT 第 9 轮：函数参数类型标注 / 泛型函数 / transaction / 参数个数运行时错误
+
+- 函数/闭包参数类型标注：`fn f(int a, string s)` / `fn(string s){...}` 入口做隐式转换 + 类型检查
+  （运行时 `aotFuncParamCheck`，文案对齐 `checkFunctionArgs`：`X 的第 N 个参数 P 声明为 T，收到 TYPE`），失败可被 catch；
+  顶层命名函数、嵌套命名函数、匿名函数/闭包都支持；方法参数类型提示早已支持
+- 泛型函数 `fn id<T>(x)`：解释器忽略 `FunctionLiteral.TypeParams`（不参与求值），AOT 不再拒绝、同样忽略
+- 顶层函数参数个数不匹配：由编译期错误改为运行时错误（`aotCallWrongArity`，参数先从左到右求值，文案对齐解释器，
+  可被 try/catch 捕获）
+- **transaction**：`emitTransactionStatement` 在进入前用 `aotEnvSnapshotMark` 记录当前 env 变量值快照，
+  体内抛错（throw / 运行时错误）时 `aotEnvRestoreMark` 恢复后继续向上传播；return/break/continue 通过 try flow 穿透、
+  不回滚（与解释器一致）；`scanEnvDecls`/`markTravellers` 支持 transaction 体（体在外部 env 执行）
+- 运行时新增：`aotFuncParamCheck`、`aotCallWrongArity`、`aotEnvMark`/`aotEnvSnapshotMark`/`aotEnvRestoreMark`
+- 测试/示例：`examples/aot_typed_transaction_demo.chpp`、`TestAOTParityTypedTransaction`；
+  `TestAOTRejectsUnsupported` 的 transaction / 泛型函数用例改为重载函数 / 变量遮蔽内置
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 8 轮：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类
 
 `chpp aot` 功能对齐：面向对象（class / interface）

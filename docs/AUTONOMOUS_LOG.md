@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-12-20（第十一轮）AOT 功能对齐：函数参数类型标注 / 泛型函数 / transaction
+
+**做了什么**
+
+- 函数与闭包参数类型标注：`genFunction` / `genClosureBody` 不再拒绝 TypeHint；参数绑定处生成
+  `pN = aotFuncParamCheck("int", pN, "f", i, "a")`，运行时隐式转换 + 类型检查，失败 aotFail（可 catch），
+  文案对齐解释器 checkFunctionArgs；顶层收集阶段移除参数类型/泛型拒绝
+- 泛型函数：解释器不使用 FunctionLiteral.TypeParams，AOT 同样忽略；`emitClosureExpr`/`emitMethodClosure` 移除泛型拒绝
+- 顶层函数参数个数不匹配：改为运行时 `aotCallWrongArity([]any{args...}, name, want)`（参数先求值、可被 catch、
+  文案 `%s 需要 %d 个参数，收到 %d 个`）
+- transaction：`emitTransactionStatement`（前置 env 值快照 + 闭包 defer recover 恢复后重抛 + try flow 承载
+  return/break/continue 并用 emitPendingControl 传播）；运行时 `aotEnvMark` / `aotEnvSnapshotMark` /
+  `aotEnvRestoreMark`（对齐 SnapshotMark/RestoreMark：只记当前值、跳过常量、不删新增变量）；
+  scanEnvDecls/markTravellers 支持 TransactionStatement
+- 过程发现：本机会话的 shell 子进程写权限被限制在工作区内（%TEMP% 与默认 GOCACHE 在工作区外导致
+  chpp aot 的 MkdirTemp / 子 go build 失败），本地验证改为把 TEMP/TMP/GOCACHE/GOPATH/GOTMPDIR 指到
+  workspace\.aot-tmp 下再运行即可（不影响 CI）
+- 测试/示例：`examples/aot_typed_transaction_demo.chpp`、`TestAOTParityTypedTransaction`；
+  rejection 用例 transaction/泛型函数 → 重载函数/变量遮蔽内置
+- 文档：AOT.md / AOT_PARITY.md / CHANGELOG 同步
+
+**验证**
+
+- 在 workspace 本地 Go 环境下 `go build` / `go vet` / `go test ./...` 全绿
+- tx_probe.chpp（函数参数类型检查与隐式转换、闭包参数类型、泛型函数、transaction 正常/throw 回滚/return 穿透/
+  break 穿透/运行时错误回滚、transaction 内声明变量对外可见）解释器与 AOT 输出逐行一致
+
+**下轮继续**
+
+剩余：模块 requests/process/stream/test/ui/server/ffi、export/本地模块文件、start/close、prints、重载、
+函数返回类型标注、match 表达式边界、变量遮蔽内置名、表达式位置命名函数等。
+
+---
+
 ## 2026-12-20（第十轮）AOT 功能对齐：类 / 接口 / 实例 / 方法 / new / this / super / 泛型类
 
 **做了什么**
