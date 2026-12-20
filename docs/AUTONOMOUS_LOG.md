@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-20（第十五轮）AOT 功能对齐：C 风格函数返回类型标注
+
+**做了什么**
+
+- 支持 C 风格带返回类型标注的函数（parser 的 `int f(...){}` → FunctionLiteral.ReturnType）：
+  - aot.go 新增 `retStack []aotRetInfo`、`retCheck(val)`；genFunction/genClosureBody 入口压栈、出口弹栈
+  - emitReturn 在所有非 finally 出口包装返回值；genFunction/genClosureBody 末尾 return 也走包装
+  - 顶层函数收集的 ReturnType 拒绝、emitClosureExpr 的 ReturnType 拒绝移除
+  - 运行时新增 `aotFuncResultCheck(typ, name, v)`：对齐 applyFunction（空/any 直接返回；void 不允许非 nil 返回值；
+    其它类型 aotCoerceType + aotTypeOK，错误 `X 声明返回 T，实际返回 TYPE`）
+- 探针 ret_probe.chpp 覆盖：参数隐式转换（float→int 截断）、float/string/void/any 返回、显式 return 提前返回、
+  循环内 return、try/catch/finally 内 return、末尾隐式返回值、void 返回值报错、返回类型不匹配报错、隐式转换
+  （如 int 返回 float 被截断）——解释器与 AOT 产物输出逐行一致
+- 示例：`examples/aot_return_type_demo.chpp`；测试：`TestAOTParityReturnTypes`
+- docs/AOT.md、docs/AOT_PARITY.md、CHANGELOG.md 同步
+
+**验证**
+
+- 本地 workspace Go 环境下 go build / go vet / go test ./... / wasm 构建全绿
+
+**下轮继续**
+
+剩余：process/ui/ffi 模块、export 与本地模块文件、start/close 并发与 prints(...) 调用、inputs >>、重载、运算符重载、
+match 表达式边界、变量遮蔽内置名、表达式位置命名函数、错误堆栈帧等。
+
+---
+
 ## 2026-12-20（第十四轮）AOT 功能对齐：server 模块
 
 **做了什么**

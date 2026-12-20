@@ -1,5 +1,19 @@
 # 更新日志
 
+## 未发布 —— AOT 第 13 轮：C 风格函数返回类型标注
+
+- C 风格带返回类型的函数声明（`int add(int a, int b) { ... }`、`float half(float x)`、`string greet(string name)`、
+  `void noop()`、`any whatever()`）现在可用于 AOT（之前编译期拒绝）
+- 新增生成器 `retStack`（aotRetInfo）与 `retCheck`：所有实际返回出口包装 `aotFuncResultCheck(类型, 函数名, 值)`：
+  - 空返回类型 / `any`：原样返回
+  - `void`：返回值非 nil → `X 声明为 void，不应有返回值`
+  - 其它类型：先 `aotCoerceType` 隐式转换，再 `aotTypeOK` 检查，失败 → `X 声明返回 T，实际返回 类型名`
+  （对齐解释器 applyFunction 的返回值处理；覆盖显式 return、try/catch/finally 内 return、循环内 return、末尾隐式返回值）
+- 生成器：顶层函数收集与 emitClosureExpr 移除“AOT 不支持函数返回类型标注”拒绝；genFunction/genClosureBody 维护 retStack
+- 运行时新增 `aotFuncResultCheck`
+- 测试/示例：`examples/aot_return_type_demo.chpp`、`TestAOTParityReturnTypes`
+- docs/AOT.md、docs/AOT_PARITY.md、docs/AUTONOMOUS_LOG.md 同步
+
 ## 未发布 —— AOT 第 12 轮：server 模块
 
 - `import "server"`：`get`/`post`/`put`/`delete`（老 API，handler 0 参数）、`getx`/`postx`/`putx`/`deletex`（handler(ctx)）、

@@ -4593,3 +4593,23 @@ func aotServerModule() *aotModule {
 	}
 	return aotNewModule("server", members)
 }
+
+// aotFuncResultCheck 对齐 applyFunction 对函数返回值的处理：
+// ReturnType 为空直接返回；void 不允许非 nil 返回值；any 跳过检查；
+// 其它类型先隐式转换再检查，失败报「<name> 声明返回 <T>，实际返回 <TYPE>」。
+func aotFuncResultCheck(typ, name string, v any) any {
+	if typ == "" || typ == "any" {
+		return v
+	}
+	if typ == "void" {
+		if v != nil {
+			aotFail(name + " 声明为 void，不应有返回值")
+		}
+		return v
+	}
+	checked := aotCoerceType(typ, v)
+	if !aotTypeOK(typ, checked) {
+		aotFail(fmt.Sprintf("%s 声明返回 %s，实际返回 %s", name, typ, aotTypeName(v)))
+	}
+	return checked
+}

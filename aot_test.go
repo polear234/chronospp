@@ -311,6 +311,12 @@ func TestAOTParityTestStream(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_test_stream_demo.chpp"))
 }
 
+// TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
+// 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
+func TestAOTParityReturnTypes(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_return_type_demo.chpp"))
+}
+
 // TestAOTParityServer 对比 server 模块的路由注册（get/post/put/delete/route/getx/postx）、
 // routes() 计数、覆盖规则与参数校验错误文案（不阻塞的离线部分；HTTP 服务行为用本地手工验证）。
 func TestAOTParityServer(t *testing.T) {

@@ -109,7 +109,7 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
   - 方法：string/array/hash 的内置方法（upper/lower/trim/split/.../keys/get/has/...）
   - 高阶方法：map/filter/forEach/reduce/find（方法形式与全局函数形式）、sort(arr, cmp) 比较器
   - 类：class / interface / new / this / super / 继承 / implements / 泛型类（new Box<int>(x)）/ 方法参数类型提示
-  - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
+  - 函数：参数类型标注（检查 + 隐式转换，对齐 checkFunctionArgs）、C 风格返回类型标注（aotFuncResultCheck：转换+检查，void/any，显式/隐式 return 全覆盖）、泛型函数（解释器忽略类型参数）、transaction 事务回滚
   - stream 模块的 prints << / cout << / endl / flush（需 import "stream"）、test 模块、assert/assertEq/assertThrows 内置、requests 模块、server 模块
   - 不支持：import 其余模块（process/ui/ffi）与本地模块文件、inputs >>、prints(...) 调用、重载、start/close、match 表达式分支里的 return/break/continue/let 等
 
@@ -319,6 +319,13 @@ type aotGen struct {
 	indent    int
 	loopDepth int
 	flows     []*aotFlow
+	retStack  []aotRetInfo
+}
+
+// aotRetInfo 记录当前所在函数的返回类型标注，用于在 return 出口做检查/隐式转换。
+type aotRetInfo struct {
+	typ  string
+	name string
 }
 
 // capture 临时把输出切到独立 buffer，用于生成需要多行代码的表达式（如 match 表达式）。
@@ -623,10 +630,7 @@ func aotCompile(prog *ast.Program) (string, error) {
 		if !ok || fl.Name == "" {
 			continue
 		}
-		// 解释器忽略函数的泛型参数（TypeParams 不参与求值）；参数类型标注在函数入口做检查/隐式转换
-		if fl.ReturnType != "" {
-			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持函数返回类型标注"}
-		}
+		// 解释器忽略函数的泛型参数（TypeParams 不参与求值）；参数类型标注/返回类型标注在函数入口与出口处理
 		if _, exists := g.funcs[fl.Name]; exists {
 			return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持重复/重载函数: " + fl.Name}
 		}
@@ -764,7 +768,9 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	g.pushScope()
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
+	g.retStack = append(g.retStack, aotRetInfo{typ: fl.ReturnType, name: aotFuncMsgName(fl)})
 	defer func() {
+		g.retStack = g.retStack[:len(g.retStack)-1]
 		g.envStack = g.envStack[:len(g.envStack)-1]
 		g.popScope()
 	}()
@@ -849,7 +855,7 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 	if err := g.emitStmts(fl.Body.Statements, true, false); err != nil {
 		return err
 	}
-	g.line("return _res")
+	g.line("return %s", g.retCheck("_res"))
 	g.indent--
 	g.line("}")
 	return nil
@@ -874,10 +880,8 @@ func (g *aotGen) emitFuncAlternative(fl *ast.FunctionLiteral) error {
 // emitClosureExpr 把 FunctionLiteral 生成为 aotNewClosure(...) 表达式字符串。
 // 匿名函数和嵌套命名函数都走这里；闭包按 Go 词法捕获外层变量（对应解释器的环境引用捕获）。
 func (g *aotGen) emitClosureExpr(fl *ast.FunctionLiteral) (string, error) {
-	// 解释器忽略函数的泛型参数（FunctionLiteral.TypeParams 不参与求值），AOT 同样忽略
-	if fl.ReturnType != "" {
-		return "", &aotError{line: aotNodeLine(fl), msg: "AOT 不支持函数返回类型标注"}
-	}
+	// 解释器忽略函数的泛型参数（FunctionLiteral.TypeParams 不参与求值），AOT 同样忽略；
+	// 返回类型标注在 genClosureBody 的 return 出口处理
 	body, err := g.capture(func() error {
 		if err := g.genClosureBody(fl); err != nil {
 			return err
@@ -903,7 +907,9 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	g.pushScope()
 	envGo := g.newName("__env")
 	g.envStack = append(g.envStack, envGo)
+	g.retStack = append(g.retStack, aotRetInfo{typ: fl.ReturnType, name: aotFuncMsgName(fl)})
 	defer func() {
+		g.retStack = g.retStack[:len(g.retStack)-1]
 		g.envStack = g.envStack[:len(g.envStack)-1]
 		g.popScope()
 	}()
@@ -984,7 +990,7 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	if err := g.emitStmts(fl.Body.Statements, true, false); err != nil {
 		return err
 	}
-	g.line("return _res")
+	g.line("return %s", g.retCheck("_res"))
 	g.indent--
 	g.line("})")
 	return nil
@@ -1668,6 +1674,7 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 }
 
 // emitReturn 在 try/catch 闭包里把 return 转成控制信号；在 finally 里只中止 finally 本身。
+// 有返回类型标注时，所有实际返回出口都经过 aotFuncResultCheck（隐式转换 + 检查，对齐 applyFunction）。
 func (g *aotGen) emitReturn(val string) {
 	if len(g.flows) > 0 {
 		f := g.flows[len(g.flows)-1]
@@ -1676,11 +1683,23 @@ func (g *aotGen) emitReturn(val string) {
 			return
 		}
 		g.line("%s = 1", f.ctrlKind)
-		g.line("%s = %s", f.ctrlVal, val)
+		g.line("%s = %s", f.ctrlVal, g.retCheck(val))
 		g.line("return")
 		return
 	}
-	g.line("return %s", val)
+	g.line("return %s", g.retCheck(val))
+}
+
+// retCheck 按当前函数的返回类型标注包装值；未标注时原样返回。
+func (g *aotGen) retCheck(val string) string {
+	if len(g.retStack) == 0 {
+		return val
+	}
+	ri := g.retStack[len(g.retStack)-1]
+	if ri.typ == "" {
+		return val
+	}
+	return "aotFuncResultCheck(" + strconv.Quote(ri.typ) + ", " + strconv.Quote(ri.name) + ", " + val + ")"
 }
 
 // emitLoopJump 处理 break/continue：若目标循环在当前 try 闭包内部就是普通 Go 语句，
