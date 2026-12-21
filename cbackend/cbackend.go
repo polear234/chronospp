@@ -342,6 +342,21 @@ func (g *cgen) expr(e ir.Expr) string {
 			elems = append(elems, g.expr(el))
 		}
 		return g.orderedVariadic("rt_array_new", elems)
+	case *ir.HashLit:
+		if len(x.Pairs) == 0 {
+			return "rt_hash_new()"
+		}
+		tHash := g.newTmp("hash")
+		var b strings.Builder
+		fmt.Fprintf(&b, "({ RtValue %s = rt_hash_new(); ", tHash)
+		for _, p := range x.Pairs {
+			tk := g.newTmp("hkey")
+			tv := g.newTmp("hval")
+			fmt.Fprintf(&b, "RtValue %s = %s; RtValue %s = %s; rt_hash_set(%s, %s, %s); ",
+				tk, g.expr(p.Key), tv, g.expr(p.Value), tHash, tk, tv)
+		}
+		fmt.Fprintf(&b, "%s; })", tHash)
+		return b.String()
 	case *ir.Index:
 		if x.IsSlice {
 			low := "rt_nil()"

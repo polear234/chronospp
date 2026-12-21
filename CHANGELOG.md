@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 6 轮：字典类型
+
+- typed IR：新增 `TypeHash`、`HashPair`/`HashLit`；`Lower` 支持字典字面量（按行号与键打印形式稳定排序）、
+  `let dict d = {}`（无标注 `{}` 仍是空列表），其余类型标注仍带行号拒绝
+- C 运行时新增 `RT_HASH`（插入顺序键值表）：`rt_hash_set/get/has/remove/keys/values`，以及 `len`、下标读写、
+  复合赋值、`for k in 字典`（遍历键）支持；键语义对齐解释器 `HashKey`（整数/浮点/字符串/布尔，1 与 1.0 是不同键）；
+  `print`/数组内打印支持字典 Inspect；`==` 按指针身份对齐 `objectsEqual`
+- 字典方法 `length/keys/values/has/remove/get` 接入 `rt_method` 与 `cMethods` 参数校验
+- 新增 `examples/cbe/dict.chpp`、`TestCBackendDictExample`、`TestLowerHashLiteralAndEmptyDict`；
+  不支持的样例改为切片赋值（替代已支持的字典）
+- 已知限制：字典遍历/打印顺序 C 后端为插入顺序，解释器 Go map 顺序不确定；其余限制同上一轮
+- 文档：`docs/BACKEND.md` 更新到第 6 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 5 轮：字符串/数组内置方法
 
 - typed IR：新增 `MethodCall`（对象、方法名、参数列表、行号、结果类型）；`ir.Lower` 支持方法调用，

@@ -19,6 +19,7 @@ const (
 	TypeFloat
 	TypeString
 	TypeArray
+	TypeHash
 )
 
 func (t Type) String() string {
@@ -35,6 +36,8 @@ func (t Type) String() string {
 		return "STRING"
 	case TypeArray:
 		return "ARRAY"
+	case TypeHash:
+		return "HASH"
 	default:
 		return "DYN"
 	}
@@ -274,6 +277,20 @@ type ArrayLit struct {
 func (*ArrayLit) exprNode()      {}
 func (e *ArrayLit) Line() int    { return e.LineNo }
 func (*ArrayLit) ExprType() Type { return TypeArray }
+
+type HashPair struct {
+	Key   Expr
+	Value Expr
+}
+
+type HashLit struct {
+	Pairs  []HashPair
+	LineNo int
+}
+
+func (*HashLit) exprNode()      {}
+func (e *HashLit) Line() int    { return e.LineNo }
+func (*HashLit) ExprType() Type { return TypeHash }
 
 type Index struct {
 	Left    Expr

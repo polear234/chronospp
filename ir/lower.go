@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"sort"
 
 	"chronospp/ast"
 )
@@ -252,7 +253,7 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 	if trav {
 		return nil, lowerErr(line, "C 后端首版暂不支持 traveller 变量: %s", name.Value)
 	}
-	if varType != "" {
+	if varType != "" && varType != "dict" {
 		return nil, lowerErr(line, "C 后端首版暂不支持类型标注: %s %s", varType, name.Value)
 	}
 	if value == nil {
@@ -593,7 +594,34 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &ArrayLit{Elems: elems, LineNo: line}, nil
 	case *ast.HashLiteral:
-		return nil, lowerErr(line, "C 后端首版暂不支持字典")
+		type astPair struct {
+			k, v ast.Expression
+		}
+		raw := make([]astPair, 0, len(x.Pairs))
+		for k, v := range x.Pairs {
+			raw = append(raw, astPair{k, v})
+		}
+		// AST 的 Pairs 是 map；按行号与键的打印形式排序，保证生成的 C 源码稳定。
+		sort.SliceStable(raw, func(i, j int) bool {
+			li, lj := lineOfExpr(raw[i].k), lineOfExpr(raw[j].k)
+			if li != lj {
+				return li < lj
+			}
+			return raw[i].k.String() < raw[j].k.String()
+		})
+		pairs := make([]HashPair, 0, len(raw))
+		for _, p := range raw {
+			ke, err := l.lowerExpr(p.k)
+			if err != nil {
+				return nil, err
+			}
+			ve, err := l.lowerExpr(p.v)
+			if err != nil {
+				return nil, err
+			}
+			pairs = append(pairs, HashPair{Key: ke, Value: ve})
+		}
+		return &HashLit{Pairs: pairs, LineNo: line}, nil
 	case *ast.IndexExpression:
 		if x.IsSlice {
 			base, err := l.lowerExpr(x.Left)
@@ -688,17 +716,22 @@ var cMethods = map[string][2]int{
 	"insert":   {2, 2},
 	"removeAt": {1, 1},
 	"clear":    {0, 0},
+	"keys":     {0, 0},
+	"values":   {0, 0},
+	"has":      {1, 1},
+	"remove":   {1, 1},
+	"get":      {1, 2},
 }
 
 func methodResultType(name string) Type {
 	switch name {
 	case "length", "indexOf":
 		return TypeInt
-	case "contains":
+	case "contains", "has":
 		return TypeBool
 	case "upper", "lower", "trim", "join", "replace":
 		return TypeString
-	case "split":
+	case "split", "keys", "values":
 		return TypeArray
 	}
 	return TypeDyn

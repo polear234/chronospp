@@ -1,0 +1,31 @@
+// C 后端字典示例：字面量、下标读写、内置方法、for 遍历键、类型与指针相等。
+let d = {"a": 1, "b": 2, "c": 3}
+print("type", type(d), len(d), d.length())
+print("read", d["a"], d["c"], d["missing"])
+
+d["d"] = 4
+d["a"] = 10
+d["a"] += 5
+print("write", d["a"], d["d"], d.length())
+print("has", d.has("a"), d.has("zz"))
+print("get", d.get("b"), d.get("zz"), d.get("zz", 99))
+print("remove", d.remove("b"), d.remove("b"), d.length(), d.has("b"))
+print("keys", d.keys().length(), d.keys().contains("a"), d.keys().contains("b"))
+print("values", d.values().length(), d.values().contains(15), d.values().contains(4))
+
+let total = 0
+for k in d { total += d[k] }
+print("for", total)
+
+let alias = d
+alias["z"] = 7
+print("alias", d["z"], d == alias, d == {"a": 15})
+
+let dict empty = {}
+empty["x"] = 5
+print("empty", type(empty), len(empty), empty["x"], empty)
+
+let m = {1: "one", 2: "two", true: "yes"}
+print("keys", m[1], m[2], m[true], m[3])
+let single = {"only": 123}
+print("single", single)

@@ -1,5 +1,5 @@
 /* Chronospp experimental C runtime (first backend milestone).
- * Dynamic values; supported tags: nil / bool / int64 / float64 / string.
+ * Dynamic values; supported tags: nil / bool / int64 / float64 / string / array / hash.
  * Memory is intentionally leak-on-exit for now; GC/ownership comes later.
  */
 #include <stdio.h>
@@ -15,9 +15,10 @@
 #include <fcntl.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6 } RtTag;
 
 typedef struct RtArray RtArray;
+typedef struct RtHash RtHash;
 
 typedef struct {
     RtTag tag;
@@ -27,12 +28,24 @@ typedef struct {
     char *s;
     size_t len;
     RtArray *arr;
+    RtHash *hash;
 } RtValue;
 
 struct RtArray {
     int64_t len;
     int64_t cap;
     RtValue *items;
+};
+
+typedef struct {
+    RtValue key;
+    RtValue value;
+} RtHashEntry;
+
+struct RtHash {
+    int64_t len;
+    int64_t cap;
+    RtHashEntry *entries;
 };
 
 static int rt_line = 1;
@@ -64,6 +77,7 @@ static const char *rt_typename(RtValue v) {
     case RT_FLOAT: return "FLOAT";
     case RT_STRING: return "STRING";
     case RT_ARRAY: return "ARRAY";
+    case RT_HASH: return "HASH";
     }
     return "UNKNOWN";
 }
@@ -169,6 +183,122 @@ static RtValue rt_bpop(RtValue arr) {
     return arr.arr->items[--arr.arr->len];
 }
 
+// 哈希键语义对齐解释器 object.HashKey：键由 (类型, 哈希值) 唯一确定。
+// 整数/浮点/字符串/布尔可作键；字符串哈希为 h = h*31 + byte。
+static int rt_hash_key_of(RtValue k, uint64_t *out) {
+    uint64_t h = 0;
+    switch (k.tag) {
+    case RT_INT:
+        *out = (uint64_t)k.i;
+        return 1;
+    case RT_FLOAT:
+        *out = (uint64_t)k.f;
+        return 1;
+    case RT_BOOL:
+        *out = k.b ? 1u : 0u;
+        return 1;
+    case RT_STRING:
+        for (size_t i = 0; i < k.len; i++) h = h * 31u + (unsigned char)k.s[i];
+        *out = h;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int rt_hash_key_equal(RtValue a, RtValue b) {
+    if (a.tag != b.tag) return 0;
+    uint64_t ha = 0, hb = 0;
+    if (!rt_hash_key_of(a, &ha) || !rt_hash_key_of(b, &hb)) return 0;
+    return ha == hb;
+}
+
+static RtValue rt_hash_new(void) {
+    RtValue v = rt_nil();
+    v.tag = RT_HASH;
+    RtHash *h = (RtHash *)malloc(sizeof(RtHash));
+    if (!h) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    h->len = 0;
+    h->cap = 0;
+    h->entries = NULL;
+    v.hash = h;
+    return v;
+}
+
+static int64_t rt_hash_find(RtValue h, RtValue key) {
+    for (int64_t i = 0; i < h.hash->len; i++) {
+        if (rt_hash_key_equal(h.hash->entries[i].key, key)) return i;
+    }
+    return -1;
+}
+
+static RtValue rt_hash_set(RtValue h, RtValue key, RtValue val) {
+    if (h.tag != RT_HASH) rt_errorf("index assignment not supported on %s", rt_typename(h));
+    uint64_t dummy = 0;
+    if (!rt_hash_key_of(key, &dummy)) rt_errorf("unusable as hash key: %s", rt_typename(key));
+    int64_t at = rt_hash_find(h, key);
+    if (at >= 0) {
+        h.hash->entries[at].key = key;
+        h.hash->entries[at].value = val;
+        return val;
+    }
+    if (h.hash->len >= h.hash->cap) {
+        int64_t nc = h.hash->cap < 4 ? 4 : h.hash->cap * 2;
+        RtHashEntry *ne = (RtHashEntry *)realloc(h.hash->entries, (size_t)nc * sizeof(RtHashEntry));
+        if (!ne) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        h.hash->entries = ne;
+        h.hash->cap = nc;
+    }
+    h.hash->entries[h.hash->len].key = key;
+    h.hash->entries[h.hash->len].value = val;
+    h.hash->len++;
+    return val;
+}
+
+static RtValue rt_hash_get(RtValue h, RtValue key) {
+    uint64_t dummy = 0;
+    if (!rt_hash_key_of(key, &dummy)) rt_errorf("unusable as hash key: %s", rt_typename(key));
+    int64_t at = rt_hash_find(h, key);
+    if (at < 0) return rt_nil();
+    return h.hash->entries[at].value;
+}
+
+static RtValue rt_hash_has(RtValue h, RtValue key) {
+    uint64_t dummy = 0;
+    if (!rt_hash_key_of(key, &dummy)) rt_errorf("unusable as hash key: %s", rt_typename(key));
+    return rt_bool(rt_hash_find(h, key) >= 0);
+}
+
+static RtValue rt_hash_remove(RtValue h, RtValue key) {
+    uint64_t dummy = 0;
+    if (!rt_hash_key_of(key, &dummy)) rt_errorf("unusable as hash key: %s", rt_typename(key));
+    int64_t at = rt_hash_find(h, key);
+    if (at < 0) return rt_bool(0);
+    if (at + 1 < h.hash->len) {
+        memmove(h.hash->entries + at, h.hash->entries + at + 1, (size_t)(h.hash->len - at - 1) * sizeof(RtHashEntry));
+    }
+    h.hash->len--;
+    return rt_bool(1);
+}
+
+static RtValue rt_hash_keys(RtValue h) {
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < h.hash->len; i++) out = rt_bpush(out, h.hash->entries[i].key);
+    return out;
+}
+
+static RtValue rt_hash_values(RtValue h) {
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < h.hash->len; i++) out = rt_bpush(out, h.hash->entries[i].value);
+    return out;
+}
+
 static int rt_utf8_width(unsigned char c) {
     if ((c & 0x80) == 0) return 1;
     if ((c & 0xE0) == 0xC0) return 2;
@@ -178,6 +308,9 @@ static int rt_utf8_width(unsigned char c) {
 }
 
 static RtValue rt_index_get(RtValue obj, RtValue idx) {
+    if (obj.tag == RT_HASH) {
+        return rt_hash_get(obj, idx);
+    }
     if (obj.tag == RT_ARRAY) {
         if (idx.tag != RT_INT) rt_errorf("array index must be integer, got %s", rt_typename(idx));
         int64_t i = idx.i;
@@ -202,6 +335,9 @@ static RtValue rt_index_get(RtValue obj, RtValue idx) {
 }
 
 static RtValue rt_index_set(RtValue obj, RtValue idx, RtValue val) {
+    if (obj.tag == RT_HASH) {
+        return rt_hash_set(obj, idx, val);
+    }
     if (obj.tag != RT_ARRAY) rt_errorf("index assignment not supported on %s", rt_typename(obj));
     if (idx.tag != RT_INT) rt_errorf("array index must be integer");
     if (idx.i < 0 || idx.i >= obj.arr->len) rt_errorf("index out of bounds");
@@ -211,6 +347,7 @@ static RtValue rt_index_set(RtValue obj, RtValue idx, RtValue val) {
 
 static int64_t rt_iter_len(RtValue v) {
     if (v.tag == RT_ARRAY) return v.arr->len;
+    if (v.tag == RT_HASH) return v.hash->len;
     if (v.tag == RT_STRING) {
         int64_t count = 0;
         for (size_t p = 0; p < v.len; p += (size_t)rt_utf8_width((unsigned char)v.s[p])) count++;
@@ -224,6 +361,10 @@ static RtValue rt_iter_at(RtValue v, int64_t i) {
     if (v.tag == RT_ARRAY) {
         if (i < 0 || i >= v.arr->len) return rt_nil();
         return v.arr->items[i];
+    }
+    if (v.tag == RT_HASH) {
+        if (i < 0 || i >= v.hash->len) return rt_nil();
+        return v.hash->entries[i].key;
     }
     if (v.tag == RT_STRING) {
         size_t p = 0;
@@ -391,6 +532,7 @@ static void rt_buf_add(char **p, size_t *len, size_t *cap, const char *s, size_t
 }
 
 static RtValue rt_repr_array(RtValue v);
+static RtValue rt_repr_hash(RtValue v);
 
 static RtValue rt_repr_string(RtValue v) {
     char buf[512];
@@ -405,6 +547,7 @@ static RtValue rt_repr_string(RtValue v) {
         return rt_cstr(buf);
     case RT_STRING: return v;
     case RT_ARRAY: return rt_repr_array(v);
+    case RT_HASH: return rt_repr_hash(v);
     }
     return rt_cstr("");
 }
@@ -420,6 +563,24 @@ static RtValue rt_repr_array(RtValue v) {
     }
     rt_buf_add(&out, &len, &cap, "]", 1);
     RtValue res = rt_strn(out ? out : "[]", len);
+    free(out);
+    return res;
+}
+
+static RtValue rt_repr_hash(RtValue v) {
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    rt_buf_add(&out, &len, &cap, "{", 1);
+    for (int64_t i = 0; i < v.hash->len; i++) {
+        if (i > 0) rt_buf_add(&out, &len, &cap, ", ", 2);
+        RtValue ks = rt_repr_string(v.hash->entries[i].key);
+        rt_buf_add(&out, &len, &cap, ks.s ? ks.s : "", ks.len);
+        rt_buf_add(&out, &len, &cap, ": ", 2);
+        RtValue vs = rt_repr_string(v.hash->entries[i].value);
+        rt_buf_add(&out, &len, &cap, vs.s ? vs.s : "", vs.len);
+    }
+    rt_buf_add(&out, &len, &cap, "}", 1);
+    RtValue res = rt_strn(out ? out : "{}", len);
     free(out);
     return res;
 }
@@ -457,6 +618,11 @@ static void rt_fprint_val(FILE *out, RtValue v) {
         break;
     case RT_ARRAY: {
         RtValue s = rt_repr_array(v);
+        if (s.len) fwrite(s.s, 1, s.len, out);
+        break;
+    }
+    case RT_HASH: {
+        RtValue s = rt_repr_hash(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
     }
@@ -596,6 +762,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_INT: return l.i == r.i;
     case RT_FLOAT: return l.f == r.f;
     case RT_ARRAY: return l.arr == r.arr;
+    case RT_HASH: return l.hash == r.hash;
     }
     return 0;
 }
@@ -702,6 +869,7 @@ static RtValue rt_blen(RtValue v) {
         return rt_int(count);
     }
     if (v.tag == RT_ARRAY) return rt_int(v.arr->len);
+    if (v.tag == RT_HASH) return rt_int(v.hash->len);
     rt_errorf("len not supported on %s", rt_typename(v));
     return rt_nil();
 }
@@ -1160,6 +1328,26 @@ static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv)
         }
         if (strcmp(name, "join") == 0) return rt_arr_join_method(obj, argc, argv);
         if (strcmp(name, "reverse") == 0) return rt_arr_reverse_method(obj);
+        rt_errorf("method not found: %s", name);
+    }
+    if (obj.tag == RT_HASH) {
+        if (strcmp(name, "length") == 0) return rt_int(obj.hash->len);
+        if (strcmp(name, "keys") == 0) return rt_hash_keys(obj);
+        if (strcmp(name, "values") == 0) return rt_hash_values(obj);
+        if (strcmp(name, "has") == 0) {
+            if (argc != 1) rt_errorf("has expects 1 argument");
+            return rt_hash_has(obj, argv[0]);
+        }
+        if (strcmp(name, "remove") == 0) {
+            if (argc != 1) rt_errorf("remove expects 1 argument");
+            return rt_hash_remove(obj, argv[0]);
+        }
+        if (strcmp(name, "get") == 0) {
+            if (argc < 1) rt_errorf("get expects at least 1 argument");
+            RtValue val = rt_hash_get(obj, argv[0]);
+            if (val.tag == RT_NIL && rt_hash_find(obj, argv[0]) < 0 && argc >= 2) return argv[1];
+            return val;
+        }
         rt_errorf("method not found: %s", name);
     }
     rt_errorf("method call not supported on %s", rt_typename(obj));

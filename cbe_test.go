@@ -65,6 +65,10 @@ func TestCBackendMethodsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "methods.chpp"))
 }
 
+func TestCBackendDictExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "dict.chpp"))
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")
@@ -90,7 +94,7 @@ func TestCBackendEmitCOnly(t *testing.T) {
 func TestCBackendRejectsUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let ok = 1\nlet d = {\"a\": 1}\nprint(d)\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let a = [1, 2]\na[0:1] = [3]\nprint(a)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad_out")

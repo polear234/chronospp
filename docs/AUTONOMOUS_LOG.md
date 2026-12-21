@@ -6,6 +6,30 @@
 
 ---
 
+## 2026-12-22（第五十二轮）自研后端第 6 轮：字典类型
+
+**做了什么**
+
+- `ir/`：新增 `TypeHash`、`HashLit`/`HashPair`；`Lower` 支持字典字面量与 `let dict d = {}`（解析器在 dict 标注下把 `{}` 转为空字典），
+  字典字面量按行号+键字符串排序保证生成源码稳定；
+- `cbackend/`：新增 `RT_HASH` 运行时（插入顺序键值表）、`rt_hash_set/get/has/remove/keys/values`；
+  `rt_index_get/rt_index_set`、`rt_iter_len/rt_iter_at`、`rt_blen`、`rt_repr_*`、`rt_fprint_val`、`rt_values_equal`、
+  `rt_method` 接入字典；键语义对齐解释器 `HashKey`（整数/浮点/字符串/布尔，类型区分、字符串 h*31+byte）；
+- 示例/测试：新增 `examples/cbe/dict.chpp`、`TestCBackendDictExample`、`TestLowerHashLiteralAndEmptyDict`；
+  边界探针（空字典、missing get、nil 值与默认值、has/remove、类型不同键、浮点键、字典相等性）解释器与 C 后端输出一致；
+- 文档：`docs/BACKEND.md` 更新到第 6 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 解释器字典遍历/打印顺序来自 Go map（不确定）；C 后端为插入顺序，依赖顺序的脚本两边都不可移植（已在文档注明）。
+- 空字面量 `{}` 仍解析为空列表；空字典须用 `let dict d = {}`（或 `make dict d = {}`）。
+
+**下轮建议**
+
+- 闭包与函数值（匿名函数、函数作为参数/返回值、数组高阶方法），然后类/接口与异常。
+
+---
+
 ## 2026-12-22（第五十一轮）自研后端第 5 轮：字符串/数组内置方法
 
 **做了什么**

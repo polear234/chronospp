@@ -57,7 +57,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"hash", "let h = {\"a\": 1}\n", "字典"},
 		{"slice-assign", "let a = [1, 2]\na[0:1] = [3]\n", "切片赋值"},
 		{"implicit-var", "x = 1\n", "identifier not found"},
 		{"top-return", "return 1\n", "return"},
@@ -163,5 +162,29 @@ func TestLowerMethodCallRejectsUnknownAndArity(t *testing.T) {
 	}
 	if _, err := Lower(parseForIR(t, "let s = \"x\"\nprint(s.upper(1))\n")); err == nil {
 		t.Fatal("wrong method arity should be rejected")
+	}
+}
+
+func TestLowerHashLiteralAndEmptyDict(t *testing.T) {
+	src := "let h = {\"a\": 1, \"b\": 2}\nlet dict e = {}\nprint(h[\"a\"], e)\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	h, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	hl, ok := h.Value.(*HashLit)
+	if !ok || hl.ExprType() != TypeHash || len(hl.Pairs) != 2 {
+		t.Fatalf("expected 2-pair HashLit, got %#v", h.Value)
+	}
+	e, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	eh, ok := e.Value.(*HashLit)
+	if !ok || len(eh.Pairs) != 0 {
+		t.Fatalf("let dict e = {} should lower to empty HashLit, got %#v", e.Value)
 	}
 }
