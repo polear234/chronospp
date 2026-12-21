@@ -57,9 +57,8 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"array", "let ok = 1\nlet a = [1, 2]\n", "line 2"},
 		{"hash", "let h = {\"a\": 1}\n", "字典"},
-		{"array-literal", "let a = [1]\n", "数组"},
+		{"slice", "let a = [1, 2]\nlet b = a[0:1]\n", "切片"},
 		{"implicit-var", "x = 1\n", "identifier not found"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
@@ -77,5 +76,26 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestLowerArrayAndForEach(t *testing.T) {
+	src := "let a = [1, 2]\na[0] = 3\nfor x in a { print(x) }\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	let, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	if let.Value.ExprType() != TypeArray {
+		t.Fatalf("array literal type = %v", let.Value.ExprType())
+	}
+	if _, ok := prog.Stmts[1].(*ExprStmt); !ok {
+		t.Fatalf("stmt 1 not ExprStmt: %T", prog.Stmts[1])
+	}
+	if _, ok := prog.Stmts[2].(*ForEachStmt); !ok {
+		t.Fatalf("stmt 2 not ForEachStmt: %T", prog.Stmts[2])
 	}
 }

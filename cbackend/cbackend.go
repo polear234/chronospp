@@ -161,6 +161,8 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 		g.w("_res = rt_nil();")
 	case *ir.ForRangeStmt:
 		g.emitForRange(s)
+	case *ir.ForEachStmt:
+		g.emitForEach(s)
 	case *ir.ReturnStmt:
 		g.w("return %s;", g.expr(s.Value))
 	case *ir.BreakStmt:
@@ -168,6 +170,21 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 	case *ir.ContinueStmt:
 		g.w("continue;")
 	}
+}
+
+func (g *cgen) emitForEach(s *ir.ForEachStmt) {
+	iv := g.newTmp("iter")
+	g.w("RtValue %s = %s;", iv, g.expr(s.Iterable))
+	lv := g.newTmp("iterlen")
+	g.w("int64_t %s = rt_iter_len(%s);", lv, iv)
+	idx := g.newTmp("iteri")
+	g.w("for (int64_t %s = 0; %s < %s; %s++) {", idx, idx, lv, idx)
+	g.indent++
+	g.w("%s = rt_iter_at(%s, %s);", cVar(s.Var), iv, idx)
+	g.emitStmts(s.Body)
+	g.indent--
+	g.w("}")
+	g.w("_res = rt_nil();")
 }
 
 func (g *cgen) emitForRange(s *ir.ForRangeStmt) {
@@ -273,6 +290,16 @@ func (g *cgen) expr(e ir.Expr) string {
 		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s(%s, %s); })", t1, l, t2, r, fn, t1, t2)
 	case *ir.Assign:
 		return fmt.Sprintf("(%s = %s)", cVar(x.Var), g.expr(x.Value))
+	case *ir.ArrayLit:
+		elems := make([]string, 0, len(x.Elems))
+		for _, el := range x.Elems {
+			elems = append(elems, g.expr(el))
+		}
+		return g.orderedVariadic("rt_array_new", elems)
+	case *ir.Index:
+		return g.ordered2("rt_index_get", g.expr(x.Left), g.expr(x.Index))
+	case *ir.IndexAssign:
+		return g.ordered3("rt_index_set", g.expr(x.Left), g.expr(x.Index), g.expr(x.Value))
 	case *ir.Call:
 		return g.callExpr(x)
 	default:
@@ -320,12 +347,34 @@ func (g *cgen) callExpr(x *ir.Call) string {
 		if len(args) == 1 {
 			return "rt_babs(" + args[0] + ")"
 		}
+	case "push":
+		if len(args) == 2 {
+			return g.orderedCall("rt_bpush", args)
+		}
+	case "pop":
+		if len(args) == 1 {
+			return g.orderedCall("rt_bpop", args)
+		}
 	case "min":
 		return g.orderedVariadic("rt_bmin", args)
 	case "max":
 		return g.orderedVariadic("rt_bmax", args)
 	}
 	return "rt_nil()"
+}
+
+func (g *cgen) ordered2(fn, a, b string) string {
+	t1 := g.newTmp("a")
+	t2 := g.newTmp("b")
+	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s(%s, %s); })", t1, a, t2, b, fn, t1, t2)
+}
+
+func (g *cgen) ordered3(fn, a, b, c string) string {
+	t1 := g.newTmp("a")
+	t2 := g.newTmp("b")
+	t3 := g.newTmp("c")
+	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; %s(%s, %s, %s); })",
+		t1, a, t2, b, t3, c, fn, t1, t2, t3)
 }
 
 func (g *cgen) orderedCall(fn string, args []string) string {

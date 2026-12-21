@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-21（第四十八轮）自研后端第 2 轮：数组/字符串集合支持
+
+**做了什么**
+
+- `ir/`：新增 `TypeArray`、`ArrayLit`、`Index`、`IndexAssign`、`ForEachStmt`；
+  - 数组字面量 lowering；数组下标读/写、字符串下标读（不支持的切片仍拒绝）；
+  - `for x in 数组/字符串` lowering 到 `ForEachStmt`，`for x in range(...)` 继续惰性 `ForRangeStmt`；
+  - 新增 `push`/`pop` 内置函数签名；
+- `cbackend/`：
+  - C 运行时新增 `RT_ARRAY`：动态数组对象 `RtArray`（len/cap/items）、数组构造/拼接/增容、
+    指针身份比较、数组 Inspect `[elem, ...]`、`bool(空数组)=false`、`len(arr)`；
+  - 数组下标读（整数检查、负索引、越界 nil）、下标写（负索引/越界报错）、字符串 UTF-8 rune 下标、
+    `rt_iter_len`/`rt_iter_at` 支持 for-in 数组/字符串；
+  - 新增 `rt_index_get`/`rt_index_set`/`rt_bpush`/`rt_bpop`；代码生成支持数组字面量、下标读写、
+    ForEach 循环（求值顺序顺序临时变量）；
+- 示例/测试：新增 `examples/cbe/collections.chpp`、`TestCBackendCollectionsExample`；
+  `ir_test.go` 增加数组/ForEach lowering 测试，更新拒绝样例（字典仍拒绝）；
+- 文档：`docs/BACKEND.md` 支持表更新到第 2 轮、`cbe.go` 帮助更新支持列表。
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` 通过；`GOOS=js GOARCH=wasm go build` 通过；
+- `go test -run TestCBackend -v .` 6 项 PASS（含数组/字符串集合示例解释器对比）；
+- `go test ./...` 全绿（`ok chronospp 101.207s`）
+- 实测 `examples/cbe/collections.chpp`：解释器与内置 TinyCC 的 C 后端输出逐字节一致
+
+**下轮建议**
+
+- 继续扩展：字典/切片/集合方法、闭包/函数值、类/接口、异常、模块、时间旅行/并发；
+- 评估 Linux/macOS 受管 TinyCC 归档；保持 Go AOT 为语义 oracle。
+
+---
+
 ## 2026-12-21（第四十七轮）自研后端第 1 轮：typed IR + C 后端 + Windows 内置 TinyCC
 
 **做了什么**

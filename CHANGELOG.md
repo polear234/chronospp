@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 2 轮：数组/字符串集合支持
+
+- typed IR 新增 `TypeArray`、`ArrayLit`、`Index`（下标读）、`IndexAssign`（下标写）、`ForEachStmt`；
+  `ir.Lower` 支持数组字面量、数组/字符串下标读写（负索引/越界语义对齐解释器）、`for x in 数组/字符串`；
+  字典/切片/方法调用仍带行号拒绝
+- C 运行时新增 `RT_ARRAY`（动态数组 `RtArray`、增容、指针身份语义、Inspect `[a, b]`、true/false 真值）、
+  数组索引读写/字符串 UTF-8 rune 索引、`push`/`pop`、`len`/`bool`/`type`、数组 `+` 拼接、
+  `rt_iter_len`/`rt_iter_at` 支持 `for-in` 数组/字符串
+- C 后端支持数组字面量构造、Index/IndexAssign 表达式（求值顺序保持）、ForEachStmt、`push`/`pop` 调用
+- 新增示例 `examples/cbe/collections.chpp` 与 `TestCBackendCollectionsExample`；
+  `ir/ir_test.go` 增加数组类型/ForEach lowering 测试并调整不支持构造样例（字典替代数组）
+- 文档：README 中英文/`docs/BACKEND.md`/`cbe.go` 帮助更新数组集合支持范围与限制
+
 ## 未发布 —— 自研后端第 1 轮：typed IR + C 后端 + Windows 内置 TinyCC（chpp cbe）
 
 - 新增 **typed IR**（`ir/`）：后端无关的 `Program`/`Function`/`Stmt`/`Expr`/`Var`，带保守静态类型

@@ -136,6 +136,8 @@ var cBuiltins = map[string]builtinSig{
 	"abs":     {1, 1, TypeDyn},
 	"min":     {1, -1, TypeDyn},
 	"max":     {1, -1, TypeDyn},
+	"push":    {2, 2, TypeDyn},
+	"pop":     {1, 1, TypeDyn},
 }
 
 func (l *lowerer) newVar(name string, isConst, global bool, owner string, typ Type) *Var {
@@ -331,13 +333,34 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	if fe.Variable == nil || fe.Variable.Value == "" {
 		return nil, lowerErr(line, "C 后端首版不支持缺少循环变量的 for")
 	}
-	call, ok := fe.Iterable.(*ast.CallExpression)
-	if !ok {
-		return nil, lowerErr(line, "C 后端首版仅支持 for x in range(...)，暂不支持数组/字符串/字典迭代")
+	call, isRange := fe.Iterable.(*ast.CallExpression)
+	if isRange {
+		if callee, ok := call.Function.(*ast.Identifier); !ok || callee.Value != "range" {
+			isRange = false
+		}
 	}
-	callee, ok := call.Function.(*ast.Identifier)
-	if !ok || callee.Value != "range" {
-		return nil, lowerErr(line, "C 后端首版仅支持 for x in range(...)")
+	if !isRange {
+		iter, err := l.lowerExpr(fe.Iterable)
+		if err != nil {
+			return nil, err
+		}
+		child := newScope(l.scope)
+		l.scope = child
+		l.loopDepth++
+		global := l.curFn == nil
+		owner := ""
+		if l.curFn != nil {
+			owner = l.curFn.Name
+		}
+		loopVar := l.newVar(fe.Variable.Value, false, global, owner, TypeDyn)
+		child.vars[fe.Variable.Value] = loopVar
+		body, err := l.lowerBlockSameScope(fe.Body)
+		l.loopDepth--
+		l.scope = l.scope.parent
+		if err != nil {
+			return nil, err
+		}
+		return &ForEachStmt{Var: loopVar, Iterable: iter, Body: body, LineNo: line}, nil
 	}
 	if len(call.Arguments) < 1 || len(call.Arguments) > 3 {
 		return nil, lowerErr(line, "range 需要 1-3 个参数")
@@ -492,32 +515,75 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		if x.Token.Literal != "=" {
 			return nil, lowerErr(line, "C 后端首版暂不支持复合赋值: %s", x.Token.Literal)
 		}
-		id, ok := x.Left.(*ast.Identifier)
-		if !ok {
-			return nil, lowerErr(line, "C 后端首版仅支持变量赋值的左侧")
+		switch target := x.Left.(type) {
+		case *ast.Identifier:
+			v := l.scope.lookup(target.Value)
+			if v == nil {
+				return nil, lowerErr(line, "identifier not found: %s（C 后端首版不支持隐式创建变量）", target.Value)
+			}
+			if v.Const {
+				return nil, lowerErr(line, "cannot reassign to constant: %s", target.Value)
+			}
+			val, err := l.lowerExpr(x.Value)
+			if err != nil {
+				return nil, err
+			}
+			return &Assign{Var: v, Value: val, LineNo: line, Typ: val.ExprType()}, nil
+		case *ast.IndexExpression:
+			if target.IsSlice {
+				return nil, lowerErr(line, "C 后端首版暂不支持切片赋值")
+			}
+			if target.Index == nil {
+				return nil, lowerErr(line, "C 后端首版不支持缺少下标的索引赋值")
+			}
+			base, err := l.lowerExpr(target.Left)
+			if err != nil {
+				return nil, err
+			}
+			idx, err := l.lowerExpr(target.Index)
+			if err != nil {
+				return nil, err
+			}
+			val, err := l.lowerExpr(x.Value)
+			if err != nil {
+				return nil, err
+			}
+			return &IndexAssign{Left: base, Index: idx, Value: val, LineNo: line, Typ: val.ExprType()}, nil
+		default:
+			return nil, lowerErr(line, "C 后端首版仅支持变量/数组下标赋值的左侧")
 		}
-		v := l.scope.lookup(id.Value)
-		if v == nil {
-			return nil, lowerErr(line, "identifier not found: %s（C 后端首版不支持隐式创建变量）", id.Value)
-		}
-		if v.Const {
-			return nil, lowerErr(line, "cannot reassign to constant: %s", id.Value)
-		}
-		val, err := l.lowerExpr(x.Value)
-		if err != nil {
-			return nil, err
-		}
-		return &Assign{Var: v, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 	case *ast.FunctionLiteral:
 		return nil, lowerErr(line, "C 后端首版暂不支持匿名函数/函数值")
 	case *ast.IfExpression, *ast.WhileExpression, *ast.ForExpression:
 		return nil, lowerErr(line, "C 后端首版暂不支持把控制流当表达式")
 	case *ast.ArrayLiteral:
-		return nil, lowerErr(line, "C 后端首版暂不支持数组")
+		elems := make([]Expr, 0, len(x.Elements))
+		for _, el := range x.Elements {
+			v, err := l.lowerExpr(el)
+			if err != nil {
+				return nil, err
+			}
+			elems = append(elems, v)
+		}
+		return &ArrayLit{Elems: elems, LineNo: line}, nil
 	case *ast.HashLiteral:
 		return nil, lowerErr(line, "C 后端首版暂不支持字典")
 	case *ast.IndexExpression:
-		return nil, lowerErr(line, "C 后端首版暂不支持下标/切片")
+		if x.IsSlice {
+			return nil, lowerErr(line, "C 后端首版暂不支持切片")
+		}
+		if x.Index == nil {
+			return nil, lowerErr(line, "C 后端首版不支持缺少下标的索引")
+		}
+		base, err := l.lowerExpr(x.Left)
+		if err != nil {
+			return nil, err
+		}
+		idx, err := l.lowerExpr(x.Index)
+		if err != nil {
+			return nil, err
+		}
+		return &Index{Left: base, Index: idx, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.MethodCallExpression:
 		return nil, lowerErr(line, "C 后端首版暂不支持方法调用")
 	case *ast.PropertyExpression:

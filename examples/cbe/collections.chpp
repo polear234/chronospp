@@ -1,0 +1,25 @@
+// C 后端数组/字符串集合示例：字面量、索引读写（含负索引/越界）、len/type、
+// push/pop、for-in 数组/字符串、数组拼接。
+let arr = [1, 2, 3]
+print("arr", arr, len(arr), type(arr), arr[0], arr[-1], arr[10])
+arr[1] = 20
+print("set", arr)
+
+let r = push(arr, 4)
+print("push", r, arr, len(arr))
+let last = pop(arr)
+print("pop", last, arr, len(arr))
+
+let total = 0
+for x in arr { total = total + x }
+print("sum", total)
+
+let s = "abc"
+print("s", s[0], s[-1], s[9], len(s))
+let chars = ""
+for ch in "你好a" { chars = chars + ch + "-" }
+print("chars", chars)
+
+let joined = arr + [9]
+print("concat", joined, arr, type(joined))
+print("bool", bool([]), bool([0]), [], [1, "a", true], nil)

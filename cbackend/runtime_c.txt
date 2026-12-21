@@ -15,7 +15,9 @@
 #include <fcntl.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5 } RtTag;
+
+typedef struct RtArray RtArray;
 
 typedef struct {
     RtTag tag;
@@ -24,7 +26,14 @@ typedef struct {
     double f;
     char *s;
     size_t len;
+    RtArray *arr;
 } RtValue;
+
+struct RtArray {
+    int64_t len;
+    int64_t cap;
+    RtValue *items;
+};
 
 static int rt_line = 1;
 
@@ -54,6 +63,7 @@ static const char *rt_typename(RtValue v) {
     case RT_INT: return "INTEGER";
     case RT_FLOAT: return "FLOAT";
     case RT_STRING: return "STRING";
+    case RT_ARRAY: return "ARRAY";
     }
     return "UNKNOWN";
 }
@@ -97,6 +107,132 @@ static RtValue rt_strn(const char *s, size_t n) {
 }
 static RtValue rt_cstr(const char *s) {
     return rt_strn(s ? s : "", s ? strlen(s) : 0);
+}
+
+static RtValue rt_array_new(int argc, RtValue *argv) {
+    RtValue v = rt_nil();
+    v.tag = RT_ARRAY;
+    RtArray *a = (RtArray *)malloc(sizeof(RtArray));
+    if (!a) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    a->len = argc;
+    a->cap = argc > 0 ? argc : 1;
+    a->items = (RtValue *)malloc((size_t)a->cap * sizeof(RtValue));
+    if (!a->items) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int i = 0; i < argc; i++) a->items[i] = argv[i];
+    v.arr = a;
+    return v;
+}
+
+static RtValue rt_array_concat(RtValue l, RtValue r) {
+    int64_t n = l.arr->len + r.arr->len;
+    RtValue v = rt_array_new(0, NULL);
+    if (n > 0) {
+        free(v.arr->items);
+        v.arr->items = (RtValue *)malloc((size_t)n * sizeof(RtValue));
+        if (!v.arr->items) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        v.arr->cap = n;
+        v.arr->len = n;
+        for (int64_t i = 0; i < l.arr->len; i++) v.arr->items[i] = l.arr->items[i];
+        for (int64_t i = 0; i < r.arr->len; i++) v.arr->items[l.arr->len + i] = r.arr->items[i];
+    }
+    return v;
+}
+
+static RtValue rt_bpush(RtValue arr, RtValue val) {
+    if (arr.tag != RT_ARRAY) rt_errorf("push requires array, got %s", rt_typename(arr));
+    if (arr.arr->len >= arr.arr->cap) {
+        int64_t nc = arr.arr->cap < 4 ? 4 : arr.arr->cap * 2;
+        RtValue *ni = (RtValue *)realloc(arr.arr->items, (size_t)nc * sizeof(RtValue));
+        if (!ni) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        arr.arr->items = ni;
+        arr.arr->cap = nc;
+    }
+    arr.arr->items[arr.arr->len++] = val;
+    return arr;
+}
+
+static RtValue rt_bpop(RtValue arr) {
+    if (arr.tag != RT_ARRAY) rt_errorf("pop requires array, got %s", rt_typename(arr));
+    if (arr.arr->len == 0) return rt_nil();
+    return arr.arr->items[--arr.arr->len];
+}
+
+static int rt_utf8_width(unsigned char c) {
+    if ((c & 0x80) == 0) return 1;
+    if ((c & 0xE0) == 0xC0) return 2;
+    if ((c & 0xF0) == 0xE0) return 3;
+    if ((c & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+static RtValue rt_index_get(RtValue obj, RtValue idx) {
+    if (obj.tag == RT_ARRAY) {
+        if (idx.tag != RT_INT) rt_errorf("array index must be integer, got %s", rt_typename(idx));
+        int64_t i = idx.i;
+        if (i < 0) i += obj.arr->len;
+        if (i < 0 || i >= obj.arr->len) return rt_nil();
+        return obj.arr->items[i];
+    }
+    if (obj.tag == RT_STRING) {
+        if (idx.tag != RT_INT) rt_errorf("string index must be integer, got %s", rt_typename(idx));
+        int64_t count = 0;
+        for (size_t p = 0; p < obj.len; p += (size_t)rt_utf8_width((unsigned char)obj.s[p])) count++;
+        int64_t i = idx.i;
+        if (i < 0) i += count;
+        if (i < 0 || i >= count) return rt_nil();
+        size_t p = 0;
+        for (int64_t k = 0; k < i; k++) p += (size_t)rt_utf8_width((unsigned char)obj.s[p]);
+        int w = rt_utf8_width((unsigned char)obj.s[p]);
+        return rt_strn(obj.s + p, (size_t)w);
+    }
+    rt_errorf("index not supported on %s", rt_typename(obj));
+    return rt_nil();
+}
+
+static RtValue rt_index_set(RtValue obj, RtValue idx, RtValue val) {
+    if (obj.tag != RT_ARRAY) rt_errorf("index assignment not supported on %s", rt_typename(obj));
+    if (idx.tag != RT_INT) rt_errorf("array index must be integer");
+    if (idx.i < 0 || idx.i >= obj.arr->len) rt_errorf("index out of bounds");
+    obj.arr->items[idx.i] = val;
+    return val;
+}
+
+static int64_t rt_iter_len(RtValue v) {
+    if (v.tag == RT_ARRAY) return v.arr->len;
+    if (v.tag == RT_STRING) {
+        int64_t count = 0;
+        for (size_t p = 0; p < v.len; p += (size_t)rt_utf8_width((unsigned char)v.s[p])) count++;
+        return count;
+    }
+    rt_errorf("for loop requires iterable, got %s", rt_typename(v));
+    return 0;
+}
+
+static RtValue rt_iter_at(RtValue v, int64_t i) {
+    if (v.tag == RT_ARRAY) {
+        if (i < 0 || i >= v.arr->len) return rt_nil();
+        return v.arr->items[i];
+    }
+    if (v.tag == RT_STRING) {
+        size_t p = 0;
+        for (int64_t k = 0; k < i && p < v.len; k++) p += (size_t)rt_utf8_width((unsigned char)v.s[p]);
+        if (p >= v.len) return rt_nil();
+        int w = rt_utf8_width((unsigned char)v.s[p]);
+        return rt_strn(v.s + p, (size_t)w);
+    }
+    return rt_nil();
 }
 
 static int rt_truthy(RtValue v) {
@@ -181,6 +317,25 @@ static void rt_format_double(double v, char *buf, size_t cap) {
     rt_fix_exp(shortbuf, buf, cap);
 }
 
+static void rt_buf_add(char **p, size_t *len, size_t *cap, const char *s, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t nc = *cap ? *cap * 2 : 64;
+        while (nc < *len + n + 1) nc *= 2;
+        char *np = (char *)realloc(*p, nc);
+        if (!np) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        *p = np;
+        *cap = nc;
+    }
+    if (n) memcpy(*p + *len, s, n);
+    *len += n;
+    (*p)[*len] = '\0';
+}
+
+static RtValue rt_repr_array(RtValue v);
+
 static RtValue rt_repr_string(RtValue v) {
     char buf[512];
     switch (v.tag) {
@@ -193,8 +348,24 @@ static RtValue rt_repr_string(RtValue v) {
         rt_format_double(v.f, buf, sizeof(buf));
         return rt_cstr(buf);
     case RT_STRING: return v;
+    case RT_ARRAY: return rt_repr_array(v);
     }
     return rt_cstr("");
+}
+
+static RtValue rt_repr_array(RtValue v) {
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    rt_buf_add(&out, &len, &cap, "[", 1);
+    for (int64_t i = 0; i < v.arr->len; i++) {
+        if (i > 0) rt_buf_add(&out, &len, &cap, ", ", 2);
+        RtValue es = rt_repr_string(v.arr->items[i]);
+        rt_buf_add(&out, &len, &cap, es.s ? es.s : "", es.len);
+    }
+    rt_buf_add(&out, &len, &cap, "]", 1);
+    RtValue res = rt_strn(out ? out : "[]", len);
+    free(out);
+    return res;
 }
 
 static RtValue rt_concat(RtValue a, RtValue b) {
@@ -228,6 +399,11 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_STRING:
         if (v.len) fwrite(v.s, 1, v.len, out);
         break;
+    case RT_ARRAY: {
+        RtValue s = rt_repr_array(v);
+        if (s.len) fwrite(s.s, 1, s.len, out);
+        break;
+    }
     }
 }
 
@@ -249,6 +425,9 @@ static RtValue rt_add(RtValue l, RtValue r) {
     }
     if (l.tag == RT_BOOL && r.tag == RT_BOOL) {
         return rt_int((int64_t)l.b + (int64_t)r.b);
+    }
+    if (l.tag == RT_ARRAY && r.tag == RT_ARRAY) {
+        return rt_array_concat(l, r);
     }
     rt_errorf("type mismatch: %s + %s", rt_typename(l), rt_typename(r));
     return rt_nil();
@@ -360,6 +539,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_STRING: return l.len == r.len && (l.len == 0 || memcmp(l.s, r.s, l.len) == 0);
     case RT_INT: return l.i == r.i;
     case RT_FLOAT: return l.f == r.f;
+    case RT_ARRAY: return l.arr == r.arr;
     }
     return 0;
 }
@@ -442,6 +622,7 @@ static RtValue rt_bbool(RtValue v) {
     case RT_INT: return rt_bool(v.i != 0);
     case RT_FLOAT: return rt_bool(v.f != 0);
     case RT_STRING: return rt_bool(v.len > 0);
+    case RT_ARRAY: return rt_bool(v.arr && v.arr->len > 0);
     case RT_NIL: return rt_bool(0);
     }
     return rt_bool(1);
@@ -464,6 +645,7 @@ static RtValue rt_blen(RtValue v) {
         }
         return rt_int(count);
     }
+    if (v.tag == RT_ARRAY) return rt_int(v.arr->len);
     rt_errorf("len not supported on %s", rt_typename(v));
     return rt_nil();
 }

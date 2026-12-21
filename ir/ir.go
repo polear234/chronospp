@@ -18,6 +18,7 @@ const (
 	TypeInt
 	TypeFloat
 	TypeString
+	TypeArray
 )
 
 func (t Type) String() string {
@@ -32,6 +33,8 @@ func (t Type) String() string {
 		return "FLOAT"
 	case TypeString:
 		return "STRING"
+	case TypeArray:
+		return "ARRAY"
 	default:
 		return "DYN"
 	}
@@ -128,6 +131,18 @@ type ForRangeStmt struct {
 
 func (*ForRangeStmt) stmtNode()   {}
 func (s *ForRangeStmt) Line() int { return s.LineNo }
+
+// ForEachStmt is `for Var in Iterable` over arrays/strings (range loops use
+// ForRangeStmt for lazy iteration).
+type ForEachStmt struct {
+	Var      *Var
+	Iterable Expr
+	Body     []Stmt
+	LineNo   int
+}
+
+func (*ForEachStmt) stmtNode()   {}
+func (s *ForEachStmt) Line() int { return s.LineNo }
 
 type ReturnStmt struct {
 	Value  Expr
@@ -247,6 +262,38 @@ type Assign struct {
 func (*Assign) exprNode()        {}
 func (e *Assign) Line() int      { return e.LineNo }
 func (e *Assign) ExprType() Type { return e.Typ }
+
+type ArrayLit struct {
+	Elems  []Expr
+	LineNo int
+}
+
+func (*ArrayLit) exprNode()      {}
+func (e *ArrayLit) Line() int    { return e.LineNo }
+func (*ArrayLit) ExprType() Type { return TypeArray }
+
+type Index struct {
+	Left   Expr
+	Index  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*Index) exprNode()        {}
+func (e *Index) Line() int      { return e.LineNo }
+func (e *Index) ExprType() Type { return e.Typ }
+
+type IndexAssign struct {
+	Left   Expr
+	Index  Expr
+	Value  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*IndexAssign) exprNode()        {}
+func (e *IndexAssign) Line() int      { return e.LineNo }
+func (e *IndexAssign) ExprType() Type { return e.Typ }
 
 // LowerError carries an IR/backend line number without importing parser details.
 type LowerError struct {
