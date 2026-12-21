@@ -1,0 +1,47 @@
+// 给顶层函数名直接赋值（AOT 第 42 轮）：更新普通绑定；重载表保留，类型化重载调用仍按重载表分派。
+fn f(x) { return x + 1 }
+print("before:", f)
+f = 5
+print("after:", f)
+try { print("call:", f(2)) } catch (e) { print("call err:", e) }
+f = fn(y) { return y * 10 }
+print("replaced call:", f(2))
+
+fn g(x) { return x * 2 }
+fn h() {
+    g = 9
+    print("in h:", g)
+    try { print("in h call:", g(2)) } catch (e) { print("in h call err:", e) }
+}
+h()
+print("g after h:", g)
+try { print("g call:", g(2)) } catch (e) { print("g call err:", e) }
+
+fn setBeforeDef() {
+    late = 9
+    print("in set:", late)
+}
+setBeforeDef()
+try { print("late outer:", late) } catch (e) { print("late outer err:", e) }
+fn late(x) { return x + 100 }
+print("late after def:", late)
+print("late call:", late(2))
+
+early2 = 5
+print("early2:", early2)
+fn early2(x) { return x + 2 }
+print("early2 after def:", early2)
+print("early2 call:", early2(3))
+
+fn pick(int x) { return x + 1 }
+fn pick(string x) { return len(x) }
+print("pick before:", pick)
+pick = 5
+print("pick value:", pick)
+print("pick call int:", pick(2))
+print("pick call str:", pick("abc"))
+print("pick value after:", pick)
+
+fn cf() { return 1 }
+try { cf += 1 } catch (e) { print("compound err:", e) }
+print("cf:", cf)

@@ -399,6 +399,7 @@ func TestAOTParityFFIModuleWindows(t *testing.T) {
 	}
 	aotCompareScript(t, filepath.Join("examples", "aot_ffi_cases", "main.chpp"))
 }
+
 // TestAOTParityProcessModule 对比 process 模块（Windows 与 Linux 实现）：模块 Inspect/type、list 形状、
 // find 缺失进程 -1、各函数参数校验错误文案、无效 PID 的打开进程/内存映射错误文案。
 // 其它平台（解释器本身不支持 process）跳过。
@@ -534,6 +535,19 @@ func TestAOTParityTopForwardErrors(t *testing.T) {
 // 显式 let 覆盖与重置历史，已有外层变量更新，遮蔽内置名，if/while 块共享 env，未定义标识符运行时错误。
 func TestAOTParityImplicitVariables(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
+}
+
+// TestAOTParityLocalLetDeclarationTiming 对比局部 let/const/import 的运行时绑定时机：
+// 声明执行前读取/赋值沿 env.parent 作用域链回退外层绑定或报 identifier not found，
+// 覆盖 if/while/for/catch、闭包捕获、内置函数遮蔽、嵌套命名函数遮蔽、赋值隐式创建局部绑定。
+func TestAOTParityLocalLetDeclarationTiming(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_local_let_timing_demo.chpp"))
+}
+
+// TestAOTParityTopLevelFunctionAssignment 对比给顶层函数名直接赋值：
+// 普通绑定更新、重载表保留并优先分派、函数内赋值、定义前赋值、被覆盖后的调用报错、复合赋值错误。
+func TestAOTParityTopLevelFunctionAssignment(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_fn_assign_demo.chpp"))
 }
 
 // TestAOTParityUnknownIdentifierErrors 对比未定义标识符（从未在任何作用域绑定）的未捕获运行错误完整输出：

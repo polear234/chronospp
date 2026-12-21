@@ -2579,6 +2579,7 @@ type aotEnv struct {
 	out       *bytes.Buffer // start() 任务的输出缓冲（函数 env 创建时从当前任务上下文复制）
 	cancel    *atomic.Bool  // start() 任务的取消标志（同上）
 	overloads map[string]map[string]*aotOverEntry
+	parent    *aotEnv // 词法外层环境：局部声明执行前读取/赋值时按作用域链回退（对齐解释器 env.Get/Set）
 }
 
 func aotNewEnv() *aotEnv {
@@ -2694,6 +2695,70 @@ func aotEnvAssignAuto(owner *aotEnv, cur *aotEnv, name string, p *any, val any) 
 			target.vars = map[string]*any{}
 		}
 		target.vars[name] = p
+	}
+	return val
+}
+
+// aotEnvAssignLocal 对齐局部 let/const 声明的运行时绑定时机：
+//   - 声明已执行（*defined == true）→ 正常 aotEnvAssign（常量/类型/历史栈）；
+//   - 声明尚未执行 → 先沿作用域链找已有绑定（外层局部/全局），找到就更新那里；
+//     找不到则在当前 env 新建绑定，并标记该局部声明已生效（解释器 Environment.Set 的隐式创建语义）。
+func aotEnvAssignLocal(owner, cur *aotEnv, name string, p *any, defined *bool, val any) any {
+	if defined == nil || *defined {
+		if owner == nil {
+			owner = cur
+		}
+		return aotEnvAssign(owner, name, p, val)
+	}
+	for e := cur; e != nil; e = e.parent {
+		if e.vars != nil {
+			if existing, ok := e.vars[name]; ok && existing != nil {
+				return aotEnvAssign(e, name, existing, val)
+			}
+		}
+	}
+	if p == nil {
+		return val
+	}
+	*p = val
+	if cur != nil {
+		if cur.vars == nil {
+			cur.vars = map[string]*any{}
+		}
+		cur.vars[name] = p
+		delete(cur.hist, name)
+		if cur.types != nil {
+			delete(cur.types, name)
+		}
+	}
+	if defined != nil {
+		*defined = true
+	}
+	return val
+}
+
+// aotEnvAssignName 用于给顶层函数名直接赋值（AOT 不把顶层函数名当普通局部变量槽）：
+// 沿作用域链找已有普通绑定并更新；找不到则在当前 env 新建绑定（对齐解释器 env.Set）。
+func aotEnvAssignName(env *aotEnv, name string, val any) any {
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if existing, ok := e.vars[name]; ok && existing != nil {
+				return aotEnvAssign(e, name, existing, val)
+			}
+		}
+	}
+	if env == nil {
+		return val
+	}
+	cell := new(any)
+	*cell = val
+	if env.vars == nil {
+		env.vars = map[string]*any{}
+	}
+	env.vars[name] = cell
+	delete(env.hist, name)
+	if env.types != nil {
+		delete(env.types, name)
 	}
 	return val
 }
@@ -5938,9 +6003,11 @@ func aotUnwrapReturnVal(v any) any {
 // aotEnvReadDual / aotEnvCallDual 用于「顶层 let 变量与顶层函数同名」：
 // 解释器里二者共用同一个 env 绑定，AOT 用顶层 env 的活绑定指针动态读取/调用。
 func aotEnvReadDual(env *aotEnv, name string) any {
-	if env != nil {
-		if p, ok := env.vars[name]; ok && p != nil {
-			return *p
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return *p
+			}
 		}
 	}
 	aotFail("identifier not found: " + name)
@@ -5950,12 +6017,26 @@ func aotEnvReadDual(env *aotEnv, name string) any {
 // aotEnvReadSoft 与 aotEnvReadDual 相同，但未绑定时返回 nil（start() 任务名解析用：
 // 解释器 evalStartCall 里 Eval(id) 失败不报错，只让 named 为 nil）。
 func aotEnvReadSoft(env *aotEnv, name string) any {
-	if env != nil {
-		if p, ok := env.vars[name]; ok && p != nil {
-			return *p
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return *p
+			}
 		}
 	}
 	return nil
+}
+
+// aotEnvReadOr 沿作用域链读取；完全找不到时返回 fallback（用于局部 let 声明前读取时回退内置函数值）。
+func aotEnvReadOr(env *aotEnv, name string, fallback any) any {
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return *p
+			}
+		}
+	}
+	return fallback
 }
 
 // aotTopDefined 检查简单顶层函数的定义标志：在执行定义语句之前调用/读取报 identifier not found。
@@ -5966,9 +6047,11 @@ func aotTopDefined(flag bool, name string) {
 }
 
 func aotEnvCallDual(env *aotEnv, name string, args ...any) any {
-	if env != nil {
-		if p, ok := env.vars[name]; ok && p != nil {
-			return aotCall(*p, args...)
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return aotCall(*p, args...)
+			}
 		}
 	}
 	aotFail("identifier not found: " + name)

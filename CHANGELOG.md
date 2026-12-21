@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— AOT 第 42 轮：局部声明运行时绑定时机 + 给顶层函数名直接赋值
+
+- 局部 `let`/`const`/`import`/嵌套命名函数声明语句的执行时机对齐解释器：
+  - 新增局部声明运行时标志（`localDefFlags`）与 env 词法外层指针 `parent`；
+  - 声明执行前：读取沿作用域链找外层绑定，找不到报 `identifier not found`（可 catch）；内置函数值/调用遮蔽回退内置实现；
+    普通赋值更新外层已有绑定，无外层绑定则在当前 env 新建并立即标记生效；复合赋值先求值 RHS 再读旧值；调用回退 `aotEnvCallDual(currentEnv)`
+  - 声明执行后：读取/赋值/调用保持 Go 变量/`aotEnvAssign`/`aotCall` 快路径；
+  - 覆盖函数/闭包/方法/for 循环体/catch 块、if/while 共享 env 条件声明、闭包捕获声明前后、for 每轮 loopEnv 重置；
+    移除 for/catch 对显式局部变量的预绑定，`let` 执行时才 `aotEnvDefine`
+- 支持给顶层函数名直接赋值（`fn f(x) {...}; f = 5`）：
+  - `collectAssignedFuncs` 扫描全部函数体/闭包，禁用被赋值函数的 `topSimple` 直调快路径；
+  - 新增 `aotEnvAssignName(currentEnv, name, val)`：沿 env.parent 更新已有普通绑定或当前 env 新建绑定；
+    重载表保留，带类型标注的重载调用仍优先分派，被覆盖后的普通调用报 `not a function`；
+  - 函数内读取/调用顶层函数名改用 `currentEnv` 作用域链，支持函数内赋值、定义前赋值、复合赋值错误
+- 新增示例/测试：`examples/aot_local_let_timing_demo.chpp`、`examples/aot_fn_assign_demo.chpp`、
+  `TestAOTParityLocalLetDeclarationTiming`、`TestAOTParityTopLevelFunctionAssignment`
+- 文档：AOT_PARITY 第 1 节剩余两个 ❌ 改 ✅ 并更新第 6 节；AOT.md 新增两条支持行、移除不支持项；AUTONOMOUS_LOG 追加第四十四轮
+
 ## 未发布 —— AOT 第 41 轮：未声明直接赋值隐式创建变量 + 未定义标识符运行时错误
 
 - 未声明直接赋值（解释器 `evalAssignTarget` 找不到绑定时 `env.Set` 在当前 env 隐式创建变量）现在在 AOT 中支持：

@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-12-21（第四十四轮）AOT 局部声明时机 + 顶层函数名赋值
+
+**做了什么**
+
+- 补齐 AOT_PARITY 第 1 节最后两个 ❌：
+  - 函数/闭包/方法/for 循环体/catch 块内局部 `let`/`const`/`import`/嵌套命名函数的**运行时绑定时机**：
+    - 每个显式局部变量生成运行时声明标志（`g.localDefFlags`），函数/闭包/方法/for/catch 的局部变量声明处输出 `var __defN bool`；
+    - 读取：声明执行前沿新增的 `env.parent` 作用域链找外层绑定（外层局部/全局/顶层级函数），找不到 `identifier not found`（可 catch）；内置函数值/调用遮蔽在声明前回退 `aotBuiltinValue`；声明执行后直接读 Go 变量快路径；
+    - 赋值：声明执行前普通 `=` 用新增 `aotEnvAssignLocal` 沿链找已有绑定（找到更新外层，找不到在当前 env 新建并标记声明生效）；复合赋值先求值 RHS，再读旧值；声明执行后走 `aotEnvAssign`；
+    - 调用：声明执行前的局部函数值调用回退 `aotEnvCallDual(currentEnv)` 沿链查找（顶层函数名读取/调用也由 mainEnv 静态改为 currentEnv 链，支持函数内动态新建的同名绑定）；声明执行后走 `aotCall(goVar)`；
+    - 移除 for/catch 对显式局部变量的启动时预绑定，`let` 执行时才 `aotEnvDefine`；`if/while` 共享函数 env 条件声明、for 每轮 loopEnv、闭包捕获声明前后、catch 块局部、赋值隐式创建局部绑定均对齐解释器
+  - 给**顶层函数名直接赋值**（`fn f(x) {...}; f = 5`）：
+    - `collectAssignedFuncs` 递归 AST（含所有函数体/闭包，reflect 遍历）记录被赋值顶层函数名，禁用 `topSimple` 直调快路径；
+    - `emitAssign` 对未解析到静态变量槽但属于顶层函数的名字生成新运行时 `aotEnvAssignName(currentEnv, name, val)`：沿 env.parent 找已有普通绑定更新，或当前 env 新建绑定；重载表不受影响；支持普通/复合赋值；
+    - 读取/调用顶层函数名在函数内改用 `currentEnv` 作用域链（env.parent 新增），支持函数内/定义前赋值、被覆盖后调用报 `not a function`、带类型标注重载按 overloads 优先分派
+- 示例/测试：新增 `examples/aot_local_let_timing_demo.chpp`、`examples/aot_fn_assign_demo.chpp`、
+  `TestAOTParityLocalLetDeclarationTiming`、`TestAOTParityTopLevelFunctionAssignment`；
+  另用 20+ 组探针逐项对比解释器与 AOT 输出/退出码（声明前读/赋值/复合赋值、if/while/for/catch、闭包捕获、
+  内置函数遮蔽、嵌套命名函数遮蔽、赋值创建局部绑定、函数赋值普通/重载/定义前/函数内/复合赋值等）全部一致
+- 文档：AOT_PARITY 两行 ❌→✅、第 6 节剩余项与已完成列表更新；AOT.md 新增两条支持行并删除不支持清单；
+  CHANGELOG/本日志追加本轮
+
+**验证**
+
+- 本地 Windows：`go build -o chpp.exe .` 通过；`go vet ./...` 通过；`go test ./...` 全绿（`ok chronospp 182.036s`，interpreters/lexer/parser 通过）；
+  `GOOS=js GOARCH=wasm go build` 通过
+- 定向测试：`TestAOTParityLocalLetDeclarationTiming`（3.06s）、`TestAOTParityTopLevelFunctionAssignment`（2.79s）均 PASS
+
+**下轮建议**
+
+1. 本地模块二次 import 函数状态独立（同一 完整路径|import basename 共用生成的 Go 变量/闭包）
+2. `start()` 任务内其它阻塞内建让出 GIL（requests/fs/process 等）
+3. 错误值直接作为二元算术操作数等非常规路径
+
+---
+
 ## 2026-12-21（第四十三轮）AOT 隐式变量创建 + 未定义标识符运行时错误
 
 **做了什么**

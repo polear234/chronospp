@@ -1,0 +1,84 @@
+// 局部 let/const/import 声明的运行时绑定时机（AOT 第 42 轮）：
+// 声明执行前读取/赋值沿作用域链回退到外层绑定（或报 identifier not found），执行后才遮蔽外层。
+fn readBefore() {
+    try { print("no outer:", a) } catch (e) { print("no outer err:", e) }
+    let a = 1
+    print("after decl:", a)
+}
+readBefore()
+
+let outer = 100
+fn shadow() {
+    print("before let outer:", outer)
+    outer += 5
+    print("after compound outer:", outer)
+    let outer = 1
+    print("local:", outer)
+}
+shadow()
+print("global outer:", outer)
+
+fn cond(c) {
+    if c { let v = 7 }
+    try { print("cond:", c, v) } catch (e) { print("cond err:", c, e) }
+}
+cond(false)
+cond(true)
+
+fn loops() {
+    let i = 0
+    while i < 2 {
+        try { print("while pre:", i, w) } catch (e) { print("while err:", i, e) }
+        let w = i * 10
+        i = i + 1
+    }
+    for x in [1, 2] {
+        try { print("for pre:", x, f) } catch (e) { print("for err:", x, e) }
+        let f = x + 100
+        print("for post:", f)
+    }
+}
+loops()
+
+fn create() {
+    let h = fn() { return cap }
+    try { print("cap pre:", h()) } catch (e) { print("cap err:", e) }
+    let cap = 42
+    print("cap post:", h())
+    return h
+}
+let h2 = create()
+print("cap ret:", h2())
+
+fn builtinShadow() {
+    print("len call pre:", len([1, 2, 3]))
+    let len = 5
+    print("len value post:", len)
+}
+builtinShadow()
+
+fn tryCatchLocal() {
+    try { throw "boom" } catch (e) {
+        try { print("catch pre:", c) } catch (e2) { print("catch err:", e2) }
+        let c = 3
+        print("catch post:", c, e)
+    }
+}
+tryCatchLocal()
+
+fn topFn() { return 1 }
+fn nestedShadow() {
+    print("nested pre:", topFn())
+    fn topFn() { return 2 }
+    print("nested post:", topFn())
+}
+nestedShadow()
+print("topFn after:", topFn())
+
+fn assignCreate() {
+    z = 7
+    print("assign create mid:", z)
+    let z = 1
+    print("assign create post:", z)
+}
+assignCreate()
