@@ -176,20 +176,23 @@ type builtinSig struct {
 }
 
 var cBuiltins = map[string]builtinSig{
-	"print":   {0, -1, TypeNil},
-	"println": {0, -1, TypeNil},
-	"str":     {1, 1, TypeString},
-	"string":  {1, 1, TypeString},
-	"int":     {1, 1, TypeInt},
-	"float":   {1, 1, TypeFloat},
-	"bool":    {1, 1, TypeBool},
-	"type":    {1, 1, TypeString},
-	"len":     {1, 1, TypeInt},
-	"abs":     {1, 1, TypeDyn},
-	"min":     {1, -1, TypeDyn},
-	"max":     {1, -1, TypeDyn},
-	"push":    {2, 2, TypeDyn},
-	"pop":     {1, 1, TypeDyn},
+	"print":        {0, -1, TypeNil},
+	"println":      {0, -1, TypeNil},
+	"str":          {1, 1, TypeString},
+	"string":       {1, 1, TypeString},
+	"int":          {1, 1, TypeInt},
+	"float":        {1, 1, TypeFloat},
+	"bool":         {1, 1, TypeBool},
+	"type":         {1, 1, TypeString},
+	"len":          {1, 1, TypeInt},
+	"abs":          {1, 1, TypeDyn},
+	"min":          {1, -1, TypeDyn},
+	"max":          {1, -1, TypeDyn},
+	"push":         {2, 2, TypeDyn},
+	"pop":          {1, 1, TypeDyn},
+	"assert":       {0, -1, TypeNil},
+	"assertEq":     {0, -1, TypeNil},
+	"assertThrows": {0, -1, TypeNil},
 }
 
 func (l *lowerer) newVar(name string, isConst, global bool, owner string, typ Type) *Var {
@@ -385,10 +388,10 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 			l.moduleCache[cacheKey] = entry
 		}
 		moduleValue = &ModuleLit{Entry: entry, LineNo: line, Typ: TypeDyn}
-	} else if baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" {
+	} else if baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test" {
 		moduleValue = &BuiltinModuleExpr{Name: baseName, LineNo: line, Typ: TypeDyn}
 	} else {
-		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math/json/fs/os/crypto/stream）", modPath)
+		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math/json/fs/os/crypto/stream/test）", modPath)
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {

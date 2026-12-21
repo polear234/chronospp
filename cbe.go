@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 22 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 23 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -43,6 +43,8 @@ import "crypto"（md5/sha1/sha256/sha512 十六进制哈希、hmacSha256、base6
 randomBytes；标准算法与 Go 结果一致、常见编解码错误文案对齐）、
 import "stream" 启用 prints/cout << 输出链（endl/flush）与 inputs >> 按行读入（int/float/bool/默认字符串，
 未标注变量按初值推断类型，错误文案对齐）；let 带初值类型标注 int/float/bool/string/any/array/dict 及初值转换/检查、
+import "test"（test.run 校验参数后跳过、test.skip；独立运行不在测试收集器上下文）、
+assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格类型相等；assertThrows 捕获 throw/运行时错误）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 字典字面量（let dict d = {} 造空字典）、字典下标读写、for k in 字典 遍历键、
 字典 keys/values/has/remove/get/length 方法、
@@ -57,9 +59,9 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 泛型继承/super、实例类型名；直接类调用不特化与解释器一致）、
 字符串/数组内置方法（length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join，
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
-print/println/str/string/int/float/bool/type/len/abs/min/max。
+print/println/str/string/int/float/bool/type/len/abs/min/max/assert/assertEq/assertThrows。
 暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/内置函数值/
-全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json/fs/os/crypto/stream 可用；本地模块文件已支持；第三方包解析暂不支持）/
+全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件已支持；第三方包解析暂不支持）/
 时间旅行/并发/无初始值的类型化声明（make int x）/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
@@ -87,6 +89,9 @@ randomBytes 在 POSIX 读 /dev/urandom，Windows 使用时间种子 rand()（非
 stream 检测运行时名为 stream 的 MODULE 变量（别名导入不算，未导入/错左操作数是可被 catch 的运行时错误）；
 inputs >> 仅读取类型明确（显式标注或未标注初值推断）已声明变量；未导入/类型缺失/未声明在读取前报错，
 int/float 解析失败会先消费该行再报错；函数体顶层作用域导入顺序限制同静态解析；
+test 模块只实现独立运行语义（test.run 校验参数但不执行、test.skip 直接返回 nil），不接入 chpp test 用例收集/
+报告；assert/assertEq/assertThrows 失败时抛运行时错误（可 catch），参数个数错误也为运行时错误；
+assertEq 用严格类型比较（int 1 与 float 1.0 不相等）；assertThrows 只接受普通函数（非绑定方法/内置）；
 类暂不支持方法 else/struct；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明编译期拒绝；

@@ -1,0 +1,34 @@
+// test 模块（test.run / test.skip）与 assert / assertEq / assertThrows 内置演示。
+// 独立运行（chpp run / chpp cbe 产物）不在 chpp test 上下文里：test.run 校验参数后跳过，不执行函数。
+
+import "test"
+
+print(test)
+print(str(test), type(test), type(test.run), test.skip("a", "b"), test.skip())
+try { test.run("n", fn() { print("NO") }) } catch (e) { print("bad", e) }
+try { test.run("n") } catch (e) { print("e1", e) }
+try { test.run(1, fn() {}) } catch (e) { print("e2", e) }
+try { test.run("n", 1) } catch (e) { print("e3", e) }
+print("skip ok")
+
+print(assert(true, "ok?"))
+assertEq(1 + 1, 2)
+try { assertEq("a", "b", "custom") } catch (e) { print("ae:", e) }
+try { assert(false) } catch (e) { print("a1:", e) }
+try { assert(0) } catch (e) { print("a2:", e) }
+try { assert() } catch (e) { print("a0:", e) }
+try { assert(true, 5) } catch (e) { print("a3:", e) }
+try { assert(nil) } catch (e) { print("an:", e) }
+try { assertEq(1, 1.0) } catch (e) { print("eq1:", e) }
+try { assertEq(1, 1, 3) } catch (e) { print("eq2:", e) }
+print("eq strict ok")
+try { assertEq(1, "1") } catch (e) { print("eq3:", e) }
+try { assertEq() } catch (e) { print("eq4:", e) }
+
+assertThrows(fn() { throw "x" })
+assertThrows(fn() { assertEq(1, 2) })
+try { assertThrows(fn() { return 1 }) } catch (e) { print("at:", e) }
+try { assertThrows(1) } catch (e) { print("at2:", e) }
+try { assertThrows() } catch (e) { print("at3:", e) }
+try { assertThrows(fn() { return 1 }, 2) } catch (e) { print("at4:", e) }
+print("done")

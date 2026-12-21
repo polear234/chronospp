@@ -362,6 +362,43 @@ print(c.md5("x"), crypto.sha256("y"))
 	}
 }
 
+func TestLowerTestImportAndAsserts(t *testing.T) {
+	src := `import "test" as t
+import "test"
+test.run("x", fn() { assert(true) })
+assert(1)
+assertEq(1, 1)
+assertThrows(fn() { throw "x" })
+print(t, type(t.run))
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 7 {
+		t.Fatalf("expected 7 statements, got %d", len(prog.Stmts))
+	}
+	for i, want := range []string{"t", "test"} {
+		as, ok := prog.Stmts[i].(*ExprStmt).X.(*Assign)
+		if !ok {
+			t.Fatalf("import stmt %d not Assign", i)
+		}
+		bm, ok := as.Value.(*BuiltinModuleExpr)
+		if !ok || bm.Name != "test" {
+			t.Fatalf("import stmt %d value not BuiltinModuleExpr(test): %#v", i, as.Value)
+		}
+		if as.Var.Name != want {
+			t.Fatalf("import stmt %d bound name = %q, want %q", i, as.Var.Name, want)
+		}
+	}
+	for i, want := range []string{"assert", "assertEq", "assertThrows"} {
+		call, ok := prog.Stmts[i+3].(*ExprStmt).X.(*Call)
+		if !ok || call.Name != want {
+			t.Fatalf("stmt %d = %#v, want Call(%s)", i+3, prog.Stmts[i+3], want)
+		}
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

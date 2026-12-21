@@ -1196,6 +1196,12 @@ func (g *cgen) callExpr(x *ir.Call) string {
 		return g.orderedVariadic("rt_bmin", args)
 	case "max":
 		return g.orderedVariadic("rt_bmax", args)
+	case "assert":
+		return g.orderedVariadic("rt_bassert", args)
+	case "assertEq":
+		return g.orderedVariadic("rt_basserteq", args)
+	case "assertThrows":
+		return g.orderedVariadic("rt_bassertthrows", args)
 	}
 	return "rt_nil()"
 }

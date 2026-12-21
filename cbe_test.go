@@ -173,6 +173,10 @@ func TestCBackendStreamModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "stream_module.chpp"))
 }
 
+func TestCBackendTestModuleExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "test_module.chpp"))
+}
+
 func TestCBackendStreamInput(t *testing.T) {
 	writeScript := func(src string) string {
 		t.Helper()

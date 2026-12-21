@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 22 轮）
+## 当前状态（第 23 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 22 轮）
+## 当前支持的子集（第 23 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -64,6 +64,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 模块（os） | 内置 `import "os"` / `as 别名`；`readFile`/`writeFile`/`appendFile`（Inspect 参数转换，`writeFile`/`appendFile` 自动建父目录并返回 nil）、`readBinary`（字节转 0-255 整数数组）、`writeBinary`（整数数组按低 8 位回绕，返回字节数并自动建父目录；非数组/非整数元素报错文案对齐）、`exists`、`remove`（文件或空目录）、`mkdir`（递归）、`listDir`（默认 `.`，排序名称数组）、`join`/`abs`/`basename`/`dirname`（Inspect 转字符串 + Go filepath 语义）、`getenv`/`setenv`（缺失变量返回空串）、`cwd`/`chdir`；参数不足错误文案、文件操作错误前缀 `os.X:` 对齐解释器；`os.run`/`os.exec` 仅导出 BUILTIN 桩，调用时明确报“尚未实现” |
 | 模块（crypto） | 内置 `import "crypto"` / `as 别名`；`md5`/`sha1`/`sha256`/`sha512`（字符串字节 → 小写十六进制）、`hmacSha256(data, key)`（长密钥先哈希、十六进制）、`base64Encode`/`base64Decode`（标准字母表、`=` padding、解码忽略 CR/LF、常见错误 `illegal base64 data at input byte N`）、`hexEncode`/`hexDecode`（小写编码、大小写解码、奇数长度/非法字节错误文案对齐）、`randomBytes(n)`（1..65536，返回 2n 位十六进制；POSIX 用 /dev/urandom，Windows 回退时间种子 PRNG）；纯 C 实现标准 MD5/SHA-1/SHA-256/SHA-512/HMAC，多块/填充边界与 Go 结果一致；参数个数/类型错误文案对齐（`需要 1 个字符串参数`/`参数必须是字符串`/hmac 专用提示） |
 | 模块（stream） | 内置 `import "stream"`；模块 type/str、导出 `__stream_loaded__ = true`；`prints <<` / `cout <<` 链式输出（左结合，逐值 `Inspect()` 不换行不加分隔）、右侧 `endl` 输出换行、`flush` 刷新 stdout（不把它们当变量求值）；`inputs >> 变量` 按行从 stdin 读取（ReadInput 语义：去掉行尾 `\r\n`，字符串保留其它空白/空格）：显式 `int/float/bool/string/any/array/dict` 或未标注 let 按初值推断 int/float/string/bool；int/float 按 TrimSpace 后解析，失败报 `inputs >> NAME：期望整数，收到 "原始行"` / `期望小数，收到 "原始行"`（先消费该行）；bool 仅 `true/1/yes` 为真，其它为假；default/any 直接按原行字符串存入；未导入（错误提示先给出 import 写法）、右侧非变量、未声明变量、无类型变量（数组/哈希/函数/参数或无类型元数据）分别对齐解释器错误文案；运行时仅把名为 `stream` 的 MODULE 视为已导入（别名不算） |
+| 模块（test） | 内置 `import "test"` / `as 别名`；导出 `run`/`skip`（`type` 为 BUILTIN、`str` 为 `builtin function`，模块 type/str 与 `math` 等一致）；独立运行（`chpp cbe` 产物）不在 `chpp test` 运行器上下文里：`test.run(name, fn)` 校验 2 个参数、名称必须是字符串、第二参数必须是普通函数（非绑定方法/内置函数）后直接返回 nil，不执行测试函数；`test.skip(...)` 任意参数返回 nil；参数错误文案对齐解释器（`test.run 需要 2 个参数（名称, 测试函数）` / `第一个参数必须是测试名称（字符串）` / `第二个参数必须是函数`）。另提供内置 `assert(cond[, msg])`、`assertEq(actual, expected[, msg])`、`assertThrows(fn)`：失败时以运行时错误抛出，可被 `try/catch` 捕获；`assert` 用逻辑真值（0/0.0 为假）、自定义提示仅接受字符串、默认提示 `期望为真，实际 <Inspect>`；`assertEq` 用严格类型比较（与解释器 `objectsEqual` 一致，int 1 与 float 1.0 不相等）、提示格式 `期望 <期望>，实际 <实际>`、第三参数字符串时加 `提示：` 前缀；`assertThrows` 捕获函数内任何 throw/运行时错误，要求参数为普通函数，未抛错报 `期望抛出错误，但没有`；三者参数个数错误为运行时可捕获错误（对齐解释器，不做编译期 arity 拒绝） |
 | 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获） |
 | 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析 |
@@ -73,7 +74,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 接口 | `interface Name { fn method(params)... }` 声明（顶层或函数/闭包内局部）；`class C implements I, J` 在类声明时按名称校验：接口对象存在、类型为接口、类（含继承链）具备接口要求的全部方法名；接口对象 `type`/`str` 为 `INTERFACE`/`<interface Name>`；错误文案对齐解释器（接口不存在/不是接口/缺少方法，均可被 try/catch 捕获）；与解释器一致不校验方法参数签名 |
 | 泛型类 | `class Box<T, U>` 声明；`new Box<int, string>(...)` 特化（每次 new 创建特化类，名称如 `GB<int>`）；类型实参个数/非泛型带类型参数错误文案与解释器一致；`new GB(...)` 缺少类型参数报错；方法参数/返回类型中的类型参数替换为实参类型；按解释器规则从自身 `init` 参数名与类型替换推断字段类型约束，并在字段赋值时转换/检查；泛型类继承/`super`、实例 `str`/`type`；直接 `G(...)` 调用不特化（与解释器一致） |
 | 异常 | `throw`（字符串按原文、其它值按 Inspect 文本作为消息）；`try/catch/finally`；`catch (e)` 绑定错误消息字符串，catch 有独立环境（闭包可捕获 catch 变量/局部变量，每次 catch 执行独立 cell）；运行时错误（除零、下标、函数值调用错误等）可被捕获；`finally` 总是执行（含 `return`/`break`/`continue` 与异常路径），finally 自身的 `return`/`break`/`continue` 结果按解释器语义忽略；未捕获异常输出 `ERROR` 并以退出码 1 结束 |
-| 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop` |
+| 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop`/`assert`/`assertEq`/`assertThrows` |
 | 运行时 | 动态类型、字符串 UTF-8 `len`/索引、数组 Inspect/值语义、除零等运行时错误（`ERROR: msg (line N)` + exit 1） |
 
 ### 首版暂不支持（编译期报错并带行号）
@@ -82,8 +83,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 命名函数作为表达式值（如 `let f = fn named() {...}`）、内置函数值（如 `let f = print`）、
 全局形式 `map(arr, fn)`、函数 `else` 分支、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
-其他内置模块（`test`/`server`/`requests`/`process`/`ffi`/`ui`；
-当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、`transaction`、traveller/时间旅行、
+其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
+当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、`transaction`、traveller/时间旅行、
 `start()`/`close()` 并发、无初始值的类型化声明（`make int x`）、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
@@ -92,7 +93,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
 - 函数在 C 中按顶层声明提升；调用顺序检查只在顶层调用点做，函数体内调用运行期未定义函数不在首版检查范围
 - 函数/闭包/未绑定类方法调用统一在运行期做严格 arity、参数转换/检查与返回转换/检查（顶层直调可被 try/catch 捕获错误）；
   绑定方法/构造 `init`/字段方法按解释器 Method/instantiate 语义只转换参数、缺省 nil、忽略多余实参，不做参数错误检查与返回类型/void 检查；
-  内置函数参数个数仍在编译期检查
+  内置函数参数个数仍在编译期检查（`assert`/`assertEq`/`assertThrows` 例外：参数个数错误抛出运行时可捕获错误，对齐解释器）
 - 运行时错误无调用栈（只有 `ERROR: msg (line N)`）；语句级行号按语句近似
 - 字符串 `upper`/`lower` 目前只映射 ASCII 大小写（`é` 等非 ASCII 字母暂不转换；解释器用 Go strings.ToUpper/ToLower）；
   `trim` 已按 Unicode White_Space 对齐；其余字符串方法按 UTF-8 rune 处理。字典/切片赋值/数组高阶方法后续补齐
@@ -105,6 +106,8 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   顶层 `for` 循环体里的 `let` 是循环环境局部变量（不再是全局变量），闭包按每轮独立 cell 捕获
 - 异常输出没有解释器的调用栈帧：未捕获的运行时错误只输出 `ERROR: msg (line N)`，显式 `throw` 按解释器
   `newError` 语义不带行号（函数调用栈 `at f() line N` 尚未实现）
+- test 模块仅对齐独立运行语义：`chpp cbe` 产物不接入 `chpp test` 的用例收集/报告；`test.run` 只校验参数并跳过，
+  `assert` 失败直接抛运行时错误（不会记录失败用例后继续）
 - match 分支使用外层环境（与解释器一致不新建 env）：分支内声明的变量会被后续分支/匹配之后的静态解析看到，
   同一作用域重复声明仍按 C 后端现有规则编译期拒绝（解释器会在运行期覆盖）；分支内直接 `return`/`break`/`continue`
   会编译期拒绝（解释器语义是返回对应值对象），分支内部循环自己的 `break`/`continue` 正常支持；

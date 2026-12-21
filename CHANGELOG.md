@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 23 轮：test 模块与 assert / assertEq / assertThrows
+
+- IR：`lowerImport` 允许内置 `test`（本地 test.chpp 仍优先），内置模块列表更新为 math/json/fs/os/crypto/stream/test；
+  `cBuiltins` 新增 `assert` / `assertEq` / `assertThrows`（`.max = -1` 让参数个数错误留给运行时报，可被 try/catch 捕获）
+- C 运行时：`rt_builtin_module("test")` 导出 `run`/`skip`（签名与其它模块导出一致 `(RtClosure*, int, RtValue*)`）；
+  `rt_test_run` 校验 2 个参数/名称字符串/普通函数后返回 nil 不执行函数（独立运行不在 chpp test 上下文），
+  `rt_test_skip` 直接返回 nil；错误文案对齐解释器
+- C 运行时：新增 `rt_bassert`（逻辑真值、默认 `期望为真，实际 <Inspect>`、自定义字符串提示、失败 `断言失败: ...`）、
+  `rt_basserteq`（严格类型相等于解释器 objectsEqual：int 1 与 float 1.0 不相等；`期望 X，实际 Y` 与第三参数 `提示：` 前缀）、
+  `rt_bassertthrows`（普通函数校验、本地 setjmp 帧捕获 throw/运行时错误并恢复 rt_try_top；未抛错报
+  `断言失败: 期望抛出错误，但没有`）
+- C 后端：builtin 分发新增 `assert` / `assertEq` / `assertThrows`，走 `orderedVariadic` 保证参数求值顺序
+- 示例/测试：新增 `examples/cbe/test_module.chpp`（test.run 跳过/参数错误、assert 真值与各种提示、assertEq 严格比较、
+  assertThrows 捕获与未抛错/参数错误）、`TestCBackendTestModuleExample`、`TestLowerTestImportAndAsserts`；
+  验证 `examples/aot_test_stream_demo.chpp` 在 CBE 与解释器输出逐字节一致；未捕获 assert 失败输出 `ERROR: 断言失败: ... (line N)`、
+  退出码 1 与解释器一致
+- 已知限制：test 模块只实现独立运行语义（不接入 `chpp test` 的收集/报告，test.run 不执行函数）；
+  assert 失败总是抛错（不记录失败后继续）；其他内置模块 server/requests/process/ffi/ui 未实现
+- 文档：`docs/BACKEND.md` 第 23 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 22 轮：stream 模块与变量类型标注
 
 - IR：`lowerImport` 允许内置 `stream`；新增 `TypeCoerceExpr`（typed let 初值转换/检查）、`StreamPrintExpr`/
