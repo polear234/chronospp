@@ -1388,7 +1388,7 @@ func aotResolvePackageModule(modPath string) (string, bool) {
 
 // compileModule 加载并编译一个本地模块文件（modName 为 import 路径的 basename，对齐解释器
 // Module.Name = filepath.Base(原 import 字符串)；缓存按 完整路径|modName；递归 import 时检测环）。
-// 生成的包级声明与 init 函数追加到 imp.extra，返回 init 函数名。
+// 生成的模块工厂函数（每次调用创建独立 env 与函数闭包）追加到 imp.extra，返回 init 函数名。
 func (imp *aotModuleImporter) compileModule(full, modName string) (string, error) {
 	key := full + "\x00" + modName
 	if m, ok := imp.mods[key]; ok {
@@ -1414,31 +1414,96 @@ func (imp *aotModuleImporter) compileModule(full, modName string) (string, error
 	imp.seq++
 	prefix := fmt.Sprintf("m%d_", imp.seq)
 	initFn := fmt.Sprintf("aotModInit%d", imp.seq)
-	envName := prefix + "aotMainEnv"
+	envName := prefix + "aotModEnv"
 	mg := newAotGen(prefix, envName, filepath.Dir(full), imp)
-	for _, st := range prog.Statements {
-		mg.topStmts[st] = true
-	}
-	prelude, err := mg.prepareTopLevel(prog)
-	if err != nil {
+	if err := mg.genModuleFactory(prog, modName, initFn); err != nil {
 		return "", err
 	}
-	mg.line("func %s() any {", initFn)
-	mg.indent++
-	mg.line("%s = aotNewEnv()", mg.mainEnv)
-	mg.line("var _res any = nil")
-	mg.line("_ = _res")
-	if err := mg.emitStmts(prog.Statements, false, true); err != nil {
-		return "", err
-	}
-	mg.line("return &aotLocalModule{name: %s, env: %s}", strconv.Quote(modName), mg.mainEnv)
-	mg.indent--
-	mg.line("}")
 	imp.mods[key] = &aotImportedModule{initFn: initFn, name: modName, done: true}
-	imp.extra.WriteString(prelude)
 	imp.extra.WriteString(mg.out.String())
 	imp.extra.WriteString("\n")
 	return initFn, nil
+}
+
+// genModuleFactory 生成一个模块工厂函数：每次调用创建新的模块 env 和全部顶层绑定/函数闭包。
+// 对齐解释器 evalImportStatement：每次 import 都在全新 Environment 中重新执行模块，
+// 同一模块二次 import（含循环/函数内重复执行 import）时导出函数状态互相独立。
+// 模块顶层函数与变量作为工厂函数体内的局部环境（闭包捕获各自的 env），不能写成包级全局变量。
+func (g *aotGen) genModuleFactory(prog *ast.Program, modName, initFn string) error {
+	envGo := g.newName("__modenv")
+	g.mainEnv = envGo
+	g.envStack = []string{envGo}
+	g.pushScope()
+	defer g.popScope()
+	g.localOver = append(g.localOver, aotLocalOver{env: envGo, names: g.nestedOverNamesFromStmts(prog.Statements)})
+	defer func() { g.localOver = g.localOver[:len(g.localOver)-1] }()
+
+	var localNames []string
+	seen := map[string]bool{}
+	assignStart := len(g.scannedAssigns)
+	addLocal := func(name string) error {
+		if _, ok := g.currentScope()[name]; ok {
+			return nil
+		}
+		if seen[name] {
+			return nil
+		}
+		seen[name] = true
+		localNames = append(localNames, name)
+		return nil
+	}
+	if err := g.scanEnvDecls(prog.Statements, addLocal); err != nil {
+		return err
+	}
+	implicitLocal := map[string]bool{}
+	for _, nm := range g.scannedAssigns[assignStart:] {
+		if nm == "" || seen[nm] {
+			continue
+		}
+		if _, ok := g.currentScope()[nm]; ok {
+			continue
+		}
+		if _, ok := g.lookupVar(nm); ok {
+			continue
+		}
+		seen[nm] = true
+		localNames = append(localNames, nm)
+		implicitLocal[nm] = true
+	}
+	localGos := make([]string, 0, len(localNames))
+	for _, n := range localNames {
+		lv := g.defineVar(n)
+		if implicitLocal[n] {
+			g.implicitGo[lv] = true
+		} else {
+			g.localDefFlags[lv] = g.newName("__def")
+		}
+		localGos = append(localGos, lv)
+	}
+	g.markTravellers(prog.Statements)
+
+	g.line("func %s() any {", initFn)
+	g.indent++
+	g.line("var _res any = nil")
+	g.line("_ = _res")
+	g.line("%s := aotNewEnv()", envGo)
+	g.line("_ = %s", envGo)
+	for _, lv := range localGos {
+		g.line("var %s any", lv)
+		g.line("_ = %s", lv)
+		if fl, ok := g.localDefFlags[lv]; ok {
+			g.line("var %s bool", fl)
+			g.line("_ = %s", fl)
+		}
+	}
+	// 模块顶层不是函数：保持与原先一致的顶层代码语义（不允许顶层 return，变量声明按语句执行）
+	if err := g.emitStmts(prog.Statements, false, false); err != nil {
+		return err
+	}
+	g.line("return &aotLocalModule{name: %s, env: %s}", strconv.Quote(modName), envGo)
+	g.indent--
+	g.line("}")
+	return nil
 }
 func aotImportBindName(is *ast.ImportStatement) string {
 	if is.Alias != nil {

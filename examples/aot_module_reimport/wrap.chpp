@@ -1,0 +1,6 @@
+// 嵌套 import：wrapper 自己持有独立的 state 模块实例
+import "./state.chpp" as inner
+fn bump() { return inner.inc() }
+fn snapshot() { return inner.get() }
+fn nestedFact(n) { return inner.fact(n) }
+print("wrap loaded")

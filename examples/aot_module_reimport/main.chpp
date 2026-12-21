@@ -1,0 +1,27 @@
+// 本地模块二次 import 函数状态独立：
+// 顶层重复 import、函数内重复执行 import、嵌套模块 import 都必须各自拥有独立 env/闭包/状态。
+import "./state.chpp" as a
+import "./state.chpp" as b
+
+print("a1:", a.inc(), a.inc(), a.get())
+print("b1:", b.inc(), b.get())
+print("a2:", a.get())
+print("fact:", a.fact(5))
+
+fn loadInst() {
+    import "./state.chpp" as inst
+    inst.inc()
+    return inst
+}
+let x = loadInst()
+let y = loadInst()
+print("x:", x.inc(), x.get())
+print("y:", y.inc(), y.get())
+print("x2:", x.get())
+
+import "./wrap.chpp" as w1
+import "./wrap.chpp" as w2
+w1.bump()
+w1.bump()
+w2.bump()
+print("wrap:", w1.snapshot(), w2.snapshot(), w1.nestedFact(4))

@@ -470,6 +470,12 @@ func TestAOTParityLocalModules(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_local_modules", "main.chpp"))
 }
 
+// TestAOTParityLocalModuleReimport 对比本地模块二次 import 的状态独立：
+// 顶层重复 import、函数内重复执行 import、嵌套模块模块实例互相独立；模块递归函数可用。
+func TestAOTParityLocalModuleReimport(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_module_reimport", "main.chpp"))
+}
+
 // TestAOTParityTopLetFnShadow 对比顶层 let 与顶层函数同名（共享 env 绑定、动态读值/调用、
 // 赋值类型约束与隐式转换、函数体内动态引用）以及普通 let 变量的赋值类型检查。
 func TestAOTParityTopLetFnShadow(t *testing.T) {

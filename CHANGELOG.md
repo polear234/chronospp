@@ -1,5 +1,20 @@
 # 更新日志
 
+## 未发布 —— AOT 第 44 轮：本地模块二次 import 状态独立 + AOT.md 限制说明清理
+
+- 本地模块/第三方包模块编译改为生成**模块工厂函数**（`aotModInitN()`）：
+  - 每次 import 调用都创建独立的 `aotEnv`、顶层变量与函数闭包，不再共用包级 Go 全局变量/模块函数闭包；
+  - 同一模块二次 import（顶层重复、函数/循环内重复执行 import）得到互相独立的状态；嵌套模块 import 互相独立；
+  - 模块顶层函数作为工厂函数体内的闭包生成，递归/前向引用语义按局部声明处理；
+- 新增 `examples/aot_module_reimport/`（`main.chpp` / `state.chpp` / `wrap.chpp`）与 `TestAOTParityLocalModuleReimport`；
+  原 `TestAOTParityLocalModules` / `TestAOTParityPackageModules` 保持通过
+- `docs/AOT.md` 清理过期限制说明：
+  - 删除“隐式返回值在控制结构末尾与解释器可能不同、建议显式 return”（已实现并由 `TestAOTParityImplicitReturns` 覆盖）；
+  - 修正 match 表达式分支、函数 else、`prints`/`start`/`close`、UI/FFI 方法等已支持特性的旧 ❌ 标注；
+  - “不支持（编译期报错）”改为“仍存在的限制/未覆盖项”（不全是编译期拒绝）；
+  - 运行时报错说明改为“主路径文案/行号/调用栈已对齐，边界差异见 AOT_PARITY 第 6 节”
+- `docs/AOT_PARITY.md`：本地模块行补充模块工厂/二次 import 状态独立与测试位置；§6 删除本地模块项（剩 2 项）；完成列表记录第 44 轮
+
 ## 未发布 —— AOT 第 43 轮：免预装 Go——受管 Go 工具链自动下载与缓存
 
 - `chpp aot` 不再要求用户预装 Go 工具链：

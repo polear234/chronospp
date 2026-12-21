@@ -31,18 +31,18 @@ Go 工具链查找顺序：
 | 变量 | `let` / `make` / `const`（const 只读，重新赋值报 `cannot reassign to constant`）、`let/make traveller ...` 时间旅行变量；支持类型标注（int/float/string/bool/array/dict/**big int/big float/any**，含隐式转换与零值声明 `make int x`） |
 | 宽松类型标注 | `let money x = 1` / `make custom v = 5`（白名单外类型名）：与解释器一致，未知类型不做校验（env.types 存类型名，赋值校验对未知类型放行），不报编译错误 |
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
-| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、`while/for ... else`；函数 `else` ❌ |
+| 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、`while/for ... else`；函数 `else` 已支持（见 AOT_PARITY 函数行） |
 | 异常 | **`try/catch/finally`、`throw`**：catch 变量是错误消息字符串；运行时错误（如除零、类型不匹配）也能被捕获；finally 总执行、其错误优先、finally 里的 `return` 被忽略；`break`/`continue`/`return` 穿过 try 时 finally 先执行 |
 | match 表达式分支逃逸 | 分支里的 `return`/`break`/`continue` 产出 `RETURN_VALUE`/`BREAK`/`CONTINUE` 值对象并立即结束分支（对齐解释器）；`return` 包装使函数隐式返回值在边界解一层 ReturnValue；显式 `return x` 的包装与边界解包互相抵消（调用者拿到 x 本身）；`break`/`continue` 在 match 内不打断外层循环（目标循环在 match 内时仍正常）；函数/闭包/方法体内的 return 不受影响。运行时类型 `*aotReturnValue`/`*aotBreakValue`/`*aotContinueValue` |
 | 数组二元运算 | `[a] + [b]` 拼接返回新数组（空数组、混合元素、链式、`+=` 复合赋值）；`==` 为身份比较（不深比较）；两操作数均为数组时 `!=`/`-`/`*`/`/`/`%`/`<`/`>`/`<=`/`>=` 报 `数组不支持 X 运算`；`HASH + HASH` 保持 `type mismatch: HASH + HASH` |
 | 错误堆栈 | 未捕获运行错误输出对齐解释器 `Error.Inspect`：`ERROR: msg (line N)`、从内到外的 `at fn() line 定义行`、CLI 尾行 `error: runtime error`；函数体起始行作帧行号；方法调用不压帧（与解释器一致）；`throw` 不补行号；语句级行号近似（多行表达式内部节点可能差行）；`start()` 任务错误对象仍只保留消息 |
-| 匹配 | **`match (v) { case x: { ... } default: { ... } }`**：按解释器的 `objectsEqual` 严格匹配（int 与 float 不相等）；可作语句或表达式；表达式形式里分支内的 `return`/`break`/`continue`/`let` 暂编译期拒绝（语句形式完整支持） |
+| 匹配 | **`match (v) { case x: { ... } default: { ... } }`**：按解释器的 `objectsEqual` 严格匹配（int 与 float 不相等）；可作语句或表达式；表达式形式分支内的 `return`/`break`/`continue`/`let` 均已支持（见 AOT_PARITY match 行） |
 | 切片 | `a[low:upper]`（数组/字符串，缺省边界、负索引、越界收敛）；切片赋值按解释器语义：`a[low:upper] = v` 按低界当普通下标赋值（上界忽略）、`a[:] = v` 报 `array index must be integer`；下标复合赋值 `a[0] += 5` / `h["k"] += 4` 支持（对象/下标各求值一次）） |
 | 函数 | 顶层/嵌套命名 `fn`、匿名函数 `fn(...) {...}`、闭包（词法捕获）、递归、函数值传递/调用（命名函数、匿名函数、内置函数值）、`fn f() {...} else {...}`；参数类型标注（`fn f(int a, string s)`：调用时隐式转换 + 类型检查，失败可被 catch，文案对齐 `checkFunctionArgs`）、返回类型标注 C 风格函数（`int add(int a, int b) { ... }`：所有 return 出口 `aotFuncResultCheck` 隐式转换 + 检查，`void` 不允许非 nil 返回值，`any` 跳过；含显式 return / try 内 return / 循环内 return / 末尾隐式返回值，文案对齐）、泛型函数 `fn id<T>(x)`（解释器忽略类型参数，AOT 同样忽略）、参数个数错误为运行时错误（参数先求值）；顶层函数重载（同名 `fn` 带类型标注的定义按签名登记、精确 > 可隐式转换 > 全 any > 普通绑定兜底；函数/闭包/方法/for/catch 内部环境走普通绑定，对齐解释器） |
 | 数组 | 字面量、下标读（支持负索引）、下标写、`push`、`len`、内置方法（length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse）、高阶方法 `map/filter/forEach/reduce/find`（方法形式与全局函数形式）；切片表达式已支持（见上） |
 | 字典 | 字面量、`make dict d = {}`、下标读写、`len`、`for k in d`（键）、`keys`/`values`、方法 `length/keys/values/has/remove/get`；键算法与解释器 HashKey 一致 |
-| 内置 | **全部全局内置（2026-12-19 补齐；含 `assert` / `assertEq` / `assertThrows`）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`withSnapshot`/`mark`/`restore`/`diff`/`Timeline`；`prints`/`start`/`close` ❌ |
-| 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等）、数组高阶方法、traveller 方法（`rollback/history/at/changes/step/reset`）、`Timeline.commit/undo`；UI/FFI 方法 ❌ |
+| 内置 | **全部全局内置（2026-12-19 补齐；含 `assert` / `assertEq` / `assertThrows`）**：`print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` `unique` `flatten` `zip` `enumerate` `sum` `product` `random` `sleep` `now` `elapsed` `input` `inputInt` `inputFloat`、`sort(arr)` 与 `sort(arr, cmp)`；全局 `map/filter/forEach/reduce/find`；`withSnapshot`/`mark`/`restore`/`diff`/`Timeline`；`prints`/`start`/`close` 已支持（并发语义见 AOT_PARITY start/close 行） |
+| 方法 | 字符串/数组/字典的内置方法（`s.upper()`、`arr.push(x)`、`d.has(k)` 等）、数组高阶方法、traveller 方法（`rollback/history/at/changes/step/reset`）、`Timeline.commit/undo`、用户类方法、UI 元素方法、FFI 方法（平台支持见模块行） |
 | 时间旅行 | `x.rollback()`（traveller 走自身历史，普通变量走环境历史）、`x.step/history/changes/current/value` 属性、`mark/restore/diff`、`withSnapshot(targets, callback)`、`Timeline(target)` |
 | 类 / 接口 | `class Name [extends Super] [implements I1, I2] { methods; props = expr }`（方法可写 `fn m(...)` 或 `m(...)`）、`interface Name { fn m(...) }`、`new C(args)` / `new C<T>(args)` / 直接 `C(args)` 构造、继承链方法查找与 `super.m(...)`/`super.prop`、`this`（含嵌套闭包捕获）、字段读写与复合赋值、绑定方法值 `obj.m`、未绑定 `C.m`、方法参数类型提示（隐式转换；实例调用不检查个数/类型，`C.m` 与 `new` 路径对齐解释器）、方法 `else` 分支、泛型类特化（类型实参替换参数类型提示，init 参数类型推断字段类型）、implements 检查、继承环检测；接口/类/实例/方法 `type()` 与 Inspect 对齐 |
 | 嵌套函数重载 | 函数/闭包/方法体内（含 if/while/try/block 内与 for 循环体每轮独立 env）带类型标注参数的命名函数注册进当前 env 的 overloads 表（同签名后者覆盖，普通绑定只在无绑定时写入）；同一 env 内调用按「精确 > 可隐式转换 > 全 any > 普通绑定」分派；语句形式（fn/C 风格）与表达式位置 `let f = fn pick(int a) {...}`（注册重载、返回新闭包）都支持 |
@@ -60,11 +60,11 @@ Go 工具链查找顺序：
 | 运算符重载 | 类方法 `fn operator+(other)` 等（`+ - * / % < <= > >=`）：左操作数为实例且方法存在时在二元运算兜底分支调用（this=左操作数、首参=右操作数、继承链查找、不检查参数个数/类型、不做参数隐式转换；实例方法返回类型标注不强制执行，对齐解释器）；`==`/`!=`/`&&`/`||` 不触发重载；`**` 方法名解析器不支持 |
 | 事务 | `transaction { ... }`：进入前记录当前 env 变量值快照（不含历史栈），体内抛错（`throw` / 运行时错误）时恢复快照并继续向上传播；`return`/`break`/`continue` 控制流穿透事务而不回滚（对齐 `evalTransactionStatement`） |
 | export 语句 | `export <表达式>`：求值结果成为语句结果/函数隐式返回值；`export fn f(...) {...}`：在当前 env 定义命名函数（typed 参数注册重载表、仅无绑定时写 store）；`export {a, b}` 名单仅返回 nil；函数体内 export 同样；本地模块文件见模块 import 行 |
-| 模块 import | **`import "json"` / `"crypto"` / `"math"` / `"fs"` / `"os"` / `"test"` / `"stream"` / `"requests"` / `"server"` / `"ui"` / `"process"`（Windows 与 Linux 实现）/ `"ffi"`（Windows 与 Linux/macOS（purego）实现；支持 `as` 别名）**：模块值 type=MODULE、`<module 名>`；成员调用与属性读取、常量（如 `math.PI`、`math.inf`）；`json.parse/stringify/pretty/valid`、`crypto.md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/hexEncode/hexDecode/randomBytes`、`math` 全套 + PI/E/inf、`fs` 全套、`os` 全套（含 `os.run`/`os.exec`）、`test.run/test.skip`（校验参数后跳过，AOT 产物不在 chpp test 上下文）、`stream`（`prints <<` / `cout <<` / `endl` / `flush` / `inputs >> 变量`：按变量类型约束读一行输入，int/float/bool/其余字符串，无类型 let 按初值推断）、`requests.get/post/put/delete/head/getJson/download/quote`（响应哈希 status/ok/text/url/headers，默认 UA `Chronospp/1.0`，30s 超时）、`server.get/post/put/delete/route/getx/postx/putx/deletex/routes/listen/serve`（`:param` 路由、请求上下文 method/path/query/headers/params/body、响应 hash {status,headers,body}、静态目录、请求串行执行；500 响应体对齐解释器 Error.Inspect（ERROR: msg (line N) + 调用栈帧））、`ui.reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html`（元素树、Seq 递增的 eN/cb_N ID、`el.update/set/id` 方法、完整 HTML 渲染；回调只登记 ID）；另支持本地 .chpp/.px 模块文件（相对/绝对/省略扩展名/index 目录、as 别名、嵌套 import 按本文件目录解析、编译期内联为包级声明+init 函数；模块对象 aotLocalModule 的成员访问/调用走模块 env 活绑定；缺失成员报 module NAME has no member: X；每次 import 调用 init 重置模块 env，但同一 (完整路径|import basename) 共用生成的 Go 变量/闭包；另支持 ~/.chronos/packages 第三方包：原路径/index.chpp/index.px/manifest.json 的 main、子路径 mypkg/sub） |
+| 模块 import | **`import "json"` / `"crypto"` / `"math"` / `"fs"` / `"os"` / `"test"` / `"stream"` / `"requests"` / `"server"` / `"ui"` / `"process"`（Windows 与 Linux 实现）/ `"ffi"`（Windows 与 Linux/macOS（purego）实现；支持 `as` 别名）**：模块值 type=MODULE、`<module 名>`；成员调用与属性读取、常量（如 `math.PI`、`math.inf`）；`json.parse/stringify/pretty/valid`、`crypto.md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/hexEncode/hexDecode/randomBytes`、`math` 全套 + PI/E/inf、`fs` 全套、`os` 全套（含 `os.run`/`os.exec`）、`test.run/test.skip`（校验参数后跳过，AOT 产物不在 chpp test 上下文）、`stream`（`prints <<` / `cout <<` / `endl` / `flush` / `inputs >> 变量`：按变量类型约束读一行输入，int/float/bool/其余字符串，无类型 let 按初值推断）、`requests.get/post/put/delete/head/getJson/download/quote`（响应哈希 status/ok/text/url/headers，默认 UA `Chronospp/1.0`，30s 超时）、`server.get/post/put/delete/route/getx/postx/putx/deletex/routes/listen/serve`（`:param` 路由、请求上下文 method/path/query/headers/params/body、响应 hash {status,headers,body}、静态目录、请求串行执行；500 响应体对齐解释器 Error.Inspect（ERROR: msg (line N) + 调用栈帧））、`ui.reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html`（元素树、Seq 递增的 eN/cb_N ID、`el.update/set/id` 方法、完整 HTML 渲染；回调只登记 ID）；另支持本地 .chpp/.px 模块文件（相对/绝对/省略扩展名/index 目录、as 别名、嵌套 import 按本文件目录解析、编译期生成模块工厂函数+init 函数；每次 import 调用工厂创建独立 env 与函数闭包，二次 import/函数内重复 import 状态独立；模块对象 aotLocalModule 的成员访问/调用走模块 env 活绑定；缺失成员报 module NAME has no member: X）；另支持 ~/.chronos/packages 第三方包：原路径/index.chpp/index.px/manifest.json 的 main、子路径 mypkg/sub） |
 | 字符串 | `+` 拼接、与数字的 `+` 自动转字符串、`*` 重复、比较、下标、`len` |
 | 遮蔽内置名 | 变量 / 函数参数 / 方法参数 / for 循环变量 / catch 变量可与内置函数或求值器特判名同名（如 `len` `str` `min` `max` `sort` `map` `filter` `forEach` `reduce` `find` `start` `close` `startTime` `mark` `restore` `diff` `withSnapshot` `Timeline` `input` 等）；标识符解析优先当前作用域变量（调用走 `aotCall`），被遮蔽的内置在其余位置仍可用 |
 
-**不支持**（编译期报错）：
+**仍存在的限制/未覆盖项**（不全是编译期拒绝）：
 
 - `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL（任务内错误对象传播语义已支持；解释器也仅在 sleep/while 等让出）
 - 非 Windows 平台 ffi 端到端测试仅在 Linux 运行（macOS 走同一 purego 路径，本机未验证）
@@ -104,9 +104,6 @@ Go 工具链查找顺序：
 
 ## 限制（v1 已知差异）
 
-- **隐式返回值**：解释器里函数返回「函数体最后一个表达式的值」（如 `fn f() { 42 }` 返回 42）。
-  AOT 里函数体最后一条语句如果是表达式语句，会返回它的值；但如果最后是 `while`/`if` 之类控制结构，
-  其隐式返回值与解释器可能存在差异，建议显式写 `return`。
 - `const` 只读在 AOT 里通过运行时 env 的 const 标记强制（`cannot reassign to constant: X`，可被 try/catch 捕获）；
   re-define 同一名字（let）按解释器语义保留常量标记。
 - 每个 Go 函数/闭包/for 循环体/catch 体在运行时创建对应的 `aotEnv`（`aotMainEnv` 为顶层 env）：
@@ -120,7 +117,7 @@ Go 工具链查找顺序：
   字典保存/恢复全部键值对（浅拷贝）。`withSnapshot` 回调无论正常返回还是抛错都恢复目标，返回值保留；
   回调 panic（aotThrown）在恢复后继续传播。
 - `Timeline(target)` 的 `commit()` 记录快照、`undo()` 恢复最近一次（同样遵循上述数组截断语义）。
-- 运行时报错信息和解释器不完全一致（AOT 是 `ERROR: ...` 后 exit 1）。
+- 运行时报错主路径的文案、行号与调用栈已对齐解释器（`TestAOTParityErrorStacks`）；多行表达式内部的语句级行号近似、方法调用不压帧、`throw` 不补行号等边界差异见 [AOT_PARITY.md](AOT_PARITY.md) 第 6 节。
 - 内存管理交给 Go。
 
 ## 生成代码长什么样

@@ -6,6 +6,38 @@
 
 ---
 
+## 2026-12-21（第四十六轮）AOT 本地模块二次 import 状态独立 + 清理 AOT.md 旧限制
+
+**做了什么**
+
+- `aot.go` 的本地模块/第三方包模块编译从“包级全局 env + 顶层函数 + init 重置”改为**模块工厂函数**：
+  - `genModuleFactory` 在工厂函数体内创建 `aotNewEnv()`，模块顶层声明、函数闭包和常量都在该函数体内生成；
+    每次 import 调用工厂都创建独立 env、顶层绑定与函数闭包，模块对象持有一个实例 env；
+  - 模块顶层命名函数作为闭包表达式语句生成（支持递归、参数类型重载注册与调用），不再写入包级全局函数/变量；
+  - `compileModule` 仍按 `完整路径|modName` 缓存工厂函数源码，但缓存的是工厂，不是模块实例；
+    同文件循环 import 仍由 `stack` 以完整路径检测并报 `circular import detected`；
+  - 函数内/循环内重复执行同一 `import` 语句、顶层重复 `import`、嵌套模块 import 均得到独立模块实例状态；
+- 新增 `examples/aot_module_reimport/`（`state.chpp`、`wrap.chpp`、`main.chpp`）覆盖顶层重复 import、函数内重复 import、
+  嵌套模块状态独立与模块递归函数；新增 `TestAOTParityLocalModuleReimport`；
+- `docs/AOT.md` 清理过期限制/矛盾标注：隐式返回值旧差异说明、match 表达式分支/函数 else/prints/start/close/UI/FFI 方法 ❌ 标注、
+  “不支持（编译期报错）”表述、运行时报错“不完全一致”表述；工具链说明见上一轮；
+- `docs/AOT_PARITY.md` 本地模块行改为独立 env+闭包工厂并附测试；§6 剩余项减为 2 项（start 阻塞内建 GIL、错误值二元算术）；
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` 通过；`go test ./...` 全绿（`ok chronospp 100.476s`）；
+  `GOOS=js GOARCH=wasm go build` 通过；`chpp version` = Chronospp 2.5.1
+- 定向测试：`TestAOTParityLocalModules`、`TestAOTParityPackageModules`、`TestAOTParityLocalModuleReimport` 全部 PASS
+- 新示例解释器 vs AOT 输出逐字节一致（`PARITY=True`）：`a`/`b` 独立状态、函数内重复 import 的 x/y 独立状态、
+  w1/w2 嵌套模块状态独立、模块递归 `fact(5)=120` 与 `nestedFact(4)=24`
+
+**下轮建议**
+
+- 用户已把每日自主主线改为**自研后端**（每日定时任务已更新为 `Chronospp 自研后端推进` / `Chronospp 每日推进自研后端`）；
+- AOT_PARITY 剩余 2 项（start() 阻塞内建让出 GIL、错误值二元算术）按需在自研后端工作前处理，当前 Go AOT 保持为回归 oracle。
+
+---
+
 ## 2026-12-21（第四十五轮）AOT 免预装 Go：受管 Go 工具链自动下载/缓存
 
 **做了什么**
