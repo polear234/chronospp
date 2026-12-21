@@ -2666,6 +2666,8 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "hexEncode", rt_crypto_hexencode);
         rt_module_export(exports, "hexDecode", rt_crypto_hexdecode);
         rt_module_export(exports, "randomBytes", rt_crypto_randombytes);
+    } else if (strcmp(name, "stream") == 0) {
+        rt_hash_set(exports, rt_cstr("__stream_loaded__"), rt_bool(1));
     } else {
         rt_errorf("unsupported builtin module: %s", name);
         return rt_nil();
@@ -4998,4 +5000,139 @@ static RtValue rt_crypto_randombytes(RtClosure *self, int argc, RtValue *argv) {
     RtValue res = rt_crypto_hex_str(buf, n);
     free(buf);
     return res;
+}
+
+/* ---- built-in stream module ---- */
+
+static int rt_is_stream_module(RtValue v) {
+    return v.tag == RT_MODULE && v.mod && v.mod->name && strcmp(v.mod->name, "stream") == 0;
+}
+
+static void rt_stream_require(int has_var, RtValue v, const char *op) {
+    if (!has_var || !rt_is_stream_module(v)) {
+        rt_errorf("%s 需要先导入 stream 模块，在文件开头写 import \"stream\"", op);
+    }
+}
+
+static char *rt_stream_read_line(size_t *out_len) {
+    size_t cap = 256, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    int ch;
+    while ((ch = fgetc(stdin)) != EOF) {
+        if (ch == '\n') break;
+        if (len + 1 >= cap) {
+            cap *= 2;
+            buf = (char *)realloc(buf, cap);
+            if (!buf) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+        }
+        buf[len++] = (char)ch;
+    }
+    while (len > 0 && (buf[len - 1] == '\r' || buf[len - 1] == '\n')) len--;
+    buf[len] = '\0';
+    *out_len = len;
+    return buf;
+}
+
+static char *rt_go_quote_alloc(const char *s, size_t len) {
+    char *out = NULL;
+    size_t olen = 0, ocap = 0;
+    rt_buf_add(&out, &olen, &ocap, "\"", 1);
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\\') rt_buf_add(&out, &olen, &ocap, "\\\\", 2);
+        else if (c == '"') rt_buf_add(&out, &olen, &ocap, "\\\"", 2);
+        else if (c == '\n') rt_buf_add(&out, &olen, &ocap, "\\n", 2);
+        else if (c == '\r') rt_buf_add(&out, &olen, &ocap, "\\r", 2);
+        else if (c == '\t') rt_buf_add(&out, &olen, &ocap, "\\t", 2);
+        else if (c == '\b') rt_buf_add(&out, &olen, &ocap, "\\b", 2);
+        else if (c == '\f') rt_buf_add(&out, &olen, &ocap, "\\f", 2);
+        else if (c < 0x20 || c == 0x7F) {
+            char tmp[8];
+            snprintf(tmp, sizeof(tmp), "\\x%02x", (unsigned int)c);
+            rt_buf_add(&out, &olen, &ocap, tmp, strlen(tmp));
+        } else {
+            char ch = (char)c;
+            rt_buf_add(&out, &olen, &ocap, &ch, 1);
+        }
+    }
+    rt_buf_add(&out, &olen, &ocap, "\"", 1);
+    rt_buf_add(&out, &olen, &ocap, "", 1);
+    return out;
+}
+
+static void rt_stream_trim(const char *s, size_t len, const char **out, size_t *out_len) {
+    size_t start = 0, end = len;
+    while (start < end && isspace((unsigned char)s[start])) start++;
+    while (end > start && isspace((unsigned char)s[end - 1])) end--;
+    *out = s + start;
+    *out_len = end - start;
+}
+
+static RtValue rt_stream_read_cell(RtCell *cell, int assign, const char *name, const char *decl_type) {
+    const char *type = decl_type;
+    char inferred[16];
+    inferred[0] = '\0';
+    if (!type || !type[0]) {
+        RtValue cur = cell ? rt_cell_get(cell) : rt_nil();
+        if (cur.tag == RT_INT) strcpy(inferred, "int");
+        else if (cur.tag == RT_FLOAT) strcpy(inferred, "float");
+        else if (cur.tag == RT_STRING) strcpy(inferred, "string");
+        else if (cur.tag == RT_BOOL) strcpy(inferred, "bool");
+        if (!inferred[0]) {
+            rt_errorf("inputs >> %s：变量 %s 没有类型，请先写成 let %s = 0 这样带初值", name, name, name);
+        }
+        type = inferred;
+    }
+    size_t raw_len = 0;
+    char *raw = rt_stream_read_line(&raw_len);
+    RtValue val = rt_nil();
+    if (strcmp(type, "int") == 0) {
+        const char *t = NULL;
+        size_t tlen = 0;
+        rt_stream_trim(raw, raw_len, &t, &tlen);
+        int64_t iv = 0;
+        if (tlen == 0 || !rt_parse_int64(t, tlen, &iv)) {
+            char *q = rt_go_quote_alloc(raw, raw_len);
+            rt_errorf("inputs >> %s：期望整数，收到 %s", name, q);
+        }
+        val = rt_int(iv);
+    } else if (strcmp(type, "float") == 0) {
+        const char *t = NULL;
+        size_t tlen = 0;
+        rt_stream_trim(raw, raw_len, &t, &tlen);
+        char *tmp = (char *)malloc(tlen + 1);
+        if (!tmp) exit(1);
+        if (tlen) memcpy(tmp, t, tlen);
+        tmp[tlen] = '\0';
+        errno = 0;
+        char *end = NULL;
+        double d = strtod(tmp, &end);
+        int ok = tlen > 0 && end == tmp + tlen && errno != ERANGE;
+        free(tmp);
+        if (!ok) {
+            char *q = rt_go_quote_alloc(raw, raw_len);
+            rt_errorf("inputs >> %s：期望小数，收到 %s", name, q);
+        }
+        val = rt_float(d);
+    } else if (strcmp(type, "bool") == 0) {
+        const char *t = NULL;
+        size_t tlen = 0;
+        rt_stream_trim(raw, raw_len, &t, &tlen);
+        int b = (tlen == 4 && memcmp(t, "true", 4) == 0) ||
+                (tlen == 1 && t[0] == '1') ||
+                (tlen == 3 && memcmp(t, "yes", 3) == 0);
+        val = rt_bool(b);
+    } else {
+        val = rt_strn(raw, raw_len);
+    }
+    free(raw);
+    if (assign && cell) rt_cell_set(cell, val);
+    return rt_nil();
 }

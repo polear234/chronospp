@@ -63,14 +63,14 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"implicit-var", "x = 1\n", "identifier not found"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
-		{"type-annotation", "let int x = 1\n", "类型标注"},
+		{"type-annotation", "let big int x = 1\n", "类型标注"},
 		{"typed-big-param", "fn f(big int a) { return a }\n", "大数类型"},
 		{"class-redeclare", "class A {}\nclass A {}\n", "重复声明"},
 		{"named-fn-expression", "let f = fn named(x) { return x }\n", "语句位置"},
 		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "match 分支内使用 return"},
 		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "match 分支内使用 break"},
 		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "match 分支内使用 continue"},
-		{"import-unsupported-module", "import \"stream\"\n", "暂不支持模块 import"},
+		{"import-unsupported-module", "import \"server\"\n", "暂不支持模块 import"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -362,6 +362,45 @@ print(c.md5("x"), crypto.sha256("y"))
 	}
 }
 
+func TestLowerStreamImportAndTypedLets(t *testing.T) {
+	src := `import "stream"
+let int a = 0
+let x = 1
+let arr = [1]
+prints << "hi" << 42 << endl
+inputs >> a
+try { inputs >> x } catch (e) { print(e) }
+try { inputs >> arr } catch (e) { print(e) }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	imp, ok := prog.Stmts[0].(*ExprStmt).X.(*Assign)
+	if !ok {
+		t.Fatalf("stream import not Assign")
+	}
+	bm, ok := imp.Value.(*BuiltinModuleExpr)
+	if !ok || bm.Name != "stream" {
+		t.Fatalf("stream import value = %#v", imp.Value)
+	}
+	aLet, ok := prog.Stmts[1].(*LetStmt)
+	if !ok || aLet.Var.InputType != "int" {
+		t.Fatalf("typed let metadata wrong: %#v", prog.Stmts[1])
+	}
+	if _, ok := aLet.Value.(*TypeCoerceExpr); !ok {
+		t.Fatalf("typed let value should be TypeCoerceExpr, got %T", aLet.Value)
+	}
+	xLet := prog.Stmts[2].(*LetStmt)
+	if xLet.Var.InputType != "int" || xLet.Var.InferInput {
+		t.Fatalf("inferred literal let metadata wrong: %#v", xLet.Var)
+	}
+	arrLet := prog.Stmts[3].(*LetStmt)
+	if arrLet.Var.InputType != "" || !arrLet.Var.InferInput {
+		t.Fatalf("array let should be runtime-inferred: %#v", arrLet.Var)
+	}
+}
+
 func TestLowerLocalModuleImportAndCache(t *testing.T) {
 	dir := t.TempDir()
 	modSrc := `let count = 0
@@ -587,7 +626,11 @@ func TestLowerHashLiteralAndEmptyDict(t *testing.T) {
 	if !ok {
 		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
 	}
-	eh, ok := e.Value.(*HashLit)
+	ev := e.Value
+	if tc, ok := ev.(*TypeCoerceExpr); ok {
+		ev = tc.Value
+	}
+	eh, ok := ev.(*HashLit)
 	if !ok || len(eh.Pairs) != 0 {
 		t.Fatalf("let dict e = {} should lower to empty HashLit, got %#v", e.Value)
 	}

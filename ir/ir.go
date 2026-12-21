@@ -48,14 +48,16 @@ func (t Type) IsNumeric() bool { return t == TypeInt || t == TypeFloat }
 // Var is a resolved variable slot. IDs are unique across the program; backends
 // map IDs to native names, so user-visible names never collide with C keywords.
 type Var struct {
-	ID       int
-	Name     string
-	Const    bool
-	Global   bool
-	Owner    string // enclosing function name; "" for top-level/main
-	EnvID    int    // runtime environment binding group (main/function/for-loop body)
-	TypeHint string // declared parameter type (empty = untyped)
-	Typ      Type
+	ID         int
+	Name       string
+	Const      bool
+	Global     bool
+	Owner      string // enclosing function name; "" for top-level/main
+	EnvID      int    // runtime environment binding group (main/function/for-loop body)
+	TypeHint   string // declared parameter type (empty = untyped)
+	InputType  string // explicit or statically inferred variable type for `inputs >>`
+	InferInput bool   // infer variable type from its runtime value for `inputs >>`
+	Typ        Type
 }
 
 // Program is a lowered Chronospp program.
@@ -468,6 +470,69 @@ type BuiltinModuleExpr struct {
 func (*BuiltinModuleExpr) exprNode()        {}
 func (e *BuiltinModuleExpr) Line() int      { return e.LineNo }
 func (e *BuiltinModuleExpr) ExprType() Type { return e.Typ }
+
+// TypeCoerceExpr performs the interpreter's typed-let initialization: coerce
+// the value to the declared type (int/float conversions), then check the type
+// and raise `type mismatch: declared T, got U` on failure.
+type TypeCoerceExpr struct {
+	Value    Expr
+	TypeName string
+	LineNo   int
+	Typ      Type
+}
+
+func (*TypeCoerceExpr) exprNode()        {}
+func (e *TypeCoerceExpr) Line() int      { return e.LineNo }
+func (e *TypeCoerceExpr) ExprType() Type { return e.Typ }
+
+const (
+	StreamPrintValue = iota
+	StreamPrintEndl
+	StreamPrintFlush
+	StreamPrintError
+)
+
+// StreamPrintExpr lowers `prints << value` / `cout << value` chains. StreamVar
+// is the variable named "stream" in scope (nil when absent); the runtime checks
+// that it holds a MODULE named "stream" before doing any work.
+type StreamPrintExpr struct {
+	Prefix    Expr
+	Value     Expr
+	Mode      int
+	ErrorMsg  string
+	StreamVar *Var
+	LineNo    int
+	Typ       Type
+}
+
+func (*StreamPrintExpr) exprNode()        {}
+func (e *StreamPrintExpr) Line() int      { return e.LineNo }
+func (e *StreamPrintExpr) ExprType() Type { return e.Typ }
+
+const (
+	StreamInputNormal = iota
+	StreamInputBadRight
+	StreamInputMissing
+	StreamInputNoType
+)
+
+// StreamInputExpr lowers `inputs >> ident`: the import's stream module is
+// checked first, then the input line is read and parsed according to the
+// variable's declared/inferred type and stored through its cell.
+type StreamInputExpr struct {
+	Var       *Var
+	Name      string
+	TypeName  string
+	Infer     bool
+	Mode      int
+	StreamVar *Var
+	LineNo    int
+	Typ       Type
+}
+
+func (*StreamInputExpr) exprNode()        {}
+func (e *StreamInputExpr) Line() int      { return e.LineNo }
+func (e *StreamInputExpr) ExprType() Type { return e.Typ }
 
 // ModuleLit evaluates a local module entry fresh on every execution, returning
 // a new module object bound to that instance's live root cells.

@@ -1,0 +1,37 @@
+// C 后端内置 stream 模块示例：未导入时的 prints << / inputs >> 错误、
+// import "stream" 后的 prints/cout 链式输出、endl/flush、值 Inspect 输出（无分隔/不换行）、
+// 模块 type/str/导出标记、错误左操作数与打字错误，以及类型化 let 的初值转换/检查。
+// 真实 stdin 读入由 TestCBackendStreamInput 覆盖（本示例不消费标准输入）。
+try { prints << "x" } catch (e) { print("noimp-print:", e) }
+try { inputs >> unknownBefore } catch (e) { print("noimp-input:", e) }
+
+import "stream"
+print("module", type(stream), str(stream), stream.__stream_loaded__, type(stream.__stream_loaded__))
+prints << "hello" << " " << 42 << endl
+cout << "via cout" << flush << "\n"
+prints << nil << true << [1, 2] << endl
+
+try { 1 << 2 } catch (e) { print("bad-left1:", e) }
+try { foo << 1 } catch (e) { print("bad-left2:", e) }
+try { inputs >> 5 } catch (e) { print("bad-right:", e) }
+try { inputs >> unknownVar } catch (e) { print("missing:", e) }
+
+let int n = "42"
+let float f = 3
+let bool bl = false
+let string s = "ok"
+let any a = 0
+let array ar = [1, 2]
+let dict d = {}
+print("typed", n, type(n), f, type(f), bl, s, type(s), type(a), type(ar), type(d), d)
+
+let x = 1
+let fl = 2.5
+let st = "init"
+let bl2 = true
+print("inferred-marks", type(x), type(fl), type(st), type(bl2))
+
+try { let int z1 = "abc" } catch (e) { print("coerce1:", e) }
+try { let bool z2 = 1 } catch (e) { print("coerce2:", e) }
+try { let array z3 = 1 } catch (e) { print("coerce3:", e) }
+print("end")

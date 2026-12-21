@@ -385,10 +385,10 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 			l.moduleCache[cacheKey] = entry
 		}
 		moduleValue = &ModuleLit{Entry: entry, LineNo: line, Typ: TypeDyn}
-	} else if baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" {
+	} else if baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" {
 		moduleValue = &BuiltinModuleExpr{Name: baseName, LineNo: line, Typ: TypeDyn}
 	} else {
-		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math/json/fs/os/crypto）", modPath)
+		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math/json/fs/os/crypto/stream）", modPath)
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {
@@ -568,7 +568,9 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 	if trav {
 		return nil, lowerErr(line, "C 后端首版暂不支持 traveller 变量: %s", name.Value)
 	}
-	if varType != "" && varType != "dict" {
+	switch varType {
+	case "", "int", "float", "bool", "string", "any", "array", "dict":
+	default:
 		return nil, lowerErr(line, "C 后端首版暂不支持类型标注: %s %s", varType, name.Value)
 	}
 	if value == nil {
@@ -584,11 +586,39 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 	}
 	v := l.newVar(name.Value, isConst, global, owner, TypeDyn)
 	l.scope.vars[name.Value] = v
+	if varType != "" {
+		v.InputType = varType
+	} else if inferred := inferStaticType(value); inferred != "" {
+		v.InputType = inferred
+	} else {
+		v.InferInput = true
+	}
 	x, err := l.lowerExpr(value)
 	if err != nil {
 		return nil, err
 	}
+	if varType != "" && varType != "any" {
+		x = &TypeCoerceExpr{Value: x, TypeName: varType, LineNo: line, Typ: TypeDyn}
+	}
 	return &LetStmt{Var: v, Value: x, LineNo: line}, nil
+}
+
+func inferStaticType(e ast.Expression) string {
+	switch x := e.(type) {
+	case *ast.IntegerLiteral:
+		return "int"
+	case *ast.FloatLiteral:
+		return "float"
+	case *ast.StringLiteral:
+		return "string"
+	case *ast.BooleanLiteral:
+		return "bool"
+	case *ast.PrefixExpression:
+		if x.Operator == "-" || x.Operator == "+" {
+			return inferStaticType(x.Right)
+		}
+	}
+	return ""
 }
 
 func (l *lowerer) lowerBlockSameScope(block *ast.BlockStatement) ([]Stmt, error) {
@@ -605,6 +635,77 @@ func (l *lowerer) lowerBlockSameScope(block *ast.BlockStatement) ([]Stmt, error)
 			out = append(out, s)
 		}
 	}
+	return out, nil
+}
+
+func (l *lowerer) lowerStreamExpr(x *ast.InfixExpression, line int) (Expr, error) {
+	streamVar := l.scope.lookup("stream")
+	if x.Operator == ">>" {
+		in := &StreamInputExpr{StreamVar: streamVar, LineNo: line, Typ: TypeDyn}
+		id, ok := x.Right.(*ast.Identifier)
+		if !ok {
+			in.Mode = StreamInputBadRight
+			return in, nil
+		}
+		in.Name = id.Value
+		v := l.scope.lookup(id.Value)
+		if v == nil {
+			if _, isFn := l.funcs[id.Value]; isFn {
+				in.Mode = StreamInputNoType
+			} else {
+				in.Mode = StreamInputMissing
+			}
+			return in, nil
+		}
+		in.Var = v
+		if v.InputType != "" {
+			in.TypeName = v.InputType
+			in.Mode = StreamInputNormal
+			return in, nil
+		}
+		if v.InferInput {
+			in.Infer = true
+			in.Mode = StreamInputNormal
+			return in, nil
+		}
+		in.Mode = StreamInputNoType
+		return in, nil
+	}
+
+	out := &StreamPrintExpr{StreamVar: streamVar, LineNo: line, Typ: TypeDyn}
+	if id, ok := x.Left.(*ast.Identifier); ok {
+		if id.Value != "prints" && id.Value != "cout" {
+			out.Mode = StreamPrintError
+			out.ErrorMsg = fmt.Sprintf("数据流输出请用 prints << 值，收到 %s <<", id.Value)
+			return out, nil
+		}
+	} else if inner, ok := x.Left.(*ast.InfixExpression); ok && inner.Operator == "<<" {
+		prefix, err := l.lowerStreamExpr(inner, lineOfExpr(inner))
+		if err != nil {
+			return nil, err
+		}
+		out.Prefix = prefix
+	} else {
+		out.Mode = StreamPrintError
+		out.ErrorMsg = "数据流输出要写成 prints << 值"
+		return out, nil
+	}
+	if id, ok := x.Right.(*ast.Identifier); ok {
+		if id.Value == "endl" {
+			out.Mode = StreamPrintEndl
+			return out, nil
+		}
+		if id.Value == "flush" {
+			out.Mode = StreamPrintFlush
+			return out, nil
+		}
+	}
+	val, err := l.lowerExpr(x.Right)
+	if err != nil {
+		return nil, err
+	}
+	out.Value = val
+	out.Mode = StreamPrintValue
 	return out, nil
 }
 
@@ -834,6 +935,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Unary{Op: x.Operator, X: right, LineNo: line, Typ: typ}, nil
 	case *ast.InfixExpression:
+		if x.Operator == "<<" || x.Operator == ">>" {
+			return l.lowerStreamExpr(x, line)
+		}
 		switch x.Operator {
 		case "+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "&&", "||", "and", "or":
 		default:

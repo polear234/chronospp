@@ -731,6 +731,12 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.matchExpr(x)
 	case *ir.BuiltinModuleExpr:
 		return fmt.Sprintf("rt_builtin_module(%s)", cQuoteBytes(x.Name))
+	case *ir.TypeCoerceExpr:
+		return g.typeCoerceExpr(x)
+	case *ir.StreamPrintExpr:
+		return g.streamPrintExpr(x)
+	case *ir.StreamInputExpr:
+		return g.streamInputExpr(x)
 	case *ir.ModuleLit:
 		return fmt.Sprintf("rt_call(%s, 0, NULL)", g.closureExpr(x.Entry))
 	case *ir.ModuleCreateExpr:
@@ -917,6 +923,78 @@ func (g *cgen) moduleCreateExpr(x *ir.ModuleCreateExpr) string {
 		fmt.Fprintf(&b, "rt_module_bind_cell(%s, %s, %s); ", t, cQuoteBytes(e.Name), cVar(e.Var))
 	}
 	fmt.Fprintf(&b, "%s; })", t)
+	return b.String()
+}
+
+func (g *cgen) typeCoerceExpr(x *ir.TypeCoerceExpr) string {
+	tmp := g.newTmp("cv")
+	var b strings.Builder
+	fmt.Fprintf(&b, "({ RtValue %s = rt_coerce_type(%s, %s); if (!rt_type_ok(%s, %s)) rt_errorf(\"type mismatch: declared %%s, got %%s\", %s, rt_typename(%s)); %s; })",
+		tmp, g.expr(x.Value), cQuoteBytes(x.TypeName),
+		cQuoteBytes(x.TypeName), tmp, cQuoteBytes(x.TypeName), tmp, tmp)
+	return b.String()
+}
+
+func (g *cgen) streamPrintExpr(x *ir.StreamPrintExpr) string {
+	st := g.newTmp("st")
+	has := 0
+	var b strings.Builder
+	if x.StreamVar != nil {
+		has = 1
+		fmt.Fprintf(&b, "({ RtValue %s = rt_cell_get(%s); ", st, cVar(x.StreamVar))
+	} else {
+		fmt.Fprintf(&b, "({ RtValue %s = rt_nil(); ", st)
+	}
+	fmt.Fprintf(&b, "rt_stream_require(%d, %s, %s); ", has, st, cQuoteBytes("prints <<"))
+	if x.Mode == ir.StreamPrintError {
+		fmt.Fprintf(&b, "rt_errorf(\"%%s\", %s); rt_nil(); })", cQuoteBytes(x.ErrorMsg))
+		return b.String()
+	}
+	if x.Prefix != nil {
+		fmt.Fprintf(&b, "(void)(%s); ", g.expr(x.Prefix))
+	}
+	switch x.Mode {
+	case ir.StreamPrintEndl:
+		b.WriteString("fputc('\\n', stdout); rt_nil(); })")
+	case ir.StreamPrintFlush:
+		b.WriteString("fflush(stdout); rt_nil(); })")
+	default:
+		fmt.Fprintf(&b, "rt_fprint_val(stdout, %s); rt_nil(); })", g.expr(x.Value))
+	}
+	return b.String()
+}
+
+func (g *cgen) streamInputExpr(x *ir.StreamInputExpr) string {
+	st := g.newTmp("st")
+	has := 0
+	var b strings.Builder
+	if x.StreamVar != nil {
+		has = 1
+		fmt.Fprintf(&b, "({ RtValue %s = rt_cell_get(%s); ", st, cVar(x.StreamVar))
+	} else {
+		fmt.Fprintf(&b, "({ RtValue %s = rt_nil(); ", st)
+	}
+	fmt.Fprintf(&b, "rt_stream_require(%d, %s, %s); ", has, st, cQuoteBytes("inputs >>"))
+	q := cQuoteBytes(x.Name)
+	switch x.Mode {
+	case ir.StreamInputBadRight:
+		b.WriteString("rt_errorf(\"inputs >> 右边要写变量名，不能是表达式\"); rt_nil(); })")
+	case ir.StreamInputMissing:
+		fmt.Fprintf(&b, "rt_errorf(\"inputs >> %%s：变量还没声明，请先写 let %%s = 0\", %s, %s); rt_nil(); })", q, q)
+	case ir.StreamInputNoType:
+		fmt.Fprintf(&b, "rt_errorf(\"inputs >> %%s：变量 %%s 没有类型，请先写成 let %%s = 0 这样带初值\", %s, %s, %s); rt_nil(); })", q, q, q)
+	default:
+		typeArg := "NULL"
+		if !x.Infer {
+			typeArg = cQuoteBytes(x.TypeName)
+		}
+		assign := 1
+		if x.Var != nil && x.Var.Const {
+			assign = 0
+		}
+		cell := cVar(x.Var)
+		fmt.Fprintf(&b, "rt_stream_read_cell(%s, %d, %s, %s); rt_nil(); })", cell, assign, q, typeArg)
+	}
 	return b.String()
 }
 

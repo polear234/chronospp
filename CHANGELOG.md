@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 22 轮：stream 模块与变量类型标注
+
+- IR：`lowerImport` 允许内置 `stream`；新增 `TypeCoerceExpr`（typed let 初值转换/检查）、`StreamPrintExpr`/
+  `StreamInputExpr`（运行时检查名为 stream 的 MODULE，错误文案/读取顺序对齐解释器）；`Var` 新增
+  `InputType` 与 `InferInput` 元数据；`lowerLet` 支持带初值的 `let int/float/bool/string/any/array/dict` 类型标注，
+  未标注 let 按字面量初值推断类型元数据，其他初值运行时推断；`<<`/`>>` 不再按位运算处理，统一按 stream 语义 lowering
+- C 运行时：`rt_builtin_module("stream")` 返回 MODULE stream 并导出 `__stream_loaded__`；新增 `rt_is_stream_module`/
+  `rt_stream_require`（打印/输入未导入错误）；`rt_stream_read_line` 从 stdin 读行并 TrimRight CR/LF；
+  `rt_stream_read_cell` 支持 int/float/bool/default 类型解析、运行时值类型推断、错误 `%q` 引号格式、
+  未声明/无类型/错误变量名/错误右操作数消息；`rt_coerce_type` + `rt_type_ok` 用于 typed let 初值转换/检查
+- C 后端：生成 `StreamPrintExpr`（链式前缀求值、endl/flush、`rt_fprint_val` 不换行输出）、`StreamInputExpr`、
+  `TypeCoerceExpr`（`type mismatch: declared T, got U`），并确保 stream/输入变量被闭包正确捕获
+- 示例/测试：新增 `examples/cbe/stream_module.chpp`、`TestCBackendStreamModuleExample`、`TestCBackendStreamInput`
+  （stdin 行对比 helper）、`TestLowerStreamImportAndTypedLets`；`import-unsupported-module` 改为 server，
+  type-annotation 拒绝用例改为仍未支持的 big int；StreamInput 测试覆盖 AOT 同款显式/推断类型脚本、解析错误、
+  未导入、数组无类型、float 解析错误等；解释器与 C 后端输出逐字节一致
+- 已知限制：变量类型标注仅支持带初值的简单类型，`make` 无初值声明仍拒绝；流输入的变量前向/模块顶层导入顺序
+  仍受静态解析限制；const 变量 inputs 只消费不更新；其他内置模块 test/server/requests/process/ffi/ui 未实现
+- 文档：`docs/BACKEND.md` 更新到第 22 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 21 轮：内置 crypto 模块
 
 - IR：`lowerImport` 允许内置 `crypto`（本地 crypto.chpp 仍优先），内置模块列表更新为 math/json/fs/os/crypto；

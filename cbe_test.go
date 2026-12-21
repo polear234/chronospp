@@ -45,6 +45,50 @@ func cbeCompareScript(t *testing.T, srcPath string) {
 	}
 }
 
+func cbeCompareScriptInput(t *testing.T, srcPath string, lines []string) {
+	t.Helper()
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	if _, err := cbackend.FindCompiler(""); err != nil {
+		t.Skipf("找不到 C 编译器，跳过 C 后端端到端测试: %v", err)
+	}
+	idx := 0
+	interpreter.SetInput(func(prompt string) string {
+		if idx >= len(lines) {
+			return ""
+		}
+		v := lines[idx]
+		idx++
+		return v
+	})
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	interpreter.SetInput(nil)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v\nout=%s", err, interpOut.String())
+	}
+	dir := t.TempDir()
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	outPath := filepath.Join(dir, "cbe_out"+suffix)
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdCBE failed code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	cmd := exec.Command(outPath)
+	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run C backend binary: %v\n%s", err, out)
+	}
+	if string(out) != interpOut.String() {
+		t.Errorf("C backend output differs from interpreter:\n--- interp ---\n%s\n--- cbe ---\n%s", interpOut.String(), string(out))
+	}
+}
+
 func TestCBackendBasicExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "basic.chpp"))
 }
@@ -123,6 +167,78 @@ func TestCBackendOsModuleExample(t *testing.T) {
 
 func TestCBackendCryptoModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "crypto_module.chpp"))
+}
+
+func TestCBackendStreamModuleExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "stream_module.chpp"))
+}
+
+func TestCBackendStreamInput(t *testing.T) {
+	writeScript := func(src string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "stream_probe.chpp")
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	mainScript := `import "stream"
+let int a = 0
+let float f = 0.0
+let bool b = false
+let string s = ""
+let any u = 0
+inputs >> a
+inputs >> f
+inputs >> b
+inputs >> s
+inputs >> u
+print(a, f, b, "[" + s + "]", type(u), u)
+let int n2 = 0
+try { inputs >> n2 } catch (e) { print("parse err:", e) }
+inputs >> n2
+print(n2)
+try { inputs >> 5 } catch (e) { print("bad right:", e) }
+let x = 1
+try { inputs >> x } catch (e) { print("untyped:", e) }
+print("x =", x, type(x))
+let fl = 2.5
+inputs >> fl
+print("fl =", fl, type(fl))
+let st = "init"
+inputs >> st
+print("st =", st)
+let bl = true
+inputs >> bl
+print("bl =", bl)
+try { inputs >> unknownVar } catch (e) { print("missing:", e) }
+fn rd() {
+    let int z = 0
+    inputs >> z
+    return z * 2
+}
+print(rd())
+let int w = 0
+inputs >> w
+print("w=", w)
+`
+	lines := []string{" 42 ", "3.5", "yes", " hi there ", "xyz", "abc", "7", "5", "6.25", "hello", "1", "9", " 11 "}
+	cbeCompareScriptInput(t, writeScript(mainScript), lines)
+	cbeCompareScriptInput(t, writeScript(`let int a = 0
+try { inputs >> a } catch (e) { print("noimp:", e) }
+let x = 0
+try { inputs >> x } catch (e) { print("noimp inferred:", e) }
+`), nil)
+	cbeCompareScriptInput(t, writeScript(`import "stream"
+let arr = [1, 2]
+try { inputs >> arr } catch (e) { print("untyped:", e) }
+`), nil)
+	cbeCompareScriptInput(t, writeScript(`import "stream"
+let float g = 0.0
+try { inputs >> g } catch (e) { print("float err:", e) }
+inputs >> g
+print("g =", g, type(g))
+`), []string{"bad", "2.5"})
 }
 
 func TestCBackendLocalModulesExample(t *testing.T) {

@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 21 轮）
+## 当前状态（第 22 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 21 轮）
+## 当前支持的子集（第 22 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -63,10 +63,11 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 模块（fs） | 内置 `import "fs"` / `as 别名`；`read(path)`（返回字符串，保留字节）、`write(path, content)`（覆盖写，返回字节数）、`append(path, content)`（追加，返回字节数）、`exists(path)`、`isDir(path)`、`size(path)`、`list(dir)`（排序后的名称数组，不含 `.`/`..`）、`mkdir(path)`（递归创建）、`remove(path, recursive?)`（递归用 `true`，`RemoveAll` 语义）、`rename(old, new)`、`join(...parts)`、`base(path)`、`dir(path)`、`ext(path)`、`abs(path)`；参数个数/类型错误文案、文件操作错误前缀（`fs.X 失败: ...`）、Unicode 文本内容、空目录/嵌套目录/缺失路径语义对齐解释器；路径规则按 Windows/POSIX 平台分隔符对齐 Go `filepath` |
 | 模块（os） | 内置 `import "os"` / `as 别名`；`readFile`/`writeFile`/`appendFile`（Inspect 参数转换，`writeFile`/`appendFile` 自动建父目录并返回 nil）、`readBinary`（字节转 0-255 整数数组）、`writeBinary`（整数数组按低 8 位回绕，返回字节数并自动建父目录；非数组/非整数元素报错文案对齐）、`exists`、`remove`（文件或空目录）、`mkdir`（递归）、`listDir`（默认 `.`，排序名称数组）、`join`/`abs`/`basename`/`dirname`（Inspect 转字符串 + Go filepath 语义）、`getenv`/`setenv`（缺失变量返回空串）、`cwd`/`chdir`；参数不足错误文案、文件操作错误前缀 `os.X:` 对齐解释器；`os.run`/`os.exec` 仅导出 BUILTIN 桩，调用时明确报“尚未实现” |
 | 模块（crypto） | 内置 `import "crypto"` / `as 别名`；`md5`/`sha1`/`sha256`/`sha512`（字符串字节 → 小写十六进制）、`hmacSha256(data, key)`（长密钥先哈希、十六进制）、`base64Encode`/`base64Decode`（标准字母表、`=` padding、解码忽略 CR/LF、常见错误 `illegal base64 data at input byte N`）、`hexEncode`/`hexDecode`（小写编码、大小写解码、奇数长度/非法字节错误文案对齐）、`randomBytes(n)`（1..65536，返回 2n 位十六进制；POSIX 用 /dev/urandom，Windows 回退时间种子 PRNG）；纯 C 实现标准 MD5/SHA-1/SHA-256/SHA-512/HMAC，多块/填充边界与 Go 结果一致；参数个数/类型错误文案对齐（`需要 1 个字符串参数`/`参数必须是字符串`/hmac 专用提示） |
+| 模块（stream） | 内置 `import "stream"`；模块 type/str、导出 `__stream_loaded__ = true`；`prints <<` / `cout <<` 链式输出（左结合，逐值 `Inspect()` 不换行不加分隔）、右侧 `endl` 输出换行、`flush` 刷新 stdout（不把它们当变量求值）；`inputs >> 变量` 按行从 stdin 读取（ReadInput 语义：去掉行尾 `\r\n`，字符串保留其它空白/空格）：显式 `int/float/bool/string/any/array/dict` 或未标注 let 按初值推断 int/float/string/bool；int/float 按 TrimSpace 后解析，失败报 `inputs >> NAME：期望整数，收到 "原始行"` / `期望小数，收到 "原始行"`（先消费该行）；bool 仅 `true/1/yes` 为真，其它为假；default/any 直接按原行字符串存入；未导入（错误提示先给出 import 写法）、右侧非变量、未声明变量、无类型变量（数组/哈希/函数/参数或无类型元数据）分别对齐解释器错误文案；运行时仅把名为 `stream` 的 MODULE 视为已导入（别名不算） |
 | 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获） |
 | 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析 |
-| 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致） |
+| 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致）；**带初始值的 `let int/float/bool/string/any/array/dict` 变量类型标注**：初值按 Go 规则转换（字符串数字→int/float、float→int、int→float），不匹配报 `type mismatch: declared T, got U`；无标注 let 的字面量初值推断类型元数据（供 `inputs >>`），其他初值运行时按值推断；未标注变量其余行为仍动态 |
 | 类 | `class Name { field = expr; fn method(...) {...} }` 声明（顶层或函数/闭包内局部类）；属性默认值在类声明时求值、实例构造时浅拷贝（与解释器一致，数组/字典默认值跨实例共享）；`new C(args)` 与 `C(args)` 构造（调用/继承 `init`，参数按解释器语义缺省 nil/多余忽略）；`this` 字段读写、属性访问/动态新增字段、属性复合赋值；实例方法与字段函数调用；方法绑定 `let f = obj.method`（`type` 为 `METHOD`、打印 `<method name>`、调用允许缺省/多余参数）；类成员访问 `C.method`（未绑定 `FUNCTION`）；`type`/`str` 输出 `CLASS`/`INSTANCE` 与 `<class Name>`/`<instance of Name>`；方法体内闭包按引用捕获 `this` |
 | 继承 | `class B extends A`；方法/`init` 沿父类链查找；`super.method(...)` 与 `super.method` 绑定到当前实例（从当前方法所属类的父类开始查找）；`super.property` 读取直接父类声明的默认属性；多级继承与嵌套闭包中的 `super`；父子类字段默认值语义、继承方法绑定、`super` 错误文案对齐解释器（父类字段默认值不自动复制到子类实例、类成员访问只查自身） |
 | 接口 | `interface Name { fn method(params)... }` 声明（顶层或函数/闭包内局部）；`class C implements I, J` 在类声明时按名称校验：接口对象存在、类型为接口、类（含继承链）具备接口要求的全部方法名；接口对象 `type`/`str` 为 `INTERFACE`/`<interface Name>`；错误文案对齐解释器（接口不存在/不是接口/缺少方法，均可被 try/catch 捕获）；与解释器一致不校验方法参数签名 |
@@ -81,9 +82,9 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 命名函数作为表达式值（如 `let f = fn named() {...}`）、内置函数值（如 `let f = print`）、
 全局形式 `map(arr, fn)`、函数 `else` 分支、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
-其他内置模块（`stream`/`test`/`server`/`requests`/`process`/`ffi`/`ui`；
-当前内置 `math`/`json`/`fs`/`os`/`crypto` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、`transaction`、traveller/时间旅行、
-`start()`/`close()` 并发、变量类型标注（除 `let dict`）、运算符重载、隐式创建变量、
+其他内置模块（`test`/`server`/`requests`/`process`/`ffi`/`ui`；
+当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、`transaction`、traveller/时间旅行、
+`start()`/`close()` 并发、无初始值的类型化声明（`make int x`）、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
 ### 已知限制（首版）
@@ -136,13 +137,23 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   边界与 UTF-8 字符串、HMAC 空密钥/长密钥（>64）均与 Go 结果一致；base64/hex 与 Go 标准库常见有效/错误输入一致
   （base64 错误位置覆盖截断、非法字符、错误 padding）；已知差异：randomBytes 在 Windows 使用时间种子 rand()
   而非密码学安全随机源（POSIX 读 /dev/urandom），随机值本身不可比较；极端畸形 base64 的错误位置文本可能有细节差异
+- stream 模块：`prints/cout <<` 链、`endl`/`flush`、`inputs >>` 显式类型（int/float/bool/string/any/array/dict）与
+  未标注 let 的初值推断类型（int/float/string/bool；数组/哈希/函数/参数/未声明等错误）已与解释器逐行对齐；
+  stdin 按行读取并去行尾 CR/LF，错误处理在读取/解析顺序上对齐（无类型/未声明/未导入不消费输入行，int/float 解析失败
+  先消费行再报错）；运行时导入检测要求当前作用域可见名为 `stream` 的 MODULE（别名导入不算，与解释器 streamImported 一致）；
+  已知限制：函数/模块内 `stream` 变量在流表达式之后才导入的极少数前向可见性依赖 CBE 静态解析；`const` 变量的
+  `inputs >>` 只消费输入不更新（与解释器忽略 env.Set 错误一致）；读入为阻塞式 stdin，无输入时 EOF 得到空行；
+  流表达式中的嵌套错误依赖运行时抛出/捕获
 - 类暂不支持方法 `else`、`struct`；类名在同一作用域重复声明会编译期拒绝；
   `this`/`super` 在方法外是运行期可捕获错误；类只能出现在声明语句位置；`super` 属性赋值编译期拒绝；
   父类字段默认值不复制到子类实例；`super.property` 只读直接父类声明的默认属性；`C.member` 只查自身成员（与解释器一致）
 - 接口目前仅在类声明时按名称校验（与解释器一致）：不检查方法参数个数/类型，不支持接口继承、运行时接口类型标注或鸭子类型；
   接口对象不可调用、不可访问属性；重复声明接口在编译期拒绝
 - 类型标注限制：`big int`/`big big int`/`long`/`long long`/`big float`/`long double` 与指针类型标注编译期明确拒绝；
-  变量类型标注除 `let dict` 外仍不支持；泛型函数仅忽略类型参数（不等同于泛型特化）；泛型类由 `new` 特化，
+  变量类型标注仅支持带初值的 `let int/float/bool/string/any/array/dict`（无初始值的 `make int x` 仍拒绝）；
+  不带标注的 let 用字面量初值静态推断流输入类型，其它初值使用运行时推断（少数复合表达式初值在被重新赋值为不同类型
+  后再 `inputs >>` 的极端情形可能不同）；普通 `=` 赋值仍不执行类型检查（与解释器一致）；
+  泛型函数仅忽略类型参数（不等同于泛型特化）；泛型类由 `new` 特化，
   不支持泛型接口/泛型方法独立类型参数/类型别名；字段类型约束只按自身 `init` 参数名启发式推断（与解释器一致）
 - 字典遍历顺序：解释器的 Go map 顺序本身不确定；C 后端按插入顺序遍历/打印。依赖顺序的脚本两边都不可移植
   （`==` 对字典/数组按对象身份比较，与解释器 objectsEqual 一致）
@@ -165,12 +176,13 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module 解释器 vs C 后端输出对比；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module 解释器 vs C 后端输出对比；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
   未捕获 throw（finally 后终止、退出码非零）；match 表达式（惰性条件、严格类型比较、嵌套、捕获、分支内循环/异常、
   分支内局部函数）；match 分支逃逸控制流的编译期拒绝；编译器选择（优先系统编译器，回退 TinyCC 时验证解压）
-（crypto_module 示例覆盖：四种哈希空串/UTF-8/多块、HMAC 空/普通/长密钥、base64 padding/换行/二进制往返、
+（stream_module 示例覆盖：未导入 prints/inputs 错误、prints/cout 链、endl/flush、值 Inspect 输出、错误左操作数/
+bad-right/缺失变量、typed let 转换与初值类型检查；crypto_module 示例覆盖：四种哈希空串/UTF-8/多块、HMAC 空/普通/长密钥、base64 padding/换行/二进制往返、
 hex 大小写与错误、参数/限制错误文案、随机长度/type；os_module 示例覆盖：环境变量 setenv/getenv、cwd/chdir、自动建父目录的 writeFile/appendFile、Inspect 参数、
 readBinary/writeBinary 回绕与错误、exists/remove/mkdir/listDir、join/abs/basename/dirname、参数与文件错误前缀、
 run/exec 类型桩；fs_module 示例覆盖：读写/追加、Unicode 内容、递归 mkdir、排序 list、rename、非递归/递归 remove、路径函数、

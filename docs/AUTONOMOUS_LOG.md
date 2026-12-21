@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-22（第六十八轮）自研后端第 22 轮：stream 模块与变量类型标注
+
+**做了什么**
+
+- `ir/`：允许内置 stream import；新增 TypeCoerceExpr/StreamPrintExpr/StreamInputExpr；
+  Var 新增 InputType/InferInput；lowerLet 支持带初值 int/float/bool/string/any/array/dict 类型标注及初值转换/检查，
+  未标注 let 的字面量初值静态推断流输入类型；`<<`/`>>` 全部按 stream 语义 lowering；
+- `cbackend/runtime_c.txt`：stream 模块导出、运行时导入检测、自 stdin 读行/去 CRLF、int/float/bool/default 类型解析、
+  运行时值类型推断、Go %q 风格错误引号；未导入/错误左操作数/错误右操作数/未声明/无类型等错误可由 try/catch 捕获；
+  typed let 初值转换与 `type mismatch: declared T, got U`；
+- C 后端：StreamPrint/StreamInput/TypeCoerce 代码生成，print 使用 rt_fprint_val 不换行、endl/flush、
+  stream 与输入变量捕获；
+- 示例/测试：新增 `examples/cbe/stream_module.chpp`、`TestCBackendStreamModuleExample`、
+  `TestCBackendStreamInput`（同 stdin 行对比 4 个脚本）、`TestLowerStreamImportAndTypedLets`；
+  探针与测试覆盖 prints/cout 链、endl/flush、未导入错误、显式/推断类型、解析错误、函数内输入、数组无类型、
+  float 错误、typed let 转换/类型错误；解释器与 C 后端输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- 仅带初值的简单变量类型标注；无初值 make 声明、big/指针类型仍拒绝。
+- 流输入的变量前向可见性受静态解析限制；const 变量 inputs 只消费输入不更新；stdin 为阻塞读取。
+- 其他内置模块（test/server/requests/process/ffi/ui）仍未实现。
+
+**下轮建议**
+
+- 实现 `test` 模块（断言/测试集合统计）或 `server`/`requests` 的网络常用子集，随后 process/ffi/ui。
+
+---
+
 ## 2026-12-22（第六十七轮）自研后端第 21 轮：内置 crypto 模块
 
 **做了什么**

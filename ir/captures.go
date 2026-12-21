@@ -165,6 +165,25 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		}
 	case *BuiltinModuleExpr:
 		// No variable references; the value is created by the runtime.
+	case *TypeCoerceExpr:
+		walkExprRefs(x.Value, refs)
+	case *StreamPrintExpr:
+		if x.StreamVar != nil {
+			refs[x.StreamVar] = true
+		}
+		if x.Prefix != nil {
+			walkExprRefs(x.Prefix, refs)
+		}
+		if x.Value != nil {
+			walkExprRefs(x.Value, refs)
+		}
+	case *StreamInputExpr:
+		if x.StreamVar != nil {
+			refs[x.StreamVar] = true
+		}
+		if x.Var != nil {
+			refs[x.Var] = true
+		}
 	case *ModuleLit:
 		// The module entry is isolated; it captures no variables from the
 		// importing environment.
