@@ -3,6 +3,7 @@ package ir
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"chronospp/ast"
 )
@@ -166,24 +167,21 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 	if _, dup := l.funcs[fl.Name]; dup {
 		return lowerErr(line, "C 后端首版暂不支持函数重载/重定义: %s", fl.Name)
 	}
-	if fl.ReturnType != "" {
-		return lowerErr(line, "C 后端首版暂不支持函数返回类型标注: %s", fl.Name)
-	}
-	if len(fl.TypeParams) > 0 {
-		return lowerErr(line, "C 后端首版暂不支持泛型函数: %s", fl.Name)
+	if err := validateTypeHint(fl.ReturnType, line); err != nil {
+		return err
 	}
 	if fl.Alternative != nil {
 		return lowerErr(line, "C 后端首版暂不支持函数 else 分支: %s", fl.Name)
 	}
-	fn := &Function{Name: fl.Name, Line: line}
+	fn := &Function{Name: fl.Name, Line: line, ReturnType: fl.ReturnType}
 	fn.EnvID = l.newEnvID()
 	seen := map[string]bool{}
 	for _, p := range fl.Parameters {
 		if p == nil || p.Value == "" {
 			return lowerErr(line, "C 后端首版暂不支持空参数名")
 		}
-		if p.TypeHint != "" {
-			return lowerErr(lineOfExpr(p), "C 后端首版暂不支持参数类型标注: %s", p.Value)
+		if err := validateTypeHint(p.TypeHint, lineOfExpr(p)); err != nil {
+			return err
 		}
 		if seen[p.Value] {
 			return lowerErr(lineOfExpr(p), "C 后端首版暂不支持同名参数: %s", p.Value)
@@ -191,6 +189,7 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, fl.Name, TypeDyn)
 		pv.EnvID = fn.EnvID
+		pv.TypeHint = p.TypeHint
 		fn.Params = append(fn.Params, pv)
 	}
 	l.funcs[fl.Name] = fn
@@ -579,9 +578,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				if l.inTop && !l.definedFuncs[name] {
 					return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前调用: %s", name)
 				}
-				if len(args) != len(fn.Params) {
-					return nil, lowerErr(line, "C 后端首版编译期参数个数检查失败: %s 期望 %d 个参数, 收到 %d", name, len(fn.Params), len(args))
-				}
 				return &Call{Name: name, Fn: fn, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			if name == "range" {
@@ -842,11 +838,8 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	if x.Name != "" {
 		return nil, lowerErr(line, "C 后端首版仅支持顶层函数声明，不支持嵌套命名函数: %s", x.Name)
 	}
-	if x.ReturnType != "" {
-		return nil, lowerErr(line, "C 后端首版暂不支持匿名函数返回类型标注")
-	}
-	if len(x.TypeParams) > 0 {
-		return nil, lowerErr(line, "C 后端首版暂不支持泛型匿名函数")
+	if err := validateTypeHint(x.ReturnType, line); err != nil {
+		return nil, err
 	}
 	if x.Alternative != nil {
 		return nil, lowerErr(line, "C 后端首版暂不支持函数 else 分支")
@@ -855,6 +848,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	name := fmt.Sprintf("$anon%d", l.anonSeq)
 	lit := &FunctionLit{Name: name, LineNo: line}
 	lit.EnvID = l.newEnvID()
+	lit.ReturnType = x.ReturnType
 
 	oldFn := l.curFn
 	oldTop := l.inTop
@@ -879,14 +873,15 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 		if p == nil || p.Value == "" {
 			return nil, lowerErr(line, "C 后端首版暂不支持空参数名")
 		}
-		if p.TypeHint != "" {
-			return nil, lowerErr(lineOfExpr(p), "C 后端首版暂不支持参数类型标注: %s", p.Value)
+		if err := validateTypeHint(p.TypeHint, lineOfExpr(p)); err != nil {
+			return nil, err
 		}
 		if seen[p.Value] {
 			return nil, lowerErr(lineOfExpr(p), "C 后端首版暂不支持同名参数: %s", p.Value)
 		}
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, name, TypeDyn)
+		pv.TypeHint = p.TypeHint
 		lit.Params = append(lit.Params, pv)
 		l.scope.vars[p.Value] = pv
 	}
@@ -1013,11 +1008,8 @@ func (l *lowerer) lowerInterfaceDecl(il *ast.InterfaceLiteral) (Stmt, error) {
 
 func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*FunctionLit, error) {
 	line := lineOfExpr(x)
-	if x.ReturnType != "" {
-		return nil, lowerErr(line, "C 后端暂不支持方法返回类型标注: %s", methodName)
-	}
-	if len(x.TypeParams) > 0 {
-		return nil, lowerErr(line, "C 后端暂不支持泛型方法: %s", methodName)
+	if err := validateTypeHint(x.ReturnType, line); err != nil {
+		return nil, err
 	}
 	if x.Alternative != nil {
 		return nil, lowerErr(line, "C 后端暂不支持方法 else 分支: %s", methodName)
@@ -1026,6 +1018,7 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	name := fmt.Sprintf("$method%d", l.anonSeq)
 	lit := &FunctionLit{Name: name, LineNo: line}
 	lit.EnvID = l.newEnvID()
+	lit.ReturnType = x.ReturnType
 
 	oldFn := l.curFn
 	oldTop := l.inTop
@@ -1061,14 +1054,15 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 		if p == nil || p.Value == "" {
 			return nil, lowerErr(line, "C 后端暂不支持空参数名")
 		}
-		if p.TypeHint != "" {
-			return nil, lowerErr(lineOfExpr(p), "C 后端暂不支持方法参数类型标注: %s", p.Value)
+		if err := validateTypeHint(p.TypeHint, lineOfExpr(p)); err != nil {
+			return nil, err
 		}
 		if seen[p.Value] {
 			return nil, lowerErr(lineOfExpr(p), "C 后端暂不支持同名参数: %s", p.Value)
 		}
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, name, TypeDyn)
+		pv.TypeHint = p.TypeHint
 		lit.Params = append(lit.Params, pv)
 		l.scope.vars[p.Value] = pv
 	}
@@ -1189,6 +1183,20 @@ func binaryType(op string, l, r Type) Type {
 
 func lowerErr(line int, format string, args ...any) error {
 	return &LowerError{Line: line, Msg: fmt.Sprintf(format, args...)}
+}
+
+func validateTypeHint(hint string, line int) error {
+	if hint == "" {
+		return nil
+	}
+	switch hint {
+	case "big int", "big big int", "long", "long long", "big float", "long double":
+		return lowerErr(line, "C 后端暂不支持大数类型标注: %s", hint)
+	}
+	if strings.Contains(hint, "*") {
+		return lowerErr(line, "C 后端暂不支持指针类型标注: %s", hint)
+	}
+	return nil
 }
 
 func lineOfStmt(st ast.Statement) int {

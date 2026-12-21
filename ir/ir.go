@@ -48,13 +48,14 @@ func (t Type) IsNumeric() bool { return t == TypeInt || t == TypeFloat }
 // Var is a resolved variable slot. IDs are unique across the program; backends
 // map IDs to native names, so user-visible names never collide with C keywords.
 type Var struct {
-	ID     int
-	Name   string
-	Const  bool
-	Global bool
-	Owner  string // enclosing function name; "" for top-level/main
-	EnvID  int    // runtime environment binding group (main/function/for-loop body)
-	Typ    Type
+	ID       int
+	Name     string
+	Const    bool
+	Global   bool
+	Owner    string // enclosing function name; "" for top-level/main
+	EnvID    int    // runtime environment binding group (main/function/for-loop body)
+	TypeHint string // declared parameter type (empty = untyped)
+	Typ      Type
 }
 
 // Program is a lowered Chronospp program.
@@ -68,11 +69,12 @@ type Program struct {
 // Function is a top-level function definition (function values/closures are not
 // represented yet; they will extend the IR in later milestones).
 type Function struct {
-	Name   string
-	Params []*Var
-	Body   []Stmt
-	Line   int
-	EnvID  int
+	Name       string
+	Params     []*Var
+	Body       []Stmt
+	Line       int
+	EnvID      int
+	ReturnType string
 }
 
 type Stmt interface {
@@ -287,14 +289,15 @@ func (e *Call) ExprType() Type { return e.Typ }
 // (including variables of enclosing function literals) accessed by the body,
 // determined after lowering and propagated to enclosing literals.
 type FunctionLit struct {
-	Name     string
-	Params   []*Var
-	Body     []Stmt
-	Captures []*Var
-	LineNo   int
-	EnvID    int
-	ThisVar  *Var
-	SuperVar *Var
+	Name       string
+	Params     []*Var
+	Body       []Stmt
+	Captures   []*Var
+	LineNo     int
+	EnvID      int
+	ThisVar    *Var
+	SuperVar   *Var
+	ReturnType string
 }
 
 func (*FunctionLit) exprNode()      {}

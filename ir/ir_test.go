@@ -62,7 +62,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let int x = 1\n", "类型标注"},
-		{"typed-param", "fn f(int a) { return a }\n", "参数类型标注"},
+		{"typed-big-param", "fn f(big int a) { return a }\n", "大数类型"},
 		{"class-generic", "class Box<T> {}\n", "泛型类"},
 	}
 	for _, tt := range cases {
@@ -418,5 +418,61 @@ func TestLowerInterfaceAndImplements(t *testing.T) {
 	dl, ok := prog.Stmts[2].(*LetStmt).Value.(*ClassLit)
 	if !ok || len(dl.Interfaces) != 1 || dl.Interfaces[0].Name != "Missing" || dl.Interfaces[0].Value != nil {
 		t.Fatalf("D class should keep unresolved interface ref for runtime error: %#v", dl)
+	}
+}
+
+func TestLowerTypedFunctionsAndMethods(t *testing.T) {
+	src := "fn add(int a, int b) { return a + b }\n" +
+		"let f = fn(string s) { return s }\n" +
+		"int typed(int x) { return x + 1 }\n" +
+		"fn gen<T>(x) { return x }\n" +
+		"class T {\n" +
+		"    fn get(int x) { return x }\n" +
+		"    int val() { return 5 }\n" +
+		"}\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	fns := map[string]*Function{}
+	for _, fn := range prog.Funcs {
+		fns[fn.Name] = fn
+	}
+	if fn := fns["add"]; fn == nil || len(fn.Params) != 2 || fn.Params[0].TypeHint != "int" || fn.Params[1].TypeHint != "int" {
+		t.Fatalf("add metadata missing: %#v", fns["add"])
+	}
+	if fn := fns["typed"]; fn == nil || fn.ReturnType != "int" || len(fn.Params) != 1 || fn.Params[0].TypeHint != "int" {
+		t.Fatalf("typed metadata missing: %#v", fns["typed"])
+	}
+	if fn := fns["gen"]; fn == nil {
+		t.Fatal("generic function with untyped params should lower (type params ignored)")
+	}
+	litFound := false
+	for _, lit := range prog.Lits {
+		if lit.ThisVar == nil && len(lit.Params) == 1 && lit.Params[0].Name == "s" {
+			litFound = true
+			if lit.Params[0].TypeHint != "string" {
+				t.Fatalf("closure param type hint = %q, want string", lit.Params[0].TypeHint)
+			}
+		}
+	}
+	if !litFound {
+		t.Fatal("typed closure literal not found")
+	}
+	let, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not class T LetStmt: %T", prog.Stmts[1])
+	}
+	cls, ok := let.Value.(*ClassLit)
+	if !ok {
+		t.Fatalf("class T value not ClassLit: %#v", let.Value)
+	}
+	for _, m := range cls.Methods {
+		if m.Name == "get" && (len(m.Lit.Params) != 1 || m.Lit.Params[0].TypeHint != "int") {
+			t.Fatalf("method get metadata missing: %#v", m.Lit)
+		}
+		if m.Name == "val" && m.Lit.ReturnType != "int" {
+			t.Fatalf("method val return type = %q, want int", m.Lit.ReturnType)
+		}
 	}
 }

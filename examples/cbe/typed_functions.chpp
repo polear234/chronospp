@@ -1,0 +1,89 @@
+// C 后端函数参数/返回类型标注示例：int/float/string/bool/any/void、隐式转换与检查、
+// C 风格返回类型函数、泛型函数（忽略类型参数）、闭包/方法/构造参数、严格与绑定调用差异。
+fn add(int a, int b) { return a + b }
+print(add(2, 3), add(1.9, "4"), add(" 3 ", "4"))
+try { print(add("x", 1)) } catch (e) { print("typed err:", e) }
+try { print(add(1)) } catch (e) { print("arity:", e) }
+let typed = fn(string s) { return "[" + s + "]" }
+print(typed("ok"))
+try { typed(5) } catch (e) { print("closure typed err:", e) }
+fn id<T>(x) { return x }
+fn swap<A, B>(a, b) { return [b, a] }
+fn choose<T>(a, b) { return a }
+print(id(5), id("s"), swap(1, "two"), choose(3, 4), choose("x", "y"))
+
+int add2(int a, int b) { return a + b }
+float half(float x) { return x / 2 }
+string greet(string name) { return "hi " + name }
+void noop() { print("noop") }
+void bad() { return 5 }
+any whatever() { return 3.5 }
+int implicit_ret() { 1 + 2 }
+print(add2(2, 3), add2(2.9, 0.5), half(5), greet("Bob"), noop())
+print(whatever(), type(whatever()))
+try { print(add2(1.5, 0.5)) } catch (e) { print("add err:", e) }
+try { bad() } catch (e) { print("void err:", e) }
+print(implicit_ret())
+try { print(greet(12)) } catch (e) { print("greet err:", e) }
+int wrong() { return "abc" }
+try { print(wrong()) } catch (e) { print("wrong err:", e) }
+int early(int x) {
+    if x < 0 { return -1 }
+    while true { return x * 2 }
+    return 0
+}
+print(early(5), early(-3))
+float retFloat(int x) { return x }
+print(retFloat(3), type(retFloat(3)))
+int tryret(int x) {
+    try {
+        if x == 0 { return 10 }
+        if x == 1 { throw "err" }
+    } catch (e) {
+        return 20
+    } finally {
+        x = x + 1
+    }
+    return 30
+}
+print(tryret(0), tryret(1), tryret(2))
+
+class T {
+    fn add(int a, int b) { return a + b }
+    fn tostr(string v) { return "v=" + v }
+    int getstr() { return "7" }
+}
+let t = new T()
+print(t.add(2, 3), t.tostr("hi"))
+print(t.add(1.9, "4"))
+try { print(T.add("x", 2)) } catch (e) { print("unbound:", e) }
+let m = t.add
+print(m(1.9, "4"))
+print(t.getstr(), type(t.getstr()), T.getstr())
+
+class InitT {
+    n = 0
+    fn init(int v) { this.n = v }
+}
+let it = new InitT("42")
+print(it.n, type(it.n))
+let it2 = new InitT("x")
+print(it2.n, type(it2.n))
+
+class BoxF {
+    fn init() { this.f = fn(int x) { return x + 1 } }
+}
+let bf = new BoxF()
+print(bf.f("9"), bf.f("bad"))
+let pf = bf.f
+print(pf("9"))
+try { pf("bad") } catch (e) { print("pf err:", e) }
+let arr = ["1", "2"]
+print(arr.map(fn(int x) { return x + 1 }))
+try { [1, "bad"].map(fn(int x) { return x + 1 }) } catch (e) { print("map err:", e) }
+let typedAdd = fn(int a, int b) { return a + b }
+print(typedAdd(2, "3"))
+try { typedAdd("x", 3) } catch (e) { print("ta err:", e) }
+fn callTyped(f, a, b) { return f(a, b) }
+print(callTyped(typedAdd, 4, "5"))
+try { callTyped(typedAdd, "x", 5) } catch (e) { print("callTyped err:", e) }

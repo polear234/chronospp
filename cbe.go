@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 11 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 12 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 Windows 版 chpp 内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/），
 无需另行安装 C 编译器；Linux/macOS 使用 PATH 中的 tcc 或 gcc/clang。都不需要 Go 工具链。
@@ -37,16 +37,18 @@ try/catch/finally/throw（catch 绑定错误消息字符串，运行时错误可
 class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成员访问、局部类及闭包捕获 this）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
 interface 声明与 implements 校验（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
+函数/闭包/方法参数与返回类型标注（int/float/string/bool/array/dict/any/void、隐式转换/严格检查、
+绑定方法与 init 的转换语义与解释器一致；泛型函数类型参数忽略；C 风格返回类型函数）、
 字符串/数组内置方法（length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join，
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
 print/println/str/string/int/float/bool/type/len/abs/min/max。
-暂不支持：切片赋值/泛型类/带类型标注的方法/方法 else/struct/super 属性赋值/接口继承/嵌套命名函数/内置函数值/
-全局形式 map(arr,fn)/sort(arr,fn)/模块 import/时间旅行/并发/类型标注等；
+暂不支持：切片赋值/泛型类/方法 else/struct/super 属性赋值/接口继承/嵌套命名函数/内置函数值/
+全局形式 map(arr,fn)/sort(arr,fn)/模块 import/时间旅行/并发/变量类型标注（除 let dict）/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 闭包只能捕获字面量之前已声明的外层局部变量（前向引用/互递归闭包暂不支持）；
 异常输出无调用栈帧（运行时错误带行号，显式 throw 不带行号，未捕获退出码 1）；
-类暂不支持泛型/方法类型标注；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
+类暂不支持泛型类；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明编译期拒绝；
 父类字段默认值不复制到子类实例，super.property 只读直接父类默认属性（与解释器一致）。
 不支持的构造会在编译期报错并带行号，不会静默降级。

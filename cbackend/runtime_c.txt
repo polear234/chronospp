@@ -72,6 +72,9 @@ struct RtClosure {
     int is_bound;        // bound instance method (permissive args, METHOD type)
     RtValue receiver;
     RtClass *def_class;  // defining class for method closures (super lookup)
+    const char **param_types;
+    const char **param_names;
+    const char *return_type;
 };
 
 typedef struct {
@@ -240,7 +243,8 @@ static RtValue rt_cell_set(RtCell *c, RtValue v) {
 }
 
 static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *argv), int arity,
-                              int cap_count, RtCell **caps, const char *name, const char *display) {
+                              int cap_count, RtCell **caps, const char *name, const char *display,
+                              const char **param_types, const char **param_names, const char *return_type) {
     RtValue v = rt_nil();
     v.tag = RT_FUNCTION;
     RtClosure *cl = (RtClosure *)malloc(sizeof(RtClosure));
@@ -265,6 +269,9 @@ static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *
     cl->is_bound = 0;
     cl->receiver = rt_nil();
     cl->def_class = NULL;
+    cl->param_types = param_types;
+    cl->param_names = param_names;
+    cl->return_type = return_type;
     v.cl = cl;
     return v;
 }
@@ -287,6 +294,8 @@ static RtValue rt_bind_method(RtValue fnv, RtValue receiver) {
 }
 
 static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv);
+static RtValue rt_coerce_type(RtValue v, const char *typ);
+static int rt_type_ok(const char *typ, RtValue v);
 
 static RtValue rt_call(RtValue callee, int argc, RtValue *argv) {
     if (callee.tag == RT_CLASS) return rt_construct_instance(callee, argc, argv);
@@ -295,15 +304,73 @@ static RtValue rt_call(RtValue callee, int argc, RtValue *argv) {
         return rt_nil();
     }
     RtClosure *cl = callee.cl;
-    if (!cl->is_bound && argc != cl->arity) {
-        if (cl->name && cl->name[0]) {
-            rt_errorf("%s 需要 %d 个参数，收到 %d 个", cl->name, cl->arity, argc);
-        } else {
-            rt_errorf("匿名函数 需要 %d 个参数，收到 %d 个", cl->arity, argc);
+    const char *fname = (cl->name && cl->name[0]) ? cl->name : "匿名函数";
+    RtValue *call_argv = argv;
+    RtValue *tmp_args = NULL;
+    int call_argc = argc;
+    if (cl->is_bound) {
+        call_argc = cl->arity;
+        if (call_argc > 0) {
+            tmp_args = (RtValue *)malloc((size_t)call_argc * sizeof(RtValue));
+            if (!tmp_args) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            for (int i = 0; i < call_argc; i++) {
+                RtValue v = i < argc ? argv[i] : rt_nil();
+                if (cl->param_types && cl->param_types[i] && v.tag != RT_NIL) {
+                    v = rt_coerce_type(v, cl->param_types[i]);
+                }
+                tmp_args[i] = v;
+            }
+            call_argv = tmp_args;
         }
-        return rt_nil();
+    } else {
+        if (argc != cl->arity) {
+            rt_errorf("%s 需要 %d 个参数，收到 %d 个", fname, cl->arity, argc);
+            return rt_nil();
+        }
+        if (cl->param_types && cl->arity > 0) {
+            tmp_args = (RtValue *)malloc((size_t)cl->arity * sizeof(RtValue));
+            if (!tmp_args) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            for (int i = 0; i < cl->arity; i++) {
+                RtValue v = argv[i];
+                const char *pt = cl->param_types[i];
+                if (pt && v.tag != RT_NIL) {
+                    RtValue cv = rt_coerce_type(v, pt);
+                    if (!rt_type_ok(pt, cv)) {
+                        const char *pname = (cl->param_names && cl->param_names[i]) ? cl->param_names[i] : "";
+                        rt_errorf("%s 的第 %d 个参数 %s 声明为 %s，收到 %s", fname, i + 1, pname, pt, rt_typename(v));
+                        return rt_nil();
+                    }
+                    v = cv;
+                }
+                tmp_args[i] = v;
+            }
+            call_argv = tmp_args;
+        }
     }
-    return cl->fn(cl, argc, argv);
+    RtValue result = cl->fn(cl, call_argc, call_argv);
+    if (tmp_args) free(tmp_args);
+    if (!cl->is_bound && cl->return_type && cl->return_type[0]) {
+        if (strcmp(cl->return_type, "void") == 0) {
+            if (result.tag != RT_NIL) {
+                rt_errorf("%s 声明为 void，不应有返回值", fname);
+                return rt_nil();
+            }
+        } else if (strcmp(cl->return_type, "any") != 0) {
+            RtValue checked = rt_coerce_type(result, cl->return_type);
+            if (!rt_type_ok(cl->return_type, checked)) {
+                rt_errorf("%s 声明返回 %s，实际返回 %s", fname, cl->return_type, rt_typename(result));
+                return rt_nil();
+            }
+            result = checked;
+        }
+    }
+    return result;
 }
 
 static RtValue rt_new_class(const char *name) {
@@ -1502,6 +1569,81 @@ static RtValue rt_str_trim(RtValue s) {
     return rt_strn(s.s + start, end - start);
 }
 
+static int rt_type_ok(const char *typ, RtValue v) {
+    if (!typ || !typ[0] || strcmp(typ, "any") == 0) return 1;
+    if (strcmp(typ, "int") == 0) return v.tag == RT_INT;
+    if (strcmp(typ, "float") == 0) return v.tag == RT_FLOAT || v.tag == RT_INT;
+    if (strcmp(typ, "string") == 0) return v.tag == RT_STRING;
+    if (strcmp(typ, "bool") == 0) return v.tag == RT_BOOL;
+    if (strcmp(typ, "array") == 0) return v.tag == RT_ARRAY;
+    if (strcmp(typ, "dict") == 0) return v.tag == RT_HASH;
+    // 自定义类名、泛型参数 T 等未知类型：对齐 checkVarType 默认不校验。
+    return 1;
+}
+
+static int rt_parse_int64(const char *s, size_t len, int64_t *out) {
+    size_t i = 0;
+    int neg = 0;
+    if (i < len && (s[i] == '+' || s[i] == '-')) {
+        neg = (s[i] == '-');
+        i++;
+    }
+    if (i >= len) return 0;
+    uint64_t acc = 0;
+    uint64_t limit = neg ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
+    for (; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < '0' || c > '9') return 0;
+        uint64_t digit = (uint64_t)(c - '0');
+        if (acc > (limit - digit) / 10u) return 0;
+        acc = acc * 10u + digit;
+    }
+    if (neg) {
+        *out = (int64_t)(0u - acc);
+    } else {
+        *out = (int64_t)acc;
+    }
+    return 1;
+}
+
+static RtValue rt_coerce_type(RtValue v, const char *typ) {
+    if (!typ || !typ[0]) return v;
+    if (strcmp(typ, "int") == 0) {
+        if (v.tag == RT_STRING) {
+            RtValue t = rt_str_trim(v);
+            if (t.len == 0) return v;
+            int64_t iv = 0;
+            if (rt_parse_int64(t.s, t.len, &iv)) return rt_int(iv);
+        } else if (v.tag == RT_FLOAT) {
+            return rt_int((int64_t)v.f);
+        }
+        return v;
+    }
+    if (strcmp(typ, "float") == 0) {
+        if (v.tag == RT_STRING) {
+            RtValue t = rt_str_trim(v);
+            if (t.len == 0) return v;
+            char *buf = (char *)malloc(t.len + 1);
+            if (!buf) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            memcpy(buf, t.s, t.len);
+            buf[t.len] = '\0';
+            errno = 0;
+            char *end = NULL;
+            double fv = strtod(buf, &end);
+            int ok = (end == buf + t.len) && (errno != ERANGE);
+            free(buf);
+            if (ok) return rt_float(fv);
+        } else if (v.tag == RT_INT) {
+            return rt_float((double)v.i);
+        }
+        return v;
+    }
+    return v;
+}
+
 static RtValue rt_str_reverse(RtValue s) {
     char *out = (char *)malloc(s.len + 1);
     if (!out) {
@@ -1849,6 +1991,11 @@ static RtValue rt_arr_reduce_method(RtValue a, int argc, RtValue *argv) {
 }
 
 static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv) {
+    if (obj.tag == RT_CLASS) {
+        RtValue m = rt_class_find_method(obj, name);
+        if (m.tag == RT_FUNCTION) return rt_call(m, argc, argv);
+        rt_errorf("method not found: %s", name);
+    }
     if (obj.tag == RT_INSTANCE) {
         RtValue cv = rt_nil();
         cv.tag = RT_CLASS;

@@ -43,6 +43,12 @@ func Generate(p *ir.Program) (string, error) {
 		}
 	}
 	for _, fn := range p.Funcs {
+		g.emitParamMeta(g.fnNames[fn], fn.Params)
+	}
+	for _, lit := range p.Lits {
+		g.emitParamMeta(g.litNames[lit], lit.Params)
+	}
+	for _, fn := range p.Funcs {
 		g.w("%s;", g.fnSig(fn))
 	}
 	for _, fn := range p.Funcs {
@@ -111,6 +117,47 @@ func fnDisplay(name string, params []*ir.Var) string {
 		names = append(names, p.Name)
 	}
 	return "fn " + name + "(" + strings.Join(names, ", ") + ") {...}"
+}
+
+func hasTypedParams(params []*ir.Var) bool {
+	for _, p := range params {
+		if p.TypeHint != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *cgen) emitParamMeta(base string, params []*ir.Var) {
+	if !hasTypedParams(params) {
+		return
+	}
+	types := make([]string, 0, len(params))
+	names := make([]string, 0, len(params))
+	for _, p := range params {
+		if p.TypeHint == "" {
+			types = append(types, "NULL")
+		} else {
+			types = append(types, cQuoteBytes(p.TypeHint))
+		}
+		names = append(names, cQuoteBytes(p.Name))
+	}
+	g.w("static const char *%s_ptypes[] = {%s};", base, strings.Join(types, ", "))
+	g.w("static const char *%s_pnames[] = {%s};", base, strings.Join(names, ", "))
+}
+
+func (g *cgen) paramMetaArgs(base string, params []*ir.Var) (string, string) {
+	if !hasTypedParams(params) {
+		return "NULL", "NULL"
+	}
+	return base + "_ptypes", base + "_pnames"
+}
+
+func retMetaArg(ret string) string {
+	if ret == "" {
+		return "NULL"
+	}
+	return cQuoteBytes(ret)
 }
 
 func (g *cgen) w(format string, args ...any) {
@@ -240,8 +287,10 @@ func (g *cgen) emitMain() {
 		}
 	}
 	for _, fn := range g.p.Funcs {
-		g.w("%s = rt_closure_new(%s, %d, 0, NULL, %s, %s);",
-			g.fnValName(fn), g.wrapName(fn), len(fn.Params), cQuoteBytes(fn.Name), cQuoteBytes(fnDisplay(fn.Name, fn.Params)))
+		pt, pn := g.paramMetaArgs(g.fnNames[fn], fn.Params)
+		g.w("%s = rt_closure_new(%s, %d, 0, NULL, %s, %s, %s, %s, %s);",
+			g.fnValName(fn), g.wrapName(fn), len(fn.Params), cQuoteBytes(fn.Name), cQuoteBytes(fnDisplay(fn.Name, fn.Params)),
+			pt, pn, retMetaArg(fn.ReturnType))
 	}
 	g.emitStmts(g.p.Stmts)
 	g.w("return 0;")
@@ -788,17 +837,19 @@ func (g *cgen) closureExprNamed(lit *ir.FunctionLit, methodName string) string {
 	if methodName != "" {
 		nameArg = cQuoteBytes(methodName)
 	}
+	pt, pn := g.paramMetaArgs(g.litNames[lit], lit.Params)
+	retArg := retMetaArg(lit.ReturnType)
 	if len(lit.Captures) == 0 {
-		return fmt.Sprintf("rt_closure_new(%s, %d, 0, NULL, %s, %s)",
-			g.litNames[lit], len(lit.Params), nameArg, cQuoteBytes(display))
+		return fmt.Sprintf("rt_closure_new(%s, %d, 0, NULL, %s, %s, %s, %s, %s)",
+			g.litNames[lit], len(lit.Params), nameArg, cQuoteBytes(display), pt, pn, retArg)
 	}
 	caps := make([]string, 0, len(lit.Captures))
 	for _, v := range lit.Captures {
 		caps = append(caps, cVar(v))
 	}
 	arr := g.newTmp("caps")
-	return fmt.Sprintf("({ RtCell *%s[%d] = {%s}; rt_closure_new(%s, %d, %d, %s, %s, %s); })",
-		arr, len(caps), strings.Join(caps, ", "), g.litNames[lit], len(lit.Params), len(caps), arr, nameArg, cQuoteBytes(display))
+	return fmt.Sprintf("({ RtCell *%s[%d] = {%s}; rt_closure_new(%s, %d, %d, %s, %s, %s, %s, %s, %s); })",
+		arr, len(caps), strings.Join(caps, ", "), g.litNames[lit], len(lit.Params), len(caps), arr, nameArg, cQuoteBytes(display), pt, pn, retArg)
 }
 
 func (g *cgen) classLitExpr(x *ir.ClassLit) string {
@@ -941,8 +992,7 @@ func (g *cgen) callExpr(x *ir.Call) string {
 		args = append(args, g.expr(a))
 	}
 	if x.Fn != nil {
-		fn := g.fnNames[x.Fn]
-		return g.orderedCall(fn, args)
+		return g.staticFnCallExpr(x.Fn, args)
 	}
 	switch x.Name {
 	case "print", "println":
@@ -995,6 +1045,27 @@ func (g *cgen) ordered2(fn, a, b string) string {
 	t1 := g.newTmp("a")
 	t2 := g.newTmp("b")
 	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s(%s, %s); })", t1, a, t2, b, fn, t1, t2)
+}
+
+// staticFnCallExpr calls a top-level function through its singleton closure so
+// that runtime arity/type checks and return coercions also apply to direct calls.
+func (g *cgen) staticFnCallExpr(fn *ir.Function, args []string) string {
+	val := g.fnValName(fn)
+	if len(args) == 0 {
+		return fmt.Sprintf("rt_call(%s, 0, NULL)", val)
+	}
+	tmps := make([]string, len(args))
+	var b strings.Builder
+	b.WriteString("({ ")
+	for i, a := range args {
+		t := g.newTmp("arg")
+		tmps[i] = t
+		fmt.Fprintf(&b, "RtValue %s = %s; ", t, a)
+	}
+	arr := g.newTmp("argv")
+	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; rt_call(%s, %d, %s); })",
+		arr, len(args), strings.Join(tmps, ", "), val, len(args), arr)
+	return b.String()
 }
 
 func (g *cgen) ordered3(fn, a, b, c string) string {

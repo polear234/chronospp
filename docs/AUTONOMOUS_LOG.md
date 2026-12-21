@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-22（第五十八轮）自研后端第 12 轮：函数/方法类型标注与返回类型
+
+**做了什么**
+
+- `ir/`：`Var.TypeHint`、`Function`/`FunctionLit.ReturnType`；`Lower` 支持函数/闭包/方法参数与返回类型标注、
+  C 风格返回类型函数、泛型函数类型参数忽略；显式拒绝大数/指针类型标注；
+- `cbackend/`：`RtClosure` 增加参数类型/参数名/返回类型元数据；新增 `rt_type_ok`/`rt_parse_int64`/`rt_coerce_type`；
+  `rt_call` 区分未绑定严格调用（arity、参数转换检查、返回转换/void 检查）与绑定方法/init（仅参数转换、缺省 nil/
+  忽略多余、无严格错误与返回检查）；类直接方法调用 `C.m(...)` 走未绑定严格调用；顶层直调经单例闭包 `rt_call`
+  实现运行期检查；生成参数元数据数组；
+- 示例/测试：新增 `examples/cbe/typed_functions.chpp`、`TestCBackendTypedFunctionsExample`、
+  `TestLowerTypedFunctionsAndMethods`；不支持样例改为 big int 参数标注；探针覆盖类型转换/错误文案/arity、
+  返回类型/void/any 检查、隐式返回/循环 return/try 内 return、绑定方法与 init 仅转换、字段闭包与 HOF 回调、
+  类型标注闭包作为参数、泛型函数等，与解释器输出一致；
+- 文档：`docs/BACKEND.md` 更新到第 12 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 变量类型标注（除 `let dict`）、泛型类仍不支持；big int/big float/long/指针类型标注编译期拒绝。
+- 泛型函数只忽略类型参数，不做特化；异常错误输出无调用栈帧。
+
+**下轮建议**
+
+- 模块 `import`/`export` 与局部模块文件，然后标准库模块与泛型类。
+
+---
+
 ## 2026-12-22（第五十七轮）自研后端第 11 轮：接口与 implements
 
 **做了什么**

@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 12 轮：函数/方法类型标注与返回类型
+
+- typed IR：`Var` 增加 `TypeHint`，`Function`/`FunctionLit` 增加 `ReturnType`；`Lower` 支持顶层函数/匿名函数/闭包/
+  类方法的参数类型标注与返回类型标注（含 C 风格 `int f(...)` 顶层函数）、泛型函数类型参数忽略（与解释器一致）；
+  保留变量类型标注（除 `let dict`）拒绝；显式拒绝 big int/big float/long/指针类型标注
+- C 运行时：`RtClosure` 增加参数类型/参数名/返回类型元数据；新增 `rt_type_ok`、`rt_parse_int64`、
+  `rt_coerce_type`（字符串解析/trim、float→int 截断、int→float、字符串→float）；`rt_call` 对未绑定函数/闭包：
+  严格 arity、参数转换+类型检查（NIL 跳过）、返回转换+类型检查/void 检查；绑定方法/init/字段方法调用仅做参数转换、
+  缺省 nil/忽略多余实参、不做参数错误检查与返回类型/void 检查（对齐解释器 Method/instantiate 语义）；
+  类直接方法调用（`C.m(...)`）补齐为未绑定严格调用
+- C 后端：生成函数/闭包参数类型与参数名静态元数据数组并在 `rt_closure_new` 传入；顶层函数直调改为通过单例闭包
+  `rt_call` 调用（运行期 arity/类型检查可被 try/catch 捕获，不再编译期拒绝参数个数）；闭包/方法返回类型元数据接入
+- 示例/测试：新增 `examples/cbe/typed_functions.chpp`、`TestCBackendTypedFunctionsExample`、
+  `TestLowerTypedFunctionsAndMethods`；不支持样例 `typed-param` 改为 `typed-big-param`；探针覆盖参数转换/错误文案/arity、
+  C 风格返回类型、void/any/int/float 返回检查、隐式返回、循环内 return、try/finally 内 return、绑定方法与 init
+  只转换语义、方法返回类型严格/宽松差异、字段闭包/回调类型检查、闭包作为参数传递、泛型函数类型参数，均与解释器一致
+- 已知限制：变量类型标注除 `let dict` 外仍不支持；泛型类不支持；big int/big float/long/指针类型标注编译期拒绝；
+  异常错误输出仍无调用栈帧
+- 文档：`docs/BACKEND.md` 更新到第 12 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 11 轮：接口与 implements
 
 - typed IR：新增 `InterfaceLit`、`InterfaceRef`；`ClassLit` 增加 `Interfaces`（保存接口名与已解析的接口变量/函数引用，
