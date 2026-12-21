@@ -81,6 +81,10 @@ func TestCBackendClassesExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "classes.chpp"))
 }
 
+func TestCBackendInheritanceExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "inheritance.chpp"))
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")

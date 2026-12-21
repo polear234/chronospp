@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 10 轮：继承与 super
+
+- typed IR：`ClassLit` 增加 `Super` 表达式；`FunctionLit` 增加 `SuperVar`；
+  新增 `SuperGet`（`super.method`/`super.property`，保留隐藏 this/super 变量）；
+  `Lower` 支持 `class B extends A`、方法/嵌套闭包中的 `super`；`ir/captures.go` 传播 this/super 捕获
+- C 运行时：`RtClass` 增加 `super`、`RtClosure` 增加 `def_class`；新增 `rt_class_set_super`（类型检查与继承环检测）、
+  `rt_class_find_method_chain`、`rt_class_value`、`rt_super_get`；`rt_class_add_method` 记录方法所属类；
+  继承方法/`init` 沿父类链查找（类成员访问仍只查自身）；实例化只拷贝自身类字段默认值；
+  `super` 方法返回绑定方法、属性读取直接父类默认值，错误文案与解释器一致（`'super' used outside of method`、
+  `class X has no superclass`、`superclass has no member: Y`、`superclass must be a class, got TYPE`、
+  继承环 `inheritance cycle detected: class X extends Y`）
+- C 后端：类字面量先求值父类表达式并 `rt_class_set_super`；方法闭包在类创建时设置 `def_class`；
+  方法入口绑定 this cell 与 super cell（`self->def_class`）；`SuperGet`/多级继承/嵌套闭包 super 生成
+- 示例/测试：新增 `examples/cbe/inheritance.chpp`、`TestCBackendInheritanceExample`、`TestLowerInheritanceAndSuper`；
+  不支持样例 `class extends` 改为 `class implements`（接口仍不支持）；探针验证字段/方法查找、继承 init、
+  super 绑定方法、多级继承、嵌套闭包 super、父类字段默认值不复制、类成员自身访问等与解释器一致
+- 已知限制：仍不支持接口/`implements`、泛型类、方法参数/返回类型标注、方法 `else`、struct、类重定义；
+  `super` 属性赋值编译期拒绝；异常错误输出仍无调用栈帧
+- 文档：`docs/BACKEND.md` 更新到第 10 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 9 轮：类与实例（基础）
 
 - typed IR：新增 `ClassLit`/`ClassProperty`/`MethodDef`、`NewExpr`、`Property`/`PropertyAssign`/`PropertyCompoundAssign`、

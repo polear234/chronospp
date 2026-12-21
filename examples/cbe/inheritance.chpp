@@ -1,0 +1,80 @@
+// C 后端继承示例：extends、super 构造/方法/属性、多级继承、继承方法绑定、
+// super 错误；不含接口/泛型/方法类型标注（当前 C 后端子集）。
+class A {
+    x = 1
+    fn init(v) { print("A init", v); this.x = v }
+    fn who() { return "A:" + str(this.x) }
+    fn onlyA() { return "onlyA" }
+}
+class B extends A {
+    y = 2
+    fn init(v) { super.init(v + 10); this.y = 100 }
+    fn who() { return super.who() + "/B:" + str(this.y) }
+    fn supfield() { return super.x }
+}
+let b = new B(5)
+print("fields", b.x, b.y, b.onlyA(), b.who(), b.supfield())
+print("types", type(B), str(B), type(b), str(b))
+
+class C extends A {
+    y = 3
+}
+let c = new C()
+print("c", c.x, c.y, c.onlyA())
+try { print(c.who()) } catch (e) { print("err", e) }
+
+class D extends A {
+    fn getsuper() { return super.who }
+}
+let d = new D()
+let f = d.getsuper()
+print("bound super", type(f), str(f), f())
+
+class E extends A {
+    fn bad() { return super.nothing() }
+}
+try { new E().bad() } catch (e) { print("bad", e) }
+
+class F extends A {
+    fn nop() { return 1 }
+}
+let ff = new F()
+let g = ff.onlyA
+print("inherit method", type(g), str(g), g())
+print("class method", type(F.onlyA), str(F.onlyA))
+try { print(super) } catch (e) { print("super standalone", e) }
+
+class B2 extends A {
+    fn who() { return "B2>" + super.who() }
+}
+class D2 extends B2 {
+    fn who() { return "D2>" + super.who() }
+    fn init(v) { super.init(v + 1) }
+}
+let d2 = new D2(5)
+print("multi", d2.who(), d2.x, d2.onlyA(), type(d2), str(d2))
+
+class Maker extends A {
+    fn maker() { return fn() { return super.who() } }
+}
+let mk = new Maker()
+let nf = mk.maker()
+print("nested super", nf(), type(nf))
+
+class SuperField extends A {
+    fn get() { return super.x }
+    fn getf() { return super.onlyA }
+}
+let sf = new SuperField()
+print("field", sf.get(), type(sf.getf()), sf.getf()())
+
+try { print(super.x) } catch (e) { print("outside prop", e) }
+try { super.who() } catch (e) { print("outside call", e) }
+class NoSuper {
+    fn bad() { return super.who() }
+}
+try { new NoSuper().bad() } catch (e) { print("nosuper", e) }
+class NoSuper2 extends NoSuper {
+    fn bad() { return super.who() }
+}
+try { new NoSuper2().bad() } catch (e) { print("nosuper2", e) }

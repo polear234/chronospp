@@ -69,6 +69,7 @@ struct RtClosure {
     const char *display; // Function.Inspect-compatible text
     int is_bound;        // bound instance method (permissive args, METHOD type)
     RtValue receiver;
+    RtClass *def_class;  // defining class for method closures (super lookup)
 };
 
 typedef struct {
@@ -83,6 +84,7 @@ typedef struct {
 
 struct RtClass {
     const char *name;
+    RtClass *super;
     RtField *fields;
     int nfields;
     int field_cap;
@@ -252,6 +254,7 @@ static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *
     cl->display = display;
     cl->is_bound = 0;
     cl->receiver = rt_nil();
+    cl->def_class = NULL;
     v.cl = cl;
     return v;
 }
@@ -302,6 +305,7 @@ static RtValue rt_new_class(const char *name) {
         exit(1);
     }
     cl->name = name;
+    cl->super = NULL;
     cl->fields = NULL;
     cl->nfields = 0;
     cl->field_cap = 0;
@@ -348,6 +352,7 @@ static void rt_class_add_field(RtValue cls, const char *name, RtValue val) {
 static void rt_class_add_method(RtValue cls, const char *name, RtValue fn) {
     if (cls.tag != RT_CLASS) rt_errorf("class method requires class");
     RtClass *cl = cls.clazz;
+    if (fn.tag == RT_FUNCTION) fn.cl->def_class = cl;
     for (int i = 0; i < cl->nmethods; i++) {
         if (cl->methods[i].name == name || strcmp(cl->methods[i].name, name) == 0) {
             cl->methods[i].fn = fn;
@@ -378,6 +383,59 @@ static RtValue rt_class_find_method(RtValue cls, const char *name) {
     return rt_nil();
 }
 
+static RtValue rt_class_value(RtClass *cls) {
+    RtValue v = rt_nil();
+    if (cls) {
+        v.tag = RT_CLASS;
+        v.clazz = cls;
+    }
+    return v;
+}
+
+static RtValue rt_class_find_method_chain(RtValue cls, const char *name) {
+    if (cls.tag != RT_CLASS) return rt_nil();
+    for (RtClass *c = cls.clazz; c != NULL; c = c->super) {
+        for (int i = 0; i < c->nmethods; i++) {
+            if (c->methods[i].name == name || strcmp(c->methods[i].name, name) == 0) return c->methods[i].fn;
+        }
+    }
+    return rt_nil();
+}
+
+static void rt_class_set_super(RtValue cls, RtValue sup) {
+    if (cls.tag != RT_CLASS) rt_errorf("class declaration requires class");
+    if (sup.tag != RT_CLASS) {
+        rt_errorf("superclass must be a class, got %s", rt_typename(sup));
+        return;
+    }
+    for (RtClass *p = sup.clazz; p != NULL; p = p->super) {
+        if (strcmp(p->name, cls.clazz->name) == 0) {
+            rt_errorf("inheritance cycle detected: class %s extends %s", cls.clazz->name, sup.clazz->name);
+            return;
+        }
+    }
+    cls.clazz->super = sup.clazz;
+}
+
+static RtValue rt_super_get(RtValue thisObj, RtValue superCls, const char *name) {
+    if (superCls.tag != RT_CLASS || thisObj.tag != RT_INSTANCE) {
+        rt_errorf("'super' used outside of method");
+        return rt_nil();
+    }
+    RtClass *cur = superCls.clazz;
+    if (cur->super == NULL) {
+        rt_errorf("class %s has no superclass", cur->name);
+        return rt_nil();
+    }
+    RtValue supVal = rt_class_value(cur->super);
+    RtValue m = rt_class_find_method_chain(supVal, name);
+    if (m.tag == RT_FUNCTION) return rt_bind_method(m, thisObj);
+    int at = rt_field_find(cur->super->fields, cur->super->nfields, name);
+    if (at >= 0) return cur->super->fields[at].value;
+    rt_errorf("superclass has no member: %s", name);
+    return rt_nil();
+}
+
 static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv) {
     if (cls.tag != RT_CLASS) {
         rt_errorf("new requires a class, got %s", rt_typename(cls));
@@ -399,7 +457,7 @@ static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv) {
     RtValue out = rt_nil();
     out.tag = RT_INSTANCE;
     out.inst = inst;
-    RtValue init = rt_class_find_method(cls, "init");
+    RtValue init = rt_class_find_method_chain(cls, "init");
     if (init.tag == RT_FUNCTION) {
         RtValue bound = rt_bind_method(init, out);
         (void)rt_call(bound, argc, argv);
@@ -594,7 +652,7 @@ static RtValue rt_prop_get(RtValue obj, const char *name) {
         RtValue cv = rt_nil();
         cv.tag = RT_CLASS;
         cv.clazz = obj.inst->cls;
-        RtValue m = rt_class_find_method(cv, name);
+        RtValue m = rt_class_find_method_chain(cv, name);
         if (m.tag == RT_FUNCTION) return rt_bind_method(m, obj);
         return rt_nil();
     }
@@ -1723,7 +1781,7 @@ static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv)
         RtValue cv = rt_nil();
         cv.tag = RT_CLASS;
         cv.clazz = obj.inst->cls;
-        RtValue m = rt_class_find_method(cv, name);
+        RtValue m = rt_class_find_method_chain(cv, name);
         if (m.tag == RT_FUNCTION) {
             RtValue bound = rt_bind_method(m, obj);
             return rt_call(bound, argc, argv);

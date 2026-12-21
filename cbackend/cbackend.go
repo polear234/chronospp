@@ -209,6 +209,9 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 	if lit.ThisVar != nil {
 		g.w("rt_cell_set(%s, self->receiver);", cVar(lit.ThisVar))
 	}
+	if lit.SuperVar != nil {
+		g.w("rt_cell_set(%s, rt_class_value(self->def_class));", cVar(lit.SuperVar))
+	}
 	g.emitStmts(lit.Body)
 	g.w("return _res;")
 	g.indent--
@@ -614,6 +617,8 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.closureExpr(x)
 	case *ir.FuncRef:
 		return g.fnValName(x.Func)
+	case *ir.SuperGet:
+		return g.superGetExpr(x)
 	case *ir.ClassLit:
 		return g.classLitExpr(x)
 	case *ir.NewExpr:
@@ -797,7 +802,13 @@ func (g *cgen) closureExprNamed(lit *ir.FunctionLit, methodName string) string {
 func (g *cgen) classLitExpr(x *ir.ClassLit) string {
 	t := g.newTmp("cls")
 	var b strings.Builder
-	fmt.Fprintf(&b, "({ RtValue %s = rt_new_class(%s); ", t, cQuoteBytes(x.Name))
+	if x.Super != nil {
+		ts := g.newTmp("supercls")
+		fmt.Fprintf(&b, "({ RtValue %s = %s; RtValue %s = rt_new_class(%s); rt_class_set_super(%s, %s); ",
+			ts, g.expr(x.Super), t, cQuoteBytes(x.Name), t, ts)
+	} else {
+		fmt.Fprintf(&b, "({ RtValue %s = rt_new_class(%s); ", t, cQuoteBytes(x.Name))
+	}
 	for _, p := range x.Properties {
 		fmt.Fprintf(&b, "rt_class_add_field(%s, %s, %s); ", t, cQuoteBytes(p.Name), g.expr(p.Value))
 	}
@@ -806,6 +817,13 @@ func (g *cgen) classLitExpr(x *ir.ClassLit) string {
 	}
 	fmt.Fprintf(&b, "%s; })", t)
 	return b.String()
+}
+
+func (g *cgen) superGetExpr(x *ir.SuperGet) string {
+	tThis := g.newTmp("sthis")
+	tSup := g.newTmp("ssuper")
+	return fmt.Sprintf("({ RtValue %s = rt_cell_get(%s); RtValue %s = rt_cell_get(%s); rt_super_get(%s, %s, %s); })",
+		tThis, cVar(x.ThisVar), tSup, cVar(x.SuperVar), tThis, tSup, cQuoteBytes(x.Name))
 }
 
 func (g *cgen) newExpr(x *ir.NewExpr) string {

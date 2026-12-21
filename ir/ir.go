@@ -294,6 +294,7 @@ type FunctionLit struct {
 	LineNo   int
 	EnvID    int
 	ThisVar  *Var
+	SuperVar *Var
 }
 
 func (*FunctionLit) exprNode()      {}
@@ -325,6 +326,7 @@ type MethodDef struct {
 
 type ClassLit struct {
 	Name       string
+	Super      Expr
 	Properties []ClassProperty
 	Methods    []MethodDef
 	LineNo     int
@@ -333,6 +335,22 @@ type ClassLit struct {
 func (*ClassLit) exprNode()      {}
 func (e *ClassLit) Line() int    { return e.LineNo }
 func (*ClassLit) ExprType() Type { return TypeDyn }
+
+// SuperGet resolves `super.name` in a method environment: method lookup starts
+// from the superclass of the class defining the current method, and a bound
+// method is returned for methods; otherwise the immediate superclass's default
+// property value is returned.
+type SuperGet struct {
+	ThisVar  *Var
+	SuperVar *Var
+	Name     string
+	LineNo   int
+	Typ      Type
+}
+
+func (*SuperGet) exprNode()        {}
+func (e *SuperGet) Line() int      { return e.LineNo }
+func (e *SuperGet) ExprType() Type { return e.Typ }
 
 type NewExpr struct {
 	Class  Expr

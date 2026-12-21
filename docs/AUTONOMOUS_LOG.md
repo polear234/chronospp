@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-22（第五十六轮）自研后端第 10 轮：继承与 super
+
+**做了什么**
+
+- `ir/`：`ClassLit` 增加 `Super`；`FunctionLit` 增加 `SuperVar`；新增 `SuperGet`；
+  `Lower` 支持 `extends`、`super.method`/`super.property`、嵌套闭包中的 super；
+  `captures.go` 传播 this/super 隐藏变量；
+- `cbackend/`：运行时 `RtClass.super`、`RtClosure.def_class`、`rt_class_set_super`（类型检查/继承环）、
+  `rt_class_find_method_chain`、`rt_super_get`；方法与继承 init 沿父类链查找，super 方法绑定当前实例、
+  super 属性读直接父类默认属性；类成员访问保持只查自身；实例化只拷贝自身类默认字段；
+  类字面量先求值父类表达式再设置 super，方法闭包记录定义类并在方法入口绑定 this/super cell；
+- 示例/测试：新增 `examples/cbe/inheritance.chpp`、`TestCBackendInheritanceExample`、`TestLowerInheritanceAndSuper`；
+  extends 样例从拒绝改为支持，implements 保持拒绝；探针覆盖多级继承、super 方法/属性/绑定方法、嵌套闭包 super、
+  父类字段默认值不复制、继承 init、super 错误文案，与解释器输出一致；
+- 文档：`docs/BACKEND.md` 更新到第 10 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 接口/`implements`、泛型类、方法参数/返回类型标注、方法 `else`、struct、类重定义仍不支持；`super` 属性赋值编译期拒绝。
+- 父类字段默认值不复制到子类实例，`super.property` 只读直接父类默认属性，`C.member` 只查自身成员（均对齐解释器）。
+
+**下轮建议**
+
+- 接口 `implements`/接口对象类型与校验，然后模块 `import`/`export` 与泛型类/方法类型标注。
+
+---
+
 ## 2026-12-22（第五十五轮）自研后端第 9 轮：类与实例（基础）
 
 **做了什么**

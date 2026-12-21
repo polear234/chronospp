@@ -125,6 +125,7 @@ type lowerer struct {
 	envID        int
 	envSeq       int
 	thisVar      *Var
+	superVar     *Var
 }
 
 func (l *lowerer) newEnvID() int {
@@ -665,7 +666,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return &IndexAssign{Left: base, Index: idx, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.PropertyExpression:
 			if _, isSuper := target.Object.(*ast.SuperExpression); isSuper {
-				return nil, lowerErr(line, "C 后端暂不支持 super 与类继承")
+				return nil, lowerErr(line, "C 后端暂不支持 super 属性赋值")
 			}
 			obj, err := l.lowerExpr(target.Object)
 			if err != nil {
@@ -760,7 +761,19 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		return &Index{Left: base, Index: idx, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.MethodCallExpression:
 		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
-			return nil, lowerErr(line, "C 后端暂不支持 super 与类继承")
+			if l.thisVar == nil || l.superVar == nil {
+				return &ErrorExpr{Message: "'super' used outside of method", LineNo: line, Typ: TypeDyn}, nil
+			}
+			args := make([]Expr, 0, len(x.Arguments))
+			for _, a := range x.Arguments {
+				v, err := l.lowerExpr(a)
+				if err != nil {
+					return nil, err
+				}
+				args = append(args, v)
+			}
+			callee := &SuperGet{ThisVar: l.thisVar, SuperVar: l.superVar, Name: x.Method, LineNo: line, Typ: TypeDyn}
+			return &Call{Name: "super." + x.Method, Callee: callee, Args: args, LineNo: line, Typ: TypeDyn}, nil
 		}
 		obj, err := l.lowerExpr(x.Object)
 		if err != nil {
@@ -777,7 +790,10 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		return &MethodCall{Obj: obj, Method: x.Method, Args: args, LineNo: line, Typ: methodResultType(x.Method)}, nil
 	case *ast.PropertyExpression:
 		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
-			return nil, lowerErr(line, "C 后端暂不支持 super 与类继承")
+			if l.thisVar == nil || l.superVar == nil {
+				return &ErrorExpr{Message: "'super' used outside of method", LineNo: line, Typ: TypeDyn}, nil
+			}
+			return &SuperGet{ThisVar: l.thisVar, SuperVar: l.superVar, Name: x.Property, LineNo: line, Typ: TypeDyn}, nil
 		}
 		obj, err := l.lowerExpr(x.Object)
 		if err != nil {
@@ -891,9 +907,6 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	if cl.Name == nil || cl.Name.Value == "" {
 		return nil, lowerErr(line, "class 缺少名字")
 	}
-	if cl.SuperClass != nil {
-		return nil, lowerErr(line, "C 后端暂不支持类继承: %s", cl.Name.Value)
-	}
 	if len(cl.Interfaces) > 0 {
 		return nil, lowerErr(line, "C 后端暂不支持 implements/接口: %s", cl.Name.Value)
 	}
@@ -904,6 +917,14 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		return nil, lowerErr(line, "C 后端暂不支持 struct: %s", cl.Name.Value)
 	}
 	name := cl.Name.Value
+	var superExpr Expr
+	if cl.SuperClass != nil {
+		s, err := l.lowerExpr(cl.SuperClass)
+		if err != nil {
+			return nil, err
+		}
+		superExpr = s
+	}
 	if _, exists := l.scope.vars[name]; exists {
 		return nil, lowerErr(line, "C 后端暂不支持重复声明类/变量: %s", name)
 	}
@@ -947,7 +968,7 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		}
 		methods = append(methods, MethodDef{Name: mn, Lit: lit})
 	}
-	return &LetStmt{Var: classVar, Value: &ClassLit{Name: name, Properties: props, Methods: methods, LineNo: line}, LineNo: line}, nil
+	return &LetStmt{Var: classVar, Value: &ClassLit{Name: name, Super: superExpr, Properties: props, Methods: methods, LineNo: line}, LineNo: line}, nil
 }
 
 func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*FunctionLit, error) {
@@ -972,6 +993,7 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	oldScope := l.scope
 	oldEnv := l.envID
 	oldThis := l.thisVar
+	oldSuper := l.superVar
 	defer func() {
 		l.curFn = oldFn
 		l.inTop = oldTop
@@ -979,6 +1001,7 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 		l.scope = oldScope
 		l.envID = oldEnv
 		l.thisVar = oldThis
+		l.superVar = oldSuper
 	}()
 	l.curFn = &Function{Name: name}
 	l.inTop = false
@@ -989,6 +1012,9 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	thisVar := l.newVar("this", false, false, name, TypeDyn)
 	lit.ThisVar = thisVar
 	l.thisVar = thisVar
+	superVar := l.newVar("super", false, false, name, TypeDyn)
+	lit.SuperVar = superVar
+	l.superVar = superVar
 
 	seen := map[string]bool{}
 	for _, p := range x.Parameters {

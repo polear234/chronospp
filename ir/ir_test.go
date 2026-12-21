@@ -63,7 +63,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let int x = 1\n", "类型标注"},
 		{"typed-param", "fn f(int a) { return a }\n", "参数类型标注"},
-		{"class-extends", "class A {}\nclass B extends A {}\n", "继承"},
+		{"class-implements", "class A {}\nclass B implements A {}\n", "implements"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -352,5 +352,45 @@ func TestLowerClassDeclarationAndMethodCaptures(t *testing.T) {
 		if caps["this"] {
 			t.Fatalf("method should not capture its own this: %v", caps)
 		}
+	}
+}
+
+func TestLowerInheritanceAndSuper(t *testing.T) {
+	src := "class A { fn who() { return \"A\" } }\n" +
+		"class B extends A {\n" +
+		"    fn who() { return super.who() }\n" +
+		"    fn maker() { return fn() { return super.who() } }\n" +
+		"}\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	let, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	cls, ok := let.Value.(*ClassLit)
+	if !ok || cls.Super == nil || cls.Name != "B" {
+		t.Fatalf("B class literal should have Super, got %#v", let.Value)
+	}
+	nestedSeen := false
+	for _, lit := range prog.Lits {
+		if lit.ThisVar != nil {
+			if lit.SuperVar == nil {
+				t.Fatalf("method literal %s missing SuperVar", lit.Name)
+			}
+			continue
+		}
+		nestedSeen = true
+		caps := map[string]bool{}
+		for _, v := range lit.Captures {
+			caps[v.Name] = true
+		}
+		if !caps["this"] || !caps["super"] {
+			t.Fatalf("nested literal inside method should capture this and super: %v", caps)
+		}
+	}
+	if !nestedSeen {
+		t.Fatal("expected nested function literal inside method")
 	}
 }
