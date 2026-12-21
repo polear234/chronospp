@@ -6,6 +6,43 @@
 
 ---
 
+## 2026-12-21（第四十三轮）AOT 隐式变量创建 + 未定义标识符运行时错误
+
+**做了什么**
+
+- 补齐 AOT_PARITY 上一轮记录的 ❌ 项「未声明直接赋值在当前 env 隐式创建变量」：
+  - 扫描：`scanNamedFuncLits` 的 AssignExpression 分支收集普通 `=` 的标识符目标（`g.scannedAssigns`）；
+    在各作用域扫描后把未静态声明的名字注册为隐式变量（`g.implicitGo` 按 Go 变量名记录）：
+    prepareTopLevel 顶层全局、genFunction/genClosureBody/methodBody 三个函数体、emitFor 循环体、emitTry catch 块；
+    已有外层静态变量/函数名不新建局部；for/catch 不为隐式变量预绑定，保证赋值前读取报错
+  - 运行时：新增 `aotEnvAssignAuto(owner, cur, name, p, val)`（已有绑定→aotEnvAssign；无绑定→当前 env 新建绑定不记历史），
+    隐式变量读取走 `aotEnvReadDual`、赋值走 auto、复合赋值先读 env 旧值再运算；
+    未声明复合赋值（无静态变量）先求值 RHS 再运行时报 identifier not found；顶层/普通局部变量保持原快路径
+  - 未定义标识符：emitExpr 未解析回退 `aotEnvReadDual(currentEnv)`，emitCall 未解析回退 `aotEnvOverCall(currentEnv)`，
+    对齐解释器运行时 identifier not found（可被 try/catch，带行号错误）
+- 探针验证：顶层隐式/先赋值后 let/函数内局部/闭包/匿名函数/方法/for 循环体/catch 块/if-while/已有外层变量/遮蔽内置/rollback
+  等 13 组场景输出与退出码一致；另发现并记录两个候选缺口：函数内局部 let 声明前读取（AOT 读 nil）、给顶层函数名直接赋值（AOT 编译期报错）
+- 示例/测试：`examples/aot_implicit_var_demo.chpp`、`TestAOTParityImplicitVariables`；
+  `TestAOTParityUnknownIdentifierErrors`（read / call / local_out_of_scope 未捕获完整输出对比）
+- 文档：AOT_PARITY（❌→✅、新增未定义标识符 ✅、新增两个 ❌、第 6 节更新、已完成追加第 41 轮）；
+  AOT.md（新增两条支持行、更新不支持清单）；CHANGELOG/日志记录
+
+**验证**
+
+- 本地 Windows：`go build -o chpp.exe .` / `go vet ./...` / `go test ./...` / wasm 构建（待本轮最终复跑）
+- 新增测试定向通过；示例 demo `chpp run` 与 `chpp aot` 产物输出逐字节一致（exit 0）
+- 性能：`scripts/aot_bench.chpp` 输出一致（fib(27)=196418、sum(300000)=44999850000）；
+  9 轮交替 A/B（每轮各 3 次均值）中位数 baseline 0.353s vs 新 0.349s（-1.1%，噪声范围内等价）
+
+**下轮建议**
+
+- 修「函数/闭包内局部 let 声明前读取」：为局部声明变量做绑定存在检查/定义标志，注意热点读取性能（可只对 forward-read 风险变量启用）
+- 修「给顶层函数名直接赋值」：运行时按 env 更新/新建绑定，并让简单函数快路径在普通绑定被覆盖后走动态调用
+- 之后：本地模块二次 import 状态独立、任务内阻塞内建让出 GIL、错误值非常规操作数
+- 本轮提交后推送 master 并打 preview tag（不发布正式版）
+
+---
+
 ## 2026-12-21（第四十二轮）AOT 顶层函数绑定运行时语义（重载+变量同名 / 重复定义 / 前向引用）
 
 **做了什么**

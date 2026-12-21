@@ -43,6 +43,8 @@ chpp aot --help
 | 嵌套函数重载 | 函数/闭包/方法体内（含 if/while/try/block 内与 for 循环体每轮独立 env）带类型标注参数的命名函数注册进当前 env 的 overloads 表（同签名后者覆盖，普通绑定只在无绑定时写入）；同一 env 内调用按「精确 > 可隐式转换 > 全 any > 普通绑定」分派；语句形式（fn/C 风格）与表达式位置 `let f = fn pick(int a) {...}`（注册重载、返回新闭包）都支持 |
 | 函数名/变量同名绑定 | 函数/闭包/方法参数、局部 `let`、`for` 循环变量、`catch` 变量、嵌套函数声明可与用户顶层函数同名：按当前作用域变量解析（调用走 `aotCall`）。顶层 `let`/`const` 与顶层函数（含带类型标注的重载）同名：普通绑定与重载表分离，共用全局变量槽与顶层 env 活绑定；带类型标注的顶层函数语句注册进 `env.overloads`，且仅在名字尚无普通绑定时绑定函数值（`aotEnvDefOverload`）；无类型定义无条件覆盖普通绑定为该次定义的闭包；值读取与未命中重载的调用走当前普通绑定（`aotEnvReadDual`/`aotEnvCallDual`/`aotEnvOverCall` 动态解析）；顶层重载调用按运行时已注册重载表分派（精确 > 可隐式转换 > any > 普通绑定）；函数/闭包/循环内部环境只看普通绑定（对齐解释器只查当前 env 的 overloads）；未绑定报 identifier not found，覆盖为非函数报 not a function: TYPE |
 | 顶层绑定顺序 / 前向引用 | 顶层函数普通绑定按语句执行顺序生效：重复无类型定义之间调用/读值使用当前定义；单一定义无类型且不与顶层变量同名时用「定义标志 + 直调包装」快路径（未执行定义语句前调用报 identifier not found）；重载/重复定义/与变量同名走运行时 env 绑定；顶层 `let`/`const`/`import` 变量读值走 mainEnv 活绑定，声明前读取报 identifier not found；函数/闭包内引用顶层函数/变量按调用时刻绑定状态解析；本地模块顶层同样适用 |
+| 未声明直接赋值 | 解释器 `evalAssignTarget` 找不到绑定时 `env.Set` 在当前 env 创建变量。AOT 扫描各作用域的普通 `=` 标识符目标，新增隐式变量（`implicitGo`）：顶层/函数/匿名闭包/方法/if/while（共享 env）、for 循环体 loopEnv、catch 块 catchEnv 均支持；首次赋值在当前 env 新建绑定（`aotEnvAssignAuto`，不记历史）、已有绑定走 Set（常量检查/类型转换校验/历史栈/rollback）；读取走 env 活绑定，首次赋值前读取或未定义复合赋值报 identifier not found（可 catch）；显式 let 覆盖并重置历史；for/catch 结束后不可见；已有外层变量赋值仍更新外层；可遮蔽内置名 |
+| 未定义标识符运行时错误 | 从未在任何作用域绑定/内置的标识符读取与调用：AOT 未解析时改为运行时 env 查询（`aotEnvReadDual`/`aotEnvOverCall`），按解释器报 identifier not found，可被 try/catch，未捕获输出含行号 ERROR + CLI 尾行；不再编译期报错 |
 | 赋值类型约束 | 显式标注或 let 初值推断的 env.types 在赋值前经 `aotCheckType` 隐式转换（string "7"→int 7、int→float 等）并校验，失败报 `type mismatch: declared X, got Y` 且不改原值 |
 | 隐式返回值 | 函数体最后一条为表达式语句 / if / try / match / transaction / 赋值时返回其值；while/for 循环结束返回 nil（自然结束且有 else 时返回 else 分支最后值，break 返回 nil） |
 | start / close | `start(fn(...), ...)` / `start(f, ...)`：函数参数、调用表达式参数延迟求值、结果数组按顺序、每任务输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、`startTime()`/`startTime(n)`；参数错误/嵌套 start 文案对齐。任务共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文）；其它阻塞内建暂不让出 GIL；任务内抛错以 ERROR 值放结果数组（ERROR 值对象带任务出错行号与调用栈；被下标取出/传参/print/str/type/len 时按解释器语义继续传播，见下一行）；`close(fn)` 取消运行中任务（循环内响应取消标志，循环返回 CANCELED 值跳过 else，close 返回 1/0；无参/多参/非函数错误文案对齐） |
@@ -60,7 +62,8 @@ chpp aot --help
 - `start()` 任务里其它阻塞内建（requests/fs/process 等）让出 GIL（任务内错误对象传播语义已支持；解释器也仅在 sleep/while 等让出）
 - 非 Windows 平台 ffi 端到端测试仅在 Linux 运行（macOS 走同一 purego 路径，本机未验证）
 - UI 回调宿主触发（宿主 UI 桥能力，CLI 解释器也不触发；AOT 登记回调 ID 并渲染 onclick）
-- 未声明直接赋值在当前 env 隐式创建变量（解释器 `evalAssignTarget` 在变量不存在时 `env.Set`：顶层 `x = 5; print(x)`、函数内 `y = 7` 后再访问）：AOT 编译期报 `identifier not found: X`（带行号，非静默）；计划下一轮支持顶层/局部赋值目标扫描与运行时 env 创建
+- 函数/闭包内局部 `let` 声明语句执行前读取（解释器 identifier not found；AOT 当前直接读 Go 局部变量零值 nil）
+- 给顶层函数名直接赋值（`fn f(x) {...}; f = 5` 解释器更新普通绑定；AOT 当前编译期报 `identifier not found: f`）
 - 错误值直接作为二元算术操作数等非常规路径（任务错误对象主要传播路径已支持）
 
 > 完整的功能对齐清单（哪些还缺、每项状态与测试）见 [AOT_PARITY.md](AOT_PARITY.md)。

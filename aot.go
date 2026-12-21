@@ -414,6 +414,10 @@ type aotGen struct {
 	// 简单顶层函数的直调包装 Go 名与定义标志 Go 名
 	topFast     map[string]string
 	topDefFlags map[string]string
+	// 扫描期收集的普通赋值（=）标识符目标名；由各作用域扫描后决定是否作为隐式创建变量
+	scannedAssigns []string
+	// 未声明直接赋值隐式创建的变量（按生成的 Go 变量名登记）：读取走 env 活绑定，赋值时若无绑定则创建
+	implicitGo map[string]bool
 	// 本地模块编译：生成名统一加前缀、按模块文件目录解析相对 import、共享 importer
 	namePrefix string
 	baseDir    string
@@ -852,6 +856,11 @@ func (g *aotGen) scanNamedFuncLits(e ast.Expression, add func(name string) error
 	case *ast.PropertyExpression:
 		return g.scanNamedFuncLits(x.Object, add)
 	case *ast.AssignExpression:
+		if x.Token.Type == token.ASSIGN {
+			if id, ok := x.Left.(*ast.Identifier); ok {
+				g.scannedAssigns = append(g.scannedAssigns, id.Value)
+			}
+		}
 		if err := g.scanNamedFuncLits(x.Left, add); err != nil {
 			return err
 		}
@@ -937,6 +946,7 @@ func newAotGen(namePrefix, mainEnv, baseDir string, imp *aotModuleImporter) *aot
 		topSimple:   make(map[string]*ast.FunctionLiteral),
 		topFast:     make(map[string]string),
 		topDefFlags: make(map[string]string),
+		implicitGo:  make(map[string]bool),
 		topStmts:    make(map[ast.Statement]bool),
 		mainEnv:     mainEnv,
 		envStack:    []string{mainEnv},
@@ -1091,6 +1101,7 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 	g.pushScope()
 	var globalNames []string
 	seen := map[string]bool{}
+	assignStart := len(g.scannedAssigns)
 	err := g.scanEnvDecls(prog.Statements, func(name string) error {
 		if seen[name] {
 			return nil
@@ -1107,6 +1118,20 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	// 未声明直接赋值在当前（顶层）env 隐式创建变量（对齐 evalAssignTarget → env.Set）。
+	// 给顶层函数名赋值本轮仍不支持（保持下面的显式编译错误）。
+	implicitGlobals := map[string]bool{}
+	for _, name := range g.scannedAssigns[assignStart:] {
+		if name == "" || seen[name] {
+			continue
+		}
+		if _, isFn := g.funcs[name]; isFn {
+			continue
+		}
+		seen[name] = true
+		globalNames = append(globalNames, name)
+		implicitGlobals[name] = true
 	}
 	// 简单顶层函数：唯一无类型标注定义、不与顶层 let/const 同名。
 	// 这类函数用「定义标志 + 直调包装」保持快路径，同时前向引用（未执行定义就调用/读取）报 identifier not found，
@@ -1126,6 +1151,9 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 		goVar := g.newName("g")
 		g.scopes[0][n] = goVar
 		g.envs[0][n] = g.mainEnv
+		if implicitGlobals[n] {
+			g.implicitGo[goVar] = true
+		}
 		globalGo = append(globalGo, goVar)
 	}
 	g.markTravellers(prog.Statements)
@@ -1418,6 +1446,7 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 
 	var localNames []string
 	seen := map[string]bool{}
+	assignStart := len(g.scannedAssigns)
 	addLocal := func(name string) error {
 		if _, ok := g.currentScope()[name]; ok {
 			return nil
@@ -1437,9 +1466,31 @@ func (g *aotGen) genFunction(fl *ast.FunctionLiteral) error {
 			return err
 		}
 	}
+	implicitLocal := map[string]bool{}
+	for _, nm := range g.scannedAssigns[assignStart:] {
+		if nm == "" || seen[nm] {
+			continue
+		}
+		if _, ok := g.currentScope()[nm]; ok {
+			continue
+		}
+		if _, ok := g.lookupVar(nm); ok {
+			continue
+		}
+		if _, isFn := g.funcs[nm]; isFn {
+			continue
+		}
+		seen[nm] = true
+		localNames = append(localNames, nm)
+		implicitLocal[nm] = true
+	}
 	localGos := make([]string, 0, len(localNames))
 	for _, n := range localNames {
-		localGos = append(localGos, g.defineVar(n))
+		lv := g.defineVar(n)
+		if implicitLocal[n] {
+			g.implicitGo[lv] = true
+		}
+		localGos = append(localGos, lv)
 	}
 	g.markTravellers(fl.Body.Statements)
 	if fl.Alternative != nil {
@@ -1551,6 +1602,7 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 	}
 	var localNames []string
 	seen := map[string]bool{}
+	assignStart := len(g.scannedAssigns)
 	addLocal := func(name string) error {
 		if _, ok := g.currentScope()[name]; ok {
 			return nil
@@ -1570,9 +1622,31 @@ func (g *aotGen) genClosureBody(fl *ast.FunctionLiteral) error {
 			return err
 		}
 	}
+	implicitLocal := map[string]bool{}
+	for _, nm := range g.scannedAssigns[assignStart:] {
+		if nm == "" || seen[nm] {
+			continue
+		}
+		if _, ok := g.currentScope()[nm]; ok {
+			continue
+		}
+		if _, ok := g.lookupVar(nm); ok {
+			continue
+		}
+		if _, isFn := g.funcs[nm]; isFn {
+			continue
+		}
+		seen[nm] = true
+		localNames = append(localNames, nm)
+		implicitLocal[nm] = true
+	}
 	localGos := make([]string, 0, len(localNames))
 	for _, n := range localNames {
-		localGos = append(localGos, g.defineVar(n))
+		lv := g.defineVar(n)
+		if implicitLocal[n] {
+			g.implicitGo[lv] = true
+		}
+		localGos = append(localGos, lv)
 	}
 	g.markTravellers(fl.Body.Statements)
 	if fl.Alternative != nil {
@@ -2048,6 +2122,7 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 	}
 	var localNames []string
 	seen := map[string]bool{}
+	assignStart := len(g.scannedAssigns)
 	addLocal := func(nm string) error {
 		if _, ok := g.currentScope()[nm]; ok {
 			return nil
@@ -2067,9 +2142,31 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 			return err
 		}
 	}
+	implicitLocal := map[string]bool{}
+	for _, nm := range g.scannedAssigns[assignStart:] {
+		if nm == "" || seen[nm] {
+			continue
+		}
+		if _, ok := g.currentScope()[nm]; ok {
+			continue
+		}
+		if _, ok := g.lookupVar(nm); ok {
+			continue
+		}
+		if _, isFn := g.funcs[nm]; isFn {
+			continue
+		}
+		seen[nm] = true
+		localNames = append(localNames, nm)
+		implicitLocal[nm] = true
+	}
 	localGos := make([]string, 0, len(localNames))
 	for _, nm := range localNames {
-		localGos = append(localGos, g.defineVar(nm))
+		lv := g.defineVar(nm)
+		if implicitLocal[nm] {
+			g.implicitGo[lv] = true
+		}
+		localGos = append(localGos, lv)
 	}
 	g.markTravellers(fl.Body.Statements)
 	if fl.Alternative != nil {
@@ -2633,6 +2730,7 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	g.setVarType(fe.Variable.Value, "")
 	var bodyLocals []string
 	seen := map[string]bool{}
+	assignStart := len(g.scannedAssigns)
 	err = g.scanEnvDecls(fe.Body.Statements, func(name string) error {
 		if name == fe.Variable.Value {
 			return nil
@@ -2651,9 +2749,31 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 		g.popScope()
 		return err
 	}
+	implicitBody := map[string]bool{}
+	for _, nm := range g.scannedAssigns[assignStart:] {
+		if nm == "" || nm == fe.Variable.Value || seen[nm] {
+			continue
+		}
+		if _, ok := g.currentScope()[nm]; ok {
+			continue
+		}
+		if _, ok := g.lookupVar(nm); ok {
+			continue
+		}
+		if _, isFn := g.funcs[nm]; isFn {
+			continue
+		}
+		seen[nm] = true
+		bodyLocals = append(bodyLocals, nm)
+		implicitBody[nm] = true
+	}
 	bodyGo := make([]string, 0, len(bodyLocals))
 	for _, n := range bodyLocals {
-		bodyGo = append(bodyGo, g.defineVar(n))
+		bv := g.defineVar(n)
+		if implicitBody[n] {
+			g.implicitGo[bv] = true
+		}
+		bodyGo = append(bodyGo, bv)
 	}
 	g.markTravellers(fe.Body.Statements)
 
@@ -2680,7 +2800,9 @@ func (g *aotGen) emitFor(fe *ast.ForExpression, inFunc bool) error {
 	for i, bv := range bodyGo {
 		g.line("var %s any", bv)
 		g.line("_ = %s", bv)
-		g.line("aotEnvDefine(%s, %q, &%s)", envGo, bodyLocals[i], bv)
+		if !implicitBody[bodyLocals[i]] {
+			g.line("aotEnvDefine(%s, %q, &%s)", envGo, bodyLocals[i], bv)
+		}
 	}
 	// 对齐解释器 for：每轮检查取消；每 1000 轮让出 GIL
 	g.line("if aotLoopCanceled(%s) {", envGo)
@@ -2990,6 +3112,7 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 		}
 		var catchLocals []string
 		seen := map[string]bool{}
+		assignStart := len(g.scannedAssigns)
 		err := g.scanEnvDecls(ts.CatchBody.Statements, func(name string) error {
 			if _, ok := g.currentScope()[name]; ok {
 				return nil
@@ -3005,6 +3128,24 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 			g.popScope()
 			return err
 		}
+		implicitCatch := map[string]bool{}
+		for _, nm := range g.scannedAssigns[assignStart:] {
+			if nm == "" || seen[nm] {
+				continue
+			}
+			if _, ok := g.currentScope()[nm]; ok {
+				continue
+			}
+			if _, ok := g.lookupVar(nm); ok {
+				continue
+			}
+			if _, isFn := g.funcs[nm]; isFn {
+				continue
+			}
+			seen[nm] = true
+			catchLocals = append(catchLocals, nm)
+			implicitCatch[nm] = true
+		}
 		if catchGo != "" {
 			g.line("var %s any = %s", catchGo, errMsg)
 			g.line("_ = %s", catchGo)
@@ -3014,7 +3155,11 @@ func (g *aotGen) emitTryStatement(ts *ast.TryStatement, inFunc bool) error {
 			gv := g.defineVar(n)
 			g.line("var %s any", gv)
 			g.line("_ = %s", gv)
-			g.line("aotEnvDefine(%s, %q, &%s)", catchEnv, n, gv)
+			if implicitCatch[n] {
+				g.implicitGo[gv] = true
+			} else {
+				g.line("aotEnvDefine(%s, %q, &%s)", catchEnv, n, gv)
+			}
 		}
 		g.markTravellers(ts.CatchBody.Statements)
 		g.flows = append(g.flows, &aotFlow{kind: "catch", loopBase: g.loopDepth, ctrlKind: kindVar, ctrlVal: valVar})
@@ -3317,14 +3462,28 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 	case *ast.Identifier:
 		goVar, ok := g.lookupVar(target.Value)
 		if !ok {
+			if ae.Token.Type != token.ASSIGN {
+				// 解释器复合赋值先求值 RHS，再读旧值（未定义 → identifier not found）
+				tmp := g.newName("__rhs")
+				g.line("%s := %s", tmp, rhs)
+				g.line("_ = %s", tmp)
+				g.line("aotFail(%q)", "identifier not found: "+target.Value)
+				return nil
+			}
 			return &aotError{line: aotNodeLine(ae), msg: "identifier not found: " + target.Value}
 		}
 		trav := g.isTrav(target.Value)
+		owner := g.envOwner(target.Value)
+		cur := g.currentEnv()
+		useAuto := g.implicitGo[goVar] || g.isTopGlobalVar(target.Value, goVar)
 		if ae.Token.Type == token.ASSIGN {
 			if trav {
 				g.line("aotTravSet(&%s, %s)", goVar, rhs)
+			} else if useAuto {
+				// 隐式创建变量/顶层 env 活绑定：绑定已存在走 Set（常量/类型/历史），不存在则在当前 env 新建
+				g.line("aotEnvAssignAuto(%s, %s, %q, &%s, %s)", owner, cur, target.Value, goVar, rhs)
 			} else {
-				g.line("aotEnvAssign(%s, %q, &%s, %s)", g.envOwner(target.Value), target.Value, goVar, rhs)
+				g.line("aotEnvAssign(%s, %q, &%s, %s)", owner, target.Value, goVar, rhs)
 			}
 			g.line("_res = %s", goVar)
 			return nil
@@ -3335,8 +3494,10 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		}
 		if trav {
 			g.line("aotTravSet(&%s, %s(%s, %s))", goVar, op, goVar, rhs)
+		} else if g.implicitGo[goVar] {
+			g.line("aotEnvAssignAuto(%s, %s, %q, &%s, %s(aotEnvReadDual(%s, %q), %s))", owner, cur, target.Value, goVar, op, owner, target.Value, rhs)
 		} else {
-			g.line("aotEnvAssign(%s, %q, &%s, %s(%s, %s))", g.envOwner(target.Value), target.Value, goVar, op, goVar, rhs)
+			g.line("aotEnvAssign(%s, %q, &%s, %s(%s, %s))", owner, target.Value, goVar, op, goVar, rhs)
 		}
 		g.line("_res = %s", goVar)
 		return nil
@@ -3451,6 +3612,10 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 				// identifier not found（对齐解释器），执行后读取当前值；赋值仍直接写同一个 Go 变量槽。
 				return "aotEnvReadDual(" + g.mainEnv + ", " + strconv.Quote(x.Value) + ")", nil
 			}
+			if g.implicitGo[goVar] {
+				// 未声明直接赋值隐式创建的局部变量：环境里尚无绑定时读值报 identifier not found
+				return "aotEnvReadDual(" + g.envOwner(x.Value) + ", " + strconv.Quote(x.Value) + ")", nil
+			}
 			return goVar, nil
 		}
 		if _, isFn := g.funcs[x.Value]; isFn {
@@ -3459,7 +3624,9 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		if _, isHelper := aotBuiltinHelpers[x.Value]; isHelper && !aotSpecialBuiltins[x.Value] {
 			return "aotBuiltinValue(" + strconv.Quote(x.Value) + ")", nil
 		}
-		return "", &aotError{line: aotNodeLine(x), msg: "identifier not found: " + x.Value}
+		// 未在静态作用域中找到：交给运行时 env 查询，未绑定则在运行时报 identifier not found
+		// （对齐解释器 evalIdentifier；可被 try/catch 捕获，也能看到动态创建的绑定）。
+		return "aotEnvReadDual(" + g.currentEnv() + ", " + strconv.Quote(x.Value) + ")", nil
 	case *ast.PrefixExpression:
 		right, err := g.emitExpr(x.Right)
 		if err != nil {
@@ -3796,6 +3963,16 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 	}
 	if goVar, isVar := g.lookupVar(name); isVar {
 		// 变量里存的是函数值（闭包/内置值）
+		if g.isTopGlobalVar(name, goVar) || g.implicitGo[goVar] {
+			owner := g.mainEnv
+			if g.implicitGo[goVar] && !g.isTopGlobalVar(name, goVar) {
+				owner = g.envOwner(name)
+			}
+			if args == "" {
+				return "aotEnvCallDual(" + owner + ", " + strconv.Quote(name) + ")", nil
+			}
+			return "aotEnvCallDual(" + owner + ", " + strconv.Quote(name) + ", " + args + ")", nil
+		}
 		if args == "" {
 			return "aotCall(" + goVar + ")", nil
 		}
@@ -3842,7 +4019,11 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 	if helper, ok := aotBuiltinHelpers[name]; ok {
 		return helper + "(" + args + ")", nil
 	}
-	return "", &aotError{line: aotNodeLine(ce), msg: "identifier not found: " + name}
+	// 未解析到任何静态绑定/内置：运行时按当前 env 的重载表与普通绑定查询并报错（对齐解释器）
+	if args == "" {
+		return "aotEnvOverCall(" + g.currentEnv() + ", " + strconv.Quote(name) + ")", nil
+	}
+	return "aotEnvOverCall(" + g.currentEnv() + ", " + strconv.Quote(name) + ", " + args + ")", nil
 }
 
 // emitBlockClosure 把一段语句包成独立 Go 闭包（新 flows/loopDepth，return 只退出该闭包），返回 func 表达式源码。

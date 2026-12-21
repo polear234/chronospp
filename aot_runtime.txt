@@ -2663,6 +2663,41 @@ func aotEnvAssign(env *aotEnv, name string, p *any, val any) any {
 	return val
 }
 
+// aotEnvAssignAuto 对齐解释器 evalAssignTarget 的普通赋值：
+//   - 目标名字在所属 env（或当前 env）已有绑定时走 aotEnvAssign（常量检查、类型转换/校验、历史栈）；
+//   - 尚无绑定时对齐 Environment.Set 的「变量不存在：在当前作用域新建」（不记录历史、不做类型校验）。
+// owner 是静态解析到的变量所属 env，cur 是当前运行 env（函数/循环/捕获块内新建时落在 cur）。
+func aotEnvAssignAuto(owner *aotEnv, cur *aotEnv, name string, p *any, val any) any {
+	if owner == nil {
+		owner = cur
+	}
+	if owner != nil {
+		if existing, ok := owner.vars[name]; ok && existing != nil {
+			return aotEnvAssign(owner, name, existing, val)
+		}
+	}
+	if cur != nil && cur != owner {
+		if existing, ok := cur.vars[name]; ok && existing != nil {
+			return aotEnvAssign(cur, name, existing, val)
+		}
+	}
+	if p == nil {
+		return val
+	}
+	*p = val
+	target := cur
+	if target == nil {
+		target = owner
+	}
+	if target != nil {
+		if target.vars == nil {
+			target.vars = map[string]*any{}
+		}
+		target.vars[name] = p
+	}
+	return val
+}
+
 // aotEnvRollback 对齐 evalMethodCallExpression 里的普通变量 x.rollback()
 func aotEnvRollback(env *aotEnv, name string, p *any, args ...any) any {
 	if len(args) > 0 {

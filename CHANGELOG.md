@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— AOT 第 41 轮：未声明直接赋值隐式创建变量 + 未定义标识符运行时错误
+
+- 未声明直接赋值（解释器 `evalAssignTarget` 找不到绑定时 `env.Set` 在当前 env 隐式创建变量）现在在 AOT 中支持：
+  - 扫描各作用域的普通 `=` 标识符目标（`scannedAssigns`），新名字按作用域注册为隐式变量（`implicitGo`）：
+    顶层全局、函数/闭包/方法局部、匿名函数、for 循环体 loopEnv、catch 块 catchEnv、if/while 共享 env
+  - 读取隐式变量走 `aotEnvReadDual`（绑定不存在报 identifier not found，可被 catch）；
+    赋值使用 `aotEnvAssignAuto(owner, cur, name, p, val)`：已有绑定走 `aotEnvAssign`（常量检查、类型转换/校验、历史栈），
+    无绑定在当前 env 新建绑定并写入（不记历史，对齐 `Environment.Set` 新建分支）；for/catch 不为隐式变量预绑定
+  - 显式 `let` 覆盖隐式变量并重置历史；已有外层变量赋值仍更新外层；未定义复合赋值 `z += 1` 运行时求值 RHS 后报 identifier not found；
+    隐式变量支持 `rollback()`（首次赋值不计历史，后续赋值计历史）
+  - 普通局部变量赋值仍走原 `aotEnvAssign` 快路径（基准等价：9 轮交替 A/B、每轮各 3 次均值，中位数 baseline 0.353s vs 新 0.349s，
+    `-1.1%`，输出一致）
+- 未定义标识符读取/调用从编译期报错改为运行时 env 查询（对齐解释器 evalIdentifier）：
+  - `emitExpr` 未解析标识符回退 `aotEnvReadDual(currentEnv, name)`；`emitCall` 未解析调用回退 `aotEnvOverCall(currentEnv, name, args...)`
+  - 可在 `try/catch` 中捕获，未捕获时输出带行号的 ERROR 与 CLI 尾行；补上读取/调用/函数局部隐式变量返回后不可见的错误路径对比
+- 测试/示例：新增 `examples/aot_implicit_var_demo.chpp`、`TestAOTParityImplicitVariables`、
+  `TestAOTParityUnknownIdentifierErrors`（read / call / local_out_of_scope）
+- 探针发现并记录的新候选缺口：函数内局部 `let` 声明前读取（AOT 读 Go 零值 nil）、给顶层函数名直接赋值（AOT 编译期报错）
+- 文档：AOT_PARITY 第 26 行改 ✅ 并新增未定义标识符行与两个 ❌ 行，重写第 6 节；AOT.md 新增支持行、清理不支持清单
+
 ## 未发布 —— AOT 第 40 轮：顶层函数绑定运行时语义（重载+变量同名 / 重复定义 / 前向引用）
 
 - 顶层重载函数名与顶层 let/const 变量同名不再编译期拒绝：

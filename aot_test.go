@@ -528,6 +528,57 @@ func TestAOTParityTopForwardErrors(t *testing.T) {
 	}
 }
 
+// TestAOTParityImplicitVariables 对比未声明直接赋值在当前 env 隐式创建变量：
+// 顶层/函数/匿名闭包/嵌套函数/方法/for 循环体/catch 块隐式创建，首次赋值不记历史、后续赋值记历史与 rollback，
+// 赋值前读取与未定义复合赋值报 identifier not found（可 catch），循环/捕捉块结束后不可见，
+// 显式 let 覆盖与重置历史，已有外层变量更新，遮蔽内置名，if/while 块共享 env，未定义标识符运行时错误。
+func TestAOTParityImplicitVariables(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
+}
+
+// TestAOTParityUnknownIdentifierErrors 对比未定义标识符（从未在任何作用域绑定）的未捕获运行错误完整输出：
+// 读值、调用（参数求值后报错）以及函数局部隐式变量在函数返回后不可见的读取错误。
+func TestAOTParityUnknownIdentifierErrors(t *testing.T) {
+	if findGoTool() == "" {
+		t.Skip("找不到 go 工具链，跳过 AOT 端到端测试")
+	}
+	cases := []struct{ name, src string }{
+		{"read", "print(nope)\n"},
+		{"call", "nope(1, 2)\n"},
+		{"local_out_of_scope", "fn f() { y = 7 }\nf()\nprint(y)\n"},
+	}
+	dir := t.TempDir()
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			srcPath := filepath.Join(dir, tc.name+".chpp")
+			if err := os.WriteFile(srcPath, []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var interpOut bytes.Buffer
+			oldOut := interpreter.SetOutput(&interpOut)
+			err := runFile(srcPath, &interpOut)
+			interpreter.SetOutput(oldOut)
+			if err == nil {
+				t.Fatalf("解释器预期运行错误，但成功返回")
+			}
+			want := interpOut.String() + "error: runtime error\n"
+			outPath := filepath.Join(dir, tc.name+".exe")
+			var stdout, stderr bytes.Buffer
+			if code := cmdAOT([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+				t.Fatalf("cmdAOT failed code=%d: %s", code, stderr.String())
+			}
+			out, runErr := exec.Command(outPath).CombinedOutput()
+			if runErr == nil {
+				t.Fatalf("AOT 二进制预期非零退出，但成功返回\n%s", out)
+			}
+			if string(out) != want {
+				t.Errorf("未捕获错误输出不一致\n--- interp ---\n%s\n--- aot ---\n%s", want, string(out))
+			}
+		})
+	}
+}
+
 // TestAOTParityErrorStacks 对比未捕获运行错误的完整输出（stderr 合并）：行号 (line N)、
 // 从内到外的 at fn() line 定义行 调用栈、CLI 尾行 error: runtime error；覆盖嵌套函数、匿名函数、
 // 方法（不压帧）、throw（无行号）、顶层。

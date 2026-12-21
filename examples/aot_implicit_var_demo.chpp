@@ -1,0 +1,110 @@
+// AOT 未声明直接赋值：在当前 env 隐式创建变量（对齐解释器 evalAssignTarget → Environment.Set）
+// 覆盖：顶层/函数/匿名闭包/方法/for 循环体/catch 块隐式创建，绑定已存在时的历史栈与 rollback，
+// 首次赋值前读取报 identifier not found（可 catch），循环/捕捉块结束后不可见，显式 let 覆盖，内置同名遮蔽。
+
+// 1) 顶层隐式变量：首次赋值创建（不记历史），后续赋值记历史，可 rollback
+x = 5
+print("1 x:", x)
+x = 6
+x = 7
+print("1 history:", x.rollback(), x.rollback(), x)
+try { x.rollback() } catch (e) { print("1 history empty err:", e) }
+
+// 2) 首次赋值前读取/复合赋值是运行错误（可 catch）
+try { print("2 before read:", beforeVar) } catch (e) { print("2 before read err:", e) }
+try { beforeCompound += 1 } catch (e) { print("2 compound err:", e) }
+print("2 compund rhs eval done")
+beforeVar = 1
+print("2 after:", beforeVar)
+try { print("2 compound missing:", missingVar + 1) } catch (e) { print("2 missing err:", e) }
+
+// 3) 隐式创建后可被显式 let 覆盖（let 重置历史）
+over = 3
+print("3 before let:", over)
+let over = 30
+print("3 after let:", over)
+
+// 4) 函数内隐式局部变量：返回后不可见；同一函数内可读写；首次赋值前读取报错
+fn f() {
+    localA = 7
+    let localB = 1
+    try { print("4 before assign:", early) } catch (e) { print("4 before assign err:", e) }
+    early = 2
+    return localA + localB + early
+}
+print("4 f:", f())
+try { print("4 after:", localA) } catch (e) { print("4 after err:", e) }
+
+// 5) 函数内先赋值后 let 同名：赋值创建绑定，let 覆盖
+fn g() {
+    temp = 5
+    print("5 before let:", temp)
+    let temp = 9
+    return temp
+}
+print("5 g:", g())
+
+// 6) 闭包捕获隐式变量（匿名 + 嵌套命名）
+fn outer() {
+    c = 1
+    let anon = fn() { c = c + 1; return c }
+    fn nested() { return c * 10 }
+    let a = anon()
+    let n = nested()
+    return [a, n, c]
+}
+print("6 outer:", outer())
+
+// 7) 方法内隐式局部变量
+class Box {
+    fn run() {
+        v = 8
+        let w = 2
+        return v + w
+    }
+}
+print("7 method:", new Box().run())
+try { print("7 after method:", v) } catch (e) { print("7 after method err:", e) }
+
+// 8) for 循环体隐式变量：每轮 loopEnv 独立，结束后不可见
+for i in range(2) {
+    t = i * 3
+    print("8 t:", t)
+}
+try { print("8 after loop:", t) } catch (e) { print("8 after loop err:", e) }
+
+// 9) catch 块隐式变量：catchEnv 内可见，结束后不可见
+try { throw "boom" } catch (e) {
+    m = e + "!"
+    print("9 catch:", m)
+}
+try { print("9 after catch:", m) } catch (e) { print("9 after catch err:", e) }
+
+// 10) if / while 块与顶层共享 env：隐式变量在块外仍可见
+if true { v2 = 11 }
+print("10 if:", v2)
+let wi = 0
+while wi < 2 { wi = wi + 1; w2 = wi }
+print("10 while:", w2)
+
+// 11) 赋值给已有外层变量（不在内层新建）
+let outerVar = 1
+fn bump() { outerVar = outerVar + 1 }
+bump()
+bump()
+print("11 outerVar:", outerVar)
+for i in range(3) { outerVar = outerVar + i }
+print("11 after loop:", outerVar)
+
+// 12) 赋值遮蔽内置名（env 绑定优先于内置）
+q = len([1, 2, 3])
+print("12 q:", q)
+s = 0
+for i in range(4) { s += i }
+print("12 sum:", s)
+
+// 13) 引用未定义标识符：运行时 identifier not found（可 catch）
+try { print("13 unknown:", definitely_undefined_name) } catch (e) { print("13 unknown err:", e) }
+try { definitely_undefined_fn(1, 2) } catch (e) { print("13 unknown call err:", e) }
+
+print("done")
