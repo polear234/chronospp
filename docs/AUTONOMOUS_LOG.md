@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-22（第六十一轮）自研后端第 15 轮：match 表达式
+
+**做了什么**
+
+- `ir/`：`MatchExpr`/`MatchCase`；`Lower` 支持 match 作为表达式/语句/返回值与嵌套；
+  条件全部先 lower、再降低分支体；分支内直接 return/break/continue 编译期明确拒绝（避免与解释器
+  返回 ReturnValue/Break/Continue 值对象的语义静默偏离），分支内循环自己的 break/continue 允许；
+  `walkExprRefs` 遍历 match 的 value/条件/分支语句，闭包跨 match 捕获外层变量；
+- `cbackend/`：`matchExpr` 用 GNU statement expression 生成（保存恢复 `_res`、value 只求值一次、
+  惰性 if/else-if 条件链、分支结果捕获、无匹配返回 nil）；`captureStmts` 将分支语句渲染进表达式；
+  运行时新增 `rt_match_values_equal`（tag 不等即不等，int 与 float 不相等等价解释器 objectsEqual）；
+- 示例/测试：新增 `examples/cbe/match.chpp`、`TestCBackendMatchExample`、`TestLowerMatchExpression`、
+  `TestLowerMatchCapturesThroughClosure`；拒绝用例匹配分支逃逸控制流；探针覆盖 count/order/nested/
+  identity/loop/try/closure/local function，与解释器输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- match 分支沿用外层环境；分支内重复声明受 C 后端现有静态规则限制；分支内直接逃逸控制流显式编译期拒绝。
+- match 仍是值相等匹配（无解构/模式绑定），与解释器一致；生成依赖 GNU statement expression（GCC/Clang/TCC）。
+
+**下轮建议**
+
+- 模块 `import` 与本地模块文件（先实现本地文件解析与独立模块环境，再补标准库模块 math/json/fs 等）。
+
 ## 2026-12-22（第六十轮）自研后端第 14 轮：export 语句与局部命名函数
 
 **做了什么**

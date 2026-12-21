@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 15 轮：match 表达式
+
+- typed IR：新增 `MatchExpr`/`MatchCase`；`Lower` 支持 match 表达式作为值、语句、返回值与嵌套表达式；
+  case 条件先全部 lowering，再 lowering 分支体；分支体沿用当前环境；
+  match 分支内直接 `return`/`break`/`continue`（解释器返回 ReturnValue/Break/Continue 值对象）明确编译期拒绝，
+  分支内部循环自己的 break/continue 允许
+- 捕获分析：`walkExprRefs` 遍历 `MatchExpr` 的 value、条件与所有分支/默认语句，闭包可通过 match 捕获外层变量
+- C 后端：`matchExpr` 使用 GNU statement expression 生成（保存/恢复 `_res`、value 只求值一次、if/else-if 惰性条件链、
+  分支体结果捕获、无匹配返回 nil）；新增 `captureStmts` 把分支语句渲染进表达式；运行时新增
+  `rt_match_values_equal`（先比较 tag，保证 int 与 float 不相等，对齐解释器 objectsEqual）
+- 示例/测试：新增 `examples/cbe/match.chpp`、`TestCBackendMatchExample`、`TestLowerMatchExpression`、
+  `TestLowerMatchCapturesThroughClosure`；拒绝用例新增 match-return/match-break/match-continue；
+  探针覆盖 match 表达式/语句/返回值、条件惰性求值、严格 int/float、nil/bool/数组身份、嵌套 match、
+  分支内 for+break、try/catch、闭包捕获、分支内局部命名函数，与解释器输出逐字节一致
+- 已知限制：match 分支变量沿用外层环境（重复声明受 C 后端现有静态规则限制）；分支内直接逃逸控制流不支持（显式报错）；
+  GNU statement expression 形式；不实现 match 条件模式匹配（仍是值相等比较，与解释器一致）
+- 文档：`docs/BACKEND.md` 更新到第 15 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 14 轮：export 语句与局部命名函数
 
 - typed IR：`FunctionLit` 增加 `ClosureName`（局部命名函数的声明名，用于 `str`/错误文案/函数元数据）

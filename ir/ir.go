@@ -433,6 +433,30 @@ func (*ErrorExpr) exprNode()        {}
 func (e *ErrorExpr) Line() int      { return e.LineNo }
 func (e *ErrorExpr) ExprType() Type { return e.Typ }
 
+// MatchExpr is a statement-level match expression. Each case compares Value
+// against Cond with interpreter objectsEqual semantics (strict type equality,
+// including int vs float), evaluates Body for the first match, and otherwise
+// evaluates Default (or nil). Case bodies are lowered in the surrounding
+// environment; control-flow escapes (return/break/continue) are rejected by the
+// lowerer because the interpreter would return ReturnValue/Break/Continue value
+// objects instead of transferring control.
+type MatchExpr struct {
+	Value   Expr
+	Cases   []*MatchCase
+	Default []Stmt
+	LineNo  int
+	Typ     Type
+}
+
+type MatchCase struct {
+	Cond Expr
+	Body []Stmt
+}
+
+func (*MatchExpr) exprNode()        {}
+func (e *MatchExpr) Line() int      { return e.LineNo }
+func (e *MatchExpr) ExprType() Type { return e.Typ }
+
 type Assign struct {
 	Var    *Var
 	Value  Expr

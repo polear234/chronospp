@@ -137,6 +137,12 @@ type lowerer struct {
 	envSeq       int
 	thisVar      *Var
 	superVar     *Var
+	matchDepth   int
+	// matchLoopBases records the loopDepth at each enclosing match when its
+	// case bodies are being lowered. A break/continue whose nearest loop is
+	// outside that match would produce a Break/Continue value object in the
+	// interpreter, so the C backend rejects it explicitly.
+	matchLoopBases []int
 }
 
 func (l *lowerer) newEnvID() int {
@@ -244,6 +250,9 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 	case *ast.ConstStatement:
 		return l.lowerLet(s.Name, s.Value, true, line, false, "")
 	case *ast.ReturnStatement:
+		if l.matchDepth > 0 {
+			return nil, lowerErr(line, "C 后端暂不支持在 match 分支内使用 return（解释器会返回 ReturnValue 对象）")
+		}
 		if l.curFn == nil {
 			return nil, lowerErr(line, "C 后端首版不支持顶层 return")
 		}
@@ -259,11 +268,17 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		}
 		return &ReturnStmt{Value: val, LineNo: line}, nil
 	case *ast.BreakStatement:
+		if len(l.matchLoopBases) > 0 && l.loopDepth <= l.matchLoopBases[len(l.matchLoopBases)-1] {
+			return nil, lowerErr(line, "C 后端暂不支持在 match 分支内使用 break（解释器会返回 Break 对象）")
+		}
 		if l.loopDepth == 0 {
 			return nil, lowerErr(line, "C 后端首版不支持循环外的 break")
 		}
 		return &BreakStmt{LineNo: line}, nil
 	case *ast.ContinueStatement:
+		if len(l.matchLoopBases) > 0 && l.loopDepth <= l.matchLoopBases[len(l.matchLoopBases)-1] {
+			return nil, lowerErr(line, "C 后端暂不支持在 match 分支内使用 continue（解释器会返回 Continue 对象）")
+		}
 		if l.loopDepth == 0 {
 			return nil, lowerErr(line, "C 后端首版不支持循环外的 continue")
 		}
@@ -884,7 +899,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	case *ast.SuperExpression:
 		return &ErrorExpr{Message: "'super' must be followed by a method/property access", LineNo: line, Typ: TypeDyn}, nil
 	case *ast.MatchExpression:
-		return nil, lowerErr(line, "C 后端首版暂不支持 match")
+		return l.lowerMatch(x)
 	default:
 		return nil, lowerErr(line, "C 后端首版暂不支持该表达式: %T", e)
 	}
@@ -907,18 +922,24 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	oldFn := l.curFn
 	oldTop := l.inTop
 	oldLoop := l.loopDepth
+	oldMatchDepth := l.matchDepth
+	oldMatchBases := l.matchLoopBases
 	oldScope := l.scope
 	oldEnv := l.envID
 	defer func() {
 		l.curFn = oldFn
 		l.inTop = oldTop
 		l.loopDepth = oldLoop
+		l.matchDepth = oldMatchDepth
+		l.matchLoopBases = oldMatchBases
 		l.scope = oldScope
 		l.envID = oldEnv
 	}()
 	l.curFn = &Function{Name: name}
 	l.inTop = false
 	l.loopDepth = 0
+	l.matchDepth = 0
+	l.matchLoopBases = nil
 	l.scope = newScope(oldScope)
 	l.envID = lit.EnvID
 
@@ -953,6 +974,52 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	lit.Captures = collectLitCaptures(lit)
 	l.prog.Lits = append(l.prog.Lits, lit)
 	return lit, nil
+}
+
+func (l *lowerer) lowerMatch(x *ast.MatchExpression) (Expr, error) {
+	line := lineOfExpr(x)
+	value, err := l.lowerExpr(x.Value)
+	if err != nil {
+		return nil, err
+	}
+	m := &MatchExpr{Value: value, LineNo: line, Typ: TypeDyn}
+	// Lower all case conditions before any case body so variables declared in
+	// one branch body are not visible in later conditions (the interpreter only
+	// defines them when that branch actually runs).
+	cases := make([]*ast.MatchCase, 0, len(x.Cases))
+	for _, c := range x.Cases {
+		if c == nil || c.Condition == nil || c.Body == nil {
+			return nil, lowerErr(line, "match case 缺少条件或代码块")
+		}
+		cond, cerr := l.lowerExpr(c.Condition)
+		if cerr != nil {
+			return nil, cerr
+		}
+		m.Cases = append(m.Cases, &MatchCase{Cond: cond})
+		cases = append(cases, c)
+	}
+
+	l.matchDepth++
+	l.matchLoopBases = append(l.matchLoopBases, l.loopDepth)
+	defer func() {
+		l.matchDepth--
+		l.matchLoopBases = l.matchLoopBases[:len(l.matchLoopBases)-1]
+	}()
+	for i, c := range cases {
+		body, berr := l.lowerBlockSameScope(c.Body)
+		if berr != nil {
+			return nil, berr
+		}
+		m.Cases[i].Body = body
+	}
+	if x.Default != nil {
+		def, derr := l.lowerBlockSameScope(x.Default)
+		if derr != nil {
+			return nil, derr
+		}
+		m.Default = def
+	}
+	return m, nil
 }
 
 func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
@@ -1085,6 +1152,8 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	oldFn := l.curFn
 	oldTop := l.inTop
 	oldLoop := l.loopDepth
+	oldMatchDepth := l.matchDepth
+	oldMatchBases := l.matchLoopBases
 	oldScope := l.scope
 	oldEnv := l.envID
 	oldThis := l.thisVar
@@ -1093,6 +1162,8 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 		l.curFn = oldFn
 		l.inTop = oldTop
 		l.loopDepth = oldLoop
+		l.matchDepth = oldMatchDepth
+		l.matchLoopBases = oldMatchBases
 		l.scope = oldScope
 		l.envID = oldEnv
 		l.thisVar = oldThis
@@ -1101,6 +1172,8 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	l.curFn = &Function{Name: name}
 	l.inTop = false
 	l.loopDepth = 0
+	l.matchDepth = 0
+	l.matchLoopBases = nil
 	l.scope = newScope(oldScope)
 	l.envID = lit.EnvID
 

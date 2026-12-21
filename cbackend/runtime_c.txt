@@ -1560,6 +1560,13 @@ static int rt_values_equal(RtValue l, RtValue r) {
 static RtValue rt_eq(RtValue l, RtValue r) { return rt_bool(rt_values_equal(l, r)); }
 static RtValue rt_ne(RtValue l, RtValue r) { return rt_bool(!rt_values_equal(l, r)); }
 
+/* match compares via interpreter objectsEqual: different tags are never equal
+   (notably int 1 and float 1.0 must not match). */
+static int rt_match_values_equal(RtValue l, RtValue r) {
+    if (l.tag != r.tag) return 0;
+    return rt_values_equal(l, r);
+}
+
 static RtValue rt_and(RtValue l, RtValue r) {
     return rt_bool(rt_logical_truthy(l) && rt_logical_truthy(r));
 }

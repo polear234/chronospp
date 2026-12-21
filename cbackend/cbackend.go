@@ -304,6 +304,51 @@ func (g *cgen) emitStmts(stmts []ir.Stmt) {
 	}
 }
 
+// captureStmts renders statements into a string without leaving the generated
+// statements in the main function body. It is used by match expressions, whose
+// case bodies live inside a GNU statement expression.
+func (g *cgen) captureStmts(stmts []ir.Stmt) string {
+	prefix := g.b.String()
+	oldIndent := g.indent
+	g.emitStmts(stmts)
+	full := g.b.String()
+	body := full[len(prefix):]
+	g.b.Reset()
+	g.b.WriteString(prefix)
+	g.indent = oldIndent
+	return body
+}
+
+func (g *cgen) matchExpr(x *ir.MatchExpr) string {
+	saved := g.newTmp("msaved")
+	val := g.newTmp("mval")
+	res := g.newTmp("mres")
+	var b strings.Builder
+	fmt.Fprintf(&b, "({ RtValue %s = _res; RtValue %s = %s; RtValue %s = rt_nil();", saved, val, g.expr(x.Value), res)
+	for i, c := range x.Cases {
+		kw := "else if"
+		if i == 0 {
+			kw = "if"
+		}
+		cond := g.expr(c.Cond)
+		fmt.Fprintf(&b, "\n%s (rt_match_values_equal(%s, %s)) {\n\t_res = rt_nil();\n", kw, val, cond)
+		b.WriteString(g.captureStmts(c.Body))
+		fmt.Fprintf(&b, "\t%s = _res;\n}", res)
+	}
+	if len(x.Default) > 0 {
+		if len(x.Cases) == 0 {
+			b.WriteString("\n{\n")
+		} else {
+			b.WriteString(" else {\n")
+		}
+		b.WriteString("\t_res = rt_nil();\n")
+		b.WriteString(g.captureStmts(x.Default))
+		fmt.Fprintf(&b, "\t%s = _res;\n}", res)
+	}
+	fmt.Fprintf(&b, "\n_res = %s;\n%s; })", saved, res)
+	return b.String()
+}
+
 func (g *cgen) emitStmt(st ir.Stmt) {
 	if ln := st.Line(); ln > 0 {
 		g.w("rt_line = %d;", ln)
@@ -682,6 +727,8 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.propCompoundAssignExpr(x)
 	case *ir.ErrorExpr:
 		return fmt.Sprintf("({ rt_errorf(\"%%s\", %s); rt_nil(); })", cQuoteBytes(x.Message))
+	case *ir.MatchExpr:
+		return g.matchExpr(x)
 	case *ir.Unary:
 		v := g.expr(x.X)
 		switch x.Op {

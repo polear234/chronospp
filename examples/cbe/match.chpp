@@ -1,0 +1,68 @@
+// C 后端 match 表达式示例：作为表达式/语句/返回值、条件按顺序惰性求值、
+// int 与 float 严格按类型比较、nil/default/无匹配、数组身份比较、嵌套 match、
+// 分支内的 let/for（内层循环的 break）、try/catch、闭包捕获，以及分支内局部命名函数。
+let choice = 2
+print("basic", match (choice) { case 1: { "one" } case 2: { "two" } default: { "other" } })
+print("no-default", match (9) { case 1: { 2 } })
+match (2) { case 2: { print("statement-case") } }
+
+fn describe(n) {
+    return match (n) {
+        case 1: { "one" }
+        case 2: { "two" }
+        default: { "other" }
+    }
+}
+print("fn", describe(2), describe(7))
+
+fn trace(v) { print("trace", v); return v }
+let lazy = match (trace(1)) {
+    case trace(2): { "two" }
+    case trace(1): { "one" }
+    case trace(3): { "three" }
+    default: { "def" }
+}
+print("lazy", lazy)
+
+print("float", match (1.0) { case 1: { "int" } case 1.0: { "float" } })
+print("bool", match (true) { case false: { "F" } case true: { "T" } })
+print("nil", match (nil) { case nil: { "nil!" } default: { "x" } })
+
+let arr = [1]
+print("identity", match (arr) { case arr: { "same" } case [1]: { "literal" } default: { "no" } })
+
+let inner = match (1) {
+    case 1: { match (2) { case 2: { "inner" } default: { "no" } } }
+    default: { "outer" }
+}
+print("nested", inner)
+
+let total = match (2) {
+    case 2: {
+        let s = 0
+        for i in range(5) { if i == 3 { break }; s += i }
+        s
+    }
+    default: { -1 }
+}
+print("total", total)
+
+let caught = match (1) {
+    case 1: { try { throw "oops" } catch (e) { "caught " + e } }
+    default: { "" }
+}
+print("caught", caught)
+
+fn matcherFor(x) {
+    return fn(v) {
+        return match (v) { case 1: { x } default: { x + 100 } }
+    }
+}
+let mk = matcherFor(5)
+print("capture", mk(1), mk(2))
+
+let twice = match (1) {
+    case 1: { fn dbl(x) { return x * 2 } }
+    default: { nil }
+}
+print("local-fn", twice(21))

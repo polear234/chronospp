@@ -101,6 +101,10 @@ func TestCBackendExportExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "export.chpp"))
 }
 
+func TestCBackendMatchExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "match.chpp"))
+}
+
 func TestCBackendLocalNamedFunctionErrors(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "local_fn.chpp")

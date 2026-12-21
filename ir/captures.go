@@ -152,6 +152,17 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 	case *PropertyCompoundAssign:
 		walkExprRefs(x.Obj, refs)
 		walkExprRefs(x.Value, refs)
+	case *MatchExpr:
+		walkExprRefs(x.Value, refs)
+		for _, c := range x.Cases {
+			walkExprRefs(c.Cond, refs)
+			for _, st := range c.Body {
+				walkStmtRefs(st, refs)
+			}
+		}
+		for _, st := range x.Default {
+			walkStmtRefs(st, refs)
+		}
 	case *SuperGet:
 		if x.ThisVar != nil {
 			refs[x.ThisVar] = true

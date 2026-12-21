@@ -65,6 +65,9 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"typed-big-param", "fn f(big int a) { return a }\n", "大数类型"},
 		{"class-redeclare", "class A {}\nclass A {}\n", "重复声明"},
 		{"named-fn-expression", "let f = fn named(x) { return x }\n", "语句位置"},
+		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "match 分支内使用 return"},
+		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "match 分支内使用 break"},
+		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "match 分支内使用 continue"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,6 +147,65 @@ func TestLowerLocalNamedFunctionCapturesSelf(t *testing.T) {
 	}
 	if !names["fact"] || !names["n"] {
 		t.Fatalf("expected self capture fact and outer capture n, got %+v", lit.Captures)
+	}
+}
+
+func TestLowerMatchExpression(t *testing.T) {
+	src := `let a = 2
+let b = match (a) { case 1: { "one" } case 2: { "two" } default: { "other" } }
+let c = match (1) { case 1.0: { "float" } default: { "default" } }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 3 {
+		t.Fatalf("expected 3 statements, got %d", len(prog.Stmts))
+	}
+	let, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	m, ok := let.Value.(*MatchExpr)
+	if !ok {
+		t.Fatalf("let value not MatchExpr: %T", let.Value)
+	}
+	if len(m.Cases) != 2 || len(m.Default) != 1 {
+		t.Fatalf("expected 2 cases and 1 default, got %d/%d", len(m.Cases), len(m.Default))
+	}
+	if len(m.Cases[0].Body) != 1 || len(m.Cases[1].Body) != 1 {
+		t.Fatalf("case bodies not lowered: %+v", m.Cases)
+	}
+	let2, ok := prog.Stmts[2].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 2 not LetStmt: %T", prog.Stmts[2])
+	}
+	m2, ok := let2.Value.(*MatchExpr)
+	if !ok || len(m2.Cases) != 1 {
+		t.Fatalf("stmt 2 value not MatchExpr with 1 case: %#v", let2.Value)
+	}
+}
+
+func TestLowerMatchCapturesThroughClosure(t *testing.T) {
+	src := `fn matcherFor(x) {
+    return fn(v) {
+        return match (v) { case 1: { x } default: { x + 100 } }
+    }
+}
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Lits) != 1 {
+		t.Fatalf("expected 1 closure literal, got %d", len(prog.Lits))
+	}
+	names := map[string]bool{}
+	for _, c := range prog.Lits[0].Captures {
+		names[c.Name] = true
+	}
+	if !names["x"] {
+		t.Fatalf("expected closure to capture x through match, got %+v", prog.Lits[0].Captures)
 	}
 }
 
