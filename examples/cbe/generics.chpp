@@ -1,0 +1,98 @@
+// C 后端泛型类示例：TypeParams、new Box<int>(...) 特化、类型实参校验、方法类型替换、
+// init 参数推断字段约束、泛型继承/super、实例名称与类型（无泛型接口）。
+class Animal {
+    fn speak() { return "a" }
+}
+class GB<T> {
+    v = 0
+    fn init(T v) { this.v = v }
+    fn get() { return this.v }
+    fn set(T v) { this.v = v }
+    T ret() { return this.v }
+}
+let gb = new GB<int>(5)
+print("gb", gb.v, gb.get(), gb.ret(), type(gb), str(gb), type(GB), str(GB))
+gb.set(7)
+print("gb2", gb.v, gb.get())
+try { gb.set("nope") } catch (e) { print("gen field err:", e) }
+try { new GB(1) } catch (e) { print("gen err1:", e) }
+try { new GB<int, string>(1) } catch (e) { print("gen err2:", e) }
+try { new Animal<int>("x") } catch (e) { print("nongen err:", e) }
+
+class Pair<A, B> {
+    a = 0
+    b = 0
+    fn init(A x, B y) { this.a = x; this.b = y }
+}
+let pp = new Pair<int, string>(1, "z")
+print("pair", pp.a, pp.b, str(pp))
+
+class Box<T> {
+    item = nil
+    v = nil
+    fn init(T v) { this.v = v; this.item = v }
+}
+let bx = new Box<float>(2)
+print("box", bx.v, bx.item, type(bx.v), type(bx.item), str(bx))
+
+class Arr<T> {
+    v = 0
+    fn init(T v) { this.v = v }
+}
+let ai = new Arr<int>("42")
+print("arr", ai.v, type(ai.v))
+
+class BadInit<T> {
+    n = 0
+    fn init(T n) { this.n = n }
+}
+try { let bi = new BadInit<int>("x") } catch (e) { print("bad init:", e) }
+try { let bi2 = new BadInit<int>() } catch (e) { print("bad init2:", e) }
+
+class NoInit<T> {
+    x = 1
+}
+let ni = new NoInit<int>()
+print("noinit", ni.x, str(ni), type(ni))
+
+class StrT<T> {
+    v = 0
+    fn init(T v) { this.v = v }
+}
+try { let st = new StrT<string>(123) } catch (e) { print("str init:", e) }
+let st2 = new StrT<string>("ok")
+print("st", st2.v, str(st2))
+
+class Base {
+    fn who() { return "base" }
+}
+class G<T> extends Base {
+    v = 0
+    fn init(T v) { this.v = v }
+    fn who() { return super.who() + ":" + str(this.v) }
+    fn set(T v) { this.v = v }
+}
+let g = new G<int>(5)
+print("inh", g.who(), str(g), type(g))
+g.v = 3.9
+print("field", g.v, type(g.v))
+g.v += 2
+print("field2", g.v)
+try { g.v = "x" } catch (e) { print("v err:", e) }
+let g2 = G(9)
+print("direct", g2.v, str(g2), type(g2), g2.who())
+
+class ArrBox<T> {
+    v = []
+    fn init(T v) { this.arg = v }
+}
+let ab = new ArrBox<int>(3)
+print("arrbox", ab.v, ab.arg, str(ab))
+
+class RetT<T> {
+    v = 0
+    fn init(T v) { this.v = v }
+    fn get() { return this.v }
+}
+let rt = new RetT<string>("hi")
+print("ret", rt.get(), type(rt.get()))

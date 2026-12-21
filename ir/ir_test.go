@@ -63,7 +63,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let int x = 1\n", "类型标注"},
 		{"typed-big-param", "fn f(big int a) { return a }\n", "大数类型"},
-		{"class-generic", "class Box<T> {}\n", "泛型类"},
+		{"class-redeclare", "class A {}\nclass A {}\n", "重复声明"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -474,5 +474,46 @@ func TestLowerTypedFunctionsAndMethods(t *testing.T) {
 		if m.Name == "val" && m.Lit.ReturnType != "int" {
 			t.Fatalf("method val return type = %q, want int", m.Lit.ReturnType)
 		}
+	}
+}
+
+func TestLowerGenericClassesAndNewTypeArgs(t *testing.T) {
+	src := "class Box<T> {\n" +
+		"    v = 0\n" +
+		"    fn init(T v) { this.v = v }\n" +
+		"    fn get() { return this.v }\n" +
+		"}\n" +
+		"let b = new Box<int>(5)\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	let, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	cls, ok := let.Value.(*ClassLit)
+	if !ok || cls.Name != "Box" || len(cls.TypeParams) != 1 || cls.TypeParams[0] != "T" {
+		t.Fatalf("class Box TypeParams missing: %#v", let.Value)
+	}
+	initFound := false
+	for _, m := range cls.Methods {
+		if m.Name == "init" {
+			initFound = true
+			if len(m.Lit.Params) != 1 || m.Lit.Params[0].TypeHint != "T" {
+				t.Fatalf("init param type hint should keep T, got %#v", m.Lit.Params)
+			}
+		}
+	}
+	if !initFound {
+		t.Fatal("Box init method not found")
+	}
+	nl, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	ne, ok := nl.Value.(*NewExpr)
+	if !ok || len(ne.TypeArgs) != 1 || ne.TypeArgs[0] != "int" || len(ne.Args) != 1 {
+		t.Fatalf("new Box<int>(5) lowering missing type args: %#v", nl.Value)
 	}
 }

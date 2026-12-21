@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 12 轮）
+## 当前状态（第 13 轮）
 
 **已有骨架（实验性）**：
 
@@ -43,7 +43,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 12 轮）
+## 当前支持的子集（第 13 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -60,13 +60,14 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 类 | `class Name { field = expr; fn method(...) {...} }` 声明（顶层或函数/闭包内局部类）；属性默认值在类声明时求值、实例构造时浅拷贝（与解释器一致，数组/字典默认值跨实例共享）；`new C(args)` 与 `C(args)` 构造（调用/继承 `init`，参数按解释器语义缺省 nil/多余忽略）；`this` 字段读写、属性访问/动态新增字段、属性复合赋值；实例方法与字段函数调用；方法绑定 `let f = obj.method`（`type` 为 `METHOD`、打印 `<method name>`、调用允许缺省/多余参数）；类成员访问 `C.method`（未绑定 `FUNCTION`）；`type`/`str` 输出 `CLASS`/`INSTANCE` 与 `<class Name>`/`<instance of Name>`；方法体内闭包按引用捕获 `this` |
 | 继承 | `class B extends A`；方法/`init` 沿父类链查找；`super.method(...)` 与 `super.method` 绑定到当前实例（从当前方法所属类的父类开始查找）；`super.property` 读取直接父类声明的默认属性；多级继承与嵌套闭包中的 `super`；父子类字段默认值语义、继承方法绑定、`super` 错误文案对齐解释器（父类字段默认值不自动复制到子类实例、类成员访问只查自身） |
 | 接口 | `interface Name { fn method(params)... }` 声明（顶层或函数/闭包内局部）；`class C implements I, J` 在类声明时按名称校验：接口对象存在、类型为接口、类（含继承链）具备接口要求的全部方法名；接口对象 `type`/`str` 为 `INTERFACE`/`<interface Name>`；错误文案对齐解释器（接口不存在/不是接口/缺少方法，均可被 try/catch 捕获）；与解释器一致不校验方法参数签名 |
+| 泛型类 | `class Box<T, U>` 声明；`new Box<int, string>(...)` 特化（每次 new 创建特化类，名称如 `GB<int>`）；类型实参个数/非泛型带类型参数错误文案与解释器一致；`new GB(...)` 缺少类型参数报错；方法参数/返回类型中的类型参数替换为实参类型；按解释器规则从自身 `init` 参数名与类型替换推断字段类型约束，并在字段赋值时转换/检查；泛型类继承/`super`、实例 `str`/`type`；直接 `G(...)` 调用不特化（与解释器一致） |
 | 异常 | `throw`（字符串按原文、其它值按 Inspect 文本作为消息）；`try/catch/finally`；`catch (e)` 绑定错误消息字符串，catch 有独立环境（闭包可捕获 catch 变量/局部变量，每次 catch 执行独立 cell）；运行时错误（除零、下标、函数值调用错误等）可被捕获；`finally` 总是执行（含 `return`/`break`/`continue` 与异常路径），finally 自身的 `return`/`break`/`continue` 结果按解释器语义忽略；未捕获异常输出 `ERROR` 并以退出码 1 结束 |
 | 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop` |
 | 运行时 | 动态类型、字符串 UTF-8 `len`/索引、数组 Inspect/值语义、除零等运行时错误（`ERROR: msg (line N)` + exit 1） |
 
 ### 首版暂不支持（编译期报错并带行号）
 
-切片赋值、`sort(arr, fn)`、泛型类/方法 `else`/struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
+切片赋值、`sort(arr, fn)`、方法 `else`/struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
 嵌套命名函数、内置函数值（如 `let f = print`）、
 全局形式 `map(arr, fn)`、函数 `else` 分支、
 模块 `import`/`export`、`match`、`transaction`、traveller/时间旅行、
@@ -88,13 +89,14 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
   顶层 `for` 循环体里的 `let` 是循环环境局部变量（不再是全局变量），闭包按每轮独立 cell 捕获
 - 异常输出没有解释器的调用栈帧：未捕获的运行时错误只输出 `ERROR: msg (line N)`，显式 `throw` 按解释器
   `newError` 语义不带行号（函数调用栈 `at f() line N` 尚未实现）
-- 类暂不支持泛型类、方法 `else`、`struct`；类名在同一作用域重复声明会编译期拒绝；
+- 类暂不支持方法 `else`、`struct`；类名在同一作用域重复声明会编译期拒绝；
   `this`/`super` 在方法外是运行期可捕获错误；类只能出现在声明语句位置；`super` 属性赋值编译期拒绝；
   父类字段默认值不复制到子类实例；`super.property` 只读直接父类声明的默认属性；`C.member` 只查自身成员（与解释器一致）
 - 接口目前仅在类声明时按名称校验（与解释器一致）：不检查方法参数个数/类型，不支持接口继承、运行时接口类型标注或鸭子类型；
   接口对象不可调用、不可访问属性；重复声明接口在编译期拒绝
 - 类型标注限制：`big int`/`big big int`/`long`/`long long`/`big float`/`long double` 与指针类型标注编译期明确拒绝；
-  变量类型标注除 `let dict` 外仍不支持；泛型函数仅忽略类型参数（不等同于泛型特化），泛型类仍不支持
+  变量类型标注除 `let dict` 外仍不支持；泛型函数仅忽略类型参数（不等同于泛型特化）；泛型类由 `new` 特化，
+  不支持泛型接口/泛型方法独立类型参数/类型别名；字段类型约束只按自身 `init` 参数名启发式推断（与解释器一致）
 - 字典遍历顺序：解释器的 Go map 顺序本身不确定；C 后端按插入顺序遍历/打印。依赖顺序的脚本两边都不可移植
   （`==` 对字典/数组按对象身份比较，与解释器 objectsEqual 一致）
 - 顶层 `const` 重赋值在编译期拒绝（不是运行时错误）
@@ -115,7 +117,7 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions 解释器 vs C 后端输出对比；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics 解释器 vs C 后端输出对比；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；未捕获 throw（finally 后终止、退出码非零）
   Windows 上验证默认选择内置 TinyCC 并成功解压

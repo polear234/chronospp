@@ -93,6 +93,10 @@ func TestCBackendTypedFunctionsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "typed_functions.chpp"))
 }
 
+func TestCBackendGenericsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "generics.chpp"))
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")

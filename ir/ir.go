@@ -336,6 +336,7 @@ type ClassLit struct {
 	Name       string
 	Super      Expr
 	Interfaces []InterfaceRef
+	TypeParams []string
 	Properties []ClassProperty
 	Methods    []MethodDef
 	LineNo     int
@@ -372,10 +373,11 @@ func (e *SuperGet) Line() int      { return e.LineNo }
 func (e *SuperGet) ExprType() Type { return e.Typ }
 
 type NewExpr struct {
-	Class  Expr
-	Args   []Expr
-	LineNo int
-	Typ    Type
+	Class    Expr
+	Args     []Expr
+	TypeArgs []string
+	LineNo   int
+	Typ      Type
 }
 
 func (*NewExpr) exprNode()        {}

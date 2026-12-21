@@ -862,6 +862,9 @@ func (g *cgen) classLitExpr(x *ir.ClassLit) string {
 	} else {
 		fmt.Fprintf(&b, "({ RtValue %s = rt_new_class(%s); ", t, cQuoteBytes(x.Name))
 	}
+	for _, tp := range x.TypeParams {
+		fmt.Fprintf(&b, "rt_class_add_type_param(%s, %s); ", t, cQuoteBytes(tp))
+	}
 	for _, p := range x.Properties {
 		fmt.Fprintf(&b, "rt_class_add_field(%s, %s, %s); ", t, cQuoteBytes(p.Name), g.expr(p.Value))
 	}
@@ -901,8 +904,18 @@ func (g *cgen) newExpr(x *ir.NewExpr) string {
 	tcls := g.newTmp("newcls")
 	var b strings.Builder
 	fmt.Fprintf(&b, "({ RtValue %s = %s; ", tcls, g.expr(x.Class))
+	targs := "NULL"
+	if len(x.TypeArgs) > 0 {
+		names := make([]string, 0, len(x.TypeArgs))
+		for _, ta := range x.TypeArgs {
+			names = append(names, cQuoteBytes(ta))
+		}
+		arr := g.newTmp("targs")
+		fmt.Fprintf(&b, "const char *%s[%d] = {%s}; ", arr, len(names), strings.Join(names, ", "))
+		targs = arr
+	}
 	if len(x.Args) == 0 {
-		fmt.Fprintf(&b, "rt_new_instance(%s, 0, NULL); })", tcls)
+		fmt.Fprintf(&b, "rt_new_instance_typed(%s, %d, %s, 0, NULL); })", tcls, len(x.TypeArgs), targs)
 		return b.String()
 	}
 	args := make([]string, 0, len(x.Args))
@@ -916,8 +929,8 @@ func (g *cgen) newExpr(x *ir.NewExpr) string {
 		fmt.Fprintf(&b, "RtValue %s = %s; ", t, a)
 	}
 	arr := g.newTmp("nargv")
-	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; rt_new_instance(%s, %d, %s); })",
-		arr, len(args), strings.Join(tmps, ", "), tcls, len(args), arr)
+	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; rt_new_instance_typed(%s, %d, %s, %d, %s); })",
+		arr, len(args), strings.Join(tmps, ", "), tcls, len(x.TypeArgs), targs, len(args), arr)
 	return b.String()
 }
 

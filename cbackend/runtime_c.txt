@@ -87,6 +87,11 @@ typedef struct {
     RtValue fn; // unbound method closure
 } RtMethodEntry;
 
+typedef struct {
+    const char *name;
+    const char *type;
+} RtFieldType;
+
 struct RtClass {
     const char *name;
     RtClass *super;
@@ -96,6 +101,11 @@ struct RtClass {
     RtMethodEntry *methods;
     int nmethods;
     int method_cap;
+    const char **type_params;
+    int ntype_params;
+    int type_param_cap;
+    RtFieldType *field_types;
+    int nfield_types;
 };
 
 struct RtInstance {
@@ -103,6 +113,8 @@ struct RtInstance {
     RtField *fields;
     int nfields;
     int field_cap;
+    RtFieldType *field_types;
+    int nfield_types;
 };
 
 struct RtInterface {
@@ -389,6 +401,11 @@ static RtValue rt_new_class(const char *name) {
     cl->methods = NULL;
     cl->nmethods = 0;
     cl->method_cap = 0;
+    cl->type_params = NULL;
+    cl->ntype_params = 0;
+    cl->type_param_cap = 0;
+    cl->field_types = NULL;
+    cl->nfield_types = 0;
     v.clazz = cl;
     return v;
 }
@@ -449,6 +466,22 @@ static void rt_class_add_method(RtValue cls, const char *name, RtValue fn) {
     cl->methods[cl->nmethods].name = name;
     cl->methods[cl->nmethods].fn = fn;
     cl->nmethods++;
+}
+
+static void rt_class_add_type_param(RtValue cls, const char *name) {
+    if (cls.tag != RT_CLASS) rt_errorf("class type parameter requires class");
+    RtClass *cl = cls.clazz;
+    if (cl->ntype_params >= cl->type_param_cap) {
+        int nc = cl->type_param_cap < 4 ? 4 : cl->type_param_cap * 2;
+        const char **np = (const char **)realloc(cl->type_params, (size_t)nc * sizeof(const char *));
+        if (!np) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        cl->type_params = np;
+        cl->type_param_cap = nc;
+    }
+    cl->type_params[cl->ntype_params++] = name;
 }
 
 static RtValue rt_class_find_method(RtValue cls, const char *name) {
@@ -583,6 +616,8 @@ static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv) {
     inst->fields = NULL;
     inst->nfields = 0;
     inst->field_cap = 0;
+    inst->field_types = cl->field_types;
+    inst->nfield_types = cl->nfield_types;
     for (int i = 0; i < cl->nfields; i++) {
         rt_field_add_or_set(&inst->fields, &inst->nfields, &inst->field_cap, cl->fields[i].name, cl->fields[i].value);
     }
@@ -598,6 +633,172 @@ static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv) {
 }
 
 static RtValue rt_new_instance(RtValue cls, int argc, RtValue *argv) {
+    return rt_construct_instance(cls, argc, argv);
+}
+
+static const char *rt_type_replace(const char *typ, RtClass *orig, const char **args) {
+    if (!typ) return NULL;
+    for (int i = 0; i < orig->ntype_params; i++) {
+        if (strcmp(typ, orig->type_params[i]) == 0) return args[i];
+    }
+    return typ;
+}
+
+static RtValue rt_class_method_copy(RtValue fnv, RtClass *spec, RtClass *orig, const char **args) {
+    if (fnv.tag != RT_FUNCTION) return fnv;
+    RtClosure *src = fnv.cl;
+    RtClosure *cl = (RtClosure *)malloc(sizeof(RtClosure));
+    if (!cl) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    *cl = *src;
+    cl->def_class = spec;
+    if (src->param_types && src->arity > 0) {
+        const char **nt = (const char **)malloc((size_t)src->arity * sizeof(const char *));
+        if (!nt) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        for (int i = 0; i < src->arity; i++) nt[i] = rt_type_replace(src->param_types[i], orig, args);
+        cl->param_types = nt;
+    }
+    if (src->return_type) cl->return_type = rt_type_replace(src->return_type, orig, args);
+    RtValue out = rt_nil();
+    out.tag = RT_FUNCTION;
+    out.cl = cl;
+    return out;
+}
+
+static RtValue rt_specialize_class(RtValue cls, int nargs, const char **args) {
+    RtClass *orig = cls.clazz;
+    size_t cap = strlen(orig->name) + 3;
+    for (int i = 0; i < nargs; i++) cap += strlen(args[i]) + 2;
+    char *name = (char *)malloc(cap + 1);
+    if (!name) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    char *p = name;
+    size_t n = strlen(orig->name);
+    memcpy(p, orig->name, n);
+    p += n;
+    *p++ = '<';
+    for (int i = 0; i < nargs; i++) {
+        if (i > 0) {
+            *p++ = ',';
+            *p++ = ' ';
+        }
+        size_t m = strlen(args[i]);
+        memcpy(p, args[i], m);
+        p += m;
+    }
+    *p++ = '>';
+    *p = '\0';
+
+    RtClass *spec = (RtClass *)malloc(sizeof(RtClass));
+    if (!spec) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    spec->name = name;
+    spec->super = orig->super;
+    spec->fields = orig->fields;
+    spec->nfields = orig->nfields;
+    spec->field_cap = orig->nfields;
+    spec->type_params = orig->type_params;
+    spec->ntype_params = orig->ntype_params;
+    spec->type_param_cap = orig->type_param_cap;
+    spec->field_types = NULL;
+    spec->nfield_types = 0;
+    spec->methods = NULL;
+    spec->nmethods = orig->nmethods;
+    spec->method_cap = orig->nmethods;
+    if (orig->nmethods > 0) {
+        spec->methods = (RtMethodEntry *)malloc((size_t)orig->nmethods * sizeof(RtMethodEntry));
+        if (!spec->methods) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        for (int i = 0; i < orig->nmethods; i++) {
+            spec->methods[i].name = orig->methods[i].name;
+            spec->methods[i].fn = rt_class_method_copy(orig->methods[i].fn, spec, orig, args);
+        }
+    }
+    for (int i = 0; i < orig->nmethods; i++) {
+        if (strcmp(orig->methods[i].name, "init") != 0) continue;
+        RtValue fnv = orig->methods[i].fn;
+        if (fnv.tag == RT_FUNCTION && fnv.cl->param_types) {
+            RtClosure *ic = fnv.cl;
+            RtFieldType *fts = NULL;
+            int count = 0;
+            if (ic->arity > 0) {
+                fts = (RtFieldType *)malloc((size_t)ic->arity * sizeof(RtFieldType));
+                if (!fts) {
+                    fputs("ERROR: out of memory\n", stderr);
+                    exit(1);
+                }
+            }
+            for (int j = 0; j < ic->arity; j++) {
+                if (!ic->param_types[j] || !ic->param_names || !ic->param_names[j]) continue;
+                const char *rep = rt_type_replace(ic->param_types[j], orig, args);
+                if (strcmp(rep, ic->param_types[j]) != 0) {
+                    fts[count].name = ic->param_names[j];
+                    fts[count].type = rep;
+                    count++;
+                }
+            }
+            spec->field_types = fts;
+            spec->nfield_types = count;
+        }
+        break;
+    }
+    RtValue out = rt_nil();
+    out.tag = RT_CLASS;
+    out.clazz = spec;
+    return out;
+}
+
+static char *rt_join_type_params(RtClass *cl) {
+    size_t cap = 1;
+    for (int i = 0; i < cl->ntype_params; i++) cap += strlen(cl->type_params[i]) + 2;
+    char *buf = (char *)malloc(cap);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    buf[0] = '\0';
+    for (int i = 0; i < cl->ntype_params; i++) {
+        if (i > 0) strcat(buf, ", ");
+        strcat(buf, cl->type_params[i]);
+    }
+    return buf;
+}
+
+static RtValue rt_new_instance_typed(RtValue cls, int nargs, const char **args, int argc, RtValue *argv) {
+    if (cls.tag != RT_CLASS) {
+        rt_errorf("new requires a class, got %s", rt_typename(cls));
+        return rt_nil();
+    }
+    RtClass *orig = cls.clazz;
+    if (orig->ntype_params > 0) {
+        if (nargs == 0) {
+            char *joined = rt_join_type_params(orig);
+            rt_errorf("泛型类 %s 需要类型参数，写成 new %s<%s>(...)", orig->name, orig->name, joined);
+            free(joined);
+            return rt_nil();
+        }
+        if (nargs != orig->ntype_params) {
+            rt_errorf("%s 需要 %d 个类型参数，收到 %d 个", orig->name, orig->ntype_params, nargs);
+            return rt_nil();
+        }
+        RtValue spec = rt_specialize_class(cls, nargs, args);
+        return rt_construct_instance(spec, argc, argv);
+    }
+    if (nargs > 0) {
+        rt_errorf("%s 不是泛型类，不能带类型参数", orig->name);
+        return rt_nil();
+    }
     return rt_construct_instance(cls, argc, argv);
 }
 
@@ -805,6 +1006,20 @@ static RtValue rt_prop_get(RtValue obj, const char *name) {
 
 static RtValue rt_prop_set(RtValue obj, const char *name, RtValue val) {
     if (obj.tag == RT_INSTANCE) {
+        for (int i = 0; i < obj.inst->nfield_types; i++) {
+            if (strcmp(obj.inst->field_types[i].name, name) == 0) {
+                const char *ft = obj.inst->field_types[i].type;
+                if (ft && ft[0] && strcmp(ft, "any") != 0) {
+                    RtValue converted = rt_coerce_type(val, ft);
+                    if (!rt_type_ok(ft, converted)) {
+                        rt_errorf("字段 %s 声明为 %s，收到 %s", name, ft, rt_typename(val));
+                        return rt_nil();
+                    }
+                    val = converted;
+                }
+                break;
+            }
+        }
         rt_field_add_or_set(&obj.inst->fields, &obj.inst->nfields, &obj.inst->field_cap, name, val);
         return val;
     }

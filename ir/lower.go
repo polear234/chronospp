@@ -803,9 +803,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	case *ast.InterfaceLiteral:
 		return nil, lowerErr(line, "C 后端暂不支持在表达式中使用 interface，仅支持 interface 声明语句")
 	case *ast.NewExpression:
-		if len(x.TypeArgs) > 0 {
-			return nil, lowerErr(line, "C 后端暂不支持泛型类/类型实参")
-		}
 		cls, err := l.lowerExpr(x.Class)
 		if err != nil {
 			return nil, err
@@ -818,7 +815,8 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			args = append(args, v)
 		}
-		return &NewExpr{Class: cls, Args: args, LineNo: line, Typ: TypeDyn}, nil
+		typeArgs := append([]string(nil), x.TypeArgs...)
+		return &NewExpr{Class: cls, Args: args, TypeArgs: typeArgs, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.ThisExpression:
 		if l.thisVar == nil {
 			return &ErrorExpr{Message: "'this' used outside of method", LineNo: line, Typ: TypeDyn}, nil
@@ -906,9 +904,6 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	if cl.Name == nil || cl.Name.Value == "" {
 		return nil, lowerErr(line, "class 缺少名字")
 	}
-	if len(cl.TypeParams) > 0 {
-		return nil, lowerErr(line, "C 后端暂不支持泛型类: %s", cl.Name.Value)
-	}
 	if cl.IsStruct {
 		return nil, lowerErr(line, "C 后端暂不支持 struct: %s", cl.Name.Value)
 	}
@@ -930,6 +925,17 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		owner = l.curFn.Name
 	}
 	classVar := l.newVar(name, false, global, owner, TypeDyn)
+	typeParams := append([]string(nil), cl.TypeParams...)
+	seenTypeParam := map[string]bool{}
+	for _, tp := range typeParams {
+		if tp == "" {
+			return nil, lowerErr(line, "泛型类类型参数名不能为空: %s", name)
+		}
+		if seenTypeParam[tp] {
+			return nil, lowerErr(line, "泛型类类型参数重复: %s %s", name, tp)
+		}
+		seenTypeParam[tp] = true
+	}
 
 	// 属性初始化表达式在类名绑定之前解析（与解释器 evalClassLiteral 一致）。
 	propNames := make([]string, 0, len(cl.Properties))
@@ -977,7 +983,7 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		}
 		methods = append(methods, MethodDef{Name: mn, Lit: lit})
 	}
-	return &LetStmt{Var: classVar, Value: &ClassLit{Name: name, Super: superExpr, Interfaces: ifaces, Properties: props, Methods: methods, LineNo: line}, LineNo: line}, nil
+	return &LetStmt{Var: classVar, Value: &ClassLit{Name: name, Super: superExpr, Interfaces: ifaces, TypeParams: typeParams, Properties: props, Methods: methods, LineNo: line}, LineNo: line}, nil
 }
 
 func (l *lowerer) lowerInterfaceDecl(il *ast.InterfaceLiteral) (Stmt, error) {

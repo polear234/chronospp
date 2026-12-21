@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-22（第五十九轮）自研后端第 13 轮：泛型类与特化
+
+**做了什么**
+
+- `ir/`：`ClassLit.TypeParams`、`NewExpr.TypeArgs`；`Lower` 接受泛型类声明与 `new C<...>` 类型实参；
+- `cbackend/`：运行时新增类类型参数/字段约束、`rt_class_add_type_param`、`rt_type_replace`、
+  `rt_class_method_copy`、`rt_specialize_class`、`rt_new_instance_typed`；泛型 `new` 生成特化类并替换方法与返回类型元数据，
+  按自身 init 参数名推断字段类型约束；`rt_prop_set` 执行字段类型转换/检查；错误文案与解释器对齐；
+  `newBox` 类型实参数组与特化调用，类字面量注册 type params；
+- 示例/测试：新增 `examples/cbe/generics.chpp`、`TestCBackendGenericsExample`、`TestLowerGenericClassesAndNewTypeArgs`；
+  探针覆盖 `new GB<int>`、类型实参校验、字段约束、泛型继承/super、字段赋值转换、直接类调用不特化、
+  实例 `str`/`type` 名称，与解释器输出一致；
+- 文档：`docs/BACKEND.md` 更新到第 13 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 泛型函数仅忽略类型参数；不支持泛型接口/泛型方法独立类型参数/类型别名；泛型类由 `new` 特化，直接类调用不特化。
+- 字段类型约束按解释器规则只从自身 `init` 参数名与类型替换推断；异常输出无调用栈帧。
+
+**下轮建议**
+
+- 模块 `import`/`export` 与局部模块文件，然后标准库模块、transaction/time-travel/concurrency。
+
+---
+
 ## 2026-12-22（第五十八轮）自研后端第 12 轮：函数/方法类型标注与返回类型
 
 **做了什么**

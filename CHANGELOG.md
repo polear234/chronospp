@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 13 轮：泛型类与特化
+
+- typed IR：`ClassLit` 增加 `TypeParams`；`NewExpr` 增加 `TypeArgs`；`Lower` 支持 `class Box<T,...>`、
+  `new Box<int, string>(...)` 类型实参与类型参数校验（泛型类声明不再拒绝）；方法参数/返回类型中的 T 保留并在特化时替换
+- C 运行时：`RtClass` 增加类型参数表与字段类型约束；`RtInstance` 增加字段类型约束；新增 `rt_class_add_type_param`、
+  `rt_type_replace`、`rt_class_method_copy`、`rt_specialize_class`、`rt_new_instance_typed`；
+  泛型类每次 `new C<...>` 创建特化类（名称 `C<args>`），复制方法元数据并替换类型参数、def_class、返回类型，
+  按解释器规则从自身 `init` 参数名推断字段类型约束；错误文案对齐（缺类型参数/个数不符/非泛型带类型参数）；
+  字段赋值（`rt_prop_set`）按实例字段约束转换/检查并输出 `字段 X 声明为 Y，收到 Z`；实例仅拷贝自身类字段默认值
+- C 后端：类字面量注册 type params；`newExpr` 生成类型实参数组并调用 `rt_new_instance_typed`
+- 示例/测试：新增 `examples/cbe/generics.chpp`、`TestCBackendGenericsExample`、`TestLowerGenericClassesAndNewTypeArgs`；
+  不支持样例 `class-generic` 改为 `class-redeclare`；探针验证 `new GB<int>`、类型实参校验、方法类型替换、
+  init 推断字段约束（缺参 NIL/字符串错误）、Pair 参数名≠字段名不约束、泛型继承/super、字段赋值转换、直接类调用不特化、
+  `str`/`type` 特化实例名，与解释器一致
+- 已知限制：泛型函数仍只忽略类型参数；不支持泛型接口/泛型方法独立类型参数/类型别名；泛型类省略类型参数时
+  `new GB(...)` 报错（与解释器一致）；直接 `G(...)` 调用不特化（与解释器一致）；字段约束只按 init 参数名启发式推断
+- 文档：`docs/BACKEND.md` 更新到第 13 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 12 轮：函数/方法类型标注与返回类型
 
 - typed IR：`Var` 增加 `TypeHint`，`Function`/`FunctionLit` 增加 `ReturnType`；`Lower` 支持顶层函数/匿名函数/闭包/
