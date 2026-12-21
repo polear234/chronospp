@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 20 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 21 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -39,6 +39,8 @@ import "fs"（read/write/append/exists/isDir/size/list/mkdir/remove/rename/join/
 成功语义与参数校验文案、列表排序、递归 mkdir/remove、UTF-8 文本内容）、
 import "os"（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/
 dirname/getenv/setenv/cwd/chdir；Inspect 参数转换、自动建父目录、字节数组、环境/工作目录；os.run/os.exec 为显式未实现桩）、
+import "crypto"（md5/sha1/sha256/sha512 十六进制哈希、hmacSha256、base64Encode/Decode、hexEncode/Decode、
+randomBytes；标准算法与 Go 结果一致、常见编解码错误文案对齐）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 字典字面量（let dict d = {} 造空字典）、字典下标读写、for k in 字典 遍历键、
 字典 keys/values/has/remove/get/length 方法、
@@ -55,7 +57,7 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
 print/println/str/string/int/float/bool/type/len/abs/min/max。
 暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/内置函数值/
-全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json/fs/os 可用；本地模块文件已支持；第三方包解析暂不支持）/
+全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json/fs/os/crypto 可用；本地模块文件已支持；第三方包解析暂不支持）/
 时间旅行/并发/变量类型标注（除 let dict）/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
@@ -78,6 +80,8 @@ Go 风格前缀（fs.X 失败: op path），但具体 OS 错误文案与 Go 可�
 os 参数按 Inspect 转字符串（数字/布尔等也可作路径或内容），writeFile/appendFile/writeBinary 自动建父目录，
 writeBinary 字节按低 8 位回绕，readBinary 返回 0-255 整数数组；错误前缀 os.X: 对齐但 OS 文本可能不同；
 os.run/os.exec 仅导出显式报“尚未实现”的 BUILTIN 桩；环境变量/工作目录修改只影响当前进程；
+crypto 哈希/HMAC/base64/hex 为纯 C 标准算法实现；base64 解码忽略 CR/LF、常见非法输入报错位置对齐；
+randomBytes 在 POSIX 读 /dev/urandom，Windows 使用时间种子 rand()（非密码学安全，仅保证长度/十六进制格式）；
 类暂不支持方法 else/struct；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明编译期拒绝；

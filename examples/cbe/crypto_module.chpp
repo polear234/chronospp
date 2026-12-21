@@ -1,0 +1,40 @@
+// C 后端内置 crypto 模块示例：md5/sha1/sha256/sha512、hmacSha256、
+// base64Encode/base64Decode、hexEncode/hexDecode、randomBytes；
+// 长度边界（空串、多块、UTF-8）、长密钥 HMAC、二进制往返、常见错误文案、
+// 模块/函数 type/str、缺失成员。
+import "crypto"
+
+print("module", type(crypto), str(crypto), type(crypto.md5), str(crypto.md5))
+print("hashes", crypto.md5("hello"), crypto.sha1("hello"), crypto.sha256("hello"), crypto.sha512("hello")[0:32])
+print("empty", crypto.md5(""), crypto.sha1(""), crypto.sha256(""), crypto.sha512("")[0:16])
+print("utf", crypto.md5("中文测试"), crypto.sha256("中文测试"), crypto.sha512("中文测试")[0:24])
+print("hmac", crypto.hmacSha256("data", "key"), crypto.hmacSha256("", ""))
+print("hmac-longkey", crypto.hmacSha256("x", "0123456789012345678901234567890123456789012345678901234567890123456789"))
+
+print("b64", crypto.base64Encode("hello 世界"), crypto.base64Decode("aGVsbG8g5LiW55WM"), crypto.base64Encode(""), crypto.base64Decode(""))
+print("b64padding", crypto.base64Encode("a"), crypto.base64Encode("ab"), crypto.base64Encode("abc"), crypto.base64Encode("abcd"), crypto.base64Encode("abcde"))
+print("b64newline", crypto.base64Decode("SGVs\nbG8="), crypto.base64Decode("SGVs\r\nbG8="))
+print("hex", crypto.hexEncode("AB"), crypto.hexDecode("4142"), crypto.hexDecode("6162"), crypto.hexDecode("4A4b4C"), crypto.hexEncode("中"))
+let bin = crypto.hexDecode("0001027f80c8feff")
+let b64 = crypto.base64Encode(bin)
+print("binary", b64, crypto.hexEncode(crypto.base64Decode(b64)))
+
+try { crypto.md5("a", "b") } catch (e) { print("e1:", e) }
+try { crypto.md5(1) } catch (e) { print("e2:", e) }
+try { crypto.hmacSha256("a") } catch (e) { print("e3:", e) }
+try { crypto.hmacSha256(1, "k") } catch (e) { print("e4:", e) }
+try { crypto.base64Decode("@@@@") } catch (e) { print("e5:", e) }
+try { crypto.base64Decode("aGVsbG8") } catch (e) { print("e6:", e) }
+try { crypto.base64Decode("ab=c") } catch (e) { print("e7:", e) }
+try { crypto.hexDecode("4") } catch (e) { print("e8:", e) }
+try { crypto.hexDecode("0g") } catch (e) { print("e9:", e) }
+try { crypto.randomBytes() } catch (e) { print("e10:", e) }
+try { crypto.randomBytes(0) } catch (e) { print("e11:", e) }
+try { crypto.randomBytes(1.5) } catch (e) { print("e12:", e) }
+try { crypto.randomBytes(65537) } catch (e) { print("e13:", e) }
+
+let r = crypto.randomBytes(8)
+print("random", len(r), type(r), r == r)
+print("missing", crypto.nope, type(crypto.nope))
+try { crypto.nope() } catch (e) { print("E15:", e) }
+print("end")

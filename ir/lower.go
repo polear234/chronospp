@@ -385,10 +385,10 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 			l.moduleCache[cacheKey] = entry
 		}
 		moduleValue = &ModuleLit{Entry: entry, LineNo: line, Typ: TypeDyn}
-	} else if baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" {
+	} else if baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" {
 		moduleValue = &BuiltinModuleExpr{Name: baseName, LineNo: line, Typ: TypeDyn}
 	} else {
-		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math/json/fs/os）", modPath)
+		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math/json/fs/os/crypto）", modPath)
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {

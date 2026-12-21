@@ -70,7 +70,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "match 分支内使用 return"},
 		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "match 分支内使用 break"},
 		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "match 分支内使用 continue"},
-		{"import-unsupported-module", "import \"crypto\"\n", "暂不支持模块 import"},
+		{"import-unsupported-module", "import \"stream\"\n", "暂不支持模块 import"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -328,6 +328,33 @@ print(o.getenv("X"), os.basename("a/b.txt"))
 		bm, ok := as.Value.(*BuiltinModuleExpr)
 		if !ok || bm.Name != "os" {
 			t.Fatalf("import stmt %d value not BuiltinModuleExpr(os): %#v", i, as.Value)
+		}
+		if as.Var.Name != want {
+			t.Fatalf("import stmt %d bound name = %q, want %q", i, as.Var.Name, want)
+		}
+	}
+}
+
+func TestLowerCryptoImport(t *testing.T) {
+	src := `import "crypto" as c
+import "crypto"
+print(c.md5("x"), crypto.sha256("y"))
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 3 {
+		t.Fatalf("expected 3 statements, got %d", len(prog.Stmts))
+	}
+	for i, want := range []string{"c", "crypto"} {
+		as, ok := prog.Stmts[i].(*ExprStmt).X.(*Assign)
+		if !ok {
+			t.Fatalf("import stmt %d not Assign", i)
+		}
+		bm, ok := as.Value.(*BuiltinModuleExpr)
+		if !ok || bm.Name != "crypto" {
+			t.Fatalf("import stmt %d value not BuiltinModuleExpr(crypto): %#v", i, as.Value)
 		}
 		if as.Var.Name != want {
 			t.Fatalf("import stmt %d bound name = %q, want %q", i, as.Var.Name, want)

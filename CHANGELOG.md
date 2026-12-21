@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 21 轮：内置 crypto 模块
+
+- IR：`lowerImport` 允许内置 `crypto`（本地 crypto.chpp 仍优先），内置模块列表更新为 math/json/fs/os/crypto；
+  拒绝用例 import-unsupported-module 改为仍未支持的 stream
+- C 运行时：`rt_builtin_module("crypto")` 导出 md5/sha1/sha256/sha512/hmacSha256/base64Encode/base64Decode/
+  hexEncode/hexDecode/randomBytes；纯 C 实现标准 MD5、SHA-1、SHA-256、SHA-512（含空串/多块/55/56/63/64/111/112/
+  127/128/129 等填充边界、UTF-8 字节）、HMAC-SHA256（长密钥先哈希）、标准 base64（`=` padding、忽略 CR/LF、
+  常见非法输入报错位置）、hex 编解码（大小写、奇数长度/非法字节文案）；randomBytes 校验正整数与 65536 上限，
+  POSIX 读 /dev/urandom，Windows 回退时间种子 rand()（文档注明非密码学安全）
+- 示例/测试：新增 `examples/cbe/crypto_module.chpp`、`TestCBackendCryptoModuleExample`、`TestLowerCryptoImport`；
+  探针覆盖哈希/HMAC 多长度边界与长密钥、base64 padding/换行/二进制往返/错误、hex 大小写与错误、
+  randomBytes 长度/上限/参数错误、模块/函数 type/str/缺失成员；解释器与 C 后端输出逐字节一致
+- 已知限制：Windows randomBytes 不是密码学安全随机源；极端畸形 base64 错误位置文本可能有细节差异；
+  其他内置模块（stream/test/server/requests/process/ffi/ui）仍未实现
+- 文档：`docs/BACKEND.md` 更新到第 21 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 20 轮：内置 os 模块（文件/环境/工作目录子集）
 
 - IR：`lowerImport` 允许内置 `os`（本地 os.chpp 仍优先），内置模块列表更新为 math/json/fs/os

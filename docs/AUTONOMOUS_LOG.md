@@ -6,6 +6,30 @@
 
 ---
 
+## 2026-12-22（第六十七轮）自研后端第 21 轮：内置 crypto 模块
+
+**做了什么**
+
+- `ir/`：允许内置 `crypto` import，本地文件仍优先；内置模块列表 math/json/fs/os/crypto；拒绝用例改到 stream；
+- `cbackend/runtime_c.txt`：`rt_builtin_module("crypto")` 导出 10 个函数；新增纯 C MD5/SHA-1/SHA-256/SHA-512、
+  HMAC-SHA256、base64/hex 编解码与 randomBytes；哈希与 HMAC 多长度填充边界/UTF-8 与 Go 一致；
+  base64 忽略换行、padding 校验与常见错误位置对齐；hex 大小写/错误文案对齐；randomBytes POSIX 用 /dev/urandom，
+  Windows 回退时间种子 PRNG 并在文档注明非密码学安全；
+- 示例/测试：新增 `examples/cbe/crypto_module.chpp`、`TestCBackendCryptoModuleExample`、`TestLowerCryptoImport`；
+  探针覆盖 19 个哈希长度边界、UTF-8、HMAC 空/长密钥、base64 padding/换行/二进制往返/非法输入、hex、
+  randomBytes 长度/参数/上限错误，解释器与 C 后端输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- Windows randomBytes 非密码学安全；极端畸形 base64 错误位置文本可能有细节差异。
+- 其他内置模块（stream/test/server/requests/process/ffi/ui）仍未实现。
+
+**下轮建议**
+
+- 实现 `stream` 模块（import "stream" 后启用 `prints <<` 输出与 `inputs >>` 读入语法/类型转换），
+  随后 test/server/requests/process 等。
+
 ## 2026-12-22（第六十六轮）自研后端第 20 轮：内置 os 模块
 
 **做了什么**
