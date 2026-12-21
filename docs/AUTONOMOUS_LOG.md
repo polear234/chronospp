@@ -6,6 +6,30 @@
 
 ---
 
+## 2026-12-22（第六十五轮）自研后端第 19 轮：内置 fs 模块
+
+**做了什么**
+
+- `ir/`：`lowerImport` 允许内置 `fs`（本地 fs.chpp 仍优先），内置模块列表更新为 math/json/fs；
+- `cbackend/runtime_c.txt`：`rt_builtin_module("fs")` 导出 15 个原生函数；新增跨平台文件读写/追加、exists/
+  isDir/size、排序 list、递归 mkdir、非递归/递归 remove、rename 与 Go filepath 风格 join/base/dir/ext/abs；
+  Windows `_findfirst`/`_mkdir`/`_rmdir`/`_getcwd`，POSIX opendir/dirent/getcwd/mkdir/rmdir；
+- 示例/测试：新增 `examples/cbe/fs_module.chpp`、`TestCBackendFsModuleExample`、`TestLowerFsImport`；
+  探针和示例覆盖常规/Unicode 文本、嵌套目录、排序 list、重命名/删除、缺失路径、参数错误文案、路径函数与
+  Windows 分隔符，解释器与 C 后端输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- 文件系统错误的具体 OS 文本可能不同（前缀对齐）；Windows 非 ASCII 路径受窄字符 C API 代码页限制。
+- 符号链接/权限/rename 覆盖已存在目标等边界未完全对齐；fs.abs 依赖平台 cwd 规范化。
+- 其他内置模块（os/crypto/stream/test/server 等）仍未实现。
+
+**下轮建议**
+
+- 实现 `os` 常用最小子集（getenv/setenv/cwd/chdir/readBinary/writeBinary/listDir/run 等）或 `crypto` 哈希
+  （md5/sha1/sha256/base64/hex，纯 C 算法）；优先高价值的 os 环境与进程能力。
+
 ## 2026-12-22（第六十四轮）自研后端第 18 轮：内置 json 模块
 
 **做了什么**

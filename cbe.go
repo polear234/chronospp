@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 18 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 19 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -35,6 +35,8 @@ match 表达式（按顺序惰性比较、default/无匹配返回 nil、嵌套�
 import（本地模块文件相对/绝对路径与 .chpp/.px/index 解析、每次 import 独立实例、嵌套导入、实时导出绑定、
 循环 import 编译期检测；内置 math/json 的默认/别名绑定、属性/函数调用、type/str、参数转换与错误文案；
 json.parse/stringify/pretty/valid、Go encoding/json 风格的键排序/缩进/转义/浮点格式与常见错误文案）、
+import "fs"（read/write/append/exists/isDir/size/list/mkdir/remove/rename/join/base/dir/ext/abs；
+成功语义与参数校验文案、列表排序、递归 mkdir/remove、UTF-8 文本内容）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 字典字面量（let dict d = {} 造空字典）、字典下标读写、for k in 字典 遍历键、
 字典 keys/values/has/remove/get/length 方法、
@@ -51,7 +53,7 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
 print/println/str/string/int/float/bool/type/len/abs/min/max。
 暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/内置函数值/
-全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json 可用；本地模块文件已支持；第三方包解析暂不支持）/
+全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json/fs 可用；本地模块文件已支持；第三方包解析暂不支持）/
 时间旅行/并发/变量类型标注（除 let dict）/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
@@ -68,6 +70,9 @@ math.random/randInt 用 C rand 实现（与 Go 随机序列不同，只保证取
 json 基于 Go encoding/json 语义：数字先按 float64 解析再转整数值、stringify/pretty 键按字节排序、HTML 字符与
 U+2028/U+2029 转义、非 JSON 值序列化为 null、NaN/Inf 报错文案对齐；极端深层嵌套/非法 UTF-8 与部分畸形 JSON
 的错误细节可能不同；json 解析递归深度受 C 栈限制；
+fs 路径规则按 Windows/POSIX 平台分隔符对齐 Go filepath（join/base/dir/ext/abs），文件操作错误统一带
+Go 风格前缀（fs.X 失败: op path），但具体 OS 错误文案与 Go 可能不同；Windows 非 ASCII 路径受窄字符 C API 限制，
+符号链接/权限/rename 覆盖已存在目标等边界可能与 Go 不一致；
 类暂不支持方法 else/struct；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明编译期拒绝；

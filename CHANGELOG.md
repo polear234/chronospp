@@ -1,5 +1,22 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 19 轮：内置 fs 模块
+
+- IR：`lowerImport` 允许内置 `fs`（与 math/json 相同 BuiltinModuleExpr 路径），本地 fs.chpp 仍优先；
+  其他内置模块明确报不支持
+- C 运行时：`rt_builtin_module("fs")` 导出 15 个原生内置函数（read/write/append/exists/isDir/size/list/mkdir/
+  remove/rename/join/base/dir/ext/abs），参数校验与错误前缀对齐解释器；平台适配：
+  Windows 使用 `_getcwd`/`_mkdir`/`_rmdir`/`_findfirst`，POSIX 使用 `getcwd`/`mkdir`/`rmdir`/`opendir`；
+  `rt_fs_clean`/`rt_fs_join_values`/`rt_fs_base_str`/`rt_fs_dir_str`/`rt_fs_ext_str`/`rt_fs_abs_str` 实现
+  Go `filepath` 的平台分隔符 Clean/Join/Base/Dir/Ext/Abs 语义；`rt_fs_mkdir_all` 递归创建；
+  `rt_fs_remove_all` 递归删除（缺失路径视为成功）；list 按字节序排序；读写二进制内容保留长度
+- 示例/测试：新增 `examples/cbe/fs_module.chpp`、`TestCBackendFsModuleExample`、`TestLowerFsImport`；
+  探针覆盖文件读写/追加/Unicode、递归目录、排序 list、rename、非递归与递归 remove、缺失路径、路径函数
+  join/base/dir/ext/abs（Windows 输出反斜杠）、参数错误文案、文件错误前缀，解释器与 C 后端输出逐字节一致
+- 已知限制：文件系统错误的具体 OS 文本可能不同（前缀一致）；Windows 窄字符 C API 对非 ASCII 路径受代码页限制；
+  符号链接/权限/rename 覆盖已有目标等边界未完全对齐；`fs.abs` 依赖当前工作目录规范化
+- 文档：`docs/BACKEND.md` 更新到第 19 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 18 轮：内置 json 模块
 
 - IR：`lowerImport` 将内置 `json` 与 `math` 一样降为 `BuiltinModuleExpr`（默认/别名/重复导入/局部导入语义沿用）；

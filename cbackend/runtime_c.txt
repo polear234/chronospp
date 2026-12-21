@@ -12,9 +12,15 @@
 #include <ctype.h>
 #include <setjmp.h>
 #include <time.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
+#include <direct.h>
+#else
+#include <unistd.h>
+#include <dirent.h>
 #endif
 
 typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12 } RtTag;
@@ -2533,6 +2539,21 @@ static RtValue rt_json_parse(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_json_stringify(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_json_pretty(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_json_valid(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_read(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_write(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_append(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_exists(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_isdir(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_size(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_list(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_mkdir(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_remove(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_rename(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_join(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_base(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_dir(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_ext(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_fs_abs(RtClosure *self, int argc, RtValue *argv);
 
 static RtValue rt_builtin_module(const char *name) {
     if (!name) {
@@ -2569,6 +2590,22 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "stringify", rt_json_stringify);
         rt_module_export(exports, "pretty", rt_json_pretty);
         rt_module_export(exports, "valid", rt_json_valid);
+    } else if (strcmp(name, "fs") == 0) {
+        rt_module_export(exports, "read", rt_fs_read);
+        rt_module_export(exports, "write", rt_fs_write);
+        rt_module_export(exports, "append", rt_fs_append);
+        rt_module_export(exports, "exists", rt_fs_exists);
+        rt_module_export(exports, "isDir", rt_fs_isdir);
+        rt_module_export(exports, "size", rt_fs_size);
+        rt_module_export(exports, "list", rt_fs_list);
+        rt_module_export(exports, "mkdir", rt_fs_mkdir);
+        rt_module_export(exports, "remove", rt_fs_remove);
+        rt_module_export(exports, "rename", rt_fs_rename);
+        rt_module_export(exports, "join", rt_fs_join);
+        rt_module_export(exports, "base", rt_fs_base);
+        rt_module_export(exports, "dir", rt_fs_dir);
+        rt_module_export(exports, "ext", rt_fs_ext);
+        rt_module_export(exports, "abs", rt_fs_abs);
     } else {
         rt_errorf("unsupported builtin module: %s", name);
         return rt_nil();
@@ -3367,4 +3404,629 @@ static RtValue rt_json_valid(RtClosure *self, int argc, RtValue *argv) {
     char err[512];
     int ok = rt_json_parse_doc(argv[0].s ? argv[0].s : "", argv[0].len, &tmp, err, sizeof(err));
     return rt_bool(ok);
+}
+
+/* ---- built-in fs module ---- */
+
+static int rt_fs_is_sep(char c) {
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+static char rt_fs_sep(void) {
+#ifdef _WIN32
+    return '\\';
+#else
+    return '/';
+#endif
+}
+
+static char *rt_fs_dup(const char *s) {
+    size_t n = strlen(s);
+    char *r = (char *)malloc(n + 1);
+    if (!r) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    memcpy(r, s, n + 1);
+    return r;
+}
+
+static char *rt_fs_clean(const char *path) {
+    if (!path || !*path) return rt_fs_dup(".");
+#ifdef _WIN32
+    int volLen = 0;
+    if (strlen(path) >= 2 && isalpha((unsigned char)path[0]) && path[1] == ':') volLen = 2;
+    int rooted = rt_fs_is_sep(path[volLen]) ? 1 : 0;
+    const char *p = path + volLen;
+#else
+    int volLen = 0;
+    int rooted = path[0] == '/' ? 1 : 0;
+    const char *p = path;
+#endif
+    int cap = 8, n = 0;
+    char **parts = (char **)malloc((size_t)cap * sizeof(char *));
+    if (!parts) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    while (*p) {
+        while (*p && rt_fs_is_sep(*p)) p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && !rt_fs_is_sep(*p)) p++;
+        size_t len = (size_t)(p - start);
+        if (len == 1 && start[0] == '.') continue;
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (n > 0) {
+                const char *top = parts[n - 1];
+                if (!(top[0] == '.' && top[1] == '.' && top[2] == '\0')) {
+                    free(parts[--n]);
+                    continue;
+                }
+            }
+            if (rooted) continue;
+        }
+        char *comp = (char *)malloc(len + 1);
+        if (!comp) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        memcpy(comp, start, len);
+        comp[len] = '\0';
+        if (n == cap) {
+            cap *= 2;
+            parts = (char **)realloc(parts, (size_t)cap * sizeof(char *));
+            if (!parts) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+        }
+        parts[n++] = comp;
+    }
+    size_t outCap = strlen(path) + 8 + (size_t)volLen;
+    char *out = (char *)malloc(outCap);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t used = 0;
+#ifdef _WIN32
+    if (volLen) {
+        memcpy(out + used, path, (size_t)volLen);
+        used += (size_t)volLen;
+    }
+#endif
+    if (rooted) out[used++] = rt_fs_sep();
+    if (n == 0) {
+        if (used == 0) out[used++] = '.';
+    } else {
+        for (int i = 0; i < n; i++) {
+            if (i > 0) out[used++] = rt_fs_sep();
+            size_t l = strlen(parts[i]);
+            memcpy(out + used, parts[i], l);
+            used += l;
+        }
+    }
+    out[used] = '\0';
+    for (int i = 0; i < n; i++) free(parts[i]);
+    free(parts);
+    return out;
+}
+
+static char *rt_fs_join_values(int argc, RtValue *argv) {
+    size_t total = 1;
+    for (int i = 0; i < argc; i++) total += argv[i].len + 1;
+    char *tmp = (char *)malloc(total);
+    if (!tmp) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t used = 0;
+    for (int i = 0; i < argc; i++) {
+        if (argv[i].len == 0) continue;
+        if (used > 0) tmp[used++] = rt_fs_sep();
+        if (argv[i].len) memcpy(tmp + used, argv[i].s, argv[i].len);
+        used += argv[i].len;
+    }
+    tmp[used] = '\0';
+    if (used == 0) {
+        free(tmp);
+        return rt_fs_dup("");
+    }
+    char *out = rt_fs_clean(tmp);
+    free(tmp);
+    return out;
+}
+
+static char *rt_fs_base_str(const char *path) {
+    if (!path || !*path) return rt_fs_dup(".");
+    size_t len = strlen(path);
+    while (len > 1 && rt_fs_is_sep(path[len - 1])) len--;
+    size_t start = len;
+    while (start > 0 && !rt_fs_is_sep(path[start - 1])) start--;
+    if (start == len) {
+        char *r = (char *)malloc(2);
+        if (!r) exit(1);
+        r[0] = rt_fs_sep();
+        r[1] = '\0';
+        return r;
+    }
+    char *r = (char *)malloc(len - start + 1);
+    if (!r) exit(1);
+    memcpy(r, path + start, len - start);
+    r[len - start] = '\0';
+    return r;
+}
+
+static char *rt_fs_dir_str(const char *path) {
+    if (!path || !*path) return rt_fs_dup(".");
+#ifdef _WIN32
+    int volLen = 0;
+    if (strlen(path) >= 2 && isalpha((unsigned char)path[0]) && path[1] == ':') volLen = 2;
+#else
+    int volLen = 0;
+#endif
+    size_t len = strlen(path);
+    size_t i = len;
+    while (i > (size_t)volLen && !rt_fs_is_sep(path[i - 1])) i--;
+    if (i == (size_t)volLen) return rt_fs_dup(".");
+    char *prefix = (char *)malloc(i + 1);
+    if (!prefix) exit(1);
+    memcpy(prefix, path, i);
+    prefix[i] = '\0';
+    char *out = rt_fs_clean(prefix);
+    free(prefix);
+    return out;
+}
+
+static char *rt_fs_ext_str(const char *path) {
+    if (!path) return rt_fs_dup("");
+    size_t len = strlen(path);
+    size_t start = len;
+    while (start > 0 && !rt_fs_is_sep(path[start - 1])) start--;
+    size_t dot = len;
+    for (size_t i = start; i < len; i++) {
+        if (path[i] == '.') dot = i;
+    }
+    if (dot == len) return rt_fs_dup("");
+    return rt_fs_dup(path + dot);
+}
+
+static int rt_fs_is_abs_path(const char *p) {
+#ifdef _WIN32
+    if (rt_fs_is_sep(p[0])) return 1;
+    if (strlen(p) >= 3 && isalpha((unsigned char)p[0]) && p[1] == ':' && rt_fs_is_sep(p[2])) return 1;
+    return 0;
+#else
+    return p[0] == '/';
+#endif
+}
+
+static char *rt_fs_getcwd(void) {
+    size_t cap = 256;
+    for (;;) {
+        char *buf = (char *)malloc(cap);
+        if (!buf) exit(1);
+#ifdef _WIN32
+        if (_getcwd(buf, (int)cap)) return buf;
+#else
+        if (getcwd(buf, cap)) return buf;
+#endif
+        free(buf);
+        if (errno != ERANGE) return NULL;
+        cap *= 2;
+    }
+}
+
+static char *rt_fs_abs_str(const char *p) {
+    if (rt_fs_is_abs_path(p)) return rt_fs_clean(p);
+    char *cwd = rt_fs_getcwd();
+    if (!cwd) return NULL;
+    size_t l1 = strlen(cwd), l2 = strlen(p);
+    char *tmp = (char *)malloc(l1 + l2 + 3);
+    if (!tmp) exit(1);
+    memcpy(tmp, cwd, l1);
+    tmp[l1] = rt_fs_sep();
+    memcpy(tmp + l1 + 1, p, l2 + 1);
+    free(cwd);
+    char *out = rt_fs_clean(tmp);
+    free(tmp);
+    return out;
+}
+
+static int rt_fs_path_arg(int argc, RtValue *argv, const char *fname, const char **out) {
+    if (argc != 1) {
+        rt_errorf("%s 需要 1 个参数", fname);
+        return 0;
+    }
+    if (argv[0].tag != RT_STRING) {
+        rt_errorf("%s 的路径必须是字符串", fname);
+        return 0;
+    }
+    *out = argv[0].s ? argv[0].s : "";
+    return 1;
+}
+
+static int rt_fs_mode_isdir(const struct stat *st) {
+#ifdef _WIN32
+    return (st->st_mode & _S_IFMT) == _S_IFDIR;
+#else
+    return S_ISDIR(st->st_mode);
+#endif
+}
+
+static int rt_fs_names_cmp(const void *a, const void *b) {
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return strcmp(sa, sb);
+}
+
+static int rt_fs_list_names(const char *path, char ***out_names, int *out_count) {
+    *out_names = NULL;
+    *out_count = 0;
+    if (!path || !*path) {
+        errno = ENOENT;
+        return -1;
+    }
+    char **names = NULL;
+    int n = 0, cap = 0;
+#ifdef _WIN32
+    size_t plen = strlen(path);
+    char *pattern = (char *)malloc(plen + 3);
+    if (!pattern) exit(1);
+    memcpy(pattern, path, plen);
+    size_t pos = plen;
+    if (pos > 0 && !rt_fs_is_sep(pattern[pos - 1])) pattern[pos++] = '\\';
+    pattern[pos++] = '*';
+    pattern[pos] = '\0';
+    struct _finddata_t fd;
+    intptr_t h = _findfirst(pattern, &fd);
+    free(pattern);
+    if (h == -1) {
+        int saved = errno;
+        if (saved == 0) saved = ENOENT;
+        errno = saved;
+        return -1;
+    }
+    do {
+        if (strcmp(fd.name, ".") != 0 && strcmp(fd.name, "..") != 0) {
+            if (n == cap) {
+                cap = cap < 8 ? 8 : cap * 2;
+                names = (char **)realloc(names, (size_t)cap * sizeof(char *));
+                if (!names) exit(1);
+            }
+            names[n++] = rt_fs_dup(fd.name);
+        }
+    } while (_findnext(h, &fd) == 0);
+    _findclose(h);
+#else
+    DIR *d = opendir(path);
+    if (!d) return -1;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        if (n == cap) {
+            cap = cap < 8 ? 8 : cap * 2;
+            names = (char **)realloc(names, (size_t)cap * sizeof(char *));
+            if (!names) exit(1);
+        }
+        names[n++] = rt_fs_dup(de->d_name);
+    }
+    closedir(d);
+#endif
+    if (n > 1) qsort(names, (size_t)n, sizeof(char *), rt_fs_names_cmp);
+    *out_names = names;
+    *out_count = n;
+    return 0;
+}
+
+static void rt_fs_free_names(char **names, int n) {
+    for (int i = 0; i < n; i++) free(names[i]);
+    free(names);
+}
+
+static int rt_fs_mkdir_one(const char *p) {
+#ifdef _WIN32
+    return _mkdir(p);
+#else
+    return mkdir(p, 0755);
+#endif
+}
+
+static int rt_fs_mkdir_all(const char *path) {
+    char *tmp = rt_fs_dup(path);
+    size_t len = strlen(tmp);
+    while (len > 1 && rt_fs_is_sep(tmp[len - 1])) tmp[--len] = '\0';
+    char *p = tmp;
+#ifdef _WIN32
+    if (len >= 3 && isalpha((unsigned char)tmp[0]) && tmp[1] == ':' && rt_fs_is_sep(tmp[2])) p = tmp + 3;
+    else if (len >= 1 && rt_fs_is_sep(tmp[0])) p = tmp + 1;
+#else
+    if (len >= 1 && tmp[0] == '/') p = tmp + 1;
+#endif
+    for (; *p; p++) {
+        if (rt_fs_is_sep(*p)) {
+            char save = *p;
+            *p = '\0';
+            if (tmp[0]) {
+                if (rt_fs_mkdir_one(tmp) != 0) {
+                    struct stat st;
+                    if (stat(tmp, &st) != 0 || !rt_fs_mode_isdir(&st)) {
+                        int saved = errno;
+                        *p = save;
+                        free(tmp);
+                        errno = saved;
+                        return -1;
+                    }
+                }
+            }
+            *p = save;
+        }
+    }
+    int rc = rt_fs_mkdir_one(tmp);
+    if (rc != 0) {
+        struct stat st;
+        if (stat(tmp, &st) != 0 || !rt_fs_mode_isdir(&st)) {
+            int saved = errno;
+            free(tmp);
+            errno = saved;
+            return -1;
+        }
+    }
+    free(tmp);
+    return 0;
+}
+
+static int rt_fs_remove_all(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        int saved = errno;
+        if (saved == ENOENT) return 0;
+        return -1;
+    }
+    if (!rt_fs_mode_isdir(&st)) return remove(path);
+    char **names = NULL;
+    int n = 0;
+    if (rt_fs_list_names(path, &names, &n) != 0) return -1;
+    for (int i = 0; i < n; i++) {
+        size_t pl = strlen(path), nl = strlen(names[i]);
+        int needSep = pl > 0 && !rt_fs_is_sep(path[pl - 1]);
+        char *child = (char *)malloc(pl + nl + 2);
+        if (!child) exit(1);
+        memcpy(child, path, pl);
+        size_t pos = pl;
+        if (needSep) child[pos++] = rt_fs_sep();
+        memcpy(child + pos, names[i], nl + 1);
+        int rc = rt_fs_remove_all(child);
+        free(child);
+        if (rc != 0) {
+            int saved = errno;
+            rt_fs_free_names(names, n);
+            errno = saved;
+            return -1;
+        }
+    }
+    rt_fs_free_names(names, n);
+#ifdef _WIN32
+    return _rmdir(path);
+#else
+    return rmdir(path);
+#endif
+}
+
+static int rt_fs_write_all(FILE *f, const char *s, size_t n) {
+    size_t off = 0;
+    while (off < n) {
+        size_t w = fwrite(s + off, 1, n - off, f);
+        if (w == 0) return -1;
+        off += w;
+    }
+    return 0;
+}
+
+static RtValue rt_fs_read(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.read", &path)) return rt_nil();
+    FILE *f = fopen(path, "rb");
+    if (!f) rt_errorf("fs.read 失败: open %s: %s", path, strerror(errno));
+    size_t cap = 4096, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) exit(1);
+    for (;;) {
+        if (len == cap) {
+            cap *= 2;
+            buf = (char *)realloc(buf, cap);
+            if (!buf) exit(1);
+        }
+        size_t n = fread(buf + len, 1, cap - len, f);
+        len += n;
+        if (n == 0) {
+            if (ferror(f)) {
+                int saved = errno;
+                fclose(f);
+                free(buf);
+                rt_errorf("fs.read 失败: read %s: %s", path, strerror(saved));
+            }
+            break;
+        }
+    }
+    fclose(f);
+    RtValue out = rt_strn(buf, len);
+    free(buf);
+    return out;
+}
+
+static RtValue rt_fs_write(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 2) rt_errorf("fs.write 需要 2 个参数（路径, 内容）");
+    if (argv[0].tag != RT_STRING || argv[1].tag != RT_STRING) rt_errorf("fs.write 的参数必须是字符串");
+    const char *path = argv[0].s ? argv[0].s : "";
+    FILE *f = fopen(path, "wb");
+    if (!f) rt_errorf("fs.write 失败: open %s: %s", path, strerror(errno));
+    if (rt_fs_write_all(f, argv[1].s ? argv[1].s : "", argv[1].len) != 0) {
+        int saved = errno;
+        fclose(f);
+        rt_errorf("fs.write 失败: write %s: %s", path, strerror(saved));
+    }
+    if (fclose(f) != 0) {
+        int saved = errno;
+        rt_errorf("fs.write 失败: close %s: %s", path, strerror(saved));
+    }
+    return rt_int((int64_t)argv[1].len);
+}
+
+static RtValue rt_fs_append(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 2) rt_errorf("fs.append 需要 2 个参数（路径, 内容）");
+    if (argv[0].tag != RT_STRING || argv[1].tag != RT_STRING) rt_errorf("fs.append 的参数必须是字符串");
+    const char *path = argv[0].s ? argv[0].s : "";
+    FILE *f = fopen(path, "ab");
+    if (!f) rt_errorf("fs.append 失败: open %s: %s", path, strerror(errno));
+    if (rt_fs_write_all(f, argv[1].s ? argv[1].s : "", argv[1].len) != 0) {
+        int saved = errno;
+        fclose(f);
+        rt_errorf("fs.append 写入失败: write %s: %s", path, strerror(saved));
+    }
+    if (fclose(f) != 0) {
+        int saved = errno;
+        rt_errorf("fs.append 写入失败: close %s: %s", path, strerror(saved));
+    }
+    return rt_int((int64_t)argv[1].len);
+}
+
+static RtValue rt_fs_exists(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.exists", &path)) return rt_nil();
+    struct stat st;
+    return rt_bool(stat(path, &st) == 0);
+}
+
+static RtValue rt_fs_isdir(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.isDir", &path)) return rt_nil();
+    struct stat st;
+    if (stat(path, &st) != 0) return rt_bool(0);
+    return rt_bool(rt_fs_mode_isdir(&st));
+}
+
+static RtValue rt_fs_size(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.size", &path)) return rt_nil();
+    struct stat st;
+    if (stat(path, &st) != 0) rt_errorf("fs.size 失败: stat %s: %s", path, strerror(errno));
+    return rt_int((int64_t)st.st_size);
+}
+
+static RtValue rt_fs_list(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.list", &path)) return rt_nil();
+    char **names = NULL;
+    int n = 0;
+    if (rt_fs_list_names(path, &names, &n) != 0) rt_errorf("fs.list 失败: open %s: %s", path, strerror(errno));
+    RtValue arr = rt_array_new(0, NULL);
+    for (int i = 0; i < n; i++) rt_bpush(arr, rt_strn(names[i], strlen(names[i])));
+    rt_fs_free_names(names, n);
+    return arr;
+}
+
+static RtValue rt_fs_mkdir(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.mkdir", &path)) return rt_nil();
+    if (rt_fs_mkdir_all(path) != 0) rt_errorf("fs.mkdir 失败: mkdir %s: %s", path, strerror(errno));
+    return rt_nil();
+}
+
+static RtValue rt_fs_remove(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1 || argc > 2) rt_errorf("fs.remove 需要 1-2 个参数");
+    if (argv[0].tag != RT_STRING) rt_errorf("fs.remove 的路径必须是字符串");
+    int recursive = 0;
+    if (argc == 2 && argv[1].tag == RT_BOOL) recursive = argv[1].b;
+    const char *path = argv[0].s ? argv[0].s : "";
+    int rc;
+    if (recursive) {
+        rc = rt_fs_remove_all(path);
+    } else {
+        struct stat st;
+        int isdir = stat(path, &st) == 0 && rt_fs_mode_isdir(&st);
+#ifdef _WIN32
+        rc = isdir ? _rmdir(path) : remove(path);
+#else
+        rc = isdir ? rmdir(path) : remove(path);
+#endif
+    }
+    if (rc != 0) rt_errorf("fs.remove 失败: remove %s: %s", path, strerror(errno));
+    return rt_nil();
+}
+
+static RtValue rt_fs_rename(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 2) rt_errorf("fs.rename 需要 2 个参数（旧, 新）");
+    if (argv[0].tag != RT_STRING || argv[1].tag != RT_STRING) rt_errorf("fs.rename 的参数必须是字符串");
+    const char *a = argv[0].s ? argv[0].s : "";
+    const char *b = argv[1].s ? argv[1].s : "";
+    if (rename(a, b) != 0) rt_errorf("fs.rename 失败: rename %s %s: %s", a, b, strerror(errno));
+    return rt_nil();
+}
+
+static RtValue rt_fs_join(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    for (int i = 0; i < argc; i++) {
+        if (argv[i].tag != RT_STRING) rt_errorf("fs.join 的参数必须是字符串");
+    }
+    char *out = rt_fs_join_values(argc, argv);
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_fs_base(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.base", &path)) return rt_nil();
+    char *out = rt_fs_base_str(path);
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_fs_dir(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.dir", &path)) return rt_nil();
+    char *out = rt_fs_dir_str(path);
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_fs_ext(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.ext", &path)) return rt_nil();
+    char *out = rt_fs_ext_str(path);
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_fs_abs(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = NULL;
+    if (!rt_fs_path_arg(argc, argv, "fs.abs", &path)) return rt_nil();
+    char *out = rt_fs_abs_str(path);
+    if (!out) rt_errorf("fs.abs 失败: getwd: %s", strerror(errno));
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
 }

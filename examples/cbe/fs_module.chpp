@@ -1,0 +1,57 @@
+// C 后端内置 fs 模块示例：读写/追加、存在/目录/大小、递归 mkdir、排序 list、
+// rename/非递归与递归 remove、路径 join/base/dir/ext/abs、Unicode 内容、参数个数/类型错误、
+// 常见文件错误前缀；模块与函数 type/str、缺失成员。
+// 临时目录放在当前目录下的 cbe_fs_module_tmp，开始与结束都会清理。
+import "fs"
+let dir = fs.join(fs.abs("."), "cbe_fs_module_tmp")
+if fs.exists(dir) { fs.remove(dir, true) }
+
+print("module", type(fs), str(fs), type(fs.read), str(fs.read))
+print("initial", fs.exists(dir), fs.isDir(dir))
+print("mkdir", fs.mkdir(fs.join(dir, "sub", "deep")), fs.isDir(dir), fs.isDir(fs.join(dir, "sub", "deep")))
+print("mkdir-again", fs.mkdir(dir), fs.isDir(dir))
+
+let a = fs.join(dir, "a.txt")
+print("write", fs.write(a, "alpha"), fs.exists(a), fs.isDir(a), fs.size(a))
+print("read", fs.read(a))
+print("append", fs.append(a, "!"), fs.read(a), fs.size(a))
+let uni = fs.join(dir, "uni.txt")
+print("unicode", fs.write(uni, "你好"), fs.size(uni), fs.read(uni))
+print("list0", fs.list(dir))
+
+let b = fs.join(dir, "sub", "b.txt")
+fs.write(b, "beta")
+print("list1", fs.list(dir), fs.list(fs.join(dir, "sub")))
+let c = fs.join(dir, "sub", "c.txt")
+print("rename", fs.rename(b, c), fs.exists(b), fs.exists(c), fs.read(c), fs.list(fs.join(dir, "sub")))
+print("remove-file", fs.remove(c), fs.exists(c), fs.exists(b))
+
+try { fs.remove(dir) } catch (e) { print("rmdir-err", e.contains("fs.remove 失败")) }
+print("cleanup", fs.remove(dir, true), fs.exists(dir))
+
+let missing = fs.join(dir, "missing.txt")
+print("missing", fs.exists(missing), fs.isDir(missing))
+try { fs.read(missing) } catch (e) { print("read-err", e.contains("fs.read 失败")) }
+try { fs.size(missing) } catch (e) { print("size-err", e.contains("fs.size 失败")) }
+try { fs.list(missing) } catch (e) { print("list-err", e.contains("fs.list 失败")) }
+try { fs.remove(missing) } catch (e) { print("remove-err", e.contains("fs.remove 失败")) }
+print("remove-all-missing", fs.remove(missing, true))
+
+print("join", "[" + fs.join() + "]", fs.join("a"), fs.join("a", "b", "c"), fs.join("a", "", "b"), fs.join("a/", "/b"), fs.join("/a", "b"), fs.join("a", ".", "b"), fs.join("a", "..", "b"))
+print("path", fs.base("a/b/c.txt"), fs.base("/a/b/"), fs.base("/"), fs.base(""), fs.dir("a/b/c.txt"), fs.dir("/a/b/"), fs.dir("/"), fs.dir(""), fs.dir("abc"), fs.ext("a/b/c.txt"), fs.ext("a.b.c"), fs.ext("noext"), fs.ext(".hidden"), fs.ext("a."))
+print("abs", type(fs.abs(".")), fs.abs(".") != "", fs.abs("x/y") != "")
+
+try { fs.read(42) } catch (e) { print("arg1:", e) }
+try { fs.read() } catch (e) { print("arg2:", e) }
+try { fs.write(a) } catch (e) { print("arg3:", e) }
+try { fs.write(a, 1) } catch (e) { print("arg4:", e) }
+try { fs.append(a, 1) } catch (e) { print("arg5:", e) }
+try { fs.remove() } catch (e) { print("arg6:", e) }
+try { fs.remove(1) } catch (e) { print("arg7:", e) }
+try { fs.rename("a") } catch (e) { print("arg8:", e) }
+try { fs.rename("a", 2) } catch (e) { print("arg9:", e) }
+try { fs.join("a", 2) } catch (e) { print("arg10:", e) }
+try { fs.mkdir() } catch (e) { print("arg11:", e) }
+print("missing-member", fs.nope, type(fs.nope))
+try { fs.nope() } catch (e) { print("E15:", e) }
+print("end")

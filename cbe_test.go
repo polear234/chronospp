@@ -113,6 +113,10 @@ func TestCBackendJsonModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "json_module.chpp"))
 }
 
+func TestCBackendFsModuleExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "fs_module.chpp"))
+}
+
 func TestCBackendLocalModulesExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_local_modules", "main.chpp"))
 }
