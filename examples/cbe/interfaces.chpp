@@ -1,0 +1,52 @@
+// C 后端接口示例：interface 声明、implements 名称校验、继承方法满足接口、
+// 局部接口/类、接口错误文案与接口对象类型（当前仅在类声明时校验名称）。
+interface Greeter {
+    fn greet(name)
+}
+print(type(Greeter), str(Greeter))
+class Person implements Greeter {
+    fn greet(who) { return "Hello " + who }
+}
+print(new Person().greet("World"))
+try {
+    class Bad implements Greeter {
+        fn other() { return 1 }
+    }
+} catch (e) { print("iface err", e) }
+try {
+    class Bad2 implements Missing {
+    }
+} catch (e) { print("missing iface", e) }
+try {
+    class Bad3 implements Person {
+    }
+} catch (e) { print("not iface", e) }
+class Base {
+    fn greet(who) { return "Base " + who }
+}
+class Child extends Base implements Greeter {
+}
+print(new Child().greet("X"), type(new Child()), str(new Child()))
+fn makeGreeter(tag) {
+    interface LocalI { fn hello(x) }
+    class LocalC implements LocalI {
+        fn hello(x) { return tag + x }
+    }
+    return new LocalC()
+}
+print(makeGreeter("hi ").hello("there"))
+try { print(Greeter.foo) } catch (e) { print("prop", e) }
+try { print(Greeter()) } catch (e) { print("call", e) }
+try { print(Greeter.foo()) } catch (e) { print("method", e) }
+interface Many { fn a(); fn b() }
+class Both implements Many {
+    fn a() { return 1 }
+    fn b() { return 2 }
+}
+let both = new Both()
+print("both", both.a(), both.b(), type(both))
+try {
+    class One implements Many {
+        fn a() { return 1 }
+    }
+} catch (e) { print("one", e) }

@@ -621,6 +621,8 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.superGetExpr(x)
 	case *ir.ClassLit:
 		return g.classLitExpr(x)
+	case *ir.InterfaceLit:
+		return g.interfaceLitExpr(x)
 	case *ir.NewExpr:
 		return g.newExpr(x)
 	case *ir.Property:
@@ -814,6 +816,24 @@ func (g *cgen) classLitExpr(x *ir.ClassLit) string {
 	}
 	for _, m := range x.Methods {
 		fmt.Fprintf(&b, "rt_class_add_method(%s, %s, %s); ", t, cQuoteBytes(m.Name), g.closureExprNamed(m.Lit, m.Name))
+	}
+	for _, ref := range x.Interfaces {
+		if ref.Value == nil {
+			fmt.Fprintf(&b, "rt_class_missing_interface(%s, %s); ", cQuoteBytes(x.Name), cQuoteBytes(ref.Name))
+		} else {
+			fmt.Fprintf(&b, "rt_class_implements(%s, %s, %s); ", t, g.expr(ref.Value), cQuoteBytes(ref.Name))
+		}
+	}
+	fmt.Fprintf(&b, "%s; })", t)
+	return b.String()
+}
+
+func (g *cgen) interfaceLitExpr(x *ir.InterfaceLit) string {
+	t := g.newTmp("iface")
+	var b strings.Builder
+	fmt.Fprintf(&b, "({ RtValue %s = rt_new_interface(%s); ", t, cQuoteBytes(x.Name))
+	for _, m := range x.Methods {
+		fmt.Fprintf(&b, "rt_interface_add_method(%s, %s); ", t, cQuoteBytes(m))
 	}
 	fmt.Fprintf(&b, "%s; })", t)
 	return b.String()

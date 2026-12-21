@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-22（第五十七轮）自研后端第 11 轮：接口与 implements
+
+**做了什么**
+
+- `ir/`：新增 `InterfaceLit`/`InterfaceRef`；`ClassLit.Interfaces` 保存接口名与解析后的接口变量/函数引用（未解析保留运行期错误路径）；
+  `Lower` 支持 interface 声明（顶层/局部）和 `class C implements I, J`；`captures.go` 处理 implements 引用的外层局部接口捕获；
+- `cbackend/`：新增 `RT_INTERFACE`/`RtInterface` 与 `rt_new_interface`/`rt_interface_add_method`/
+  `rt_class_missing_interface`/`rt_class_implements`；类创建时在属性/方法注册后执行接口校验，错误文案与解释器一致；
+  `type`/`str`/`==` 支持接口对象；接口对象调用/属性/方法错误与解释器一致；
+- 示例/测试：新增 `examples/cbe/interfaces.chpp`、`TestCBackendInterfacesExample`、`TestLowerInterfaceAndImplements`；
+  不支持样例从 implements（已支持）改为泛型类；探针覆盖接口对象类型/打印、缺方法/缺接口/非接口、继承方法满足接口、
+  局部接口与类、接口对象调用/属性/方法错误，与解释器输出一致；
+- 文档：`docs/BACKEND.md` 更新到第 11 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 接口仅做类声明时的名称校验（不检查方法参数个数/类型，与解释器一致）；无接口继承、运行时接口类型标注/鸭子类型。
+- 接口对象不可调用、不可访问属性；接口重复声明编译期拒绝；泛型类、方法类型标注/else、struct、类重定义等仍不支持。
+
+**下轮建议**
+
+- 模块 `import`/`export` 与局部模块文件，然后泛型类/方法类型标注与标准库模块。
+
+---
+
 ## 2026-12-22（第五十六轮）自研后端第 10 轮：继承与 super
 
 **做了什么**

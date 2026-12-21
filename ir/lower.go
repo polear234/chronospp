@@ -221,6 +221,8 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 			return l.lowerFor(e)
 		case *ast.ClassLiteral:
 			return l.lowerClassDecl(e)
+		case *ast.InterfaceLiteral:
+			return l.lowerInterfaceDecl(e)
 		default:
 			x, err := l.lowerExpr(s.Expression)
 			if err != nil {
@@ -802,6 +804,8 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		return &Property{Obj: obj, Name: x.Property, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.ClassLiteral:
 		return nil, lowerErr(line, "C 后端暂不支持在表达式中使用 class，仅支持 class 声明语句")
+	case *ast.InterfaceLiteral:
+		return nil, lowerErr(line, "C 后端暂不支持在表达式中使用 interface，仅支持 interface 声明语句")
 	case *ast.NewExpression:
 		if len(x.TypeArgs) > 0 {
 			return nil, lowerErr(line, "C 后端暂不支持泛型类/类型实参")
@@ -907,9 +911,6 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	if cl.Name == nil || cl.Name.Value == "" {
 		return nil, lowerErr(line, "class 缺少名字")
 	}
-	if len(cl.Interfaces) > 0 {
-		return nil, lowerErr(line, "C 后端暂不支持 implements/接口: %s", cl.Name.Value)
-	}
 	if len(cl.TypeParams) > 0 {
 		return nil, lowerErr(line, "C 后端暂不支持泛型类: %s", cl.Name.Value)
 	}
@@ -949,6 +950,19 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		}
 		props = append(props, ClassProperty{Name: pn, Value: val})
 	}
+	ifaces := make([]InterfaceRef, 0, len(cl.Interfaces))
+	for _, id := range cl.Interfaces {
+		if id == nil || id.Value == "" {
+			return nil, lowerErr(line, "implements 缺少接口名: %s", name)
+		}
+		ref := InterfaceRef{Name: id.Value}
+		if v := l.scope.lookup(id.Value); v != nil {
+			ref.Value = &Ident{Var: v, LineNo: id.Token.Line, Typ: v.Typ}
+		} else if fn, ok := l.funcs[id.Value]; ok && !(l.inTop && !l.definedFuncs[id.Value]) {
+			ref.Value = &FuncRef{Func: fn, LineNo: id.Token.Line}
+		}
+		ifaces = append(ifaces, ref)
+	}
 
 	l.scope.vars[name] = classVar
 	methodNames := make([]string, 0, len(cl.Methods))
@@ -968,7 +982,33 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		}
 		methods = append(methods, MethodDef{Name: mn, Lit: lit})
 	}
-	return &LetStmt{Var: classVar, Value: &ClassLit{Name: name, Super: superExpr, Properties: props, Methods: methods, LineNo: line}, LineNo: line}, nil
+	return &LetStmt{Var: classVar, Value: &ClassLit{Name: name, Super: superExpr, Interfaces: ifaces, Properties: props, Methods: methods, LineNo: line}, LineNo: line}, nil
+}
+
+func (l *lowerer) lowerInterfaceDecl(il *ast.InterfaceLiteral) (Stmt, error) {
+	line := il.Token.Line
+	if il.Name == nil || il.Name.Value == "" {
+		return nil, lowerErr(line, "interface 缺少名字")
+	}
+	name := il.Name.Value
+	if _, exists := l.scope.vars[name]; exists {
+		return nil, lowerErr(line, "C 后端暂不支持重复声明接口/变量: %s", name)
+	}
+	global := l.curFn == nil && l.scope == l.global
+	owner := ""
+	if l.curFn != nil {
+		owner = l.curFn.Name
+	}
+	v := l.newVar(name, false, global, owner, TypeDyn)
+	l.scope.vars[name] = v
+	methods := make([]string, 0, len(il.Methods))
+	for _, m := range il.Methods {
+		if m == nil || m.Name == "" {
+			return nil, lowerErr(line, "interface 方法缺少名字: %s", name)
+		}
+		methods = append(methods, m.Name)
+	}
+	return &LetStmt{Var: v, Value: &InterfaceLit{Name: name, Methods: methods, LineNo: line}, LineNo: line}, nil
 }
 
 func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*FunctionLit, error) {

@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 11 轮：接口与 implements
+
+- typed IR：新增 `InterfaceLit`、`InterfaceRef`；`ClassLit` 增加 `Interfaces`（保存接口名与已解析的接口变量/函数引用，
+  未解析的接口名在类创建时触发运行期错误）；`Lower` 支持 interface 声明（顶层/局部）与 `class C implements I, J`；
+  `captures.go` 把 implements 引用的外层局部接口变量纳入闭包捕获
+- C 运行时：新增 `RT_INTERFACE`/`RtInterface`、`rt_new_interface`、`rt_interface_add_method`、
+  `rt_class_missing_interface`、`rt_class_implements`；`rt_typename`/`rt_repr_string`/`rt_fprint_val`/`rt_values_equal`
+  支持 INTERFACE（`<interface Name>`，按对象身份相等）；接口校验错误文案对齐解释器：
+  `类 X 声明实现接口 Y，但该接口不存在`、`Y 不是接口（TYPE）`、`类 X 声明实现接口 Y，但缺少方法 m()`
+- C 后端：interface 字面量生成接口对象；类创建时在属性/方法注册之后按声明顺序执行接口校验（可失败并被 try/catch 捕获）；
+  支持接口经父类链方法满足、局部接口与普通接口对象的值语义；接口对象不能当函数调用/访问属性（与解释器一致报错）
+- 示例/测试：新增 `examples/cbe/interfaces.chpp`、`TestCBackendInterfacesExample`、`TestLowerInterfaceAndImplements`；
+  `class implements` 从不支持样例改为 `class generic`（泛型类仍不支持）；探针验证接口声明/类型打印、implements
+  缺方法/缺接口/非接口、继承方法满足接口、局部接口、接口对象调用/属性/方法错误等与解释器一致
+- 已知限制：接口仅在类声明时按方法名校验（与解释器一致，不校验参数签名）；不支持接口继承、运行时接口类型标注/鸭子类型；
+  接口重复声明编译期拒绝；泛型类、方法类型标注/else、struct、类重定义等仍不支持
+- 文档：`docs/BACKEND.md` 更新到第 11 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 10 轮：继承与 super
 
 - typed IR：`ClassLit` 增加 `Super` 表达式；`FunctionLit` 增加 `SuperVar`；

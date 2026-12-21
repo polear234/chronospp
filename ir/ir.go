@@ -324,9 +324,15 @@ type MethodDef struct {
 	Lit  *FunctionLit
 }
 
+type InterfaceRef struct {
+	Name  string
+	Value Expr // nil when the interface variable was not found while lowering
+}
+
 type ClassLit struct {
 	Name       string
 	Super      Expr
+	Interfaces []InterfaceRef
 	Properties []ClassProperty
 	Methods    []MethodDef
 	LineNo     int
@@ -335,6 +341,16 @@ type ClassLit struct {
 func (*ClassLit) exprNode()      {}
 func (e *ClassLit) Line() int    { return e.LineNo }
 func (*ClassLit) ExprType() Type { return TypeDyn }
+
+type InterfaceLit struct {
+	Name    string
+	Methods []string
+	LineNo  int
+}
+
+func (*InterfaceLit) exprNode()      {}
+func (e *InterfaceLit) Line() int    { return e.LineNo }
+func (*InterfaceLit) ExprType() Type { return TypeDyn }
 
 // SuperGet resolves `super.name` in a method environment: method lookup starts
 // from the superclass of the class defining the current method, and a bound

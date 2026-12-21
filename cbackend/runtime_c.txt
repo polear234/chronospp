@@ -16,7 +16,7 @@
 #include <fcntl.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -24,6 +24,7 @@ typedef struct RtCell RtCell;
 typedef struct RtClosure RtClosure;
 typedef struct RtClass RtClass;
 typedef struct RtInstance RtInstance;
+typedef struct RtInterface RtInterface;
 
 typedef struct {
     RtTag tag;
@@ -37,6 +38,7 @@ typedef struct {
     RtClosure *cl;
     RtClass *clazz;
     RtInstance *inst;
+    RtInterface *iface;
 } RtValue;
 
 struct RtArray {
@@ -100,6 +102,13 @@ struct RtInstance {
     int field_cap;
 };
 
+struct RtInterface {
+    const char *name;
+    const char **methods;
+    int nmethods;
+    int method_cap;
+};
+
 static int rt_line = 1;
 
 typedef struct RtTryFrame {
@@ -160,6 +169,7 @@ static const char *rt_typename(RtValue v) {
     case RT_FUNCTION: return v.cl && v.cl->is_bound ? "METHOD" : "FUNCTION";
     case RT_CLASS: return "CLASS";
     case RT_INSTANCE: return "INSTANCE";
+    case RT_INTERFACE: return "INTERFACE";
     }
     return "UNKNOWN";
 }
@@ -434,6 +444,61 @@ static RtValue rt_super_get(RtValue thisObj, RtValue superCls, const char *name)
     if (at >= 0) return cur->super->fields[at].value;
     rt_errorf("superclass has no member: %s", name);
     return rt_nil();
+}
+
+static RtValue rt_new_interface(const char *name) {
+    RtValue v = rt_nil();
+    v.tag = RT_INTERFACE;
+    RtInterface *iface = (RtInterface *)malloc(sizeof(RtInterface));
+    if (!iface) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    iface->name = name;
+    iface->methods = NULL;
+    iface->nmethods = 0;
+    iface->method_cap = 0;
+    v.iface = iface;
+    return v;
+}
+
+static void rt_interface_add_method(RtValue ifaceVal, const char *method) {
+    if (ifaceVal.tag != RT_INTERFACE) rt_errorf("interface method requires interface");
+    RtInterface *iface = ifaceVal.iface;
+    if (iface->nmethods >= iface->method_cap) {
+        int nc = iface->method_cap < 4 ? 4 : iface->method_cap * 2;
+        const char **nm = (const char **)realloc(iface->methods, (size_t)nc * sizeof(const char *));
+        if (!nm) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        iface->methods = nm;
+        iface->method_cap = nc;
+    }
+    iface->methods[iface->nmethods++] = method;
+}
+
+static void rt_class_missing_interface(const char *clsName, const char *ifaceName) {
+    rt_errorf("类 %s 声明实现接口 %s，但该接口不存在", clsName, ifaceName);
+}
+
+static void rt_class_implements(RtValue cls, RtValue ifaceVal, const char *ifaceName) {
+    if (cls.tag != RT_CLASS) {
+        rt_errorf("class declaration requires class");
+        return;
+    }
+    if (ifaceVal.tag != RT_INTERFACE) {
+        rt_errorf("%s 不是接口（%s）", ifaceName, rt_typename(ifaceVal));
+        return;
+    }
+    RtInterface *iface = ifaceVal.iface;
+    for (int i = 0; i < iface->nmethods; i++) {
+        RtValue m = rt_class_find_method_chain(cls, iface->methods[i]);
+        if (m.tag != RT_FUNCTION) {
+            rt_errorf("类 %s 声明实现接口 %s，但缺少方法 %s()", cls.clazz->name, iface->name, iface->methods[i]);
+            return;
+        }
+    }
 }
 
 static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv) {
@@ -947,6 +1012,11 @@ static RtValue rt_repr_string(RtValue v) {
         snprintf(buf, sizeof(buf), "<instance of %s>", v.inst->cls->name ? v.inst->cls->name : "");
         return rt_cstr(buf);
     }
+    case RT_INTERFACE: {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "<interface %s>", v.iface->name ? v.iface->name : "");
+        return rt_cstr(buf);
+    }
     }
     return rt_cstr("");
 }
@@ -1055,7 +1125,8 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     }
     case RT_FUNCTION:
     case RT_CLASS:
-    case RT_INSTANCE: {
+    case RT_INSTANCE:
+    case RT_INTERFACE: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -1200,6 +1271,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_FUNCTION: return l.cl == r.cl;
     case RT_CLASS: return l.clazz == r.clazz;
     case RT_INSTANCE: return l.inst == r.inst;
+    case RT_INTERFACE: return l.iface == r.iface;
     }
     return 0;
 }

@@ -63,7 +63,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let int x = 1\n", "类型标注"},
 		{"typed-param", "fn f(int a) { return a }\n", "参数类型标注"},
-		{"class-implements", "class A {}\nclass B implements A {}\n", "implements"},
+		{"class-generic", "class Box<T> {}\n", "泛型类"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -392,5 +392,31 @@ func TestLowerInheritanceAndSuper(t *testing.T) {
 	}
 	if !nestedSeen {
 		t.Fatal("expected nested function literal inside method")
+	}
+}
+
+func TestLowerInterfaceAndImplements(t *testing.T) {
+	src := "interface I { fn f() }\n" +
+		"class C implements I { fn f() { return 1 } }\n" +
+		"class D implements Missing {}\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	il, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	iface, ok := il.Value.(*InterfaceLit)
+	if !ok || iface.Name != "I" || len(iface.Methods) != 1 || iface.Methods[0] != "f" {
+		t.Fatalf("stmt 0 not InterfaceLit I/f: %#v", il.Value)
+	}
+	cl, ok := prog.Stmts[1].(*LetStmt).Value.(*ClassLit)
+	if !ok || len(cl.Interfaces) != 1 || cl.Interfaces[0].Name != "I" || cl.Interfaces[0].Value == nil {
+		t.Fatalf("C class should reference known interface I: %#v", cl)
+	}
+	dl, ok := prog.Stmts[2].(*LetStmt).Value.(*ClassLit)
+	if !ok || len(dl.Interfaces) != 1 || dl.Interfaces[0].Name != "Missing" || dl.Interfaces[0].Value != nil {
+		t.Fatalf("D class should keep unresolved interface ref for runtime error: %#v", dl)
 	}
 }

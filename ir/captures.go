@@ -161,6 +161,11 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		}
 	case *ClassLit:
 		walkExprRefs(x.Super, refs)
+		for _, ref := range x.Interfaces {
+			if ref.Value != nil {
+				walkExprRefs(ref.Value, refs)
+			}
+		}
 		for _, p := range x.Properties {
 			walkExprRefs(p.Value, refs)
 		}
