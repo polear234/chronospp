@@ -254,6 +254,33 @@ print(m.sqrt(9))
 	}
 }
 
+func TestLowerJsonImport(t *testing.T) {
+	src := `import "json" as j
+import "json"
+print(j.valid("[1]"), json.stringify(json.parse("[1]")))
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 3 {
+		t.Fatalf("expected 3 statements, got %d", len(prog.Stmts))
+	}
+	for i, want := range []string{"j", "json"} {
+		as, ok := prog.Stmts[i].(*ExprStmt).X.(*Assign)
+		if !ok {
+			t.Fatalf("import stmt %d not Assign", i)
+		}
+		bm, ok := as.Value.(*BuiltinModuleExpr)
+		if !ok || bm.Name != "json" {
+			t.Fatalf("import stmt %d value not BuiltinModuleExpr(json): %#v", i, as.Value)
+		}
+		if as.Var.Name != want {
+			t.Fatalf("import stmt %d bound name = %q, want %q", i, as.Var.Name, want)
+		}
+	}
+}
+
 func TestLowerLocalModuleImportAndCache(t *testing.T) {
 	dir := t.TempDir()
 	modSrc := `let count = 0

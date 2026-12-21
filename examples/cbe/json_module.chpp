@@ -1,0 +1,50 @@
+// C 后端内置 json 模块示例：import "json" / as 别名、parse/stringify/pretty/valid、
+// 对象/数组/数字转换（整数值浮点转 INTEGER）、字符串转义与 Unicode 代理对、
+// 浮点格式化（Go encoding/json 风格）、键排序/pretty 缩进、错误文案、NaN/Inf 报错、
+// 函数值保存后再调用、缺失成员、非 JSON 值序列化为 null。
+import "json"
+import "json" as j
+import "math" as m
+
+print("module", type(json), str(json), type(j), str(j), json == j)
+print("func", type(json.parse), str(json.parse), json.parse == json.parse)
+
+let d = json.parse("{\"b\": [true, 2.5, \"x\"], \"a\": 1, \"n\": null, \"z\": 1.0, \"e\": 1e2}")
+print("parsed", d["a"], type(d["a"]), d["z"], type(d["z"]), d["e"], type(d["e"]), d["n"], d["b"][0], d["b"][1], d["b"][2])
+print("stringify", json.stringify(d))
+print("pretty", json.pretty(d))
+print("arr", json.stringify([1, 2.5, "hi", false, nil, [1.0], {"k": 0}]))
+print("arrpretty", json.pretty([1, 2.5, "hi", false, nil, [1.0], {"k": 0}]))
+
+print("unicode", json.stringify(json.parse("\"\\u4e2d\\u6587\\uD83D\\uDE00\"")))
+print("line-sep", json.stringify(json.parse("\"\\u2028\\u2029\"")))
+print("escapes", json.stringify(json.parse("\"\\/\\b\\f\\n\\r\\t\\\"\\\\\"")))
+print("html", json.stringify("a<b>&\"\\\n\t"))
+
+print("nums", json.stringify(m.pow(10, 20)), json.stringify(m.pow(10, 21)), json.stringify(1.0 / m.pow(10, 6)), json.stringify(1.0 / m.pow(10, 7)), json.stringify(-0.0), json.stringify(1.2345678901234567))
+print("floatparse", json.parse("1.0"), type(json.parse("1.0")), json.parse("1e2"), type(json.parse("1e2")), json.parse("9223372036854775807"), type(json.parse("9223372036854775807")))
+print("valid", json.valid("[1]"), json.valid("nope"), json.valid(""), json.valid("1 2"), json.valid(" {\"a\":1} "), json.valid(42))
+
+try { json.parse("") } catch (e) { print("E1:", e) }
+try { json.parse("nope") } catch (e) { print("E2:", e) }
+try { json.parse("{bad}") } catch (e) { print("E3:", e) }
+try { json.parse("[1,]") } catch (e) { print("E4:", e) }
+try { json.parse("1 2") } catch (e) { print("E5:", e) }
+try { json.parse("{") } catch (e) { print("E6:", e) }
+try { json.parse(42) } catch (e) { print("E7:", e) }
+try { json.parse() } catch (e) { print("E8:", e) }
+try { json.stringify() } catch (e) { print("E9:", e) }
+try { json.stringify(1, 2) } catch (e) { print("E10:", e) }
+try { json.stringify(m.inf) } catch (e) { print("E11:", e) }
+try { json.stringify(m.sqrt(-1)) } catch (e) { print("E12:", e) }
+try { json.pretty(-m.inf) } catch (e) { print("E13:", e) }
+try { json.parse("tru") } catch (e) { print("E14:", e) }
+
+print("misc", json.stringify(nil), json.stringify(true), json.stringify(j.parse("[]")), json.stringify(j.parse("{}")), json.pretty(j.parse("{}")))
+print("keys", json.stringify({1: "a"}), json.stringify({"z": 1, "a": 2, "é": 3}))
+print("nonjson", json.stringify([fn() { return 1 }, m]), json.stringify({"f": fn(x) { return x }}))
+print("missing", json.nope, type(json.nope))
+try { json.nope() } catch (e) { print("E15:", e) }
+let f = json.parse
+print("fval", f("[1,2]"), type(f), str(f))
+print("end")

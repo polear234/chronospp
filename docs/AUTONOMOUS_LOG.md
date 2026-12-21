@@ -6,6 +6,29 @@
 
 ---
 
+## 2026-12-22（第六十四轮）自研后端第 18 轮：内置 json 模块
+
+**做了什么**
+
+- `ir/`：`lowerImport` 允许内置 `json`（与 math 同一 `BuiltinModuleExpr` 路径），本地文件仍优先；
+- `cbackend/runtime_c.txt`：`rt_builtin_module("json")` 导出 `parse`/`stringify`/`pretty`/`valid`；新增 JSON
+  递归下降解析器（字符串转义/Unicode 代理对、数字语法与 float64→INTEGER 转换、对象/数组/literal、常见错误文案、
+  截断/尾随字符/数字溢出检测）与序列化器（键 Inspect 去重后字节排序、紧凑/两空格 pretty、Go 风格字符串转义、
+  浮点 f/e 阈值与最短表示、`-0`/NaN/Inf 报错、非 JSON 值 null）；`json.valid` 非字符串返回 false；
+- 示例/测试：新增 `examples/cbe/json_module.chpp`、`TestCBackendJsonModuleExample`、`TestLowerJsonImport`；
+  探针覆盖两轮 JSON 行为与边界、错误文本，解释器与 C 后端输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- 极端深层嵌套受 C 递归栈限制；非法 UTF-8 替换细节与部分畸形 JSON 的报错文本可能不同。
+- 解析对象保留插入顺序；`stringify`/`pretty` 已排序，不受影响。
+- 其他内置模块（os/fs/crypto/stream/test/server 等）仍未实现。
+
+**下轮建议**
+
+- 实现 `fs` 或 `os` 的常用最小子集（路径操作、exists、read/write/append、mkdir/list/remove 等），随后 crypto 哈希。
+
 ## 2026-12-22（第六十三轮）自研后端第 17 轮：本地模块文件 import
 
 **做了什么**

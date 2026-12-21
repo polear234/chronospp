@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 18 轮：内置 json 模块
+
+- IR：`lowerImport` 将内置 `json` 与 `math` 一样降为 `BuiltinModuleExpr`（默认/别名/重复导入/局部导入语义沿用）；
+  本地 `json.chpp` 等文件仍优先于内置模块；其他内置模块继续明确报不支持
+- C 运行时：`rt_builtin_module("json")` 导出原生内置函数 `parse`/`stringify`/`pretty`/`valid`
+  （BUILTIN 类型/`builtin function` 打印/模块缺失错误沿既有模块机制）；新增手写 JSON 递归下降解析器
+  （字符串转义/Unicode 代理对、数字语法与 float64→INTEGER 转换、对象/数组/null/bool、常见错误文案、
+  顶层尾随字符/截断检测、数字溢出错误）与序列化器
+- JSON 序列化语义：对象键先按 `Key.Inspect()` 字符串去重再按字节排序（对齐 Go map marshal）、
+  两空格 pretty 缩进、空对象/空数组 `{}`/`[]`、字符串转义（`\"`/`\\`/`\n`/`\r`/`\t`、控制字符 `\u00xx`、
+  `<>&` 与 U+2028/U+2029）、无效 UTF-8 替换、Go encoding/json 浮点格式（f/e 阈值、最短表示、`-0`、`e+21`/`e-7`）、
+  NaN/Inf 错误 `json: unsupported value: ...`、非 JSON 值序列化为 null；`valid` 非字符串返回 false
+- 示例/测试：新增 `examples/cbe/json_module.chpp`、`TestCBackendJsonModuleExample`、`TestLowerJsonImport`；
+  探针覆盖 parse/stringify/pretty/valid、整数值浮点转换、大整数边界、HTML/控制/Unicode 转义与代理对、
+  浮点格式化边界、键排序与 pretty、函数/模块/实例等非 JSON 值、NaN/Inf 与常见非法 JSON 文案、函数值保存、
+  模块/函数 type/str/相等/缺失成员；解释器与 C 后端输出逐字节一致
+- 已知限制：极端深层嵌套受 C 递归栈限制；非法 UTF-8 替换细节与部分畸形 JSON 的报错文本可能不同；
+  解析对象保留 C 插入顺序（解释器对象打印顺序本就不确定），`stringify`/`pretty` 输出排序不受影响
+- 文档：`docs/BACKEND.md` 更新到第 18 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 17 轮：本地模块文件 import
 
 - typed IR：新增 `ModuleLit`（调用模块入口闭包，每次执行返回独立模块实例）、`ModuleExport` 与

@@ -2529,41 +2529,56 @@ static void rt_module_export(RtValue exports, const char *name, RtValue (*fn)(Rt
     rt_hash_set(exports, rt_cstr(name), rt_native_builtin(name, fn));
 }
 
+static RtValue rt_json_parse(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_json_stringify(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_json_pretty(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_json_valid(RtClosure *self, int argc, RtValue *argv);
+
 static RtValue rt_builtin_module(const char *name) {
-    if (!name || strcmp(name, "math") != 0) {
+    if (!name) {
         rt_errorf("unsupported builtin module: %s", name ? name : "");
         return rt_nil();
     }
     RtValue exports = rt_hash_new();
-    rt_module_export(exports, "sqrt", rt_math_unary);
-    rt_module_export(exports, "floor", rt_math_unary);
-    rt_module_export(exports, "ceil", rt_math_unary);
-    rt_module_export(exports, "sin", rt_math_unary);
-    rt_module_export(exports, "cos", rt_math_unary);
-    rt_module_export(exports, "tan", rt_math_unary);
-    rt_module_export(exports, "asin", rt_math_unary);
-    rt_module_export(exports, "acos", rt_math_unary);
-    rt_module_export(exports, "atan", rt_math_unary);
-    rt_module_export(exports, "log", rt_math_unary);
-    rt_module_export(exports, "log2", rt_math_unary);
-    rt_module_export(exports, "log10", rt_math_unary);
-    rt_module_export(exports, "exp", rt_math_unary);
-    rt_module_export(exports, "abs", rt_math_abs);
-    rt_module_export(exports, "pow", rt_math_pow);
-    rt_module_export(exports, "round", rt_math_round);
-    rt_module_export(exports, "min", rt_math_minmax);
-    rt_module_export(exports, "max", rt_math_minmax);
-    rt_module_export(exports, "random", rt_math_random);
-    rt_module_export(exports, "randInt", rt_math_randint);
-    rt_hash_set(exports, rt_cstr("PI"), rt_float(3.141592653589793238462643383279502884));
-    rt_hash_set(exports, rt_cstr("E"), rt_float(2.718281828459045235360287471352662498));
-    rt_hash_set(exports, rt_cstr("inf"), rt_float(INFINITY));
+    if (strcmp(name, "math") == 0) {
+        rt_module_export(exports, "sqrt", rt_math_unary);
+        rt_module_export(exports, "floor", rt_math_unary);
+        rt_module_export(exports, "ceil", rt_math_unary);
+        rt_module_export(exports, "sin", rt_math_unary);
+        rt_module_export(exports, "cos", rt_math_unary);
+        rt_module_export(exports, "tan", rt_math_unary);
+        rt_module_export(exports, "asin", rt_math_unary);
+        rt_module_export(exports, "acos", rt_math_unary);
+        rt_module_export(exports, "atan", rt_math_unary);
+        rt_module_export(exports, "log", rt_math_unary);
+        rt_module_export(exports, "log2", rt_math_unary);
+        rt_module_export(exports, "log10", rt_math_unary);
+        rt_module_export(exports, "exp", rt_math_unary);
+        rt_module_export(exports, "abs", rt_math_abs);
+        rt_module_export(exports, "pow", rt_math_pow);
+        rt_module_export(exports, "round", rt_math_round);
+        rt_module_export(exports, "min", rt_math_minmax);
+        rt_module_export(exports, "max", rt_math_minmax);
+        rt_module_export(exports, "random", rt_math_random);
+        rt_module_export(exports, "randInt", rt_math_randint);
+        rt_hash_set(exports, rt_cstr("PI"), rt_float(3.141592653589793238462643383279502884));
+        rt_hash_set(exports, rt_cstr("E"), rt_float(2.718281828459045235360287471352662498));
+        rt_hash_set(exports, rt_cstr("inf"), rt_float(INFINITY));
+    } else if (strcmp(name, "json") == 0) {
+        rt_module_export(exports, "parse", rt_json_parse);
+        rt_module_export(exports, "stringify", rt_json_stringify);
+        rt_module_export(exports, "pretty", rt_json_pretty);
+        rt_module_export(exports, "valid", rt_json_valid);
+    } else {
+        rt_errorf("unsupported builtin module: %s", name);
+        return rt_nil();
+    }
     RtModule *m = (RtModule *)malloc(sizeof(RtModule));
     if (!m) {
         fputs("ERROR: out of memory\n", stderr);
         exit(1);
     }
-    m->name = "math";
+    m->name = name;
     m->exports = exports;
     RtValue out = rt_nil();
     out.tag = RT_MODULE;
@@ -2591,4 +2606,765 @@ static void rt_module_bind_cell(RtValue module, const char *name, RtCell *cell) 
     cv.tag = RT_CELL;
     cv.cell = cell;
     rt_hash_set(module.mod->exports, rt_cstr(name), cv);
+}
+
+/* ---- built-in json module ---- */
+
+typedef struct {
+    const char *s;
+    size_t len;
+    size_t pos;
+    int failed;
+    char err[512];
+} RtJsonParser;
+
+static void rt_json_serr(RtJsonParser *p, const char *fmt, ...) {
+    if (p->failed) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(p->err, sizeof(p->err), fmt, ap);
+    va_end(ap);
+    p->failed = 1;
+}
+
+static void rt_json_skip_ws(RtJsonParser *p) {
+    while (p->pos < p->len) {
+        unsigned char c = (unsigned char)p->s[p->pos];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') p->pos++;
+        else break;
+    }
+}
+
+static void rt_json_utf8_add(char **buf, size_t *len, size_t *cap, unsigned int cp) {
+    char tmp[4];
+    size_t n = 0;
+    if (cp <= 0x7F) {
+        tmp[0] = (char)cp;
+        n = 1;
+    } else if (cp <= 0x7FF) {
+        tmp[0] = (char)(0xC0 | (cp >> 6));
+        tmp[1] = (char)(0x80 | (cp & 0x3F));
+        n = 2;
+    } else if (cp <= 0xFFFF) {
+        tmp[0] = (char)(0xE0 | (cp >> 12));
+        tmp[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        tmp[2] = (char)(0x80 | (cp & 0x3F));
+        n = 3;
+    } else {
+        tmp[0] = (char)(0xF0 | (cp >> 18));
+        tmp[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        tmp[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        tmp[3] = (char)(0x80 | (cp & 0x3F));
+        n = 4;
+    }
+    rt_buf_add(buf, len, cap, tmp, n);
+}
+
+static int rt_json_hex4(RtJsonParser *p, unsigned int *out) {
+    unsigned int v = 0;
+    for (int i = 0; i < 4; i++) {
+        if (p->pos >= p->len) {
+            rt_json_serr(p, "unexpected end of JSON input");
+            return 0;
+        }
+        unsigned char c = (unsigned char)p->s[p->pos++];
+        int d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else {
+            rt_json_serr(p, "invalid character '%c' in \\u hexadecimal character escape", c);
+            return 0;
+        }
+        v = (v << 4) | (unsigned int)d;
+    }
+    *out = v;
+    return 1;
+}
+
+static RtValue rt_json_parse_string(RtJsonParser *p) {
+    p->pos++; /* opening quote */
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    while (1) {
+        if (p->pos >= p->len) {
+            rt_json_serr(p, "unexpected end of JSON input");
+            free(buf);
+            return rt_nil();
+        }
+        unsigned char c = (unsigned char)p->s[p->pos++];
+        if (c == '"') {
+            RtValue out = rt_strn(buf ? buf : "", len);
+            free(buf);
+            return out;
+        }
+        if (c == '\\') {
+            if (p->pos >= p->len) {
+                rt_json_serr(p, "unexpected end of JSON input");
+                free(buf);
+                return rt_nil();
+            }
+            unsigned char e = (unsigned char)p->s[p->pos++];
+            switch (e) {
+            case '"': rt_buf_add(&buf, &len, &cap, "\"", 1); break;
+            case '\\': rt_buf_add(&buf, &len, &cap, "\\", 1); break;
+            case '/': rt_buf_add(&buf, &len, &cap, "/", 1); break;
+            case 'b': rt_buf_add(&buf, &len, &cap, "\b", 1); break;
+            case 'f': rt_buf_add(&buf, &len, &cap, "\f", 1); break;
+            case 'n': rt_buf_add(&buf, &len, &cap, "\n", 1); break;
+            case 'r': rt_buf_add(&buf, &len, &cap, "\r", 1); break;
+            case 't': rt_buf_add(&buf, &len, &cap, "\t", 1); break;
+            case 'u': {
+                unsigned int cp = 0;
+                if (!rt_json_hex4(p, &cp)) {
+                    free(buf);
+                    return rt_nil();
+                }
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    if (p->pos + 1 < p->len && p->s[p->pos] == '\\' && p->s[p->pos + 1] == 'u') {
+                        size_t save = p->pos;
+                        p->pos += 2;
+                        unsigned int lo = 0;
+                        if (!rt_json_hex4(p, &lo)) {
+                            free(buf);
+                            return rt_nil();
+                        }
+                        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        } else {
+                            p->pos = save;
+                            cp = 0xFFFD;
+                        }
+                    } else {
+                        cp = 0xFFFD;
+                    }
+                } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    cp = 0xFFFD;
+                }
+                rt_json_utf8_add(&buf, &len, &cap, cp);
+                break;
+            }
+            default:
+                rt_json_serr(p, "invalid character '%c' in string escape code", e);
+                free(buf);
+                return rt_nil();
+            }
+        } else if (c < 0x20) {
+            rt_json_serr(p, "invalid character '\\x%02x' in string literal", (unsigned int)c);
+            free(buf);
+            return rt_nil();
+        } else {
+            char ch = (char)c;
+            rt_buf_add(&buf, &len, &cap, &ch, 1);
+        }
+    }
+}
+
+static void rt_json_parse_value(RtJsonParser *p, RtValue *out);
+
+static RtValue rt_json_parse_number(RtJsonParser *p) {
+    size_t start = p->pos;
+    if (p->s[p->pos] == '-') p->pos++;
+    if (p->pos >= p->len) {
+        rt_json_serr(p, "unexpected end of JSON input");
+        return rt_nil();
+    }
+    unsigned char c = (unsigned char)p->s[p->pos];
+    if (c == '0') {
+        p->pos++;
+    } else if (c >= '1' && c <= '9') {
+        while (p->pos < p->len && p->s[p->pos] >= '0' && p->s[p->pos] <= '9') p->pos++;
+    } else {
+        rt_json_serr(p, "invalid character '%c' in numeric literal", c);
+        return rt_nil();
+    }
+    if (p->pos < p->len && p->s[p->pos] == '.') {
+        p->pos++;
+        if (p->pos >= p->len) {
+            rt_json_serr(p, "unexpected end of JSON input");
+            return rt_nil();
+        }
+        if (p->s[p->pos] < '0' || p->s[p->pos] > '9') {
+            rt_json_serr(p, "invalid character '%c' in numeric literal", (unsigned char)p->s[p->pos]);
+            return rt_nil();
+        }
+        while (p->pos < p->len && p->s[p->pos] >= '0' && p->s[p->pos] <= '9') p->pos++;
+    }
+    if (p->pos < p->len && (p->s[p->pos] == 'e' || p->s[p->pos] == 'E')) {
+        p->pos++;
+        if (p->pos < p->len && (p->s[p->pos] == '+' || p->s[p->pos] == '-')) p->pos++;
+        if (p->pos >= p->len) {
+            rt_json_serr(p, "unexpected end of JSON input");
+            return rt_nil();
+        }
+        if (p->s[p->pos] < '0' || p->s[p->pos] > '9') {
+            rt_json_serr(p, "invalid character '%c' in numeric literal", (unsigned char)p->s[p->pos]);
+            return rt_nil();
+        }
+        while (p->pos < p->len && p->s[p->pos] >= '0' && p->s[p->pos] <= '9') p->pos++;
+    }
+    size_t n = p->pos - start;
+    char *tmp = (char *)malloc(n + 1);
+    if (!tmp) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    memcpy(tmp, p->s + start, n);
+    tmp[n] = '\0';
+    errno = 0;
+    char *end = NULL;
+    double d = strtod(tmp, &end);
+    if (end == tmp || (end && *end != '\0')) {
+        rt_json_serr(p, "invalid character '%c' in numeric literal", (unsigned char)p->s[p->pos - 1]);
+        free(tmp);
+        return rt_nil();
+    }
+    if (isnan(d) || isinf(d)) {
+        rt_json_serr(p, "json: cannot unmarshal number %s into Go value of type float64", tmp);
+        free(tmp);
+        return rt_nil();
+    }
+    free(tmp);
+    if (d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
+        int64_t iv = (int64_t)d;
+        if ((double)iv == d) return rt_int(iv);
+    }
+    return rt_float(d);
+}
+
+static int rt_json_parse_literal(RtJsonParser *p, const char *word, RtValue value, RtValue *out) {
+    size_t wn = strlen(word);
+    for (size_t i = 1; i < wn; i++) {
+        if (p->pos + i >= p->len) {
+            rt_json_serr(p, "invalid character ' ' in literal %s (expecting '%c')", word, word[i]);
+            return 0;
+        }
+        unsigned char c = (unsigned char)p->s[p->pos + i];
+        if (c != (unsigned char)word[i]) {
+            rt_json_serr(p, "invalid character '%c' in literal %s (expecting '%c')", c, word, word[i]);
+            return 0;
+        }
+    }
+    p->pos += wn;
+    *out = value;
+    return 1;
+}
+
+static void rt_json_parse_value(RtJsonParser *p, RtValue *out) {
+    rt_json_skip_ws(p);
+    if (p->pos >= p->len) {
+        rt_json_serr(p, "unexpected end of JSON input");
+        return;
+    }
+    unsigned char c = (unsigned char)p->s[p->pos];
+    if (c == '{') {
+        p->pos++;
+        RtValue h = rt_hash_new();
+        rt_json_skip_ws(p);
+        if (p->pos < p->len && p->s[p->pos] == '}') {
+            p->pos++;
+            *out = h;
+            return;
+        }
+        while (1) {
+            rt_json_skip_ws(p);
+            if (p->pos >= p->len) {
+                rt_json_serr(p, "unexpected end of JSON input");
+                return;
+            }
+            if (p->s[p->pos] != '"') {
+                rt_json_serr(p, "invalid character '%c' looking for beginning of object key string", (unsigned char)p->s[p->pos]);
+                return;
+            }
+            RtValue key = rt_json_parse_string(p);
+            if (p->failed) return;
+            rt_json_skip_ws(p);
+            if (p->pos >= p->len) {
+                rt_json_serr(p, "unexpected end of JSON input");
+                return;
+            }
+            if (p->s[p->pos] != ':') {
+                rt_json_serr(p, "invalid character '%c' after object key", (unsigned char)p->s[p->pos]);
+                return;
+            }
+            p->pos++;
+            RtValue val = rt_nil();
+            rt_json_parse_value(p, &val);
+            if (p->failed) return;
+            rt_hash_set(h, key, val);
+            rt_json_skip_ws(p);
+            if (p->pos >= p->len) {
+                rt_json_serr(p, "unexpected end of JSON input");
+                return;
+            }
+            if (p->s[p->pos] == ',') {
+                p->pos++;
+                continue;
+            }
+            if (p->s[p->pos] == '}') {
+                p->pos++;
+                *out = h;
+                return;
+            }
+            rt_json_serr(p, "invalid character '%c' after object key:value pair", (unsigned char)p->s[p->pos]);
+            return;
+        }
+    }
+    if (c == '[') {
+        p->pos++;
+        RtValue arr = rt_array_new(0, NULL);
+        rt_json_skip_ws(p);
+        if (p->pos < p->len && p->s[p->pos] == ']') {
+            p->pos++;
+            *out = arr;
+            return;
+        }
+        while (1) {
+            RtValue item = rt_nil();
+            rt_json_parse_value(p, &item);
+            if (p->failed) return;
+            rt_bpush(arr, item);
+            rt_json_skip_ws(p);
+            if (p->pos >= p->len) {
+                rt_json_serr(p, "unexpected end of JSON input");
+                return;
+            }
+            if (p->s[p->pos] == ',') {
+                p->pos++;
+                continue;
+            }
+            if (p->s[p->pos] == ']') {
+                p->pos++;
+                *out = arr;
+                return;
+            }
+            rt_json_serr(p, "invalid character '%c' after array element", (unsigned char)p->s[p->pos]);
+            return;
+        }
+    }
+    if (c == '"') {
+        RtValue s = rt_json_parse_string(p);
+        if (p->failed) return;
+        *out = s;
+        return;
+    }
+    if (c == 't') {
+        rt_json_parse_literal(p, "true", rt_bool(1), out);
+        return;
+    }
+    if (c == 'f') {
+        rt_json_parse_literal(p, "false", rt_bool(0), out);
+        return;
+    }
+    if (c == 'n') {
+        rt_json_parse_literal(p, "null", rt_nil(), out);
+        return;
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+        RtValue num = rt_json_parse_number(p);
+        if (!p->failed) *out = num;
+        return;
+    }
+    rt_json_serr(p, "invalid character '%c' looking for beginning of value", c);
+}
+
+static int rt_json_parse_doc(const char *s, size_t len, RtValue *out, char *err, size_t errcap) {
+    RtJsonParser p;
+    memset(&p, 0, sizeof(p));
+    p.s = s ? s : "";
+    p.len = len;
+    p.pos = 0;
+    p.failed = 0;
+    p.err[0] = '\0';
+    *out = rt_nil();
+    rt_json_parse_value(&p, out);
+    if (!p.failed) {
+        rt_json_skip_ws(&p);
+        if (p.pos < p.len) {
+            rt_json_serr(&p, "invalid character '%c' after top-level value", (unsigned char)p.s[p.pos]);
+        }
+    }
+    if (p.failed) {
+        snprintf(err, errcap, "%s", p.err[0] ? p.err : "unexpected end of JSON input");
+        return 0;
+    }
+    return 1;
+}
+
+typedef struct {
+    char *buf;
+    size_t len, cap;
+    int pretty;
+    int failed;
+    char err[256];
+} RtJsonOut;
+
+static void rt_json_oerr(RtJsonOut *o, const char *fmt, ...) {
+    if (o->failed) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(o->err, sizeof(o->err), fmt, ap);
+    va_end(ap);
+    o->failed = 1;
+}
+
+static void rt_json_oput(RtJsonOut *o, const char *s, size_t n) {
+    if (o->failed) return;
+    rt_buf_add(&o->buf, &o->len, &o->cap, s, n);
+}
+
+static void rt_json_ostr(RtJsonOut *o, const char *s) {
+    rt_json_oput(o, s, strlen(s));
+}
+
+static void rt_json_oindent(RtJsonOut *o, int indent) {
+    for (int i = 0; i < indent; i++) rt_json_oput(o, " ", 1);
+}
+
+static int rt_json_fmt_float(double d, char *out, size_t cap) {
+    if (isnan(d) || isinf(d)) return 0;
+    if (d == 0.0) {
+        snprintf(out, cap, signbit(d) ? "-0" : "0");
+        return 1;
+    }
+    char g[64];
+    for (int prec = 1; prec <= 17; prec++) {
+        snprintf(g, sizeof(g), "%.*g", prec, d);
+        char *end = NULL;
+        double back = strtod(g, &end);
+        if (end != g && end && *end == '\0' && back == d) break;
+    }
+    const char *p = g;
+    int neg = 0;
+    if (*p == '-') {
+        neg = 1;
+        p++;
+    }
+    char digits[64];
+    int nd = 0, pointPos = 0, seenDot = 0;
+    while (*p && *p != 'e' && *p != 'E') {
+        if (*p == '.') {
+            seenDot = 1;
+            p++;
+            continue;
+        }
+        if (*p >= '0' && *p <= '9') {
+            if (nd < (int)sizeof(digits) - 1) digits[nd++] = *p;
+            if (!seenDot) pointPos++;
+            p++;
+        } else {
+            break;
+        }
+    }
+    int expPart = 0;
+    if (*p == 'e' || *p == 'E') expPart = (int)strtol(p + 1, NULL, 10);
+    digits[nd] = '\0';
+    if (nd == 0) {
+        snprintf(out, cap, "0");
+        return 1;
+    }
+    int lead = 0;
+    while (lead < nd - 1 && digits[lead] == '0') lead++;
+    if (lead > 0) {
+        memmove(digits, digits + lead, (size_t)(nd - lead + 1));
+        nd -= lead;
+        pointPos -= lead;
+    }
+    int E = pointPos + expPart - 1;
+    char *w = out;
+    size_t rem = cap;
+    if (neg && rem > 1) {
+        *w++ = '-';
+        rem--;
+    }
+    int fixed = (E >= -6 && E < 21);
+    if (fixed) {
+        if (E >= 0) {
+            int intDigits = E + 1;
+            if (nd <= intDigits) {
+                for (int i = 0; i < nd; i++) if (rem > 1) { *w++ = digits[i]; rem--; }
+                for (int i = nd; i < intDigits; i++) if (rem > 1) { *w++ = '0'; rem--; }
+            } else {
+                for (int i = 0; i < intDigits; i++) if (rem > 1) { *w++ = digits[i]; rem--; }
+                if (rem > 1) { *w++ = '.'; rem--; }
+                for (int i = intDigits; i < nd; i++) if (rem > 1) { *w++ = digits[i]; rem--; }
+            }
+        } else {
+            if (rem > 2) { *w++ = '0'; *w++ = '.'; rem -= 2; }
+            for (int i = 0; i < -E - 1; i++) if (rem > 1) { *w++ = '0'; rem--; }
+            for (int i = 0; i < nd; i++) if (rem > 1) { *w++ = digits[i]; rem--; }
+        }
+    } else {
+        if (rem > 1) { *w++ = digits[0]; rem--; }
+        if (nd > 1) {
+            if (rem > 1) { *w++ = '.'; rem--; }
+            for (int i = 1; i < nd; i++) if (rem > 1) { *w++ = digits[i]; rem--; }
+        }
+        char eb[32];
+        if (E >= 0) snprintf(eb, sizeof(eb), "e+%d", E);
+        else snprintf(eb, sizeof(eb), "e-%d", -E);
+        for (size_t i = 0; eb[i] && rem > 1; i++) { *w++ = eb[i]; rem--; }
+    }
+    if (rem > 0) *w = '\0';
+    else out[cap - 1] = '\0';
+    return 1;
+}
+
+static void rt_json_write_string(RtJsonOut *o, const char *s, size_t len) {
+    rt_json_oput(o, "\"", 1);
+    size_t i = 0;
+    while (i < len && !o->failed) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"') { rt_json_oput(o, "\\\"", 2); i++; }
+        else if (c == '\\') { rt_json_oput(o, "\\\\", 2); i++; }
+        else if (c == '\n') { rt_json_oput(o, "\\n", 2); i++; }
+        else if (c == '\r') { rt_json_oput(o, "\\r", 2); i++; }
+        else if (c == '\t') { rt_json_oput(o, "\\t", 2); i++; }
+        else if (c < 0x20) {
+            char tmp[8];
+            snprintf(tmp, sizeof(tmp), "\\u%04x", (unsigned int)c);
+            rt_json_ostr(o, tmp);
+            i++;
+        } else if (c == '<') { rt_json_oput(o, "\\u003c", 6); i++; }
+        else if (c == '>') { rt_json_oput(o, "\\u003e", 6); i++; }
+        else if (c == '&') { rt_json_oput(o, "\\u0026", 6); i++; }
+        else if (c < 0x80) {
+            rt_json_oput(o, s + i, 1);
+            i++;
+        } else {
+            int n = 0;
+            unsigned int cp = 0;
+            if ((c & 0xE0) == 0xC0 && i + 1 < len && ((unsigned char)s[i + 1] & 0xC0) == 0x80) {
+                cp = ((unsigned int)(c & 0x1F) << 6) | (unsigned int)((unsigned char)s[i + 1] & 0x3F);
+                n = 2;
+                if (cp < 0x80) n = 0;
+            } else if ((c & 0xF0) == 0xE0 && i + 2 < len &&
+                       ((unsigned char)s[i + 1] & 0xC0) == 0x80 && ((unsigned char)s[i + 2] & 0xC0) == 0x80) {
+                cp = ((unsigned int)(c & 0x0F) << 12) |
+                     ((unsigned int)((unsigned char)s[i + 1] & 0x3F) << 6) |
+                     (unsigned int)((unsigned char)s[i + 2] & 0x3F);
+                n = 3;
+                if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) n = 0;
+            } else if ((c & 0xF8) == 0xF0 && i + 3 < len &&
+                       ((unsigned char)s[i + 1] & 0xC0) == 0x80 && ((unsigned char)s[i + 2] & 0xC0) == 0x80 &&
+                       ((unsigned char)s[i + 3] & 0xC0) == 0x80) {
+                cp = ((unsigned int)(c & 0x07) << 18) |
+                     ((unsigned int)((unsigned char)s[i + 1] & 0x3F) << 12) |
+                     ((unsigned int)((unsigned char)s[i + 2] & 0x3F) << 6) |
+                     (unsigned int)((unsigned char)s[i + 3] & 0x3F);
+                n = 4;
+                if (cp < 0x10000 || cp > 0x10FFFF) n = 0;
+            }
+            if (n == 0) {
+                rt_json_oput(o, "\\ufffd", 6);
+                i++;
+            } else if (cp == 0x2028) {
+                rt_json_oput(o, "\\u2028", 6);
+                i += (size_t)n;
+            } else if (cp == 0x2029) {
+                rt_json_oput(o, "\\u2029", 6);
+                i += (size_t)n;
+            } else {
+                rt_json_oput(o, s + i, (size_t)n);
+                i += (size_t)n;
+            }
+        }
+    }
+    rt_json_oput(o, "\"", 1);
+}
+
+typedef struct {
+    char *key;
+    size_t klen;
+    RtValue val;
+} RtJsonKV;
+
+static int rt_json_kv_cmp(const void *a, const void *b) {
+    const RtJsonKV *ka = (const RtJsonKV *)a;
+    const RtJsonKV *kb = (const RtJsonKV *)b;
+    size_t n = ka->klen < kb->klen ? ka->klen : kb->klen;
+    int c = n ? memcmp(ka->key, kb->key, n) : 0;
+    if (c != 0) return c;
+    if (ka->klen < kb->klen) return -1;
+    if (ka->klen > kb->klen) return 1;
+    return 0;
+}
+
+static RtJsonKV *rt_json_hash_entries(RtValue h, int *count) {
+    *count = 0;
+    int64_t n = h.hash->len;
+    if (n <= 0) return NULL;
+    RtJsonKV *arr = (RtJsonKV *)malloc((size_t)n * sizeof(RtJsonKV));
+    if (!arr) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    int used = 0;
+    for (int64_t i = 0; i < n; i++) {
+        RtValue ks = rt_repr_string(h.hash->entries[i].key);
+        char *copy = (char *)malloc(ks.len + 1);
+        if (!copy) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        if (ks.len) memcpy(copy, ks.s, ks.len);
+        copy[ks.len] = '\0';
+        int found = -1;
+        for (int j = 0; j < used; j++) {
+            if (arr[j].klen == ks.len && (ks.len == 0 || memcmp(arr[j].key, copy, ks.len) == 0)) {
+                found = j;
+                break;
+            }
+        }
+        if (found >= 0) {
+            free(copy);
+            arr[found].val = h.hash->entries[i].value;
+        } else {
+            arr[used].key = copy;
+            arr[used].klen = ks.len;
+            arr[used].val = h.hash->entries[i].value;
+            used++;
+        }
+    }
+    qsort(arr, (size_t)used, sizeof(RtJsonKV), rt_json_kv_cmp);
+    *count = used;
+    return arr;
+}
+
+static void rt_json_write_value(RtJsonOut *o, RtValue v, int indent) {
+    if (o->failed) return;
+    switch (v.tag) {
+    case RT_NIL:
+    case RT_FUNCTION:
+    case RT_CLASS:
+    case RT_INSTANCE:
+    case RT_INTERFACE:
+    case RT_MODULE:
+    case RT_CELL:
+        rt_json_ostr(o, "null");
+        break;
+    case RT_BOOL:
+        rt_json_ostr(o, v.b ? "true" : "false");
+        break;
+    case RT_INT: {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%lld", (long long)v.i);
+        rt_json_ostr(o, buf);
+        break;
+    }
+    case RT_FLOAT: {
+        char buf[512];
+        if (!rt_json_fmt_float(v.f, buf, sizeof(buf))) {
+            if (isnan(v.f)) rt_json_oerr(o, "json: unsupported value: NaN");
+            else if (isinf(v.f) && signbit(v.f)) rt_json_oerr(o, "json: unsupported value: -Inf");
+            else rt_json_oerr(o, "json: unsupported value: +Inf");
+            return;
+        }
+        rt_json_ostr(o, buf);
+        break;
+    }
+    case RT_STRING:
+        rt_json_write_string(o, v.s ? v.s : "", v.len);
+        break;
+    case RT_ARRAY: {
+        int64_t n = v.arr ? v.arr->len : 0;
+        if (n == 0) {
+            rt_json_ostr(o, "[]");
+            break;
+        }
+        rt_json_oput(o, "[", 1);
+        for (int64_t i = 0; i < n; i++) {
+            if (o->pretty) {
+                rt_json_oput(o, "\n", 1);
+                rt_json_oindent(o, indent + 2);
+            }
+            rt_json_write_value(o, v.arr->items[i], indent + 2);
+            if (i + 1 < n) rt_json_oput(o, ",", 1);
+        }
+        if (o->pretty) {
+            rt_json_oput(o, "\n", 1);
+            rt_json_oindent(o, indent);
+        }
+        rt_json_oput(o, "]", 1);
+        break;
+    }
+    case RT_HASH: {
+        int n = 0;
+        RtJsonKV *arr = rt_json_hash_entries(v, &n);
+        if (n == 0) {
+            rt_json_ostr(o, "{}");
+            free(arr);
+            break;
+        }
+        rt_json_oput(o, "{", 1);
+        for (int i = 0; i < n; i++) {
+            if (o->pretty) {
+                rt_json_oput(o, "\n", 1);
+                rt_json_oindent(o, indent + 2);
+            }
+            rt_json_write_string(o, arr[i].key, arr[i].klen);
+            rt_json_ostr(o, o->pretty ? ": " : ":");
+            rt_json_write_value(o, arr[i].val, indent + 2);
+            if (i + 1 < n) rt_json_oput(o, ",", 1);
+        }
+        if (o->pretty) {
+            rt_json_oput(o, "\n", 1);
+            rt_json_oindent(o, indent);
+        }
+        rt_json_oput(o, "}", 1);
+        for (int i = 0; i < n; i++) free(arr[i].key);
+        free(arr);
+        break;
+    }
+    }
+}
+
+static RtValue rt_json_marshal(RtValue v, int pretty, const char *fname) {
+    RtJsonOut o;
+    memset(&o, 0, sizeof(o));
+    o.pretty = pretty;
+    rt_json_write_value(&o, v, 0);
+    if (o.failed) {
+        rt_errorf("%s 失败: %s", fname, o.err);
+        free(o.buf);
+        return rt_nil();
+    }
+    RtValue out = rt_strn(o.buf ? o.buf : "", o.len);
+    free(o.buf);
+    return out;
+}
+
+static RtValue rt_json_parse(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 1) rt_errorf("json.parse 需要 1 个参数");
+    if (argv[0].tag != RT_STRING) rt_errorf("json.parse 的参数必须是字符串");
+    RtValue out = rt_nil();
+    char err[512];
+    if (!rt_json_parse_doc(argv[0].s ? argv[0].s : "", argv[0].len, &out, err, sizeof(err))) {
+        rt_errorf("JSON 解析失败: %s", err);
+        return rt_nil();
+    }
+    return out;
+}
+
+static RtValue rt_json_stringify(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 1) rt_errorf("json.stringify 需要 1 个参数");
+    return rt_json_marshal(argv[0], 0, "json.stringify");
+}
+
+static RtValue rt_json_pretty(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 1) rt_errorf("json.pretty 需要 1 个参数");
+    return rt_json_marshal(argv[0], 1, "json.pretty");
+}
+
+static RtValue rt_json_valid(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 1) rt_errorf("json.valid 需要 1 个参数");
+    if (argv[0].tag != RT_STRING) return rt_bool(0);
+    RtValue tmp = rt_nil();
+    char err[512];
+    int ok = rt_json_parse_doc(argv[0].s ? argv[0].s : "", argv[0].len, &tmp, err, sizeof(err));
+    return rt_bool(ok);
 }
