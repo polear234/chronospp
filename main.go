@@ -74,6 +74,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "build", "-build", "--build":
 		return cmdBuild(args[1:], stdout, stderr)
 
+	case "sol", "-sol", "--sol", "sln", "-sln", "--sln", "msbuild", "-msbuild", "--msbuild":
+		return cmdBuildSLN(args[1:], stdout, stderr)
+
 	case "install", "-install", "--install":
 		return cmdInstall(args[1:], stdout, stderr)
 
@@ -264,6 +267,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "  chpp build <file.chpp>            %s\n", T("usage.build"))
 	fmt.Fprintf(w, "  chpp build <f.chpp> -p <path>     %s\n", T("usage.buildp"))
 	fmt.Fprintf(w, "  chpp build <file.chpp> -o <name>  %s\n", T("usage.buildo"))
+	fmt.Fprintf(w, "  chpp build <file.sol>             %s\n", "Build a Chronos .sol solution (.chproj) with chpp (g++/clang++)")
+	fmt.Fprintf(w, "  chpp sol <file.sol>               %s\n", "Same as `chpp build <file.sol>`")
 	fmt.Fprintf(w, "  chpp aot <file.chpp> [-o <out>]   %s\n", T("usage.aot"))
 	fmt.Fprintf(w, "  chpp serve [dir] [-p port]        %s\n", T("usage.serve"))
 	fmt.Fprintf(w, "  chpp upgrade [--check]            %s\n", T("usage.upgrade"))

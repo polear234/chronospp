@@ -387,6 +387,13 @@ func runEmbedded(script []byte) int {
 // cmdBuild 实现 chpp build <file.chpp> [-o out] [--plain]：
 // 把脚本嵌入解释器副本，产出一个独立可执行文件（默认加密混淆）。
 func cmdBuild(args []string, stdout, stderr io.Writer) int {
+	// 解决方案构建：chpp build <file.sol> ...（兼容 .sln）
+	for _, a := range args {
+		low := strings.ToLower(a)
+		if strings.HasSuffix(low, ".sol") || strings.HasSuffix(low, ".sln") || strings.HasSuffix(low, ".slnx") {
+			return cmdBuildSLN(args, stdout, stderr)
+		}
+	}
 	var outPath, srcPath string
 	var targetOS, targetArch string
 	encrypt := true    // 默认开启混淆加密
