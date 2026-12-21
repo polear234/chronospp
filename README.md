@@ -1181,9 +1181,11 @@ chronos/
 ├── interpreter/         求值器 + 内置函数
 ├── repl/                交互式解释器
 ├── examples/            示例程序
-├── android/             安卓 IDE（WebView + WASM）
 └── scripts/             安装脚本
 ```
+
+Android IDE（WebView + WASM）的源码在 [chronospp-studio](../chronospp-studio) 仓库的 `android/` 目录；
+发布时由本仓库的 `package-android` 任务检出 `chronospp-studio` 构建 APK。
 
 ---
 
@@ -1211,7 +1213,7 @@ chronos/
 | `build` | 六平台二进制（linux / darwin / windows × amd64 / arm64） |
 | `package-windows` | **MSI 安装包**（WiX，自动写入 PATH）+ 便携 ZIP |
 | `package-deb` | Debian / Ubuntu deb 包 |
-| `package-android` | **Android IDE APK**（WebView + WASM） |
+| `package-android` | **Android IDE APK**（WebView + WASM；源码来自 `chronospp-studio/android/`） |
 
 ### APK 签名配置
 

@@ -111,7 +111,6 @@ cd /root/workspace/chronos
 ├── repl/                交互式解释器（含 lineedit / term_*.go）
 ├── examples/            8 个示例脚本
 ├── scripts/             install.sh / install.ps1 / build-all.sh / msi/
-├── android/             Android IDE（WebView + WASM）
 ├── docs/                ENGINEERING.md / TOOLING.md / DEVTOOLS.md / MODULES.md
 └── .github/workflows/release.yml   唯一的 CI（同时管测试与发布）
 ```
@@ -858,7 +857,7 @@ chpp replay bug.chpprec      # 本地回放
 
 # WASM（Android IDE 运行时）
 GOOS=js GOARCH=wasm /root/gosdk/bin/go build -trimpath -ldflags "-s -w" \
-  -o android/app/src/main/assets/chronos.wasm .
+  -o ../chronospp-studio/android/app/src/main/assets/chronos.wasm .
 
 # Android 原生二进制
 GOOS=android GOARCH=arm64 /root/gosdk/bin/go build -trimpath -ldflags "-s -w" -o chpp .
@@ -867,7 +866,7 @@ GOOS=android GOARCH=arm64 /root/gosdk/bin/go build -trimpath -ldflags "-s -w" -o
 ### 9.3 APK 构建顺序（**不能颠倒**）
 
 ```bash
-cd android
+cd ../chronospp-studio/android
 ./build-apk.sh --bare app/src/main/assets/template.apk   # ① 先建模板
 ./build-apk.sh /sdcard/Download/DSH-Go/chronos-ide.apk   # ② 再建 IDE
 ```
@@ -877,7 +876,7 @@ cd android
 `build-apk.sh` 的内部流程：
 `javac` → `d8` → `aapt package` → `zip` → `zipalign` → `apksigner sign`。
 
-**签名**：`android/chronos.keystore`，alias `chronos`，密码 `android`。
+**签名**：`../chronospp-studio/android/chronos.keystore`，alias `chronos`，密码 `android`。
 该 keystore **必须提交进仓库**——IDE 运行时用 `getAssets().open("chronos.keystore")` 读它，
 缺失会抛 `java.io.FileNotFoundException: chronos.keystore`。
 
@@ -892,7 +891,7 @@ cd android
 | `scripts/install.ps1` | `$Version = "2.2.0"` |
 
 外加 Android：
-| `android/app/src/main/AndroidManifest.xml` | `android:versionCode="201"` / `android:versionName="2.1.0"` |
+| `../chronospp-studio/android/app/src/main/AndroidManifest.xml` | `android:versionCode="201"` / `android:versionName="2.1.0"` |
 
 > **versionCode 必须与版本号对应**。2.2.0 对应 202。
 > 漏改会让用户装不上覆盖升级（versionCode 不递增会被系统拒绝）。
@@ -1095,8 +1094,8 @@ Go: 恢复执行 → chronosFinished(json) 通知结束
 | 文件 | 职责 |
 |------|------|
 | `wasm_main.go` | `runJS` 异步化；`chronosInputReady` 接收输入；`setInput` 挂起等 channel；`streamWriter` 输出流 |
-| `android/app/src/main/assets/index.html` | `chronosStream` / `askInput` / `chronosFinished`；输入栏 DOM + CSS；`sendInput` 回显 |
-| `android/app/src/main/assets/runtime-index.html` | 同上（编译成 APK 后的运行时页面） |
+| `../chronospp-studio/android/app/src/main/assets/index.html` | `chronosStream` / `askInput` / `chronosFinished`；输入栏 DOM + CSS；`sendInput` 回显 |
+| `../chronospp-studio/android/app/src/main/assets/runtime-index.html` | 同上（编译成 APK 后的运行时页面） |
 
 **前端没有 `askInput` 时降级**到浏览器原生 `prompt()`
 （Android 里由 `MainActivity.onJsPrompt` 弹原生对话框）。
@@ -1262,9 +1261,9 @@ x86_64-w64-mingw32-g++ -O2 -municode -mwindows -static -static-libgcc -static-li
 
 **顺序不能颠倒**：
 
-1. 编译 `chronos.wasm` → `android/app/src/main/assets/chronos.wasm`
-2. 重建 template.apk → `android/app/src/main/assets/template.apk`
-3. 重建 IDE APK → `cd android && ./build-apk.sh <out.apk>`
+1. 编译 `chronos.wasm` → `../chronospp-studio/android/app/src/main/assets/chronos.wasm`
+2. 重建 template.apk → `../chronospp-studio/android/app/src/main/assets/template.apk`
+3. 重建 IDE APK → `cd ../chronospp-studio/android && ./build-apk.sh <out.apk>`
 
 ### 15.4 改 Studio
 
@@ -1370,10 +1369,10 @@ cd /root/workspace/chronos
 
 # WASM
 GOOS=js GOARCH=wasm /root/gosdk/bin/go build -trimpath -ldflags "-s -w" \
-  -o android/app/src/main/assets/chronos.wasm .
+  -o ../chronospp-studio/android/app/src/main/assets/chronos.wasm .
 
 # APK
-cd android
+cd ../chronospp-studio/android
 ./build-apk.sh --bare app/src/main/assets/template.apk
 ./build-apk.sh /sdcard/Download/DSH-Go/chronos-ide.apk
 

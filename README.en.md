@@ -383,10 +383,13 @@ chronospp/
 ├── object/           Runtime object types
 ├── interpreter/      Evaluator, builtins, stdlib
 ├── repl/             Interactive REPL
-├── android/          Android IDE (WebView + WASM)
 ├── docs/             Docs and the download page
 └── examples/         Sample scripts
 ```
+
+The Android IDE (WebView + WASM) source lives in the `android/` directory of the
+[chronospp-studio](../chronospp-studio) repository; the `package-android` job in this
+repository checks out `chronospp-studio` and builds the APK on release.
 
 ---
 
