@@ -162,11 +162,30 @@ chpp run hello.chpp
 | Control flow | `if`/`elif`/`else`, `while`/`for`, loop `else`, pattern matching |
 | Errors | `try`/`catch`/`throw`, precise error messages with line and column |
 | Concurrency | Real parallelism with `parallel` |
+| AOT | `chpp aot` transpiles a script to Go and builds a native executable (no interpreter runtime; near-complete parity with the interpreter) |
 | Modules | `import`/`export`, package manager with `.chm` bundles |
 | Tooling | test, lint, fmt, doc, bench, impact, record/replay, profile, migrate, deps, explain, diff, watch, stats |
 | Editors | Chronospp Studio (Win32 + GTK3), Android IDE, VSCode extension |
 | FFI | Call native dynamic libraries |
 | i18n | Unicode identifiers (Chinese, Japanese, Russian…), bilingual CLI |
+
+---
+
+## 🚀 AOT compilation (native executables)
+
+`chpp aot` transpiles a `.chpp` script to Go and compiles it with your local Go toolchain into a **native executable** (Ahead-Of-Time). The output does not need the `chpp` interpreter and does not embed the script.
+
+```bash
+chpp aot app.chpp                  # writes app (app.exe on Windows)
+chpp aot app.chpp -o app.exe       # choose the output file
+chpp aot app.chpp --emit-go out.go # keep the generated Go source
+```
+
+- Requires a Go toolchain on the machine (`go` on `PATH` or in `GOROOT`)
+- Supports the language features of the interpreter: types/variables, functions/closures/overloads, classes/interfaces, exceptions, time travel, concurrency (`start`/`close`), global builtins, and modules (`json`/`crypto`/`math`/`fs`/`os`/`test`/`stream`/`requests`/`server`/`process`/`ui`/`ffi`; platform notes in the docs)
+- Runtime error messages, line numbers and call stacks match the interpreter and are catchable with `try/catch`
+- Known gaps (local-module re-import state independence, yielding to other blocking builtins in `start()` tasks, error values as binary arithmetic operands, etc.) and the full checklist are in [docs/AOT.md](docs/AOT.md) and [docs/AOT_PARITY.md](docs/AOT_PARITY.md)
+- `chpp build` remains the "interpreter + embedded script" bundle (encrypted by default); use `chpp aot` when you want a real native binary
 
 ---
 
@@ -277,6 +296,8 @@ chpp run -                        Read and run source from stdin
 chpp build <file.chpp>            Compile into a standalone executable
 chpp build <f.chpp> -p <path>     Compile to a given path (file or dir)
 chpp build <file.chpp> -o <name>  Compile with a custom output name
+chpp aot <file.chpp> [-o <out>]   AOT-transpile to Go and build a native binary (needs Go)
+chpp aot <file.chpp> --emit-go <file.go>  Keep the generated Go source
 chpp serve [dir] [-p port]        Serve a directory over HTTP
 chpp upgrade [--check]            Update to the latest release
 ```
@@ -342,7 +363,7 @@ These are deliberate design choices, not bugs:
 | No regex library | Use `ffi` or an external command instead |
 | `import` has no cache | Modules re-execute on every import |
 | `match` is value-only | No destructuring or guards |
-| Build output ≈ interpreter size | It bundles rather than AOT-compiles, ~10 MB |
+| `chpp build` output ≈ interpreter size | `build` bundles the interpreter and script (~10 MB); use `chpp aot` for a native binary (needs Go) |
 | Snapshots are shallow | Array snapshots record length only |
 | Encryption is obfuscation | The key lives inside the binary |
 
@@ -353,6 +374,8 @@ These are deliberate design choices, not bugs:
 ```
 chronospp/
 ├── main.go           CLI entry and command dispatch
+├── aot.go            AOT transpiler (Chronospp → Go)
+├── aot_runtime.txt   Go runtime template embedded into generated programs
 ├── token/            Token types
 ├── lexer/            Lexer
 ├── ast/              AST nodes
