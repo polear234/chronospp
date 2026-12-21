@@ -1,0 +1,32 @@
+// C 后端复合赋值与循环 else 示例：+= -= *= /= %=（变量与数组下标），
+// while/for/for-in 的 else 分支（自然结束执行、break 跳过）。
+let x = 10
+x += 5
+x -= 3
+x *= 2
+x /= 4
+print("compound", x)
+
+let a = [1, 2, 3]
+let i = 1
+a[i] += 10
+a[0] *= 5
+print("arr", a)
+let s = "a"
+s += "b"
+print("str", s)
+
+let n = 0
+while n < 3 { n += 1 } else { print("while else", n) }
+let j = 0
+while true { j += 1; if j == 2 { break } } else { print("while break should skip") }
+print("j", j)
+
+let k = 0
+for t in range(3) { k += t } else { print("for range else", k) }
+for t in range(3) { if t == 1 { break } } else { print("for range break should skip") }
+
+let arr = [1, 2]
+let total = 0
+for v in arr { total += v } else { print("for in else", total) }
+for v in arr { break } else { print("for in break should skip") }

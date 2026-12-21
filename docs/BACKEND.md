@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 3 轮）
+## 当前状态（第 4 轮）
 
 **已有骨架（实验性）**：
 
@@ -43,7 +43,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 3 轮）
+## 当前支持的子集（第 4 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -51,7 +51,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 变量 | `let` / `const`；顶层变量与函数作用域；`for` 循环变量 |
 | 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
-| 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`break`、`continue` |
+| 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`for x in 数组/字符串`、`break`、`continue`、`while/for ... else`（自然结束执行、break 跳过） |
+| 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形） |
 | 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop` |
 | 运行时 | 动态类型、字符串 UTF-8 `len`/索引、数组 Inspect/值语义、除零等运行时错误（`ERROR: msg (line N)` + exit 1） |
@@ -60,8 +61,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 
 字典、切片赋值、类/接口/`new`/`this`/`super`、匿名函数/闭包/函数值、嵌套命名函数、
 模块 `import`/`export`、`try/catch/finally/throw`、`match`、`transaction`、traveller/时间旅行、
-`start()`/`close()` 并发、参数/返回类型标注、泛型、运算符重载、复合赋值、隐式创建变量、
-`while/for ... else`、`for` 迭代数组/字符串/字典等。**不支持的构造不会被静默降级。**
+`start()`/`close()` 并发、参数/返回类型标注、泛型、运算符重载、隐式创建变量、
+`%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
 ### 已知限制（首版）
 

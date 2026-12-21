@@ -64,7 +64,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let int x = 1\n", "类型标注"},
 		{"typed-param", "fn f(int a) { return a }\n", "参数类型标注"},
-		{"while-else", "while false { 1 } else { 2 }\n", "while ... else"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -76,6 +75,28 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestLowerCompoundAssignAndLoopElse(t *testing.T) {
+	src := "let x = 1\nx += 2\nx *= 3\nlet a = [1]\na[0] += 4\nwhile false { 1 } else { 2 }\nfor i in range(1) { 3 } else { 4 }\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if _, ok := prog.Stmts[1].(*ExprStmt).X.(*CompoundAssign); !ok {
+		t.Fatalf("stmt 1 not CompoundAssign: %#v", prog.Stmts[1])
+	}
+	if _, ok := prog.Stmts[4].(*ExprStmt).X.(*IndexCompoundAssign); !ok {
+		t.Fatalf("stmt 4 not IndexCompoundAssign: %#v", prog.Stmts[4])
+	}
+	w, ok := prog.Stmts[5].(*WhileStmt)
+	if !ok || len(w.Else) == 0 {
+		t.Fatalf("stmt 5 not WhileStmt with else: %#v", prog.Stmts[5])
+	}
+	f, ok := prog.Stmts[6].(*ForRangeStmt)
+	if !ok || len(f.Else) == 0 {
+		t.Fatalf("stmt 6 not ForRangeStmt with else: %#v", prog.Stmts[6])
 	}
 }
 

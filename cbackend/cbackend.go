@@ -49,11 +49,12 @@ func Generate(p *ir.Program) (string, error) {
 }
 
 type cgen struct {
-	p       *ir.Program
-	b       strings.Builder
-	indent  int
-	tmp     int
-	fnNames map[*ir.Function]string
+	p        *ir.Program
+	b        strings.Builder
+	indent   int
+	tmp      int
+	fnNames  map[*ir.Function]string
+	loopElse []string
 }
 
 func cVar(v *ir.Var) string {
@@ -153,12 +154,26 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 		g.indent--
 		g.w("}")
 	case *ir.WhileStmt:
+		flag := ""
+		if len(s.Else) > 0 {
+			flag = g.newTmp("broke")
+			g.w("int %s = 0;", flag)
+		}
+		g.loopElse = append(g.loopElse, flag)
 		g.w("while (rt_truthy(%s)) {", g.expr(s.Cond))
 		g.indent++
 		g.emitStmts(s.Body)
 		g.indent--
 		g.w("}")
+		g.loopElse = g.loopElse[:len(g.loopElse)-1]
 		g.w("_res = rt_nil();")
+		if len(s.Else) > 0 {
+			g.w("if (!%s) {", flag)
+			g.indent++
+			g.emitStmts(s.Else)
+			g.indent--
+			g.w("}")
+		}
 	case *ir.ForRangeStmt:
 		g.emitForRange(s)
 	case *ir.ForEachStmt:
@@ -166,6 +181,9 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 	case *ir.ReturnStmt:
 		g.w("return %s;", g.expr(s.Value))
 	case *ir.BreakStmt:
+		if n := len(g.loopElse); n > 0 && g.loopElse[n-1] != "" {
+			g.w("%s = 1;", g.loopElse[n-1])
+		}
 		g.w("break;")
 	case *ir.ContinueStmt:
 		g.w("continue;")
@@ -173,6 +191,12 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 }
 
 func (g *cgen) emitForEach(s *ir.ForEachStmt) {
+	flag := ""
+	if len(s.Else) > 0 {
+		flag = g.newTmp("broke")
+		g.w("int %s = 0;", flag)
+	}
+	g.loopElse = append(g.loopElse, flag)
 	iv := g.newTmp("iter")
 	g.w("RtValue %s = %s;", iv, g.expr(s.Iterable))
 	lv := g.newTmp("iterlen")
@@ -184,10 +208,24 @@ func (g *cgen) emitForEach(s *ir.ForEachStmt) {
 	g.emitStmts(s.Body)
 	g.indent--
 	g.w("}")
+	g.loopElse = g.loopElse[:len(g.loopElse)-1]
 	g.w("_res = rt_nil();")
+	if len(s.Else) > 0 {
+		g.w("if (!%s) {", flag)
+		g.indent++
+		g.emitStmts(s.Else)
+		g.indent--
+		g.w("}")
+	}
 }
 
 func (g *cgen) emitForRange(s *ir.ForRangeStmt) {
+	flag := ""
+	if len(s.Else) > 0 {
+		flag = g.newTmp("broke")
+		g.w("int %s = 0;", flag)
+	}
+	g.loopElse = append(g.loopElse, flag)
 	start := "rt_int(0)"
 	if s.Start != nil {
 		start = g.expr(s.Start)
@@ -215,7 +253,15 @@ func (g *cgen) emitForRange(s *ir.ForRangeStmt) {
 	g.emitStmts(s.Body)
 	g.indent--
 	g.w("}")
+	g.loopElse = g.loopElse[:len(g.loopElse)-1]
 	g.w("_res = rt_nil();")
+	if len(s.Else) > 0 {
+		g.w("if (!%s) {", flag)
+		g.indent++
+		g.emitStmts(s.Else)
+		g.indent--
+		g.w("}")
+	}
 }
 
 func (g *cgen) expr(e ir.Expr) string {
@@ -319,11 +365,44 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.ordered2("rt_index_get", g.expr(x.Left), g.expr(x.Index))
 	case *ir.IndexAssign:
 		return g.ordered3("rt_index_set", g.expr(x.Left), g.expr(x.Index), g.expr(x.Value))
+	case *ir.CompoundAssign:
+		fn := arithFunc(x.Op)
+		rhs := g.newTmp("rhs")
+		old := g.newTmp("old")
+		v := cVar(x.Var)
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s = %s(%s, %s); %s; })",
+			rhs, g.expr(x.Value), old, v, v, fn, old, rhs, v)
+	case *ir.IndexCompoundAssign:
+		fn := arithFunc(x.Op)
+		tRhs := g.newTmp("rhs")
+		tObj := g.newTmp("obj")
+		tIdx := g.newTmp("idx")
+		tOld := g.newTmp("old")
+		tNew := g.newTmp("new")
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_index_get(%s, %s); RtValue %s = %s(%s, %s); rt_index_set(%s, %s, %s); })",
+			tRhs, g.expr(x.Value), tObj, g.expr(x.Left), tIdx, g.expr(x.Index),
+			tOld, tObj, tIdx, tNew, fn, tOld, tRhs, tObj, tIdx, tNew)
 	case *ir.Call:
 		return g.callExpr(x)
 	default:
 		return "rt_nil()"
 	}
+}
+
+func arithFunc(op string) string {
+	switch op {
+	case "+":
+		return "rt_add"
+	case "-":
+		return "rt_sub"
+	case "*":
+		return "rt_mul"
+	case "/":
+		return "rt_div"
+	case "%":
+		return "rt_mod"
+	}
+	return "rt_add"
 }
 
 func (g *cgen) callExpr(x *ir.Call) string {

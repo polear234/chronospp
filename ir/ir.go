@@ -112,6 +112,7 @@ func (s *IfStmt) Line() int { return s.LineNo }
 type WhileStmt struct {
 	Cond   Expr
 	Body   []Stmt
+	Else   []Stmt
 	LineNo int
 }
 
@@ -126,6 +127,7 @@ type ForRangeStmt struct {
 	End    Expr
 	Step   Expr
 	Body   []Stmt
+	Else   []Stmt
 	LineNo int
 }
 
@@ -138,6 +140,7 @@ type ForEachStmt struct {
 	Var      *Var
 	Iterable Expr
 	Body     []Stmt
+	Else     []Stmt
 	LineNo   int
 }
 
@@ -296,6 +299,31 @@ type IndexAssign struct {
 func (*IndexAssign) exprNode()        {}
 func (e *IndexAssign) Line() int      { return e.LineNo }
 func (e *IndexAssign) ExprType() Type { return e.Typ }
+
+type CompoundAssign struct {
+	Var    *Var
+	Op     string
+	Value  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*CompoundAssign) exprNode()        {}
+func (e *CompoundAssign) Line() int      { return e.LineNo }
+func (e *CompoundAssign) ExprType() Type { return e.Typ }
+
+type IndexCompoundAssign struct {
+	Left   Expr
+	Index  Expr
+	Op     string
+	Value  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*IndexCompoundAssign) exprNode()        {}
+func (e *IndexCompoundAssign) Line() int      { return e.LineNo }
+func (e *IndexCompoundAssign) ExprType() Type { return e.Typ }
 
 // LowerError carries an IR/backend line number without importing parser details.
 type LowerError struct {

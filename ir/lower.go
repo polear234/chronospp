@@ -309,9 +309,6 @@ func (l *lowerer) lowerIf(ie *ast.IfExpression) (Stmt, error) {
 }
 
 func (l *lowerer) lowerWhile(we *ast.WhileExpression) (Stmt, error) {
-	if we.Alternative != nil {
-		return nil, lowerErr(lineOfExpr(we), "C 后端首版暂不支持 while ... else")
-	}
 	cond, err := l.lowerExpr(we.Condition)
 	if err != nil {
 		return nil, err
@@ -322,14 +319,15 @@ func (l *lowerer) lowerWhile(we *ast.WhileExpression) (Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &WhileStmt{Cond: cond, Body: body, LineNo: lineOfExpr(we)}, nil
+	elseStmts, err := l.lowerBlockSameScope(we.Alternative)
+	if err != nil {
+		return nil, err
+	}
+	return &WhileStmt{Cond: cond, Body: body, Else: elseStmts, LineNo: lineOfExpr(we)}, nil
 }
 
 func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	line := lineOfExpr(fe)
-	if fe.Alternative != nil {
-		return nil, lowerErr(line, "C 后端首版暂不支持 for ... else")
-	}
 	if fe.Variable == nil || fe.Variable.Value == "" {
 		return nil, lowerErr(line, "C 后端首版不支持缺少循环变量的 for")
 	}
@@ -360,7 +358,11 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &ForEachStmt{Var: loopVar, Iterable: iter, Body: body, LineNo: line}, nil
+		elseStmts, err := l.lowerBlockSameScope(fe.Alternative)
+		if err != nil {
+			return nil, err
+		}
+		return &ForEachStmt{Var: loopVar, Iterable: iter, Body: body, Else: elseStmts, LineNo: line}, nil
 	}
 	if len(call.Arguments) < 1 || len(call.Arguments) > 3 {
 		return nil, lowerErr(line, "range 需要 1-3 个参数")
@@ -392,7 +394,12 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
+	elseStmts, err := l.lowerBlockSameScope(fe.Alternative)
+	if err != nil {
+		return nil, err
+	}
 	st := &ForRangeStmt{Var: loopVar, Body: body, LineNo: line}
+	st.Else = elseStmts
 	switch len(args) {
 	case 1:
 		st.End = args[0]
@@ -512,7 +519,20 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Call{Name: name, Args: args, LineNo: line, Typ: sig.ret}, nil
 	case *ast.AssignExpression:
-		if x.Token.Literal != "=" {
+		compound := ""
+		switch x.Token.Literal {
+		case "=":
+		case "+=":
+			compound = "+"
+		case "-=":
+			compound = "-"
+		case "*=":
+			compound = "*"
+		case "/=":
+			compound = "/"
+		case "%=":
+			compound = "%"
+		default:
 			return nil, lowerErr(line, "C 后端首版暂不支持复合赋值: %s", x.Token.Literal)
 		}
 		switch target := x.Left.(type) {
@@ -527,6 +547,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			val, err := l.lowerExpr(x.Value)
 			if err != nil {
 				return nil, err
+			}
+			if compound != "" {
+				return &CompoundAssign{Var: v, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
 			}
 			return &Assign{Var: v, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.IndexExpression:
@@ -547,6 +570,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			val, err := l.lowerExpr(x.Value)
 			if err != nil {
 				return nil, err
+			}
+			if compound != "" {
+				return &IndexCompoundAssign{Left: base, Index: idx, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
 			}
 			return &IndexAssign{Left: base, Index: idx, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		default:

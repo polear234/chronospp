@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-21（第五十轮）自研后端第 4 轮：复合赋值与循环 else
+
+**做了什么**
+
+- `ir/`：新增 `CompoundAssign`（变量）与 `IndexCompoundAssign`（数组下标）表达式；
+  `WhileStmt`/`ForRangeStmt`/`ForEachStmt` 增加 `Else []Stmt`；`ir.Lower` 支持 `+= -= *= /=` 与
+  `while/for/for-in ... else`（`%=` 解析器不支持，保留拒绝路径）；
+- `cbackend/`：
+  - 生成代码先求值 RHS，再读旧值/应用运算并写回（对齐解释器 evalAssignExpression 的复合赋值顺序）；
+    下标复合赋值使用有序临时变量并复用 rt_index_get/rt_index_set；
+  - 循环 else 通过 `__broke` 标志 + 循环栈实现：自然结束/零次迭代执行 else，break 跳过 else；
+    嵌套循环 break 只影响最内层；else 体在循环栈弹出后生成，break 属于外层循环；
+- 示例/测试：新增 `examples/cbe/control_assign.chpp`、`TestCBackendControlAssignExample`、
+  `TestLowerCompoundAssignAndLoopElse`；不支持的样例移除 while-else 项；
+- 文档：`docs/BACKEND.md` 更新到第 4 轮，`cbe.go` 帮助、CHANGELOG 更新。
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` 通过；`GOOS=js GOARCH=wasm go build` 通过；
+- `go test ./...` 全绿（`ok chronospp 103.680s`，含 `chronospp/ir`）；
+- `TestCBackendControlAssignExample` 与既有 `TestCBackendSlicesExample` PASS；
+- `examples/cbe/control_assign.chpp` 解释器与内置 TinyCC C 后端输出逐字节一致。
+
+**下轮建议**
+
+- 继续扩展数组/字符串方法（`arr.push(x)`/`s.upper()` 等）、字典；
+- 随后闭包/函数值、类/接口、异常、模块、时间旅行/并发。
+
+---
+
 ## 2026-12-21（第四十九轮）自研后端第 3 轮：数组/字符串切片
 
 **做了什么**

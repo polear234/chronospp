@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 4 轮：复合赋值与循环 else
+
+- typed IR：新增 `CompoundAssign`/`IndexCompoundAssign`；`WhileStmt`/`ForRangeStmt`/`ForEachStmt` 增加 `Else []Stmt`；
+  `ir.Lower` 支持 `+= -= *= /=`（变量与数组下标）以及 while/for/for-in 的 `else` 分支
+- C 后端：
+  - 复合赋值按解释器顺序求值 RHS，再读旧值并应用 rt_add/rt_sub/rt_mul/rt_div/rt_mod，最后写回；
+    数组下标复合赋值用有序临时变量 + rt_index_get/rt_index_set；
+  - 循环 `else`：用 `__broke` 标志 + 循环栈记录当前 break 目标；自然结束（含零次迭代）执行 else，
+    break 跳过 else；嵌套循环 break 只影响内层；支持顶层/函数内 while、range for、for-in
+- 新增 `examples/cbe/control_assign.chpp` 与 `TestCBackendControlAssignExample`；
+  `ir/ir_test.go` 增加 `TestLowerCompoundAssignAndLoopElse`（移除 while-else 拒绝样例）
+- 文档：README 中英文/`docs/BACKEND.md`/`cbe.go` 帮助更新赋值与循环 else 支持
+
 ## 未发布 —— 自研后端第 3 轮：数组/字符串切片
 
 - typed IR：`Index` 增加 `IsSlice`/`Upper`；`ir.Lower` 支持 `a[low:upper]`（数组/字符串，缺省边界）；
