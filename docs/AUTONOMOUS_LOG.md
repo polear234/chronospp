@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-12-22（第六十轮）自研后端第 14 轮：export 语句与局部命名函数
+
+**做了什么**
+
+- `ir/`：`FunctionLit.ClosureName`；`Lower` 支持顶层/局部 `export fn`、`export expr`、`export {names}`；
+  局部命名函数按闭包绑定到当前环境变量（支持自递归、闭包捕获、`for` 每轮 cell、`catch`/`if` 块、
+  顶层 `if` 中全局函数）；命名函数表达式与重复局部命名函数明确拒绝；
+  调用解析改为变量/局部函数优先于顶层函数与内置函数；
+- `cbackend/`：闭包 name/display 使用 `ClosureName`；`FindCompiler` 优先系统 gcc/clang/cc 与 Windows
+  常见 MinGW 路径，内置 TinyCC 最后回退；GCC/Clang 编译选项改为 `-std=gnu11 -O0`，因为 Windows x64
+  下 `-O1`/`-O2` 会在 `try`/`catch` + 运行时错误示例中触发 msvcrt longjmp/RtlUnwind 崩溃
+  （`classes`、`exceptions` 等稳定复现；`-O0` 全部示例通过，待定位生成代码 setjmp 问题后恢复优化）；
+- 示例/测试：新增 `examples/cbe/export.chpp`、`TestCBackendExportExample`、
+  `TestCBackendLocalNamedFunctionErrors`（try 中局部函数参数错误）、IR lowering/捕获测试；
+  探针覆盖顶层 `export fn`/局部递归/隐式返回值、遮蔽顶层函数、for 闭包捕获、catch 内函数、
+  顶层 if 全局函数、声明语句结果函数值、类型标注局部函数、重复运行稳定性，与解释器逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- `export` 仅语言语义，不产生跨文件模块可见性；`import` 仍未支持（下轮）。
+- 局部命名函数不支持前向引用/互递归；同作用域重复声明编译期拒绝；命名函数不能作为表达式值。
+- 内置 TinyCC 回退路径在部分 `try` + 函数值错误组合下仍可能不稳定，默认优先使用系统 GCC/Clang。
+
+**下轮建议**
+
+- 模块 `import` 与本地模块文件（先实现 `local`/`source` 语义并对齐解释器）。
+
 ## 2026-12-22（第五十九轮）自研后端第 13 轮：泛型类与特化
 
 **做了什么**

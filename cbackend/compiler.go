@@ -10,8 +10,8 @@ import (
 )
 
 // FindCompiler returns the C compiler executable to use. Order:
-// explicit override > CHPP_CC > bundled TinyCC (Windows) > tcc on PATH >
-// gcc/clang/cc on PATH > known MinGW paths on Windows.
+// explicit override > CHPP_CC > gcc/clang/cc on PATH > known MinGW paths on
+// Windows > tcc on PATH > bundled TinyCC (Windows fallback).
 func FindCompiler(override string) (string, error) {
 	check := func(p string) (string, bool) {
 		p = strings.TrimSpace(p)
@@ -41,15 +41,6 @@ func FindCompiler(override string) (string, error) {
 		}
 		return "", fmt.Errorf("CHPP_CC 指定的 C 编译器不可用: %s", env)
 	}
-	var tccErr error
-	if p, err := ensureBundledTCC(); err != nil {
-		tccErr = err
-	} else if p != "" {
-		return p, nil
-	}
-	if p, ok := check("tcc"); ok {
-		return p, nil
-	}
 	for _, name := range []string{"gcc", "clang", "cc"} {
 		if p, ok := check(name); ok {
 			return p, nil
@@ -68,6 +59,15 @@ func FindCompiler(override string) (string, error) {
 				return p, nil
 			}
 		}
+	}
+	if p, ok := check("tcc"); ok {
+		return p, nil
+	}
+	var tccErr error
+	if p, err := ensureBundledTCC(); err != nil {
+		tccErr = err
+	} else if p != "" {
+		return p, nil
 	}
 	if tccErr != nil {
 		return "", fmt.Errorf("内置 TinyCC 不可用: %v；也可以安装 gcc/clang 或设置 CHPP_CC", tccErr)
@@ -112,7 +112,13 @@ func Compile(cSource, outPath, cc string) error {
 		}
 		cmd = exec.Command(cc, args...)
 	} else {
-		cmd = exec.Command(cc, "-std=gnu11", "-O2", "-o", absOut, cPath, "-lm")
+		// Windows x64 GCC binaries currently crash inside msvcrt longjmp /
+		// RtlUnwind when try/catch frames and runtime errors are compiled with
+		// -O1 or -O2 (generated examples reproduce it deterministically).
+		// Keep optimization disabled until the root cause in the generated
+		// setjmp code is fixed; -O0 passes all C backend parity examples.
+		args := []string{"-std=gnu11", "-O0", "-o", absOut, cPath, "-lm"}
+		cmd = exec.Command(cc, args...)
 	}
 	cmd.Dir = tmpDir
 	// MinGW/MSYS GCC needs its own bin directory on PATH to find cc1/as/ld.

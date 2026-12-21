@@ -1,0 +1,55 @@
+// C 后端 export 语句与局部命名函数示例：
+// 顶层/局部 export fn、export 表达式、export {名字} 无操作、局部命名函数递归与闭包捕获、
+// 声明语句结果、for 每轮独立绑定、catch 块局部函数、顶层 if 中的全局函数、遮蔽顶层函数与赋值。
+export fn add(a, b) { return a + b }
+print("top", add(2, 3))
+
+fn outer(n) {
+    fn fact(k) { if k <= 1 { return 1 } return k * fact(k - 1) }
+    let r = fact(n)
+    export fn inner(x) { return x + r }
+    return inner(10)
+}
+print("outer", outer(4))
+
+fn exprdemo() {
+    export fn twice(x) { return x * 2 }
+    let v = twice(21)
+    export v + 1
+}
+print("exprdemo", exprdemo())
+
+fn blockexport() {
+    export { add }
+}
+print("block", blockexport())
+
+fn fdecl() { fn inner(a) { return a + 1 } }
+print("fdecl", type(fdecl()), str(fdecl()))
+
+fn loopdemo() {
+    let arr = []
+    for i in range(3) {
+        fn get() { return i }
+        arr = push(arr, get)
+    }
+    print("loop", arr[0](), arr[1](), arr[2]())
+}
+loopdemo()
+
+if true { fn topif() { return 77 } print("topif", topif()) }
+
+fn name() { return "global" }
+fn scoped() { fn name() { return "local" } return name() }
+print("shadow", name(), scoped())
+
+fn typed() { fn sum(int a, int b) { return a + b } return sum(4, 5) }
+print("typed", typed())
+
+fn catchdemo() {
+    try { throw "boom" } catch (e) {
+        fn h() { return "got " + e }
+        print("catch", h())
+    }
+}
+catchdemo()

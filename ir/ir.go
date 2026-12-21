@@ -289,15 +289,16 @@ func (e *Call) ExprType() Type { return e.Typ }
 // (including variables of enclosing function literals) accessed by the body,
 // determined after lowering and propagated to enclosing literals.
 type FunctionLit struct {
-	Name       string
-	Params     []*Var
-	Body       []Stmt
-	Captures   []*Var
-	LineNo     int
-	EnvID      int
-	ThisVar    *Var
-	SuperVar   *Var
-	ReturnType string
+	Name        string
+	ClosureName string // declared name for local named functions; empty for anonymous closures
+	Params      []*Var
+	Body        []Stmt
+	Captures    []*Var
+	LineNo      int
+	EnvID       int
+	ThisVar     *Var
+	SuperVar    *Var
+	ReturnType  string
 }
 
 func (*FunctionLit) exprNode()      {}

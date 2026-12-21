@@ -25,12 +25,8 @@ func Lower(p *ast.Program) (*Program, error) {
 
 	// Collect top-level functions first so calls resolve and C can forward-declare them.
 	for _, st := range p.Statements {
-		es, ok := st.(*ast.ExpressionStatement)
-		if !ok {
-			continue
-		}
-		fl, ok := es.Expression.(*ast.FunctionLiteral)
-		if !ok || fl.Name == "" {
+		fl := topLevelFuncDecl(st)
+		if fl == nil {
 			continue
 		}
 		if err := l.collectFunc(fl); err != nil {
@@ -43,11 +39,9 @@ func Lower(p *ast.Program) (*Program, error) {
 	l.scope = l.global
 	l.inTop = true
 	for _, st := range p.Statements {
-		if es, ok := st.(*ast.ExpressionStatement); ok {
-			if fl, ok := es.Expression.(*ast.FunctionLiteral); ok && fl.Name != "" {
-				l.definedFuncs[fl.Name] = true
-				continue
-			}
+		if fl := topLevelFuncDecl(st); fl != nil {
+			l.definedFuncs[fl.Name] = true
+			continue
 		}
 		stmt, err := l.lowerStmt(st)
 		if err != nil {
@@ -91,6 +85,22 @@ func Lower(p *ast.Program) (*Program, error) {
 	l.curFn = nil
 	l.scope = l.global
 	return l.prog, nil
+}
+
+// topLevelFuncDecl returns a named function declared directly at the top
+// level, either as `fn name(...) {...}` or `export fn name(...) {...}`.
+func topLevelFuncDecl(st ast.Statement) *ast.FunctionLiteral {
+	switch s := st.(type) {
+	case *ast.ExpressionStatement:
+		if fl, ok := s.Expression.(*ast.FunctionLiteral); ok && fl.Name != "" {
+			return fl
+		}
+	case *ast.ExportStatement:
+		if fl, ok := s.Value.(*ast.FunctionLiteral); ok && fl.Name != "" {
+			return fl
+		}
+	}
+	return nil
 }
 
 type scope struct {
@@ -209,7 +219,7 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		switch e := s.Expression.(type) {
 		case *ast.FunctionLiteral:
 			if e.Name != "" {
-				return nil, lowerErr(line, "C 后端首版仅支持顶层函数声明，不支持嵌套命名函数: %s", e.Name)
+				return l.lowerLocalNamedFunc(e, line)
 			}
 			return nil, lowerErr(line, "C 后端首版暂不支持匿名函数")
 		case *ast.IfExpression:
@@ -268,9 +278,52 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 			return nil, err
 		}
 		return &ThrowStmt{Value: val, LineNo: line}, nil
+	case *ast.ExportStatement:
+		if s.Value == nil {
+			return &ExprStmt{X: &NilLit{LineNo: line}, LineNo: line}, nil
+		}
+		if fl, ok := s.Value.(*ast.FunctionLiteral); ok && fl.Name != "" {
+			return l.lowerLocalNamedFunc(fl, line)
+		}
+		x, err := l.lowerExpr(s.Value)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprStmt{X: x, LineNo: line}, nil
 	default:
 		return nil, lowerErr(line, "C 后端首版暂不支持该语句: %T", st)
 	}
+}
+
+// lowerLocalNamedFunc lowers a named function declaration that is not a
+// top-level declaration (for example inside a function body or an export
+// statement). The interpreter binds the name in the current environment while
+// evaluating the function literal, so lower it as a local closure assigned to
+// a fresh variable before the body is resolved. This makes self-recursion work
+// exactly like the interpreter's env.Define(fl.Name, fn).
+func (l *lowerer) lowerLocalNamedFunc(fl *ast.FunctionLiteral, line int) (Stmt, error) {
+	name := fl.Name
+	if name == "" {
+		return nil, lowerErr(line, "C 后端首版暂不支持未命名函数")
+	}
+	if _, exists := l.scope.vars[name]; exists {
+		return nil, lowerErr(line, "C 后端首版暂不支持重复声明: %s", name)
+	}
+	global := l.curFn == nil && l.scope == l.global
+	owner := ""
+	if l.curFn != nil {
+		owner = l.curFn.Name
+	}
+	v := l.newVar(name, false, global, owner, TypeDyn)
+	l.scope.vars[name] = v
+	x, err := l.lowerFunctionLit(fl)
+	if err != nil {
+		return nil, err
+	}
+	// A named function declaration is an expression statement in the
+	// interpreter: its result is the function value. Assign through ExprStmt
+	// so implicit returns and block result values stay aligned.
+	return &ExprStmt{X: &Assign{Var: v, Value: x, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
 }
 
 func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst bool, line int, trav bool, varType string) (Stmt, error) {
@@ -574,6 +627,12 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		if callee, ok := x.Function.(*ast.Identifier); ok {
 			name := callee.Value
+			// Variables (including local named functions) shadow top-level
+			// function declarations, matching the interpreter's environment
+			// lookup order.
+			if v := l.scope.lookup(name); v != nil {
+				return &Call{Name: name, Callee: &Ident{Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
+			}
 			if fn, ok := l.funcs[name]; ok {
 				if l.inTop && !l.definedFuncs[name] {
 					return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前调用: %s", name)
@@ -594,9 +653,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 					return nil, lowerErr(line, "%s 需要 %d-%d 个参数", name, sig.min, sig.max)
 				}
 				return &Call{Name: name, Args: args, LineNo: line, Typ: sig.ret}, nil
-			}
-			if v := l.scope.lookup(name); v != nil {
-				return &Call{Name: name, Callee: &Ident{Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			return nil, lowerErr(line, "identifier not found: %s", name)
 		}
@@ -682,6 +738,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return nil, lowerErr(line, "C 后端首版仅支持变量/数组下标/属性赋值的左侧")
 		}
 	case *ast.FunctionLiteral:
+		if x.Name != "" {
+			return nil, lowerErr(line, "C 后端仅支持语句位置的命名函数（暂不支持把命名函数当表达式）: %s", x.Name)
+		}
 		return l.lowerFunctionLit(x)
 	case *ast.IfExpression, *ast.WhileExpression, *ast.ForExpression:
 		return nil, lowerErr(line, "C 后端首版暂不支持把控制流当表达式")
@@ -833,9 +892,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 
 func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	line := lineOfExpr(x)
-	if x.Name != "" {
-		return nil, lowerErr(line, "C 后端首版仅支持顶层函数声明，不支持嵌套命名函数: %s", x.Name)
-	}
 	if err := validateTypeHint(x.ReturnType, line); err != nil {
 		return nil, err
 	}
@@ -844,7 +900,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	}
 	l.anonSeq++
 	name := fmt.Sprintf("$anon%d", l.anonSeq)
-	lit := &FunctionLit{Name: name, LineNo: line}
+	lit := &FunctionLit{Name: name, ClosureName: x.Name, LineNo: line}
 	lit.EnvID = l.newEnvID()
 	lit.ReturnType = x.ReturnType
 
@@ -1226,6 +1282,8 @@ func lineOfStmt(st ast.Statement) int {
 			return s.Token.Line
 		}
 		return lineOfExpr(s.Expression)
+	case *ast.ExportStatement:
+		return s.Token.Line
 	case *ast.BlockStatement:
 		return s.Token.Line
 	}

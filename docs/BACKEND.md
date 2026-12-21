@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 13 轮）
+## 当前状态（第 14 轮）
 
 **已有骨架（实验性）**：
 
@@ -20,8 +20,8 @@ Chronospp AST
   表达式带保守静态类型（`INTEGER`/`FLOAT`/`STRING`/`BOOLEAN`/`NIL`/`DYN`），
   变量解析为唯一 ID（不受 C 关键字/作用域重名影响）
 - `cbackend/`：C 代码生成器 + 内嵌 C 运行时（`runtime_c.txt`）+ C 编译器驱动（`compiler.go`）；
-  Windows 构建内嵌 TinyCC 0.9.27 win64（`tcc-win64.zip`），首次 `chpp cbe` 自动解压到
-  `~/.chronos/toolchains/tcc-0.9.27-win64/`，之后离线复用
+  Windows 优先使用已安装的 gcc/clang（含常见 MinGW 路径），找不到时回退到内嵌 TinyCC 0.9.27 win64
+  （`tcc-win64.zip`，首次使用自动解压到 `~/.chronos/toolchains/tcc-0.9.27-win64/`）
 - `chpp cbe`：实验性 CLI 入口（不改变默认 Go AOT）
 
 ```bash
@@ -32,18 +32,21 @@ chpp cbe app.chpp --emit-c-only out.c # 只生成 C，不调用 C 编译器
 chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 ```
 
-不需要 Go 工具链，也不需要用户单独安装 C 编译器：
+不需要 Go 工具链；C 编译器优先用本机已有的 gcc/clang，找不到时 Windows 可回退内置 TinyCC：
 
-- **Windows**：`chpp.exe` 内嵌 TinyCC 0.9.27 win64（zip 约 490 KB，首次使用自动解压到
+- **编译器选择顺序**：`--cc <路径>` > `CHPP_CC` > `PATH` 的 `gcc`/`clang`/`cc` >
+  Windows 常见 MinGW/MSYS 路径 > `PATH` 的 `tcc` > 内置/受管 TinyCC
+- **Windows 回退**：`chpp.exe` 内嵌 TinyCC 0.9.27 win64（zip 约 490 KB，首次使用自动解压到
   `~/.chronos/toolchains/tcc-0.9.27-win64/tcc/`，可用 `CHPP_TOOLCHAINS_DIR` 覆盖缓存根目录）
-- **Linux/macOS**：当前使用 `PATH` 中的 `tcc`（若无则回退 `gcc`/`clang`/`cc`），可用 `CHPP_CC` 指定；
-  跨平台预编译 TCC 归档将在后续里程碑接入
-- **显式覆盖**：`--cc <路径>` > `CHPP_CC` 环境变量 > 内置/受管 TinyCC > `PATH` 编译器
+- **Linux/macOS**：使用 `PATH` 中的 gcc/clang/cc（或 tcc），也可用 `CHPP_CC` 指定
+- **GCC/Clang 选项**：当前使用 `-std=gnu11 -O0`。已知 Windows x64 下 msvcrt `longjmp`/`RtlUnwind`
+  在 `-O1`/`-O2` 时会在 `try`/`catch` + 运行时错误的示例中崩溃（`classes`、`exceptions` 等可稳定复现）；
+  `-O0` 全部示例通过。优化选项待定位生成代码的 `setjmp` 问题后再恢复
 - 生成代码使用 GNU statement expressions；TinyCC/GCC/Clang 均支持，MSVC 直接编译暂不支持
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 13 轮）
+## 当前支持的子集（第 14 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -55,7 +58,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
 | 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`for x in 数组/字符串`、`break`、`continue`、`while/for ... else`（自然结束执行、break 跳过） |
 | 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查 |
-| 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器 |
+| 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析 |
 | 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致） |
 | 类 | `class Name { field = expr; fn method(...) {...} }` 声明（顶层或函数/闭包内局部类）；属性默认值在类声明时求值、实例构造时浅拷贝（与解释器一致，数组/字典默认值跨实例共享）；`new C(args)` 与 `C(args)` 构造（调用/继承 `init`，参数按解释器语义缺省 nil/多余忽略）；`this` 字段读写、属性访问/动态新增字段、属性复合赋值；实例方法与字段函数调用；方法绑定 `let f = obj.method`（`type` 为 `METHOD`、打印 `<method name>`、调用允许缺省/多余参数）；类成员访问 `C.method`（未绑定 `FUNCTION`）；`type`/`str` 输出 `CLASS`/`INSTANCE` 与 `<class Name>`/`<instance of Name>`；方法体内闭包按引用捕获 `this` |
 | 继承 | `class B extends A`；方法/`init` 沿父类链查找；`super.method(...)` 与 `super.method` 绑定到当前实例（从当前方法所属类的父类开始查找）；`super.property` 读取直接父类声明的默认属性；多级继承与嵌套闭包中的 `super`；父子类字段默认值语义、继承方法绑定、`super` 错误文案对齐解释器（父类字段默认值不自动复制到子类实例、类成员访问只查自身） |
@@ -68,9 +71,9 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 ### 首版暂不支持（编译期报错并带行号）
 
 切片赋值、`sort(arr, fn)`、方法 `else`/struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
-嵌套命名函数、内置函数值（如 `let f = print`）、
+命名函数作为表达式值（如 `let f = fn named() {...}`）、内置函数值（如 `let f = print`）、
 全局形式 `map(arr, fn)`、函数 `else` 分支、
-模块 `import`/`export`、`match`、`transaction`、traveller/时间旅行、
+模块 `import`（`export` 已支持，但跨文件模块机制尚未实现）、`match`、`transaction`、traveller/时间旅行、
 `start()`/`close()` 并发、变量类型标注（除 `let dict`）、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
@@ -84,7 +87,10 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - 字符串 `upper`/`lower` 目前只映射 ASCII 大小写（`é` 等非 ASCII 字母暂不转换；解释器用 Go strings.ToUpper/ToLower）；
   `trim` 已按 Unicode White_Space 对齐；其余字符串方法按 UTF-8 rune 处理。字典/切片赋值/数组高阶方法后续补齐
 - 内存使用 `malloc` 且不释放（短程序/原型阶段）；GC/所有权模型后续实现
-- 闭包只能捕获字面量之前已经声明的外层局部变量；前向引用的局部闭包/互递归闭包尚未支持（顶层全局变量不受此限制，顶层函数体在全部全局变量解析后 lowering）
+- 闭包与局部命名函数只能捕获其声明之前已经声明的外层局部变量；前向引用的局部闭包/局部命名函数、互递归尚未支持
+  （顶层全局变量不受此限制，顶层函数体在全部全局变量解析后 lowering）；局部命名函数只支持语句位置，
+  同一作用域重复声明局部命名函数会编译期拒绝（解释器会覆盖同名绑定）；`export` 不会产生任何跨文件可见性，
+  `export {names}` 不校验名字是否存在
 - 变量按解释器环境分组为 cell：主环境、每次函数/闭包调用、每个 `for` 迭代独立；`while`/`if` 共享所在环境。
   顶层 `for` 循环体里的 `let` 是循环环境局部变量（不再是全局变量），闭包按每轮独立 cell 捕获
 - 异常输出没有解释器的调用栈帧：未捕获的运行时错误只输出 `ERROR: msg (line N)`，显式 `throw` 按解释器
@@ -101,8 +107,9 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
   （`==` 对字典/数组按对象身份比较，与解释器 objectsEqual 一致）
 - 顶层 `const` 重赋值在编译期拒绝（不是运行时错误）
 - 自增/自减、带类型注解的变量/函数、隐式返回值在循环/复杂分支末尾的精确语义后续补齐
-- Windows 使用 TinyCC 0.9.27（支持 GNU statement expressions）；Linux/macOS 需系统 tcc/gcc/clang；
-  MSVC 直接编译暂不支持
+- Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
+  Linux/macOS 使用系统 gcc/clang/tcc；MSVC 直接编译暂不支持。已知：内置 TinyCC 回退路径在
+  `try` 内调用函数值触发运行时错误等场景可能不稳定，建议安装 GCC/Clang；编译器优先级与 `-O1` 选项见上文
 
 ## 验证
 
@@ -117,10 +124,10 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics 解释器 vs C 后端输出对比；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export 解释器 vs C 后端输出对比；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
-  函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；未捕获 throw（finally 后终止、退出码非零）
-  Windows 上验证默认选择内置 TinyCC 并成功解压
+  函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
+  未捕获 throw（finally 后终止、退出码非零）；编译器选择（优先系统编译器，回退 TinyCC 时验证解压）
 
 ## 路线
 

@@ -14,10 +14,11 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 13 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 14 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
-Windows 版 chpp 内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/），
-无需另行安装 C 编译器；Linux/macOS 使用 PATH 中的 tcc 或 gcc/clang。都不需要 Go 工具链。
+优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
+找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
+都不需要 Go 工具链。
 
 用法：
   chpp cbe <file.chpp> [-o <输出文件>]
@@ -27,7 +28,8 @@ Windows 版 chpp 内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchai
   chpp cbe --help
 
 当前支持：整数/浮点/字符串/布尔/nil、let/const、算术/比较/逻辑运算、
-if/else、while、for x in range(...)/数组/字符串、break/continue、顶层函数与递归、return、
+if/else、while、for x in range(...)/数组/字符串、break/continue、顶层函数与递归、return、export 语句、
+局部命名函数（语句位置、自递归、闭包捕获、for 每轮绑定、catch/块内、遮蔽顶层函数）、
 while/for ... else、复合赋值 += -= *= /=（变量/数组下标）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 字典字面量（let dict d = {} 造空字典）、字典下标读写、for k in 字典 遍历键、
@@ -44,11 +46,13 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 字符串/数组内置方法（length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join，
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
 print/println/str/string/int/float/bool/type/len/abs/min/max。
-暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/嵌套命名函数/内置函数值/
-全局形式 map(arr,fn)/sort(arr,fn)/模块 import/时间旅行/并发/变量类型标注（除 let dict）/大数或指针类型标注等；
+暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/内置函数值/
+全局形式 map(arr,fn)/sort(arr,fn)/模块 import（export 已支持但无跨文件模块机制）/
+时间旅行/并发/变量类型标注（除 let dict）/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
-闭包只能捕获字面量之前已声明的外层局部变量（前向引用/互递归闭包暂不支持）；
+闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；
+命名函数只能出现在语句位置（不能作为表达式值），同一作用域重复声明局部命名函数会编译期拒绝；
 异常输出无调用栈帧（运行时错误带行号，显式 throw 不带行号，未捕获退出码 1）；
 类暂不支持方法 else/struct；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；

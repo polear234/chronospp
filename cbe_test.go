@@ -97,6 +97,28 @@ func TestCBackendGenericsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "generics.chpp"))
 }
 
+func TestCBackendExportExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "export.chpp"))
+}
+
+func TestCBackendLocalNamedFunctionErrors(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "local_fn.chpp")
+	src := `fn outer(n) {
+    fn inner(x) { return x + n }
+    print("str", str(inner), type(inner))
+    try { inner() } catch (e) { print("err0:", e) }
+    try { inner(1, 2) } catch (e) { print("err2:", e) }
+    return inner(5)
+}
+print("outer", outer(7))
+`
+	if err := os.WriteFile(srcPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")
@@ -253,18 +275,16 @@ func TestCBackendUncaughtThrow(t *testing.T) {
 	}
 }
 
-// TestCBackendCompilerSelection 验证 Windows 构建默认使用内置 TinyCC（解压到受管缓存），
-// 而不是依赖用户另行安装 GCC/Clang；非 Windows 平台至少能找到一个 C 编译器（或跳过）。
+// TestCBackendCompilerSelection 验证编译器优先级：优先使用已安装的
+// gcc/clang/cc（或 Windows 常见 MinGW 路径），找不到时 Windows 回退到内置
+// TinyCC（解压到受管缓存）。测试环境没有编译器时跳过。
 func TestCBackendCompilerSelection(t *testing.T) {
 	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
 	cc, err := cbackend.FindCompiler("")
 	if err != nil {
 		t.Skipf("找不到 C 编译器: %v", err)
 	}
-	if runtime.GOOS == "windows" {
-		if !strings.Contains(strings.ToLower(filepath.Base(cc)), "tcc") {
-			t.Fatalf("Windows should use bundled TinyCC by default, got %s", cc)
-		}
+	if strings.Contains(strings.ToLower(filepath.Base(cc)), "tcc") {
 		if st, err := os.Stat(cc); err != nil || st.IsDir() {
 			t.Fatalf("bundled TinyCC was not extracted correctly: %s (%v)", cc, err)
 		}

@@ -1,5 +1,28 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 14 轮：export 语句与局部命名函数
+
+- typed IR：`FunctionLit` 增加 `ClosureName`（局部命名函数的声明名，用于 `str`/错误文案/函数元数据）
+- IR lowering：新增 `export` 语句支持——顶层 `export fn` 与普通顶层函数一样收集并提升（含前向声明），
+  `export expr` 作为表达式语句返回其值（可作函数隐式返回值），`export {names}` 为无操作并求值为 `nil`；
+  局部命名函数（函数/闭包/块/`for`/`catch`/顶层 `if` 内）作为闭包绑定到新变量（自递归按 cell 捕获）；
+  函数声明语句结果为函数值（`ExprStmt` 赋值，与解释器 `evalFunctionLiteral` 一致）；
+  命名函数出现在表达式位置、同作用域重复声明局部命名函数的明确编译期报错
+- 调用解析：变量/局部命名函数优先于同名顶层函数与内置函数（与解释器环境查找顺序一致），
+  修复局部命名函数遮蔽顶层函数时仍直调全局函数的问题
+- C 后端：`closureExprNamed` 使用 `ClosureName` 作为匿名/局部函数的 name 与 display（`fn inner(x) {...}`）
+- 编译器选择与稳定性：优先使用系统 gcc/clang/cc 与 Windows 常见 MinGW 路径，内置 TinyCC 改为最后回退；
+  GCC/Clang 改用 `-std=gnu11 -O0`：Windows x64 下 `-O1`/`-O2` 会在 `try`/`catch` + 运行时错误示例中
+  触发 msvcrt `longjmp`/`RtlUnwind` 崩溃（`classes`、`exceptions` 等可稳定复现，`-O0` 全部通过）；
+  优化待定位生成代码的 `setjmp` 问题后恢复；更新 `TestCBackendCompilerSelection`
+- 示例/测试：新增 `examples/cbe/export.chpp`、`TestCBackendExportExample`、
+  `TestCBackendLocalNamedFunctionErrors`、`TestLowerExportAndLocalNamedFunctions`、
+  `TestLowerLocalNamedFunctionCapturesSelf`；拒绝用例新增命名函数表达式
+- 已知限制：`export` 没有跨文件模块机制、`import` 仍不支持；局部命名函数无前向引用/互递归；
+  同作用域重复局部命名函数编译期拒绝；命名函数只能位于语句位置；内置 TinyCC 回退路径在部分
+  `try`+函数值错误组合下仍可能不稳定（优先使用系统 GCC/Clang）
+- 文档：`docs/BACKEND.md` 更新到第 14 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 13 轮：泛型类与特化
 
 - typed IR：`ClassLit` 增加 `TypeParams`；`NewExpr` 增加 `TypeArgs`；`Lower` 支持 `class Box<T,...>`、

@@ -64,6 +64,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"type-annotation", "let int x = 1\n", "类型标注"},
 		{"typed-big-param", "fn f(big int a) { return a }\n", "大数类型"},
 		{"class-redeclare", "class A {}\nclass A {}\n", "重复声明"},
+		{"named-fn-expression", "let f = fn named(x) { return x }\n", "语句位置"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,6 +76,74 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestLowerExportAndLocalNamedFunctions(t *testing.T) {
+	src := `export fn add(a, b) { return a + b }
+fn outer(n) {
+    fn inner(x) { return x + n }
+    export inner
+}
+export add(1, 2)
+export { add }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Funcs) != 2 || prog.Funcs[0].Name != "add" || prog.Funcs[1].Name != "outer" {
+		t.Fatalf("expected top-level add and outer, got %+v", prog.Funcs)
+	}
+	if len(prog.Lits) != 1 {
+		t.Fatalf("expected one local named function literal, got %d", len(prog.Lits))
+	}
+	lit := prog.Lits[0]
+	if lit.ClosureName != "inner" {
+		t.Fatalf("literal declared name = %q, want inner", lit.ClosureName)
+	}
+	if len(lit.Captures) != 1 || lit.Captures[0].Name != "n" {
+		t.Fatalf("expected capture of outer param n, got %+v", lit.Captures)
+	}
+	// top-level export fn is collected as a function and removed from main
+	// statements; the two remaining statements are export expressions.
+	if len(prog.Stmts) != 2 {
+		t.Fatalf("expected 2 top-level statements, got %d", len(prog.Stmts))
+	}
+	if _, ok := prog.Stmts[0].(*ExprStmt); !ok {
+		t.Fatalf("export add(1, 2) should lower to ExprStmt, got %T", prog.Stmts[0])
+	}
+	nilStmt, ok := prog.Stmts[1].(*ExprStmt)
+	if !ok {
+		t.Fatalf("export { add } should lower to ExprStmt, got %T", prog.Stmts[1])
+	}
+	if _, ok := nilStmt.X.(*NilLit); !ok {
+		t.Fatalf("export { add } should evaluate to nil, got %T", nilStmt.X)
+	}
+}
+
+func TestLowerLocalNamedFunctionCapturesSelf(t *testing.T) {
+	src := `fn outer(n) {
+    fn fact(k) { if k <= 1 { return n } return k * fact(k - 1) }
+    return fact(n)
+}`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Lits) != 1 {
+		t.Fatalf("expected one local named function literal, got %d", len(prog.Lits))
+	}
+	lit := prog.Lits[0]
+	if lit.ClosureName != "fact" {
+		t.Fatalf("literal declared name = %q, want fact", lit.ClosureName)
+	}
+	names := map[string]bool{}
+	for _, c := range lit.Captures {
+		names[c.Name] = true
+	}
+	if !names["fact"] || !names["n"] {
+		t.Fatalf("expected self capture fact and outer capture n, got %+v", lit.Captures)
 	}
 }
 

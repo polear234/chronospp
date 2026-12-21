@@ -832,10 +832,14 @@ func (g *cgen) closureExpr(lit *ir.FunctionLit) string {
 }
 
 func (g *cgen) closureExprNamed(lit *ir.FunctionLit, methodName string) string {
-	display := fnDisplay(methodName, lit.Params)
+	displayName := methodName
+	if displayName == "" {
+		displayName = lit.ClosureName
+	}
+	display := fnDisplay(displayName, lit.Params)
 	nameArg := "NULL"
-	if methodName != "" {
-		nameArg = cQuoteBytes(methodName)
+	if displayName != "" {
+		nameArg = cQuoteBytes(displayName)
 	}
 	pt, pn := g.paramMetaArgs(g.litNames[lit], lit.Params)
 	retArg := retMetaArg(lit.ReturnType)
