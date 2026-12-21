@@ -1,5 +1,22 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 8 轮：异常处理
+
+- typed IR：新增 `TryStmt`（try/catch/finally、`CatchVar`、`CatchEnvID`）与 `ThrowStmt`；`Lower` 支持
+  try/catch/finally/throw、catch 独立环境与 catch 变量；`ir/captures.go` 遍历 try/catch/finally/throw 以纳入闭包捕获
+- C 运行时：引入 `setjmp.h` 异常帧栈 `RtTryFrame`/`rt_try_top`、`rt_raise_message`、`rt_exc_string`、
+  `rt_throw_value`、`rt_rethrow_value`；`rt_errorf` 改为可捕获错误（无 try 时输出 `ERROR: msg (line N)` + `error: runtime error` 并 exit 1）
+- C 后端：
+  - `TryStmt` 生成 setjmp 状态机：try 错误进入 catch（绑定消息字符串），catch/ finally 错误可传播；
+    finally 在所有路径（正常、catch、错误、return/break/continue）执行，结果保留 try/catch 的 `_res`；
+  - 控制流拦截：try/catch 内的 return/break/continue 通过 flow 变量与 goto 穿过 finally 后恢复执行，
+    嵌套 try 逐层传播；finally 自身的 return/break/continue 按解释器语义忽略；未捕获错误在 finally 后用原始行号重抛；
+  - catch 环境每次执行预分配独立 cell，闭包可捕获 catch 变量/局部变量
+- 示例/测试：新增 `examples/cbe/exceptions.chpp`、`TestCBackendExceptionsExample`、`TestCBackendUncaughtThrow`、
+  `TestLowerTryStatementAndCatchCapture`；额外探针验证 finally 控制流、嵌套异常、catch 闭包、回调抛错与解释器一致
+- 已知限制：异常输出无解释器调用栈帧；显式 throw 按解释器语义不带行号（运行时错误带行号）
+- 文档：`docs/BACKEND.md` 更新到第 8 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 7 轮：闭包与函数值
 
 - typed IR：新增 `FunctionLit`（匿名函数、捕获列表、独立环境 ID）、`FuncRef`（顶层函数引用）、

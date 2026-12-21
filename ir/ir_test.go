@@ -260,3 +260,37 @@ func TestLowerFuncRefAndDynamicCall(t *testing.T) {
 		t.Fatalf("f(2, 3) should be a dynamic call with Callee, got %#v", call.Args[0])
 	}
 }
+
+func TestLowerTryStatementAndCatchCapture(t *testing.T) {
+	src := "fn f() {\n    try { throw \"x\" } catch (e) { return fn() { return e } }\n}\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Funcs) != 1 || len(prog.Funcs[0].Body) != 1 {
+		t.Fatalf("unexpected function body: %#v", prog.Funcs)
+	}
+	ts, ok := prog.Funcs[0].Body[0].(*TryStmt)
+	if !ok {
+		t.Fatalf("body 0 not TryStmt: %T", prog.Funcs[0].Body[0])
+	}
+	if ts.CatchVar == nil || ts.CatchVar.Name != "e" || ts.CatchEnvID == 0 {
+		t.Fatalf("catch var/env missing: %#v", ts)
+	}
+	if len(ts.Try) != 1 {
+		t.Fatalf("try body should have 1 throw stmt, got %d", len(ts.Try))
+	}
+	if _, ok := ts.Try[0].(*ThrowStmt); !ok {
+		t.Fatalf("try body 0 not ThrowStmt: %T", ts.Try[0])
+	}
+	if len(prog.Lits) != 1 {
+		t.Fatalf("expected 1 function literal, got %d", len(prog.Lits))
+	}
+	caps := map[string]bool{}
+	for _, v := range prog.Lits[0].Captures {
+		caps[v.Name] = true
+	}
+	if !caps["e"] {
+		t.Fatalf("literal inside catch should capture catch var e, got %v", caps)
+	}
+}

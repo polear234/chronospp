@@ -75,6 +75,16 @@ type cgen struct {
 	fnNames  map[*ir.Function]string
 	litNames map[*ir.FunctionLit]string
 	loopElse []string
+	tryStack []tryCtx
+	inMain   bool
+}
+
+type tryCtx struct {
+	isFinally    bool
+	flowVar      string
+	retVar       string
+	finallyLabel string // body ctx: finally start; finally ctx: finally end
+	frameVar     string // body ctx: RtTryFrame variable
 }
 
 func cVar(v *ir.Var) string {
@@ -129,6 +139,7 @@ func (g *cgen) emitFunction(fn *ir.Function) {
 	for _, p := range fn.Params {
 		params[p.ID] = true
 	}
+	g.inMain = false
 	g.w("")
 	g.w("%s {", g.fnSig(fn))
 	g.indent++
@@ -172,6 +183,7 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 	for _, p := range lit.Params {
 		params[p.ID] = true
 	}
+	g.inMain = false
 	g.w("")
 	g.w("static RtValue %s(RtClosure *self, int argc, RtValue *argv) {", g.litNames[lit])
 	g.indent++
@@ -201,6 +213,7 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 }
 
 func (g *cgen) emitMain() {
+	g.inMain = true
 	g.w("")
 	g.w("int main(void) {")
 	g.indent++
@@ -283,14 +296,202 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 	case *ir.ForEachStmt:
 		g.emitForEach(s)
 	case *ir.ReturnStmt:
-		g.w("return %s;", g.expr(s.Value))
+		g.emitReturnStmt(s)
 	case *ir.BreakStmt:
-		if n := len(g.loopElse); n > 0 && g.loopElse[n-1] != "" {
-			g.w("%s = 1;", g.loopElse[n-1])
-		}
-		g.w("break;")
+		g.emitBreakStmt()
 	case *ir.ContinueStmt:
+		g.emitContinueStmt()
+	case *ir.ThrowStmt:
+		g.w("rt_throw_value(%s);", g.expr(s.Value))
+	case *ir.TryStmt:
+		g.emitTryStmt(s)
+	}
+}
+
+func (g *cgen) emitReturnStmt(s *ir.ReturnStmt) {
+	if len(g.tryStack) > 0 {
+		ctx := &g.tryStack[len(g.tryStack)-1]
+		t := g.newTmp("rv")
+		g.w("RtValue %s = %s;", t, g.expr(s.Value))
+		if ctx.isFinally {
+			g.w("(void)%s;", t)
+			g.w("%s = 1;", ctx.flowVar)
+			g.w("%s = %s;", ctx.retVar, t)
+			g.w("goto %s;", ctx.finallyLabel)
+			return
+		}
+		g.w("%s = 1;", ctx.flowVar)
+		g.w("%s = %s;", ctx.retVar, t)
+		g.w("rt_try_top = %s.prev;", ctx.frameVar)
+		g.w("goto %s;", ctx.finallyLabel)
+		return
+	}
+	g.w("return %s;", g.expr(s.Value))
+}
+
+func (g *cgen) emitRawBreak() {
+	if n := len(g.loopElse); n > 0 && g.loopElse[n-1] != "" {
+		g.w("%s = 1;", g.loopElse[n-1])
+	}
+	g.w("break;")
+}
+
+func (g *cgen) emitBreakStmt() {
+	if len(g.tryStack) > 0 {
+		ctx := &g.tryStack[len(g.tryStack)-1]
+		g.w("%s = 2;", ctx.flowVar)
+		if !ctx.isFinally {
+			g.w("rt_try_top = %s.prev;", ctx.frameVar)
+		}
+		g.w("goto %s;", ctx.finallyLabel)
+		return
+	}
+	g.emitRawBreak()
+}
+
+func (g *cgen) emitContinueStmt() {
+	if len(g.tryStack) > 0 {
+		ctx := &g.tryStack[len(g.tryStack)-1]
+		g.w("%s = 3;", ctx.flowVar)
+		if !ctx.isFinally {
+			g.w("rt_try_top = %s.prev;", ctx.frameVar)
+		}
+		g.w("goto %s;", ctx.finallyLabel)
+		return
+	}
+	g.w("continue;")
+}
+
+func (g *cgen) emitTryStmt(s *ir.TryStmt) {
+	frame := g.newTmp("tf")
+	exc := g.newTmp("exc")
+	excLine := g.newTmp("excline")
+	state := g.newTmp("state")
+	unhandled := g.newTmp("unhandled")
+	flow := g.newTmp("flow")
+	ret := g.newTmp("ret")
+	finFlow := g.newTmp("finflow")
+	finRet := g.newTmp("finret")
+	finallyLabel := g.newTmp("finally")
+	finallyEnd := g.newTmp("finally_end")
+	hasCatch := s.CatchEnvID != 0
+
+	g.w("RtTryFrame %s;", frame)
+	g.w("%s.prev = rt_try_top;", frame)
+	g.w("RtValue %s = rt_nil();", exc)
+	g.w("int %s = 0;", excLine)
+	g.w("volatile int %s = 0;", state)
+	g.w("volatile int %s = 0;", unhandled)
+	g.w("int %s = 0;", flow)
+	g.w("RtValue %s = rt_nil();", ret)
+	g.w("int %s = 0;", finFlow)
+	g.w("RtValue %s = rt_nil();", finRet)
+	g.w("rt_try_top = &%s;", frame)
+	g.w("for (;;) {")
+	g.indent++
+	g.w("int %s_rc = setjmp(%s.jb);", frame, frame)
+	g.w("if (%s_rc == 0) {", frame)
+	g.indent++
+	g.w("if (%s == 0) {", state)
+	g.indent++
+	g.w("_res = rt_nil();")
+	g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: finallyLabel, frameVar: frame})
+	g.emitStmts(s.Try)
+	g.tryStack = g.tryStack[:len(g.tryStack)-1]
+	g.w("%s = 2;", state)
+	g.w("break;")
+	g.indent--
+	g.w("} else {")
+	g.indent++
+	if hasCatch {
+		for _, v := range g.p.Vars {
+			if v.EnvID == s.CatchEnvID && !v.Global {
+				g.w("%s = rt_cell_new(rt_nil());", cVar(v))
+			}
+		}
+		if s.CatchVar != nil {
+			g.w("rt_cell_set(%s, %s);", cVar(s.CatchVar), exc)
+		}
+		g.w("_res = rt_nil();")
+		g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: finallyLabel, frameVar: frame})
+		g.emitStmts(s.Catch)
+		g.tryStack = g.tryStack[:len(g.tryStack)-1]
+	}
+	g.w("%s = 2;", state)
+	g.w("break;")
+	g.indent--
+	g.w("}")
+	g.indent--
+	g.w("} else {")
+	g.indent++
+	g.w("%s = rt_exc_string();", exc)
+	g.w("%s = rt_exc_line;", excLine)
+	if hasCatch {
+		g.w("if (%s == 0) {", state)
+		g.indent++
+		g.w("%s = 1;", state)
 		g.w("continue;")
+		g.indent--
+		g.w("}")
+	}
+	g.w("%s = 1;", unhandled)
+	g.w("break;")
+	g.indent--
+	g.w("}")
+	g.indent--
+	g.w("}")
+	g.w("rt_try_top = %s.prev;", frame)
+	g.w("%s: ;", finallyLabel)
+	g.w("RtValue %s_saved = _res;", frame)
+	g.tryStack = append(g.tryStack, tryCtx{isFinally: true, flowVar: finFlow, retVar: finRet, finallyLabel: finallyEnd})
+	g.emitStmts(s.Finally)
+	g.tryStack = g.tryStack[:len(g.tryStack)-1]
+	g.w("%s: ;", finallyEnd)
+	g.w("_res = %s_saved;", frame)
+	g.w("if (%s) {", unhandled)
+	g.indent++
+	g.w("rt_rethrow_value(%s, %s);", exc, excLine)
+	g.indent--
+	g.w("}")
+	g.w("if (%s != 0) {", flow)
+	g.indent++
+	g.emitFlowDisposition(flow, ret)
+	g.indent--
+	g.w("}")
+}
+
+// emitFlowDisposition propagates a pending return/break/continue through
+// enclosing try/finally contexts, or emits the real C control transfer at the
+// outermost try nesting level.
+func (g *cgen) emitFlowDisposition(flow, ret string) {
+	if len(g.tryStack) > 0 {
+		ctx := &g.tryStack[len(g.tryStack)-1]
+		g.w("%s = %s;", ctx.retVar, ret)
+		g.w("%s = %s;", ctx.flowVar, flow)
+		if !ctx.isFinally {
+			g.w("rt_try_top = %s.prev;", ctx.frameVar)
+		}
+		g.w("goto %s;", ctx.finallyLabel)
+		return
+	}
+	if !g.inMain {
+		g.w("if (%s == 1) {", flow)
+		g.indent++
+		g.w("return %s;", ret)
+		g.indent--
+		g.w("}")
+	}
+	if len(g.loopElse) > 0 {
+		g.w("if (%s == 2) {", flow)
+		g.indent++
+		g.emitRawBreak()
+		g.indent--
+		g.w("}")
+		g.w("if (%s == 3) {", flow)
+		g.indent++
+		g.w("continue;")
+		g.indent--
+		g.w("}")
 	}
 }
 

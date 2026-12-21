@@ -255,6 +255,14 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		return &ContinueStmt{LineNo: line}, nil
 	case *ast.BlockStatement:
 		return nil, lowerErr(line, "C 后端首版暂不支持独立块语句")
+	case *ast.TryStatement:
+		return l.lowerTry(s)
+	case *ast.ThrowStatement:
+		val, err := l.lowerExpr(s.Value)
+		if err != nil {
+			return nil, err
+		}
+		return &ThrowStmt{Value: val, LineNo: line}, nil
 	default:
 		return nil, lowerErr(line, "C 后端首版暂不支持该语句: %T", st)
 	}
@@ -339,6 +347,56 @@ func (l *lowerer) lowerWhile(we *ast.WhileExpression) (Stmt, error) {
 		return nil, err
 	}
 	return &WhileStmt{Cond: cond, Body: body, Else: elseStmts, LineNo: lineOfExpr(we)}, nil
+}
+
+func (l *lowerer) lowerTry(ts *ast.TryStatement) (Stmt, error) {
+	line := ts.Token.Line
+	if ts.Body == nil {
+		return nil, lowerErr(line, "try 需要代码块")
+	}
+	tryBody, err := l.lowerBlockSameScope(ts.Body)
+	if err != nil {
+		return nil, err
+	}
+	st := &TryStmt{Try: tryBody, LineNo: line}
+	if ts.CatchBody != nil {
+		oldScope := l.scope
+		oldEnv := l.envID
+		catchEnv := l.newEnvID()
+		l.scope = newScope(oldScope)
+		l.envID = catchEnv
+		owner := ""
+		if l.curFn != nil {
+			owner = l.curFn.Name
+		}
+		if ts.CatchVar != nil {
+			name := ts.CatchVar.Value
+			if name == "" {
+				l.scope = oldScope
+				l.envID = oldEnv
+				return nil, lowerErr(line, "catch 变量名不能为空")
+			}
+			v := l.newVar(name, false, false, owner, TypeDyn)
+			l.scope.vars[name] = v
+			st.CatchVar = v
+		}
+		catchBody, cerr := l.lowerBlockSameScope(ts.CatchBody)
+		l.scope = oldScope
+		l.envID = oldEnv
+		if cerr != nil {
+			return nil, cerr
+		}
+		st.Catch = catchBody
+		st.CatchEnvID = catchEnv
+	}
+	if ts.FinallyBody != nil {
+		fin, ferr := l.lowerBlockSameScope(ts.FinallyBody)
+		if ferr != nil {
+			return nil, ferr
+		}
+		st.Finally = fin
+	}
+	return st, nil
 }
 
 func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
@@ -903,6 +961,10 @@ func lineOfStmt(st ast.Statement) int {
 	case *ast.BreakStatement:
 		return s.Token.Line
 	case *ast.ContinueStatement:
+		return s.Token.Line
+	case *ast.ThrowStatement:
+		return s.Token.Line
+	case *ast.TryStatement:
 		return s.Token.Line
 	case *ast.ExpressionStatement:
 		if s.Token.Line > 0 {

@@ -105,6 +105,26 @@ type ExprStmt struct {
 func (*ExprStmt) stmtNode()   {}
 func (s *ExprStmt) Line() int { return s.LineNo }
 
+type ThrowStmt struct {
+	Value  Expr
+	LineNo int
+}
+
+func (*ThrowStmt) stmtNode()   {}
+func (s *ThrowStmt) Line() int { return s.LineNo }
+
+type TryStmt struct {
+	Try        []Stmt
+	CatchVar   *Var
+	Catch      []Stmt
+	CatchEnvID int
+	Finally    []Stmt
+	LineNo     int
+}
+
+func (*TryStmt) stmtNode()   {}
+func (s *TryStmt) Line() int { return s.LineNo }
+
 type IfStmt struct {
 	Cond   Expr
 	Then   []Stmt

@@ -73,6 +73,10 @@ func TestCBackendClosuresExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "closures.chpp"))
 }
 
+func TestCBackendExceptionsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "exceptions.chpp"))
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")
@@ -194,6 +198,38 @@ func TestCBackendFunctionValueErrors(t *testing.T) {
 				t.Errorf("C backend error %q should contain %q", string(out), tc.want)
 			}
 		})
+	}
+}
+
+func TestCBackendUncaughtThrow(t *testing.T) {
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	if _, err := cbackend.FindCompiler(""); err != nil {
+		t.Skipf("找不到 C 编译器，跳过 C 后端测试: %v", err)
+	}
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "throw.chpp")
+	if err := os.WriteFile(srcPath, []byte("try { throw \"boom\" } finally { print(\"fin\") }\nprint(\"unreachable\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	outPath := filepath.Join(dir, "throw"+suffix)
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("compile failed: %s", stderr.String())
+	}
+	out, runErr := exec.Command(outPath).CombinedOutput()
+	if runErr == nil {
+		t.Fatal("C backend binary should exit non-zero")
+	}
+	text := string(out)
+	if !strings.Contains(text, "fin") || !strings.Contains(text, "ERROR: boom") {
+		t.Errorf("output should run finally then report ERROR: boom, got %q", text)
+	}
+	if strings.Contains(text, "unreachable") {
+		t.Errorf("statements after uncaught throw must not run: %q", text)
 	}
 }
 

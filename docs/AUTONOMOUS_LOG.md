@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-22（第五十四轮）自研后端第 8 轮：异常处理
+
+**做了什么**
+
+- `ir/`：新增 `TryStmt`/`ThrowStmt`；`Lower` 支持 try/catch/finally/throw、catch 独立 scope/env 与 catch 变量；
+  `ir/captures.go` 纳入 try/catch/finally/throw 的闭包捕获遍历；
+- `cbackend/`：运行时新增 `RtTryFrame`/`rt_try_top` 异常帧栈、`rt_raise_message`/`rt_exc_string`/`rt_throw_value`/
+  `rt_rethrow_value`，`rt_errorf` 改为可捕获；`TryStmt` 生成 setjmp 状态机，finally 在所有路径执行并保留 try/catch 结果；
+  try/catch/finally 内 return/break/continue 通过 flow 变量与 goto 逐层穿过 finally，
+  finally 自身的 return/break/continue 按解释器语义忽略；catch 环境每次 catch 执行独立 cell；未捕获异常退出码 1；
+- 示例/测试：新增 `examples/cbe/exceptions.chpp`、`TestCBackendExceptionsExample`、`TestCBackendUncaughtThrow`、
+  `TestLowerTryStatementAndCatchCapture`；探针覆盖 finally 控制流、嵌套异常、finally 抛错覆盖 return/catch、
+  catch 环境闭包捕获（每次 catch 独立）、回调抛错、深层闭包抛错、未捕获 throw，与解释器输出一致；
+- 文档：`docs/BACKEND.md` 更新到第 8 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 异常错误输出没有解释器的调用栈帧（`at f() line N`）；显式 throw 不带行号、运行时错误带行号，与解释器格式对齐到无栈版本。
+
+**下轮建议**
+
+- 类/接口（字段、方法、继承、`this`/`super`、`new`），然后模块 `import`/`export`。
+
+---
+
 ## 2026-12-22（第五十三轮）自研后端第 7 轮：闭包与函数值
 
 **做了什么**

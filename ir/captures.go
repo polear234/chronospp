@@ -28,6 +28,18 @@ func walkStmtRefs(st Stmt, refs map[*Var]bool) {
 		walkExprRefs(s.Value, refs)
 	case *ExprStmt:
 		walkExprRefs(s.X, refs)
+	case *ThrowStmt:
+		walkExprRefs(s.Value, refs)
+	case *TryStmt:
+		for _, c := range s.Try {
+			walkStmtRefs(c, refs)
+		}
+		for _, c := range s.Catch {
+			walkStmtRefs(c, refs)
+		}
+		for _, c := range s.Finally {
+			walkStmtRefs(c, refs)
+		}
 	case *IfStmt:
 		walkExprRefs(s.Cond, refs)
 		for _, c := range s.Then {
