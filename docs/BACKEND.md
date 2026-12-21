@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 19 轮）
+## 当前状态（第 20 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 19 轮）
+## 当前支持的子集（第 20 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -61,6 +61,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 模块（math） | 内置 `import "math"` / `import "math" as m`（默认绑定 math；重复导入同作用域同名时覆盖/复用变量；函数/块内局部导入）；模块值 `type` 为 `MODULE`、`str` 为 `<module math>`、按身份比较；属性访问返回导出函数或常量、缺失返回 nil；模块方法调用/函数值保存后再调用；`math.sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt` 与 `PI/E/inf`；函数的 `type` 为 `BUILTIN`、`str` 为 `builtin function`；数字/数字字符串参数转换、可变参数与错误文案对齐解释器 |
 | 模块（json） | 内置 `import "json"` / `as 别名`；`json.parse(text)`（对象/数组/字符串/数字/bool/null，数字先按 Go `encoding/json` 的 float64 解析后整数值转 INTEGER，`1.0`/`1e2` 也是 INTEGER）、`json.stringify(obj)`（键按 Go map marshal 的字节序排序、紧凑输出）、`json.pretty(obj)`（两空格缩进，空对象/空数组 `{}`/`[]`）、`json.valid(text)`（非字符串返回 false）；精度与边界：Go 风格浮点格式（`1e+21`、`1e-7`、`-0`、`1.2345678901234567`），字符串转义（`\"` `\\` `\n` `\r` `\t`、控制字符 `\u00xx`、`<>&` 与 U+2028/U+2029 转义、代理对解码），NaN/Inf 报错 `json: unsupported value: ...`，非 JSON 值序列化为 null，键来自 `Key.Inspect()` 字符串；常见非法 JSON 的 `JSON 解析失败: ...` 文案对齐解释器；模块/函数 type、str、成员缺失错误一致 |
 | 模块（fs） | 内置 `import "fs"` / `as 别名`；`read(path)`（返回字符串，保留字节）、`write(path, content)`（覆盖写，返回字节数）、`append(path, content)`（追加，返回字节数）、`exists(path)`、`isDir(path)`、`size(path)`、`list(dir)`（排序后的名称数组，不含 `.`/`..`）、`mkdir(path)`（递归创建）、`remove(path, recursive?)`（递归用 `true`，`RemoveAll` 语义）、`rename(old, new)`、`join(...parts)`、`base(path)`、`dir(path)`、`ext(path)`、`abs(path)`；参数个数/类型错误文案、文件操作错误前缀（`fs.X 失败: ...`）、Unicode 文本内容、空目录/嵌套目录/缺失路径语义对齐解释器；路径规则按 Windows/POSIX 平台分隔符对齐 Go `filepath` |
+| 模块（os） | 内置 `import "os"` / `as 别名`；`readFile`/`writeFile`/`appendFile`（Inspect 参数转换，`writeFile`/`appendFile` 自动建父目录并返回 nil）、`readBinary`（字节转 0-255 整数数组）、`writeBinary`（整数数组按低 8 位回绕，返回字节数并自动建父目录；非数组/非整数元素报错文案对齐）、`exists`、`remove`（文件或空目录）、`mkdir`（递归）、`listDir`（默认 `.`，排序名称数组）、`join`/`abs`/`basename`/`dirname`（Inspect 转字符串 + Go filepath 语义）、`getenv`/`setenv`（缺失变量返回空串）、`cwd`/`chdir`；参数不足错误文案、文件操作错误前缀 `os.X:` 对齐解释器；`os.run`/`os.exec` 仅导出 BUILTIN 桩，调用时明确报“尚未实现” |
 | 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获） |
 | 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析 |
@@ -79,8 +80,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 命名函数作为表达式值（如 `let f = fn named() {...}`）、内置函数值（如 `let f = print`）、
 全局形式 `map(arr, fn)`、函数 `else` 分支、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
-其他内置模块（`os`/`crypto`/`stream`/`test`/`server`/`requests`/`process`/`ffi`/`ui`；
-当前内置 `math`/`json`/`fs` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、`transaction`、traveller/时间旅行、
+其他内置模块（`crypto`/`stream`/`test`/`server`/`requests`/`process`/`ffi`/`ui`；
+当前内置 `math`/`json`/`fs`/`os` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、`transaction`、traveller/时间旅行、
 `start()`/`close()` 并发、变量类型标注（除 `let dict`）、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
@@ -125,6 +126,11 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   缺失路径、UTF-8 内容、参数错误、Windows/POSIX 路径函数）；已知边界：文件系统错误在 `fs.X 失败: op path:` 后的
   具体 OS 文本可能不同；Windows 使用窄字符 C API，非 ASCII 路径受系统代码页限制（Unix UTF-8 路径正常）；
   符号链接/权限错误/rename 覆盖已存在目标等边界未完全对齐；`fs.abs` 依赖当前工作目录与平台路径规范化
+- os 模块：上面的文件/路径语义同样适用于 readFile/writeFile/appendFile/readBinary/writeBinary/remove/mkdir/
+  listDir/join/abs/basename/dirname，另有 getenv/setenv/cwd/chdir（只影响当前进程）；参数通过 `Inspect()` 转字符串
+  （数字/布尔等可作路径或内容），writeFile/appendFile 返回 nil，writeBinary 返回字节数且字节值按低 8 位回绕；
+  已知限制：`os.run`/`os.exec` 仅为显式报“在自研 C 后端尚未实现”的 BUILTIN 桩（type/str 与解释器一致，调用失败）；
+  OS 错误具体文案、Windows 非 ASCII 路径、符号链接/权限/rename 覆盖已有目标等边界同 fs 限制
 - 类暂不支持方法 `else`、`struct`；类名在同一作用域重复声明会编译期拒绝；
   `this`/`super` 在方法外是运行期可捕获错误；类只能出现在声明语句位置；`super` 属性赋值编译期拒绝；
   父类字段默认值不复制到子类实例；`super.property` 只读直接父类声明的默认属性；`C.member` 只查自身成员（与解释器一致）
@@ -154,12 +160,14 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module 解释器 vs C 后端输出对比；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module 解释器 vs C 后端输出对比；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
   未捕获 throw（finally 后终止、退出码非零）；match 表达式（惰性条件、严格类型比较、嵌套、捕获、分支内循环/异常、
   分支内局部函数）；match 分支逃逸控制流的编译期拒绝；编译器选择（优先系统编译器，回退 TinyCC 时验证解压）
-（fs_module 示例覆盖：读写/追加、Unicode 内容、递归 mkdir、排序 list、rename、非递归/递归 remove、路径函数、
+（os_module 示例覆盖：环境变量 setenv/getenv、cwd/chdir、自动建父目录的 writeFile/appendFile、Inspect 参数、
+readBinary/writeBinary 回绕与错误、exists/remove/mkdir/listDir、join/abs/basename/dirname、参数与文件错误前缀、
+run/exec 类型桩；fs_module 示例覆盖：读写/追加、Unicode 内容、递归 mkdir、排序 list、rename、非递归/递归 remove、路径函数、
 缺失路径/参数错误前缀、模块/函数 type/str/缺失成员；json_module 示例覆盖：parse/stringify/pretty/valid、键排序/缩进、Unicode 代理对与转义、浮点边界、integer 转换、
 错误文案、NaN/Inf、缺失成员、函数值保存；math_module 示例覆盖：模块/函数值类型与打印、属性/方法调用、函数值保存、参数转换、可变参数、错误文案、
   try/catch、常量、随机范围、函数内局部导入与同名重新导入；IR 测试覆盖 import lowering、本地模块缓存/导出、

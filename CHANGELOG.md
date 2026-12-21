@@ -1,5 +1,20 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 20 轮：内置 os 模块（文件/环境/工作目录子集）
+
+- IR：`lowerImport` 允许内置 `os`（本地 os.chpp 仍优先），内置模块列表更新为 math/json/fs/os
+- C 运行时：`rt_builtin_module("os")` 导出 17 个可用函数 + `run`/`exec` 显式未实现桩：
+  `readFile`/`writeFile`/`appendFile`（参数按 Inspect 转字符串、自动创建父目录、write/append 返回 nil）、
+  `readBinary`（字节转整数数组）、`writeBinary`（整数数组、字节低 8 位回绕、返回字节数）、`exists`/`remove`/`mkdir`/
+  `listDir`/`join`/`abs`/`basename`/`dirname`/`getenv`/`setenv`/`cwd`/`chdir`；复用 fs 的跨平台文件/路径/目录实现；
+  环境变量/工作目录修改当前进程；`os.run`/`os.exec` 是 BUILTIN 桩，调用时报“在自研 C 后端尚未实现”
+- 示例/测试：新增 `examples/cbe/os_module.chpp`、`TestCBackendOsModuleExample`、`TestLowerOsImport`；
+  探针覆盖环境变量、cwd/chdir、自动建父目录、Inspect 参数、二进制字节回绕与元素错误、exists/remove/mkdir/listDir、
+  路径函数、参数不足错误、文件错误前缀、模块/函数 type/str、缺失成员；解释器与 C 后端输出逐字节一致
+- 已知限制：os.run/os.exec 仅桩（调用显式报未实现）；OS 错误具体文案、Windows 非 ASCII 路径、符号链接/权限/
+  rename 覆盖已有目标等边界同 fs；文件操作错误文本可能不同；环境变量/工作目录是进程级状态
+- 文档：`docs/BACKEND.md` 更新到第 20 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 19 轮：内置 fs 模块
 
 - IR：`lowerImport` 允许内置 `fs`（与 math/json 相同 BuiltinModuleExpr 路径），本地 fs.chpp 仍优先；

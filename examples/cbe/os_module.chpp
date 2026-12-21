@@ -1,0 +1,60 @@
+// C 后端内置 os 模块示例：环境变量、cwd/chdir、自动建父目录的 writeFile/appendFile、
+// readFile（Inspect 转换参数）、readBinary/writeBinary（字节回绕、非整数元素错误）、
+// exists/remove/mkdir/listDir、join/abs/basename/dirname、参数与文件错误前缀、模块/函数 type/str。
+// os.run/os.exec 在 C 后端仅提供显式未实现桩（type/str 仍是 BUILTIN），本示例不调用它们。
+// 临时目录放在当前目录下的 cbe_os_module_tmp，开始与结束都会清理。
+import "os"
+import "fs"
+let base = os.join(os.cwd(), "cbe_os_module_tmp")
+if fs.exists(base) { fs.remove(base, true) }
+
+print("module", type(os), str(os), type(os.readFile), str(os.readFile))
+print("run-types", type(os.run), str(os.run), type(os.exec), str(os.exec))
+print("env", os.setenv("CHRONOS_CBE_OS_PROBE", "value123"), os.getenv("CHRONOS_CBE_OS_PROBE"), os.getenv("CHRONOS_CBE_OS_MISSING"))
+print("mkdir", os.mkdir(os.join(base, "sub", "deep")), os.exists(base))
+
+let a = os.join(base, "sub", "deep", "nested", "a.txt")
+print("write", os.writeFile(a, "alpha"), os.readFile(a))
+print("append", os.appendFile(a, "!"), os.readFile(a))
+let num = os.join(base, "num.txt")
+os.writeFile(num, 123)
+print("inspect", os.readFile(num))
+let bin = os.join(base, "bin.dat")
+print("binwrite", os.writeBinary(bin, [65, 66, 256, -1]), os.readBinary(bin))
+let raw = os.join(base, "raw.txt")
+os.writeFile(raw, "xyz")
+print("binread", os.readBinary(raw))
+print("list", os.listDir(base), os.listDir(os.join(base, "sub")))
+
+let orig = os.cwd()
+os.chdir(os.join(base, "sub"))
+print("chdir", os.basename(os.cwd()))
+os.chdir(orig)
+print("cwdback", os.cwd() != "", os.basename(os.join(os.cwd(), "cbe_os_module_tmp")))
+print("paths", os.join("a", "b", "c"), os.join("a", "", 2), os.basename("a/b/c.txt"), os.dirname("a/b/c.txt"), type(os.abs(".")))
+
+try { os.readFile(os.join(base, "missing")) } catch (e) { print("readerr", e.contains("os.readFile:")) }
+try { os.listDir(os.join(base, "missing")) } catch (e) { print("listerr", e.contains("os.listDir:")) }
+try { os.writeBinary(bin, [1, "x"]) } catch (e) { print("binelem", e) }
+try { os.writeBinary(bin, "x") } catch (e) { print("binarg", e) }
+try { os.remove(base) } catch (e) { print("rmerr", e.contains("os.remove:")) }
+
+try { os.readFile() } catch (e) { print("arg1:", e) }
+try { os.writeFile(a) } catch (e) { print("arg2:", e) }
+try { os.appendFile(a) } catch (e) { print("arg3:", e) }
+try { os.readBinary() } catch (e) { print("arg4:", e) }
+try { os.writeBinary(a) } catch (e) { print("arg5:", e) }
+try { os.exists() } catch (e) { print("arg6:", e) }
+try { os.remove() } catch (e) { print("arg7:", e) }
+try { os.mkdir() } catch (e) { print("arg8:", e) }
+try { os.abs() } catch (e) { print("arg9:", e) }
+try { os.basename() } catch (e) { print("arg10:", e) }
+try { os.dirname() } catch (e) { print("arg11:", e) }
+try { os.getenv() } catch (e) { print("arg12:", e) }
+try { os.setenv("X") } catch (e) { print("arg13:", e) }
+try { os.chdir() } catch (e) { print("arg14:", e) }
+
+print("cleanup", fs.remove(base, true), os.exists(base))
+print("missing-member", os.nope, type(os.nope))
+try { os.nope() } catch (e) { print("E15:", e) }
+print("end")

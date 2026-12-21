@@ -2554,6 +2554,25 @@ static RtValue rt_fs_base(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_fs_dir(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_fs_ext(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_fs_abs(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_readfile(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_writefile(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_appendfile(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_readbinary(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_writebinary(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_exists(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_remove(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_mkdir(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_listdir(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_join(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_abs(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_basename(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_dirname(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_getenv(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_setenv(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_cwd(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_chdir(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_run(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_os_exec(RtClosure *self, int argc, RtValue *argv);
 
 static RtValue rt_builtin_module(const char *name) {
     if (!name) {
@@ -2606,6 +2625,26 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "dir", rt_fs_dir);
         rt_module_export(exports, "ext", rt_fs_ext);
         rt_module_export(exports, "abs", rt_fs_abs);
+    } else if (strcmp(name, "os") == 0) {
+        rt_module_export(exports, "readFile", rt_os_readfile);
+        rt_module_export(exports, "writeFile", rt_os_writefile);
+        rt_module_export(exports, "appendFile", rt_os_appendfile);
+        rt_module_export(exports, "readBinary", rt_os_readbinary);
+        rt_module_export(exports, "writeBinary", rt_os_writebinary);
+        rt_module_export(exports, "exists", rt_os_exists);
+        rt_module_export(exports, "remove", rt_os_remove);
+        rt_module_export(exports, "mkdir", rt_os_mkdir);
+        rt_module_export(exports, "listDir", rt_os_listdir);
+        rt_module_export(exports, "join", rt_os_join);
+        rt_module_export(exports, "abs", rt_os_abs);
+        rt_module_export(exports, "basename", rt_os_basename);
+        rt_module_export(exports, "dirname", rt_os_dirname);
+        rt_module_export(exports, "getenv", rt_os_getenv);
+        rt_module_export(exports, "setenv", rt_os_setenv);
+        rt_module_export(exports, "cwd", rt_os_cwd);
+        rt_module_export(exports, "chdir", rt_os_chdir);
+        rt_module_export(exports, "run", rt_os_run);
+        rt_module_export(exports, "exec", rt_os_exec);
     } else {
         rt_errorf("unsupported builtin module: %s", name);
         return rt_nil();
@@ -4029,4 +4068,298 @@ static RtValue rt_fs_abs(RtClosure *self, int argc, RtValue *argv) {
     RtValue res = rt_strn(out, strlen(out));
     free(out);
     return res;
+}
+
+/* ---- built-in os module (file/env/cwd subset; run/exec not available) ---- */
+
+static RtValue rt_os_inspect(RtValue v) {
+    return rt_repr_string(v);
+}
+
+static const char *rt_os_cstr(RtValue v) {
+    RtValue s = rt_repr_string(v);
+    return s.s ? s.s : "";
+}
+
+static int rt_fs_read_bytes(const char *path, char **out, size_t *out_len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t cap = 4096, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) exit(1);
+    for (;;) {
+        if (len == cap) {
+            cap *= 2;
+            buf = (char *)realloc(buf, cap);
+            if (!buf) exit(1);
+        }
+        size_t n = fread(buf + len, 1, cap - len, f);
+        len += n;
+        if (n == 0) {
+            if (ferror(f)) {
+                int saved = errno;
+                fclose(f);
+                free(buf);
+                errno = saved;
+                return -1;
+            }
+            break;
+        }
+    }
+    fclose(f);
+    *out = buf;
+    *out_len = len;
+    return 0;
+}
+
+static void rt_os_ensure_parent(const char *path) {
+    char *d = rt_fs_dir_str(path);
+    if (d && d[0] && strcmp(d, ".") != 0) (void)rt_fs_mkdir_all(d);
+    free(d);
+}
+
+static RtValue rt_os_readfile(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.readFile 需要一个文件路径");
+    const char *path = rt_os_cstr(argv[0]);
+    char *buf = NULL;
+    size_t len = 0;
+    if (rt_fs_read_bytes(path, &buf, &len) != 0) {
+        rt_errorf("os.readFile: open %s: %s", path, strerror(errno));
+    }
+    RtValue out = rt_strn(buf, len);
+    free(buf);
+    return out;
+}
+
+static RtValue rt_os_writefile(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) rt_errorf("os.writeFile 需要路径和内容");
+    const char *path = rt_os_cstr(argv[0]);
+    RtValue content = rt_os_inspect(argv[1]);
+    rt_os_ensure_parent(path);
+    FILE *f = fopen(path, "wb");
+    if (!f) rt_errorf("os.writeFile: open %s: %s", path, strerror(errno));
+    if (rt_fs_write_all(f, content.s ? content.s : "", content.len) != 0) {
+        int saved = errno;
+        fclose(f);
+        rt_errorf("os.writeFile: write %s: %s", path, strerror(saved));
+    }
+    fclose(f);
+    return rt_nil();
+}
+
+static RtValue rt_os_appendfile(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) rt_errorf("os.appendFile 需要路径和内容");
+    const char *path = rt_os_cstr(argv[0]);
+    RtValue content = rt_os_inspect(argv[1]);
+    rt_os_ensure_parent(path);
+    FILE *f = fopen(path, "ab");
+    if (!f) rt_errorf("os.appendFile: open %s: %s", path, strerror(errno));
+    if (rt_fs_write_all(f, content.s ? content.s : "", content.len) != 0) {
+        int saved = errno;
+        fclose(f);
+        rt_errorf("os.appendFile: write %s: %s", path, strerror(saved));
+    }
+    fclose(f);
+    return rt_nil();
+}
+
+static RtValue rt_os_readbinary(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.readBinary 需要一个文件路径");
+    const char *path = rt_os_cstr(argv[0]);
+    char *buf = NULL;
+    size_t len = 0;
+    if (rt_fs_read_bytes(path, &buf, &len) != 0) {
+        rt_errorf("os.readBinary: open %s: %s", path, strerror(errno));
+    }
+    RtValue arr = rt_array_new(0, NULL);
+    for (size_t i = 0; i < len; i++) rt_bpush(arr, rt_int((int64_t)(unsigned char)buf[i]));
+    free(buf);
+    return arr;
+}
+
+static RtValue rt_os_writebinary(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) rt_errorf("os.writeBinary 需要路径和字节数组");
+    const char *path = rt_os_cstr(argv[0]);
+    if (argv[1].tag != RT_ARRAY) rt_errorf("os.writeBinary 第二个参数要是字节数组");
+    int64_t n = argv[1].arr ? argv[1].arr->len : 0;
+    unsigned char *data = (unsigned char *)malloc((size_t)(n > 0 ? n : 1));
+    if (!data) exit(1);
+    for (int64_t i = 0; i < n; i++) {
+        RtValue item = argv[1].arr->items[i];
+        if (item.tag != RT_INT) rt_errorf("os.writeBinary 第 %d 个元素不是整数", (int)(i + 1));
+        data[i] = (unsigned char)((uint64_t)item.i & 0xFF);
+    }
+    rt_os_ensure_parent(path);
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        int saved = errno;
+        free(data);
+        rt_errorf("os.writeBinary: open %s: %s", path, strerror(saved));
+    }
+    if (rt_fs_write_all(f, (const char *)data, (size_t)n) != 0) {
+        int saved = errno;
+        fclose(f);
+        free(data);
+        rt_errorf("os.writeBinary: write %s: %s", path, strerror(saved));
+    }
+    fclose(f);
+    free(data);
+    return rt_int(n);
+}
+
+static RtValue rt_os_exists(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.exists 需要一个路径");
+    const char *path = rt_os_cstr(argv[0]);
+    struct stat st;
+    return rt_bool(stat(path, &st) == 0);
+}
+
+static RtValue rt_os_remove(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.remove 需要一个路径");
+    const char *path = rt_os_cstr(argv[0]);
+    struct stat st;
+    int isdir = stat(path, &st) == 0 && rt_fs_mode_isdir(&st);
+    int rc;
+#ifdef _WIN32
+    rc = isdir ? _rmdir(path) : remove(path);
+#else
+    rc = isdir ? rmdir(path) : remove(path);
+#endif
+    if (rc != 0) rt_errorf("os.remove: remove %s: %s", path, strerror(errno));
+    return rt_nil();
+}
+
+static RtValue rt_os_mkdir(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.mkdir 需要一个路径");
+    const char *path = rt_os_cstr(argv[0]);
+    if (rt_fs_mkdir_all(path) != 0) rt_errorf("os.mkdir: mkdir %s: %s", path, strerror(errno));
+    return rt_nil();
+}
+
+static RtValue rt_os_listdir(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    const char *path = ".";
+    if (argc > 0) path = rt_os_cstr(argv[0]);
+    char **names = NULL;
+    int n = 0;
+    if (rt_fs_list_names(path, &names, &n) != 0) rt_errorf("os.listDir: open %s: %s", path, strerror(errno));
+    RtValue arr = rt_array_new(0, NULL);
+    for (int i = 0; i < n; i++) rt_bpush(arr, rt_strn(names[i], strlen(names[i])));
+    rt_fs_free_names(names, n);
+    return arr;
+}
+
+static RtValue rt_os_join(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    RtValue *parts = NULL;
+    if (argc > 0) {
+        parts = (RtValue *)malloc((size_t)argc * sizeof(RtValue));
+        if (!parts) exit(1);
+        for (int i = 0; i < argc; i++) parts[i] = rt_os_inspect(argv[i]);
+    }
+    char *out = rt_fs_join_values(argc, parts);
+    free(parts);
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_os_abs(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.abs 需要一个路径");
+    const char *path = rt_os_cstr(argv[0]);
+    char *out = rt_fs_abs_str(path);
+    if (!out) rt_errorf("os.abs: getwd: %s", strerror(errno));
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_os_basename(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.basename 需要一个路径");
+    char *out = rt_fs_base_str(rt_os_cstr(argv[0]));
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_os_dirname(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.dirname 需要一个路径");
+    char *out = rt_fs_dir_str(rt_os_cstr(argv[0]));
+    RtValue res = rt_strn(out, strlen(out));
+    free(out);
+    return res;
+}
+
+static RtValue rt_os_getenv(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.getenv 需要一个变量名");
+    const char *name = rt_os_cstr(argv[0]);
+    const char *val = getenv(name);
+    if (!val) return rt_strn("", 0);
+    return rt_strn(val, strlen(val));
+}
+
+static RtValue rt_os_setenv(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) rt_errorf("os.setenv 需要变量名和值");
+    const char *name = rt_os_cstr(argv[0]);
+    const char *val = rt_os_cstr(argv[1]);
+#ifdef _WIN32
+    int rc = _putenv_s(name, val);
+    if (rc != 0) rt_errorf("os.setenv: setenv %s: %s", name, strerror(rc));
+#else
+    if (setenv(name, val, 1) != 0) rt_errorf("os.setenv: setenv %s: %s", name, strerror(errno));
+#endif
+    return rt_nil();
+}
+
+static RtValue rt_os_cwd(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    char *cwd = rt_fs_getcwd();
+    if (!cwd) rt_errorf("os.cwd: getwd: %s", strerror(errno));
+    RtValue res = rt_strn(cwd, strlen(cwd));
+    free(cwd);
+    return res;
+}
+
+static RtValue rt_os_chdir(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("os.chdir 需要一个路径");
+    const char *path = rt_os_cstr(argv[0]);
+#ifdef _WIN32
+    int rc = _chdir(path);
+#else
+    int rc = chdir(path);
+#endif
+    if (rc != 0) rt_errorf("os.chdir: chdir %s: %s", path, strerror(errno));
+    return rt_nil();
+}
+
+static RtValue rt_os_run(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    rt_errorf("os.run 在自研 C 后端尚未实现");
+    return rt_nil();
+}
+
+static RtValue rt_os_exec(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    rt_errorf("os.exec 在自研 C 后端尚未实现");
+    return rt_nil();
 }

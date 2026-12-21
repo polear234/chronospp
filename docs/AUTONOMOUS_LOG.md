@@ -6,6 +6,29 @@
 
 ---
 
+## 2026-12-22（第六十六轮）自研后端第 20 轮：内置 os 模块
+
+**做了什么**
+
+- `ir/`：允许内置 `os` import，本地文件仍优先；列表更新为 math/json/fs/os；
+- `cbackend/runtime_c.txt`：`rt_builtin_module("os")` 导出 readFile/writeFile/appendFile/readBinary/writeBinary/
+  exists/remove/mkdir/listDir/join/abs/basename/dirname/getenv/setenv/cwd/chdir，以及 run/exec 显式未实现 BUILTIN 桩；
+  参数按 Inspect 转字符串、writeFile/appendFile 自动建父目录并返回 nil、writeBinary 低 8 位回绕、readBinary 整数数组、
+  listDir 排序、路径函数复用 fs 的跨平台 Clean/Join/Base/Dir/Abs；
+- 示例/测试：新增 `examples/cbe/os_module.chpp`、`TestCBackendOsModuleExample`、`TestLowerOsImport`；
+  探针与示例覆盖 setenv/getenv、chdir/cwd、自动建父目录、Inspect 参数、二进制、参数/文件错误前缀、缺失成员，
+  解释器与 C 后端输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- os.run/os.exec 仅有未实现桩；具体 OS 错误文案、Windows 非 ASCII 路径、符号链接/权限/rename 覆盖目标等边界同 fs。
+- 环境变量与 cwd 修改是进程级；其他内置模块（crypto/stream/test/server/process 等）仍未实现。
+
+**下轮建议**
+
+- 实现 `crypto` 常用子集（md5/sha1/sha256/base64/hex/hmac 等纯 C 算法）或 `stream` 的 prints<< / inputs>> 语法与模块。
+
 ## 2026-12-22（第六十五轮）自研后端第 19 轮：内置 fs 模块
 
 **做了什么**
