@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 3 轮：数组/字符串切片
+
+- typed IR：`Index` 增加 `IsSlice`/`Upper`；`ir.Lower` 支持 `a[low:upper]`（数组/字符串，缺省边界）；
+  `for x in a[1:4]` 可直接遍历切片结果；切片赋值仍带行号拒绝
+- C 运行时新增 `rt_slice`：数组/字符串（UTF-8 rune）切片、负索引调整、越界收敛（对齐解释器 evalSliceExpression
+  主要路径）、数组切片返回新数组、字符串切片返回子串
+- C 后端 Index 表达式支持切片（低/高界表达式有序求值）；新增 `examples/cbe/slices.chpp` 与
+  `TestCBackendSlicesExample`；`ir_test.go` 增加切片 lowering 测试
+- 文档：README 中英文/`docs/BACKEND.md`/`cbe.go` 帮助更新切片支持与限制
+
 ## 未发布 —— 自研后端第 2 轮：数组/字符串集合支持
 
 - typed IR 新增 `TypeArray`、`ArrayLit`、`Index`（下标读）、`IndexAssign`（下标写）、`ForEachStmt`；

@@ -273,10 +273,12 @@ func (e *ArrayLit) Line() int    { return e.LineNo }
 func (*ArrayLit) ExprType() Type { return TypeArray }
 
 type Index struct {
-	Left   Expr
-	Index  Expr
-	LineNo int
-	Typ    Type
+	Left    Expr
+	Index   Expr
+	Upper   Expr
+	IsSlice bool
+	LineNo  int
+	Typ     Type
 }
 
 func (*Index) exprNode()        {}

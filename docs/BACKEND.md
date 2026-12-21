@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 2 轮）
+## 当前状态（第 3 轮）
 
 **已有骨架（实验性）**：
 
@@ -43,13 +43,13 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 2 轮）
+## 当前支持的子集（第 3 轮）
 
 | 类别 | 支持 |
 |---|---|
 | 字面量/值 | int64、float64、string、bool、nil（动态 `RtValue` 运行时） |
 | 变量 | `let` / `const`；顶层变量与函数作用域；`for` 循环变量 |
-| 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
+| 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
 | 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`break`、`continue` |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形） |
@@ -58,7 +58,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 
 ### 首版暂不支持（编译期报错并带行号）
 
-字典、切片、类/接口/`new`/`this`/`super`、匿名函数/闭包/函数值、嵌套命名函数、
+字典、切片赋值、类/接口/`new`/`this`/`super`、匿名函数/闭包/函数值、嵌套命名函数、
 模块 `import`/`export`、`try/catch/finally/throw`、`match`、`transaction`、traveller/时间旅行、
 `start()`/`close()` 并发、参数/返回类型标注、泛型、运算符重载、复合赋值、隐式创建变量、
 `while/for ... else`、`for` 迭代数组/字符串/字典等。**不支持的构造不会被静默降级。**
@@ -69,7 +69,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - 参数个数/内置函数参数个数在编译期检查；解释器是运行期报错
 - 运行时错误无调用栈（只有 `ERROR: msg (line N)`）；语句级行号按语句近似
 - 数组方法（如 `arr.push(x)`、`arr.map(...)`）尚未实现，首版只提供全局 `push`/`pop`/`len` 与下标；
-  字典/切片/数组高阶方法后续补齐
+  字典/切片赋值/数组高阶方法后续补齐
 - 内存使用 `malloc` 且不释放（短程序/原型阶段）；GC/所有权模型后续实现
 - 顶层 `const` 重赋值在编译期拒绝（不是运行时错误）
 - 自增/自减、带类型注解的变量/函数、隐式返回值在循环/复杂分支末尾的精确语义后续补齐

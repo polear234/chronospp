@@ -1,0 +1,8 @@
+// C 后端切片示例：数组/字符串切片（缺省边界、负索引、越界收敛、数组切片 for-in）。
+let a = [0, 1, 2, 3, 4]
+print("a", a[1:4], a[:2], a[3:], a[-3:-1], a[2:2], a[4:1], a[1:99], a[-99:3])
+let s = "abcdef"
+print("s", s[1:4], s[:3], s[3:], s[-3:-1], s[2:2])
+let total = 0
+for x in a[1:4] { total = total + x }
+print("sum", total)

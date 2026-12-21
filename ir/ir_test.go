@@ -58,7 +58,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		want string
 	}{
 		{"hash", "let h = {\"a\": 1}\n", "字典"},
-		{"slice", "let a = [1, 2]\nlet b = a[0:1]\n", "切片"},
+		{"slice-assign", "let a = [1, 2]\na[0:1] = [3]\n", "切片赋值"},
 		{"implicit-var", "x = 1\n", "identifier not found"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
@@ -76,6 +76,22 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestLowerSliceExpression(t *testing.T) {
+	src := "let a = [1, 2, 3]\nlet b = a[0:2]\nlet c = a[:1]\nlet d = a[1:]\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	put, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	ix, ok := put.Value.(*Index)
+	if !ok || !ix.IsSlice || ix.Index == nil || ix.Upper == nil {
+		t.Fatalf("expected slice Index, got %#v", put.Value)
 	}
 }
 

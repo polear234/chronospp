@@ -297,6 +297,25 @@ func (g *cgen) expr(e ir.Expr) string {
 		}
 		return g.orderedVariadic("rt_array_new", elems)
 	case *ir.Index:
+		if x.IsSlice {
+			low := "rt_nil()"
+			high := "rt_nil()"
+			hasLow := "0"
+			hasHigh := "0"
+			if x.Index != nil {
+				low = g.expr(x.Index)
+				hasLow = "1"
+			}
+			if x.Upper != nil {
+				high = g.expr(x.Upper)
+				hasHigh = "1"
+			}
+			t1 := g.newTmp("slice")
+			t2 := g.newTmp("lo")
+			t3 := g.newTmp("hi")
+			return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; rt_slice(%s, %s, %s, %s, %s); })",
+				t1, g.expr(x.Left), t2, low, t3, high, t1, t2, t3, hasLow, hasHigh)
+		}
 		return g.ordered2("rt_index_get", g.expr(x.Left), g.expr(x.Index))
 	case *ir.IndexAssign:
 		return g.ordered3("rt_index_set", g.expr(x.Left), g.expr(x.Index), g.expr(x.Value))

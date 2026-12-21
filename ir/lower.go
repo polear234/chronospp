@@ -570,7 +570,24 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		return nil, lowerErr(line, "C 后端首版暂不支持字典")
 	case *ast.IndexExpression:
 		if x.IsSlice {
-			return nil, lowerErr(line, "C 后端首版暂不支持切片")
+			base, err := l.lowerExpr(x.Left)
+			if err != nil {
+				return nil, err
+			}
+			var low, high Expr
+			if x.Index != nil {
+				low, err = l.lowerExpr(x.Index)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if x.Upper != nil {
+				high, err = l.lowerExpr(x.Upper)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return &Index{Left: base, Index: low, Upper: high, IsSlice: true, LineNo: line, Typ: TypeDyn}, nil
 		}
 		if x.Index == nil {
 			return nil, lowerErr(line, "C 后端首版不支持缺少下标的索引")

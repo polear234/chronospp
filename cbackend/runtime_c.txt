@@ -235,6 +235,62 @@ static RtValue rt_iter_at(RtValue v, int64_t i) {
     return rt_nil();
 }
 
+static RtValue rt_slice(RtValue obj, RtValue low, RtValue high, int has_low, int has_high) {
+    int64_t length = 0;
+    if (obj.tag == RT_ARRAY) {
+        length = obj.arr->len;
+    } else if (obj.tag == RT_STRING) {
+        for (size_t p = 0; p < obj.len; p += (size_t)rt_utf8_width((unsigned char)obj.s[p])) length++;
+    } else {
+        rt_errorf("slice operator not supported: %s", rt_typename(obj));
+    }
+    int64_t lo = 0, hi = length;
+    if (has_low) {
+        if (low.tag != RT_INT) rt_errorf("slice lower bound must be integer, got %s", rt_typename(low));
+        lo = low.i;
+    }
+    if (has_high) {
+        if (high.tag != RT_INT) rt_errorf("slice upper bound must be integer, got %s", rt_typename(high));
+        hi = high.i;
+    }
+    if (lo < 0) lo += length;
+    if (hi < 0) hi += length;
+    if (lo < 0) lo = 0;
+    if (hi > length) hi = length;
+    if (hi < 0) hi = 0;
+    if (lo > length) lo = length;
+    if (lo > hi) lo = hi;
+    if (obj.tag == RT_ARRAY) {
+        RtValue out = rt_array_new(0, NULL);
+        int64_t n = hi - lo;
+        if (n > 0) {
+            free(out.arr->items);
+            out.arr->items = (RtValue *)malloc((size_t)n * sizeof(RtValue));
+            if (!out.arr->items) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            out.arr->cap = n;
+            out.arr->len = n;
+            for (int64_t i = 0; i < n; i++) out.arr->items[i] = obj.arr->items[lo + i];
+        }
+        return out;
+    }
+    size_t start = 0, end = 0, p = 0;
+    int64_t r = 0;
+    while (p < obj.len && r < lo) {
+        p += (size_t)rt_utf8_width((unsigned char)obj.s[p]);
+        r++;
+    }
+    start = p;
+    while (p < obj.len && r < hi) {
+        p += (size_t)rt_utf8_width((unsigned char)obj.s[p]);
+        r++;
+    }
+    end = p;
+    return rt_strn(obj.s + start, end - start);
+}
+
 static int rt_truthy(RtValue v) {
     if (v.tag == RT_NIL) return 0;
     if (v.tag == RT_BOOL) return v.b != 0;

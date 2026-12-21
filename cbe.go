@@ -28,9 +28,9 @@ Windows 版 chpp 内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchai
 
 首版支持：整数/浮点/字符串/布尔/nil、let/const、算术/比较/逻辑运算、
 if/else、while、for x in range(...)/数组/字符串、break/continue、顶层函数与递归、return、
-数组字面量与下标读写、字符串下标、数组拼接、push/pop、
+数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 print/println/str/string/int/float/bool/type/len/abs/min/max。
-首版暂不支持：字典/切片/类/接口/闭包/模块 import/异常/时间旅行/并发/类型标注等；
+首版暂不支持：字典/切片赋值/类/接口/闭包/模块 import/异常/时间旅行/并发/类型标注等；
 不支持的构造会在编译期报错并带行号，不会静默降级。
 `
 

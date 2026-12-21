@@ -53,6 +53,10 @@ func TestCBackendCollectionsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "collections.chpp"))
 }
 
+func TestCBackendSlicesExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "slices.chpp"))
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")

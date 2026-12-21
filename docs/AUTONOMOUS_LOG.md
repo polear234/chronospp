@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-21（第四十九轮）自研后端第 3 轮：数组/字符串切片
+
+**做了什么**
+
+- `ir/`：`Index` 增加 `Upper`/`IsSlice`；`lowerExpr` 支持 `ast.IndexExpression` 切片（缺省下界/上界、
+  数组/字符串/负索引等由运行时处理）；切片赋值仍拒绝；
+- `cbackend/`：运行时新增 `rt_slice(obj, low, high, hasLow, hasHigh)`：
+  - 数组/字符串长度（字符串按 UTF-8 rune）；下界/上界默认值、负索引转正、越界收敛、下界大于上界收紧；
+  - 数组切片返回新数组；字符串切片按 rune 边界截取子串；
+  - 生成代码对 `left/low/high` 按顺序用临时变量求值；Index 表达式支持 `IsSlice`；
+- 示例/测试：新增 `examples/cbe/slices.chpp`、`TestCBackendSlicesExample`；
+  `ir/ir_test.go` 补充 `TestLowerSliceExpression`，不支持样例改为切片赋值；
+- 文档：`docs/BACKEND.md` 更新到第 3 轮；`cbe.go` 帮助、CHANGELOG 更新。
+
+**验证**
+
+- `go build`、`go vet`、`GOOS=js GOARCH=wasm go build` 通过；`go test ./...` 全绿（`ok chronospp 100.107s`，含 `chronospp/ir`）；
+- `TestCBackendSlicesExample`、`TestCBackendCollectionsExample` 均 PASS；
+- `examples/cbe/slices.chpp` 解释器与内置 TinyCC C 后端输出逐字节一致。
+
+**下轮建议**
+
+- 字典、数组/字符串方法（`arr.push`/`s.upper` 等）、复合赋值、while/for else；
+- 随后评估闭包/函数值、类/接口、异常、模块、时间旅行/并发；保持 Go AOT oracle。
+
+---
+
 ## 2026-12-21（第四十八轮）自研后端第 2 轮：数组/字符串集合支持
 
 **做了什么**
