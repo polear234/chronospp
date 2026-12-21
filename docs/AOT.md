@@ -1,10 +1,8 @@
-# AOT（实验性）：把 Chronospp 子集编译成原生程序
+# AOT：把 Chronospp 编译成原生程序
 
-`chpp aot` 把一个**受限子集**的 Chronospp 脚本转译成 Go 源码，再用本机 `go build` 编译成原生可执行文件。
-产物运行时**不需要 chpp 解释器**，也不再逐 AST 节点解释执行。
-
-> 这不是完整的 AOT。完整语言里的类、模块、事务、并发（`start/close`）等
-> 仍然只有解释器支持。遇到子集之外的构造会在**编译期**报错并给出行号，不会静默降级。
+`chpp aot` 把 Chronospp 脚本转译成 Go 源码，再用 `go build` 编译成原生可执行文件。
+产物运行时**不需要 chpp 解释器**，也不再逐 AST 节点解释执行。语言特性与解释器基本对齐（见 `docs/AOT_PARITY.md`；
+剩余已知限制见该清单第 6 节）。不支持的构造会在**编译期**报错并给出行号，不会静默降级。
 
 ## 用法
 
@@ -12,11 +10,18 @@
 chpp aot script.chpp              # 生成 script.exe（Windows）/ script
 chpp aot script.chpp -o app.exe   # 指定输出
 chpp aot script.chpp --emit-go out.go   # 同时保留生成的 Go 源码
+chpp aot script.chpp --no-download      # 禁用自动下载 Go 工具链，只用已有 Go
 chpp aot --help
 ```
 
-需要本机有 Go 工具链（`PATH` 或 `GOROOT` 里的 `go`）；生成源码后用普通的 `go build` 也可以编。
-编译过程会在临时目录放 `main.go` + `go.mod`，编译完成后删除。
+Go 工具链查找顺序：
+1. `CHPP_GO` 显式指定的 `go` 可执行文件；
+2. 受管缓存 `~/.chronos/toolchains/go1.23.5/`（`CHPP_TOOLCHAINS_DIR` 可覆盖受管目录）；
+3. 系统 `PATH` / `GOROOT` 中的 `go`；
+4. 以上都没有时，自动下载官方 Go 1.23.5（windows/linux/darwin × amd64/arm64 的官方归档）到受管目录，先校验 SHA-256 再解压复用；
+   支持 `--no-download` 禁用自动下载。下载源 `go.dev/dl/` 失败时回退 `golang.google.cn/dl/`。
+`~/.chronos/toolchains/` 下的受管工具链首次下载后会被后续 `chpp aot` 直接复用，无需手动安装 Go；
+生成源码后用普通的 `go build` 也可以编。编译过程会在临时目录放 `main.go` + `go.mod`，编译完成后删除。
 
 ## 支持子集（v1）
 

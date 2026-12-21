@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— AOT 第 43 轮：免预装 Go——受管 Go 工具链自动下载与缓存
+
+- `chpp aot` 不再要求用户预装 Go 工具链：
+  - 查找顺序：`CHPP_GO` 显式指定 → `~/.chronos/toolchains/go1.23.5/` 受管缓存 → 系统 `PATH`/`GOROOT`/编译时 GOROOT → 自动下载；
+  - 自动下载官方 Go 1.23.5 归档（windows/linux/darwin × amd64/arm64，共 6 个平台），SHA-256 与文件大小校验后解压到 `~/.chronos/toolchains/go1.23.5/`，之后直接复用；
+  - 下载源 `https://go.dev/dl/` 失败时回退 `https://golang.google.cn/dl/`；zip/tar.gz 解压做路径穿越防护；
+  - `--no-download` 禁用自动下载；`CHPP_TOOLCHAINS_DIR` 可覆盖受管工具链目录（测试/离线部署）；
+  - 新增 `toolchain.go` / `toolchain_test.go`：归档选择、受管缓存优先、zip/tar.gz 解压与路径穿越拒绝、真实下载端到端验证（环境变量门控）
+- README（中/英）与 docs/AOT.md 更新 AOT 工具链说明与 `--no-download`；AOT.md 开头的"实验性子集"旧描述同步更新
+
 ## 未发布 —— AOT 第 42 轮：局部声明运行时绑定时机 + 给顶层函数名直接赋值
 
 - 局部 `let`/`const`/`import`/嵌套命名函数声明语句的执行时机对齐解释器：

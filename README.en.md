@@ -173,7 +173,7 @@ chpp run hello.chpp
 
 ## 🚀 AOT compilation (native executables)
 
-`chpp aot` transpiles a `.chpp` script to Go and compiles it with your local Go toolchain into a **native executable** (Ahead-Of-Time). The output does not need the `chpp` interpreter and does not embed the script.
+`chpp aot` transpiles a `.chpp` script to Go and compiles it with a Go toolchain into a **native executable** (Ahead-Of-Time). The output does not need the `chpp` interpreter and does not embed the script.
 
 ```bash
 chpp aot app.chpp                  # writes app (app.exe on Windows)
@@ -181,7 +181,7 @@ chpp aot app.chpp -o app.exe       # choose the output file
 chpp aot app.chpp --emit-go out.go # keep the generated Go source
 ```
 
-- Requires a Go toolchain on the machine (`go` on `PATH` or in `GOROOT`)
+- **No manual Go install required**: if no Go toolchain is found, the first run downloads the official Go 1.23.5 into `~/.chronos/toolchains/` (~80 MB, SHA-256 verified) and reuses it afterwards. You can also point `CHPP_GO` at an existing `go`, use a system `go` from `PATH`/`GOROOT`, or pass `--no-download` to disable downloads; `CHPP_TOOLCHAINS_DIR` overrides the managed cache directory
 - Supports the language features of the interpreter: types/variables, functions/closures/overloads, classes/interfaces, exceptions, time travel, concurrency (`start`/`close`), global builtins, and modules (`json`/`crypto`/`math`/`fs`/`os`/`test`/`stream`/`requests`/`server`/`process`/`ui`/`ffi`; platform notes in the docs)
 - Runtime error messages, line numbers and call stacks match the interpreter and are catchable with `try/catch`
 - Known gaps (local-module re-import state independence, yielding to other blocking builtins in `start()` tasks, error values as binary arithmetic operands, etc.) and the full checklist are in [docs/AOT.md](docs/AOT.md) and [docs/AOT_PARITY.md](docs/AOT_PARITY.md)

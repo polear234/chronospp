@@ -155,9 +155,12 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
   --emit-go <文件>      同时把生成的 Go 源码写出来（调试用）
+  --no-download         禁用自动下载 Go 工具链（只使用已有 Go）
   -h, --help            显示这段帮助
 
-构建需要本机有 go 工具链（会自动在 PATH / GOROOT 里找）。
+Go 工具链查找顺序：CHPP_GO 显式指定 > ~/.chronos/toolchains/go1.23.5 受管缓存 >
+系统 PATH / GOROOT 中的 go > 自动下载官方 Go 1.23.5 到 ~/.chronos/toolchains/（SHA-256 校验）。
+因此无需预装 Go；也可用 CHPP_TOOLCHAINS_DIR 覆盖受管目录，或用 --no-download 禁用自动下载。
 `
 
 // aotError 带行号的编译错误
@@ -176,6 +179,7 @@ func (e *aotError) Error() string {
 // cmdAOT 实现 chpp aot：把 .chpp 的一个子集编译成 Go 源码，再 go build 成原生可执行文件。
 func cmdAOT(args []string, stdout, stderr io.Writer) int {
 	var srcPath, outPath, emitGoPath string
+	noDownload := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -199,6 +203,8 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 			emitGoPath = args[i]
 		case strings.HasPrefix(a, "--emit-go="):
 			emitGoPath = strings.TrimPrefix(a, "--emit-go=")
+		case a == "--no-download" || a == "--no-auto-download":
+			noDownload = true
 		case a == "-h" || a == "--help":
 			fmt.Fprint(stdout, aotUsage)
 			return 0
@@ -247,9 +253,9 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	goBin := findGoTool()
-	if goBin == "" {
-		fmt.Fprintln(stderr, "error: 找不到 go 工具链，无法构建 AOT 产物。安装 Go 并加入 PATH，或用 --emit-go 只生成 Go 源码。")
+	goBin, err := ensureGoToolchain(stderr, !noDownload)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
 

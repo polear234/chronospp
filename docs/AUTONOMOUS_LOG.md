@@ -6,6 +6,38 @@
 
 ---
 
+## 2026-12-21（第四十五轮）AOT 免预装 Go：受管 Go 工具链自动下载/缓存
+
+**做了什么**
+
+- 新增 `toolchain.go`：`chpp aot` 的 Go 工具链解析与管理：
+  - 顺序：`CHPP_GO` 显式指定 → 受管缓存 `~/.chronos/toolchains/go1.23.5/` → 系统 `PATH` / `GOROOT` / 编译时 GOROOT → 自动下载；
+  - 自动下载官方 Go 1.23.5（`go1.23.5.windows-amd64.zip` 等 6 个 windows/linux/darwin × amd64/arm64 归档），
+    下载时显示进度、校验文件大小与 SHA-256、解压到 `~/.chronos/toolchains/go1.23.5/`；`go.dev/dl/` 失败回退 `golang.google.cn/dl/`；
+  - zip（archive/zip）与 tar.gz（compress/gzip + archive/tar）解压校验路径安全（拒绝 `..`/绝对路径/符号链接越界）；
+    使用临时目录完成解压后 rename 安装，支持并发安装后的缓存检查；
+  - `--no-download` 禁用自动下载；`CHPP_TOOLCHAINS_DIR` 覆盖受管目录（测试/离线部署用）；`CHPP_GO` 指定 go 可执行文件
+- `aot.go` 的 `cmdAOT` 改用 `ensureGoToolchain`，`aotUsage` 更新工具链顺序与 `--no-download`；其余 AOT 生成逻辑不变
+- 新增 `toolchain_test.go`：归档选择、受管缓存解析、zip/tar.gz 解压、zip 路径穿越拒绝、
+  以及 `CHPP_TEST_REAL_GO_DOWNLOAD=1` 门控的真实下载端到端测试（下载 Go 1.23.5 → `go version` 验证 → 用该工具链 `cmdAOT` 编译脚本并运行）
+- 文档：README.md / README.en.md 的 AOT 章节改为「无需预装 Go，首次自动下载/缓存」并补充 `--no-download`、`CHPP_GO`、`CHPP_TOOLCHAINS_DIR`；
+  docs/AOT.md 开头旧"实验性子集"描述更新为当前基本对齐状态，并记录工具链查找顺序
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` 通过
+- `go test -run TestGoToolchain -v .` 全部 PASS
+- 真实下载验证（`CHPP_TEST_REAL_GO_DOWNLOAD=1`）：下载 `go1.23.5.windows-amd64.zip` 约 24s，
+  `go version` 输出 `go version go1.23.5 windows/amd64`，用它执行 `cmdAOT` 编译并运行脚本输出 `tc-ok`，测试 PASS（55.72s）
+
+**下轮建议**
+
+1. 本地模块二次 import 函数状态独立
+2. `start()` 任务内其它阻塞内建让出 GIL（requests/fs/process 等）
+3. 错误值直接作为二元算术操作数等非常规路径（或继续评估正式版发布）
+
+---
+
 ## 2026-12-21（第四十四轮）AOT 局部声明时机 + 顶层函数名赋值
 
 **做了什么**

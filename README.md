@@ -219,7 +219,7 @@ chpp run hello.chpp
 
 ## 🚀 AOT 编译（原生可执行文件）
 
-`chpp aot` 把 `.chpp` 脚本转译成 Go 源码，并调用本机 Go 工具链编译成**原生可执行文件**（Ahead-Of-Time）。产物运行时不需要 `chpp` 解释器，也不内嵌脚本。
+`chpp aot` 把 `.chpp` 脚本转译成 Go 源码，并调用 Go 工具链编译成**原生可执行文件**（Ahead-Of-Time）。产物运行时不需要 `chpp` 解释器，也不内嵌脚本。
 
 ```bash
 chpp aot app.chpp                  # 生成 app（Windows 下为 app.exe）
@@ -227,7 +227,7 @@ chpp aot app.chpp -o app.exe       # 指定输出文件
 chpp aot app.chpp --emit-go out.go # 同时保留生成的 Go 源码
 ```
 
-- 需要本机安装 Go 工具链（`PATH` 或 `GOROOT` 中能找到 `go`）
+- **无需预装 Go**：首次使用若找不到 Go 工具链，会自动下载官方 Go 1.23.5 到 `~/.chronos/toolchains/`（约 80 MB，SHA-256 校验），之后直接复用；也可设置 `CHPP_GO` 指定已有 `go`、使用系统 `PATH`/`GOROOT` 中的 Go，或用 `--no-download` 禁用自动下载；`CHPP_TOOLCHAINS_DIR` 可覆盖受管工具链目录
 - 支持的语言特性与解释器基本对齐：类型与变量、函数/闭包/重载、类/接口、异常、时间旅行、并发（`start`/`close`）、内置函数与模块（`json`/`crypto`/`math`/`fs`/`os`/`test`/`stream`/`requests`/`server`/`process`/`ui`/`ffi` 等，平台支持见文档）
 - 运行时错误文案、错误行号与调用栈和解释器一致（可被 `try/catch` 捕获）
 - 已知限制（本地模块二次 import 状态独立、`start()` 任务内其它阻塞内建让出 GIL、错误值作为二元算术操作数等非常规路径）和完整对齐清单见 [docs/AOT.md](docs/AOT.md)、[docs/AOT_PARITY.md](docs/AOT_PARITY.md)
@@ -921,7 +921,7 @@ chpp run -                 # 从 stdin 读源码运行
 chpp build app.chpp        # 编译成独立可执行文件（默认加密）
 chpp build app.chpp -p     # 明文模式（便于调试）
 chpp build app.chpp -o out # 指定输出名
-chpp aot app.chpp          # 转译成 Go 并编译为原生可执行文件（需要 Go 工具链）
+chpp aot app.chpp          # 转译成 Go 并编译为原生可执行文件（无需预装 Go，首次自动下载/缓存工具链）
 chpp aot app.chpp -o app.exe        # 指定输出文件
 chpp aot app.chpp --emit-go out.go  # 保留生成的 Go 源码
 chpp unpack app K7QM-...   # 用还原密钥取回 .chpp 源码
@@ -1192,7 +1192,7 @@ chronos/
 - **无正则库**：`regex` 尚未实现，需要时请用 `ffi` 或外部命令
 - **`import` 无缓存**：每次导入都会重新执行模块
 - **`match` 仅值匹配**：不支持解构或守卫
-- **`chpp build` 产物 ≈ 解释器体积**：`build` 是打包解释器 + 脚本（约 10 MB）；需要原生可执行文件请用 `chpp aot`（需要 Go 工具链）
+- **`chpp build` 产物 ≈ 解释器体积**：`build` 是打包解释器 + 脚本（约 10 MB）；需要原生可执行文件请用 `chpp aot`（首次使用时自动准备 Go 工具链，无需手动安装）
 - **快照是浅拷贝**：`withSnapshot` 的数组快照只记录长度，元素覆写不会恢复
 - **加密是混淆而非保护**：`build` 默认 AES-256-CTR 加密脚本，但密钥在二进制内，有能力的逆向者仍可提取
 - **手机端 `input()` 走原生弹窗**：IDE / APK 里 `input()` 会弹系统输入框，
