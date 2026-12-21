@@ -1,0 +1,46 @@
+// C 后端内置模块示例：import "math"（默认绑定 math / as 别名）、模块与函数值的 type/str、
+// 属性访问与模块方法调用、数值/字符串参数转换、可变参数、错误文案与 try/catch、
+// 函数值保存后再调用、常量、随机数范围、函数内局部导入与同名重新导入。
+import "math" as m
+import "math"
+print("modules", type(m), str(m), type(math), str(math), m == math)
+print("funcs", type(m.sqrt), str(m.sqrt), m.sqrt == m.sqrt, m.sqrt == math.sqrt)
+
+let f = m.sqrt
+print("sqrt", f(16), m.sqrt(9), m.sqrt(1, 2), m.sqrt(" 3 "))
+print("unary", m.floor(2.9), m.ceil(2.1), m.sin(0), m.cos(0), m.tan(0))
+print("more", m.log(1), m.log2(8), m.log10(1000), m.exp(0), m.asin(0), m.acos(1), m.atan(1))
+print("abs", m.abs(-5), type(m.abs(-5)), m.abs(-2.5), m.abs(5), type(m.abs(5)))
+print("pow", m.pow(2, 10), m.pow("2", "3"), type(m.pow(2, 3)))
+print("round", m.round(2.5), m.round(-2.5), m.round(2.4), m.round("2.6"))
+print("minmax", m.min(3, 1.5, 2), m.max(1, 4.0), m.min(5), m.max(5))
+print("strings", m.sqrt(" 3 "), m.abs("-2"), m.round("2.6"))
+print("consts", m.PI, m.E, m.inf, -m.inf)
+
+try { m.sqrt("abc") } catch (e) { print("err-string:", e) }
+try { m.sqrt() } catch (e) { print("err-missing:", e) }
+try { m.min() } catch (e) { print("err-min:", e) }
+try { m.nope(1) } catch (e) { print("err-member:", e) }
+print("missing-prop", m.nope)
+try { m.PI() } catch (e) { print("err-call-const:", e) }
+try { m.pow(2) } catch (e) { print("err-pow:", e) }
+try { m.randInt(3, 1) } catch (e) { print("err-randint:", e) }
+
+let r = m.random()
+print("random-ok", type(r) == "FLOAT", r >= 0 && r < 1)
+let ri = m.randInt(1, 3)
+print("randint-ok", type(ri) == "INTEGER", ri >= 1 && ri < 3)
+
+fn localImport() {
+    import "math" as ml
+    return ml.sqrt(25)
+}
+print("local-import", localImport())
+
+fn reimportSameName() {
+    import "math" as mx
+    let a = mx
+    import "math" as mx
+    return a == mx
+}
+print("reimport", reimportSameName())

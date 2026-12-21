@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 15 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 16 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -32,6 +32,7 @@ if/else、while、for x in range(...)/数组/字符串、break/continue、顶层
 局部命名函数（语句位置、自递归、闭包捕获、for 每轮绑定、catch/块内、遮蔽顶层函数）、
 while/for ... else、复合赋值 += -= *= /=（变量/数组下标）、
 match 表达式（按顺序惰性比较、default/无匹配返回 nil、嵌套、分支内 let/for/try/闭包/局部函数）、
+import "math"（默认/别名绑定、模块属性与函数调用、type/str、函数值保存后再调用、参数转换与错误文案）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 字典字面量（let dict d = {} 造空字典）、字典下标读写、for k in 字典 遍历键、
 字典 keys/values/has/remove/get/length 方法、
@@ -48,7 +49,7 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
 print/println/str/string/int/float/bool/type/len/abs/min/max。
 暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/内置函数值/
-全局形式 map(arr,fn)/sort(arr,fn)/模块 import（export 已支持但无跨文件模块机制）/
+全局形式 map(arr,fn)/sort(arr,fn)/本地模块文件与其他内置模块（当前仅内置 math 可用；export 已支持但无跨文件模块机制）/
 时间旅行/并发/变量类型标注（除 let dict）/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
@@ -57,6 +58,8 @@ print/println/str/string/int/float/bool/type/len/abs/min/max。
 异常输出无调用栈帧（运行时错误带行号，显式 throw 不带行号，未捕获退出码 1）；
 match 分支使用外层环境：分支声明的变量对后续分支/匹配之后可见（同 if 的静态解析限制），重复声明编译期拒绝；
 break/continue 只能作用于 match 分支内部的循环，直接跳出/继续外层循环会编译期拒绝；
+import 目前仅支持内置 math；主文件目录存在同名本地模块文件时会明确报错，不会静默改用内置模块；
+math.random/randInt 用 C rand 实现（与 Go 随机序列不同，只保证取值范围）；数学函数错误文案与解释器一致；
 类暂不支持方法 else/struct；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明编译期拒绝；
@@ -144,7 +147,11 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %s 存在 %d 处语法错误，已中止\n", srcPath, len(errs))
 		return 1
 	}
-	irProg, err := ir.Lower(prog)
+	baseDir := ""
+	if absSrc, aerr := filepath.Abs(srcPath); aerr == nil {
+		baseDir = filepath.Dir(absSrc)
+	}
+	irProg, err := ir.LowerWithBase(prog, baseDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "C 后端编译失败: %v\n", err)
 		return 1

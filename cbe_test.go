@@ -105,6 +105,10 @@ func TestCBackendMatchExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "match.chpp"))
 }
 
+func TestCBackendMathModuleExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "math_module.chpp"))
+}
+
 func TestCBackendLocalNamedFunctionErrors(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "local_fn.chpp")

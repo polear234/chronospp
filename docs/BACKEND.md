@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 15 轮）
+## 当前状态（第 16 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 15 轮）
+## 当前支持的子集（第 16 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -58,6 +58,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
 | 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`for x in 数组/字符串`、`break`、`continue`、`while/for ... else`（自然结束执行、break 跳过） |
 | match | `match (value) { case cond: { ... } default: { ... } }` 作为表达式/语句/返回值；按 case 顺序惰性比较条件；`objectsEqual` 严格类型比较（int 与 float 不相等）、数组/字典/函数/实例按身份比较；无匹配且无 default 返回 nil；嵌套 match；分支内 `let`/`if`/`for`/`try/catch`/闭包/局部命名函数；分支内的 `break`/`continue` 可作用于分支内部循环 |
+| 模块 | 内置 `import "math"` / `import "math" as m`（默认绑定 math；重复导入同作用域同名时覆盖/复用变量；函数/块内局部导入）；模块值 `type` 为 `MODULE`、`str` 为 `<module math>`、按身份比较；属性访问返回导出函数或常量、缺失返回 nil；模块方法调用/函数值保存后再调用；`math.sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt` 与 `PI/E/inf`；函数的 `type` 为 `BUILTIN`、`str` 为 `builtin function`；数字/数字字符串参数转换、可变参数与错误文案对齐解释器 |
 | 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析 |
 | 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致） |
@@ -75,7 +76,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 命名函数作为表达式值（如 `let f = fn named() {...}`）、内置函数值（如 `let f = print`）、
 全局形式 `map(arr, fn)`、函数 `else` 分支、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
-模块 `import`（`export` 已支持，但跨文件模块机制尚未实现）、`transaction`、traveller/时间旅行、
+本地模块文件与其他内置模块（`os`/`json`/`fs`/`crypto`/`stream`/`test`/`server`/`requests`/`process`/`ffi`/`ui`；
+当前仅 `math` 可用）、`transaction`、traveller/时间旅行、
 `start()`/`close()` 并发、变量类型标注（除 `let dict`）、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
@@ -101,6 +103,12 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   同一作用域重复声明仍按 C 后端现有规则编译期拒绝（解释器会在运行期覆盖）；分支内直接 `return`/`break`/`continue`
   会编译期拒绝（解释器语义是返回对应值对象），分支内部循环自己的 `break`/`continue` 正常支持；
   match 的条件按源码顺序只在前面未匹配时才求值，value 只求值一次
+- 模块目前只有内置 `math`：本地模块文件（相对/绝对路径与 `.chpp`/`.px`/`index` 解析）尚未实现，
+  当主文件所在目录存在会遮蔽内置模块的本地文件时（例如本地 `math.chpp`），C 后端会明确报
+  `本地模块文件暂不支持`，避免静默绑定到内置模块；其他内置模块与 `~/.chronos/packages` 包解析尚未支持；
+  命名导入 `import { ... } from "math"` 按解释器现有语义忽略名字列表、绑定模块名 `math`；
+  `math.random`/`randInt` 使用 C `rand()` 实现（按时间种子），与 Go `math/rand` 的具体随机序列不可复现一致，
+  仅保证范围/类型；`math.randInt` 的极端跨度分布与 Go `Int63n` 并非逐位一致
 - 类暂不支持方法 `else`、`struct`；类名在同一作用域重复声明会编译期拒绝；
   `this`/`super` 在方法外是运行期可捕获错误；类只能出现在声明语句位置；`super` 属性赋值编译期拒绝；
   父类字段默认值不复制到子类实例；`super.property` 只读直接父类声明的默认属性；`C.member` 只查自身成员（与解释器一致）
@@ -130,11 +138,13 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match 解释器 vs C 后端输出对比；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module 解释器 vs C 后端输出对比；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
   未捕获 throw（finally 后终止、退出码非零）；match 表达式（惰性条件、严格类型比较、嵌套、捕获、分支内循环/异常、
   分支内局部函数）；match 分支逃逸控制流的编译期拒绝；编译器选择（优先系统编译器，回退 TinyCC 时验证解压）
+  （math_module 示例覆盖：模块/函数值类型与打印、属性/方法调用、函数值保存、参数转换、可变参数、错误文案、
+  try/catch、常量、随机范围、函数内局部导入与同名重新导入；IR 测试覆盖 import lowering 与本地文件遮蔽拒绝）
 
 ## 路线
 

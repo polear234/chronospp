@@ -729,6 +729,8 @@ func (g *cgen) expr(e ir.Expr) string {
 		return fmt.Sprintf("({ rt_errorf(\"%%s\", %s); rt_nil(); })", cQuoteBytes(x.Message))
 	case *ir.MatchExpr:
 		return g.matchExpr(x)
+	case *ir.BuiltinModuleExpr:
+		return fmt.Sprintf("rt_builtin_module(%s)", cQuoteBytes(x.Name))
 	case *ir.Unary:
 		v := g.expr(x.X)
 		switch x.Op {

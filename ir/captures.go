@@ -163,6 +163,8 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		for _, st := range x.Default {
 			walkStmtRefs(st, refs)
 		}
+	case *BuiltinModuleExpr:
+		// No variable references; the value is created by the runtime.
 	case *SuperGet:
 		if x.ThisVar != nil {
 			refs[x.ThisVar] = true

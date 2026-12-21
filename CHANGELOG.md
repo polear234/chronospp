@@ -1,5 +1,27 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 16 轮：内置 math 模块
+
+- typed IR：新增 `BuiltinModuleExpr`；`LowerWithBase` 接受主文件目录，`lowerImport` 支持 `import "math"`/
+  `import "math" as m`（忽略命名导入的名字列表，与解释器一致绑定模块名），同名重复导入复用变量并重新赋值；
+  本地模块文件（在 baseDir 下按解释器规则找到候选文件）明确编译期拒绝，避免静默使用内置 math；
+  其他内置模块与包解析明确报不支持；新增 `ImportStatement` lowering 与 line 支持
+- C 运行时：新增 `RT_MODULE` 值类型与 `RtModule{name,exports}`；`rt_typename`/`rt_repr_string`/`rt_fprint_val`/
+  `rt_values_equal`/`rt_prop_get`/`rt_method` 支持模块（`MODULE`、`<module math>`、身份比较、属性缺失返回 nil、
+  模块方法缺失错误 `module math has no member: ...`、调用非函数报 `not a function: ...`）；
+  `RtClosure` 新增 `is_builtin`（`BUILTIN`/`builtin function`），`rt_call` 支持原生内置函数的可变参数/自行校验
+  （arity=-1 跳过 arity/类型/返回检查）；新增 `rt_builtin_module("math")` 与原生 math 函数
+  （sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt、PI/E/inf），
+  数值/数字字符串转换与错误文案对齐解释器；C rand 时间种子实现随机范围
+- C 后端：`BuiltinModuleExpr` 生成 `rt_builtin_module(...)`；`cbe` 调用 `ir.LowerWithBase` 传入主文件目录
+- 示例/测试：新增 `examples/cbe/math_module.chpp`、`TestCBackendMathModuleExample`、`TestLowerMathImport`、
+  `TestLowerRejectsLocalModuleFile`，拒绝用例新增 import-unsupported-module；探针覆盖别名/默认导入、模块与
+  BUILTIN 类型/str、函数值保存调用、全部 math 函数、错误文案、随机范围、函数内局部导入与同名重新导入，
+  与解释器输出逐字节一致
+- 已知限制：仅支持内置 math；本地模块文件、其他内置模块、包解析尚未实现；math.random/randInt 的随机序列
+  与 Go 不同（仅范围/类型一致）；命名导入按解释器语义忽略名字列表
+- 文档：`docs/BACKEND.md` 更新到第 16 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 15 轮：match 表达式
 
 - typed IR：新增 `MatchExpr`/`MatchCase`；`Lower` 支持 match 表达式作为值、语句、返回值与嵌套表达式；

@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-22（第六十二轮）自研后端第 16 轮：内置 math 模块
+
+**做了什么**
+
+- `ir/`：新增 `BuiltinModuleExpr`；`LowerWithBase` 接受主文件目录，`lowerImport` 支持内置 math 的默认/别名导入、
+  重复导入复用变量；本地模块文件按解释器解析规则检测后明确拒绝；其他模块报不支持；
+- `cbackend/`：运行时新增 `RT_MODULE`/`RtModule`、模块 type/str/property/method/equal 语义；
+  `RtClosure.is_builtin` 与 `BUILTIN` 类型；`rt_call` 支持原生内置函数可变参数；新增 `rt_builtin_module("math")`
+  及全部 math 导出函数/常量（数值和数字字符串转换、错误文案对齐解释器，随机用 C rand 时间种子）；
+  `BuiltinModuleExpr` 代码生成与 CLI baseDir 传递；
+- 示例/测试：新增 `examples/cbe/math_module.chpp`、`TestCBackendMathModuleExample`、`TestLowerMathImport`、
+  `TestLowerRejectsLocalModuleFile`、拒绝用例 import-unsupported-module；探针覆盖模块/函数值打印、函数值保存调用、
+  数值/字符串、错误文案、随机范围、局部导入与重复导入，输出与解释器逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- 仅支持内置 `math`；本地模块文件（`.chpp`/`.px`/`index` 相对或绝对路径）、其他内置模块、第三方包解析仍未实现。
+- `math.random`/`randInt` 使用 C `rand()`，与 Go 随机序列不同；仅保证范围/类型。
+- 命名导入的名字列表按解释器现有语义忽略；本地文件遮蔽内置模块时明确报错，不会静默绑定。
+
+**下轮建议**
+
+- 本地模块文件 `import`（相对/绝对路径、模块文件独立环境、导出快照、循环导入检测），随后其他内置模块。
+
 ## 2026-12-22（第六十一轮）自研后端第 15 轮：match 表达式
 
 **做了什么**

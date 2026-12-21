@@ -11,12 +11,13 @@
 #include <errno.h>
 #include <ctype.h>
 #include <setjmp.h>
+#include <time.h>
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -25,6 +26,7 @@ typedef struct RtClosure RtClosure;
 typedef struct RtClass RtClass;
 typedef struct RtInstance RtInstance;
 typedef struct RtInterface RtInterface;
+typedef struct RtModule RtModule;
 
 typedef struct {
     RtTag tag;
@@ -39,6 +41,7 @@ typedef struct {
     RtClass *clazz;
     RtInstance *inst;
     RtInterface *iface;
+    RtModule *mod;
 } RtValue;
 
 struct RtArray {
@@ -58,6 +61,11 @@ struct RtHash {
     RtHashEntry *entries;
 };
 
+struct RtModule {
+    const char *name;
+    RtValue exports; /* RT_HASH */
+};
+
 struct RtCell {
     RtValue value;
 };
@@ -70,6 +78,7 @@ struct RtClosure {
     const char *name;    // NULL for anonymous functions
     const char *display; // Function.Inspect-compatible text
     int is_bound;        // bound instance method (permissive args, METHOD type)
+    int is_builtin;      // native built-in function (BUILTIN type, builtin function inspect)
     RtValue receiver;
     RtClass *def_class;  // defining class for method closures (super lookup)
     const char **param_types;
@@ -181,10 +190,13 @@ static const char *rt_typename(RtValue v) {
     case RT_STRING: return "STRING";
     case RT_ARRAY: return "ARRAY";
     case RT_HASH: return "HASH";
-    case RT_FUNCTION: return v.cl && v.cl->is_bound ? "METHOD" : "FUNCTION";
+    case RT_FUNCTION:
+        if (v.cl && v.cl->is_builtin) return "BUILTIN";
+        return v.cl && v.cl->is_bound ? "METHOD" : "FUNCTION";
     case RT_CLASS: return "CLASS";
     case RT_INSTANCE: return "INSTANCE";
     case RT_INTERFACE: return "INTERFACE";
+    case RT_MODULE: return "MODULE";
     }
     return "UNKNOWN";
 }
@@ -279,6 +291,7 @@ static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *
     cl->name = name;
     cl->display = display;
     cl->is_bound = 0;
+    cl->is_builtin = 0;
     cl->receiver = rt_nil();
     cl->def_class = NULL;
     cl->param_types = param_types;
@@ -337,7 +350,7 @@ static RtValue rt_call(RtValue callee, int argc, RtValue *argv) {
             }
             call_argv = tmp_args;
         }
-    } else {
+    } else if (cl->arity >= 0) {
         if (argc != cl->arity) {
             rt_errorf("%s 需要 %d 个参数，收到 %d 个", fname, cl->arity, argc);
             return rt_nil();
@@ -367,7 +380,7 @@ static RtValue rt_call(RtValue callee, int argc, RtValue *argv) {
     }
     RtValue result = cl->fn(cl, call_argc, call_argv);
     if (tmp_args) free(tmp_args);
-    if (!cl->is_bound && cl->return_type && cl->return_type[0]) {
+    if (!cl->is_bound && !cl->is_builtin && cl->return_type && cl->return_type[0]) {
         if (strcmp(cl->return_type, "void") == 0) {
             if (result.tag != RT_NIL) {
                 rt_errorf("%s 声明为 void，不应有返回值", fname);
@@ -996,6 +1009,11 @@ static RtValue rt_prop_get(RtValue obj, const char *name) {
         if (at >= 0) return obj.clazz->fields[at].value;
         return rt_nil();
     }
+    if (obj.tag == RT_MODULE) {
+        RtValue key = rt_cstr(name);
+        if (rt_hash_find(obj.mod->exports, key) < 0) return rt_nil();
+        return rt_hash_get(obj.mod->exports, key);
+    }
     if (obj.tag == RT_HASH) {
         RtValue key = rt_cstr(name);
         return rt_hash_get(obj, key);
@@ -1277,6 +1295,7 @@ static RtValue rt_repr_string(RtValue v) {
     case RT_ARRAY: return rt_repr_array(v);
     case RT_HASH: return rt_repr_hash(v);
     case RT_FUNCTION: {
+        if (v.cl->is_builtin) return rt_cstr("builtin function");
         if (v.cl->is_bound) {
             char buf[512];
             snprintf(buf, sizeof(buf), "<method %s>", v.cl->name ? v.cl->name : "");
@@ -1297,6 +1316,11 @@ static RtValue rt_repr_string(RtValue v) {
     case RT_INTERFACE: {
         char buf[512];
         snprintf(buf, sizeof(buf), "<interface %s>", v.iface->name ? v.iface->name : "");
+        return rt_cstr(buf);
+    }
+    case RT_MODULE: {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "<module %s>", v.mod && v.mod->name ? v.mod->name : "");
         return rt_cstr(buf);
     }
     }
@@ -1408,7 +1432,8 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_FUNCTION:
     case RT_CLASS:
     case RT_INSTANCE:
-    case RT_INTERFACE: {
+    case RT_INTERFACE:
+    case RT_MODULE: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -1554,6 +1579,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_CLASS: return l.clazz == r.clazz;
     case RT_INSTANCE: return l.inst == r.inst;
     case RT_INTERFACE: return l.iface == r.iface;
+    case RT_MODULE: return l.mod == r.mod;
     }
     return 0;
 }
@@ -2329,6 +2355,202 @@ static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv)
         }
         rt_errorf("method not found: %s", name);
     }
+    if (obj.tag == RT_MODULE) {
+        RtValue key = rt_cstr(name);
+        if (rt_hash_find(obj.mod->exports, key) < 0) {
+            rt_errorf("module %s has no member: %s", obj.mod->name ? obj.mod->name : "", name);
+        }
+        RtValue val = rt_hash_get(obj.mod->exports, key);
+        if (val.tag == RT_FUNCTION || val.tag == RT_CLASS) return rt_call(val, argc, argv);
+        rt_errorf("not a function: %s", rt_typename(val));
+        return rt_nil();
+    }
     rt_errorf("method call not supported on %s", rt_typename(obj));
     return rt_nil();
+}
+
+/* ---- built-in math module ---- */
+
+static int rt_math_to_float(RtValue v, double *out) {
+    if (v.tag == RT_INT) { *out = (double)v.i; return 1; }
+    if (v.tag == RT_FLOAT) { *out = v.f; return 1; }
+    if (v.tag == RT_STRING) {
+        const char *s = v.s ? v.s : "";
+        char *copy = (char *)malloc(v.len + 1);
+        if (!copy) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        memcpy(copy, s, v.len);
+        copy[v.len] = '\0';
+        char *p = copy;
+        while (*p && isspace((unsigned char)*p)) p++;
+        char *end = NULL;
+        double d = strtod(p, &end);
+        if (end != p) {
+            while (*end && isspace((unsigned char)*end)) end++;
+            if (*end == '\0') {
+                *out = d;
+                free(copy);
+                return 1;
+            }
+        }
+        free(copy);
+        return 0;
+    }
+    return 0;
+}
+
+static void rt_math_seed(void) {
+    static int seeded = 0;
+    if (!seeded) {
+        srand((unsigned int)time(NULL));
+        seeded = 1;
+    }
+}
+
+static uint64_t rt_math_rand64(void) {
+    uint64_t a = (uint32_t)rand();
+    uint64_t b = (uint32_t)rand();
+    return (a << 32) | b;
+}
+
+static RtValue rt_math_unary(RtClosure *self, int argc, RtValue *argv) {
+    const char *name = (self && self->name) ? self->name : "";
+    if (argc < 1) rt_errorf("math.%s 需要一个数字", name);
+    double x;
+    if (!rt_math_to_float(argv[0], &x)) {
+        rt_errorf("math.%s 需要数字，收到 %s", name, rt_typename(argv[0]));
+    }
+    double r = 0.0;
+    if (strcmp(name, "sqrt") == 0) r = sqrt(x);
+    else if (strcmp(name, "floor") == 0) r = floor(x);
+    else if (strcmp(name, "ceil") == 0) r = ceil(x);
+    else if (strcmp(name, "sin") == 0) r = sin(x);
+    else if (strcmp(name, "cos") == 0) r = cos(x);
+    else if (strcmp(name, "tan") == 0) r = tan(x);
+    else if (strcmp(name, "asin") == 0) r = asin(x);
+    else if (strcmp(name, "acos") == 0) r = acos(x);
+    else if (strcmp(name, "atan") == 0) r = atan(x);
+    else if (strcmp(name, "log") == 0) r = log(x);
+    else if (strcmp(name, "log2") == 0) r = log2(x);
+    else if (strcmp(name, "log10") == 0) r = log10(x);
+    else if (strcmp(name, "exp") == 0) r = exp(x);
+    return rt_float(r);
+}
+
+static RtValue rt_math_abs(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("math.abs 需要一个数字");
+    if (argv[0].tag == RT_INT) {
+        int64_t i = argv[0].i;
+        if (i < 0) return rt_int((int64_t)(0 - (uint64_t)i));
+        return argv[0];
+    }
+    double x;
+    if (!rt_math_to_float(argv[0], &x)) rt_errorf("math.abs 需要数字，收到 %s", rt_typename(argv[0]));
+    return rt_float(fabs(x));
+}
+
+static RtValue rt_math_pow(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) rt_errorf("math.pow 需要两个数字");
+    double x, y;
+    if (!rt_math_to_float(argv[0], &x) || !rt_math_to_float(argv[1], &y)) rt_errorf("math.pow 需要数字");
+    return rt_float(pow(x, y));
+}
+
+static RtValue rt_math_round(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) rt_errorf("math.round 需要一个数字");
+    double x;
+    if (!rt_math_to_float(argv[0], &x)) rt_errorf("math.round 需要数字");
+    return rt_int((int64_t)round(x));
+}
+
+static RtValue rt_math_minmax(RtClosure *self, int argc, RtValue *argv) {
+    const char *name = (self && self->name) ? self->name : "min";
+    if (argc == 0) rt_errorf("math.%s 至少需要一个数字", name);
+    double best;
+    if (!rt_math_to_float(argv[0], &best)) rt_errorf("math.%s 需要数字", name);
+    int want_min = strcmp(name, "min") == 0;
+    for (int i = 1; i < argc; i++) {
+        double x;
+        if (!rt_math_to_float(argv[i], &x)) rt_errorf("math.%s 需要数字", name);
+        if ((want_min && x < best) || (!want_min && x > best)) best = x;
+    }
+    return rt_float(best);
+}
+
+static RtValue rt_math_random(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    rt_math_seed();
+    return rt_float((double)rand() / ((double)RAND_MAX + 1.0));
+}
+
+static RtValue rt_math_randint(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) rt_errorf("math.randInt 需要最小值和最大值");
+    double lo, hi;
+    if (!rt_math_to_float(argv[0], &lo) || !rt_math_to_float(argv[1], &hi)) rt_errorf("math.randInt 需要数字");
+    if (hi <= lo) rt_errorf("math.randInt 最大值必须大于最小值");
+    rt_math_seed();
+    int64_t span = (int64_t)(hi - lo);
+    if (span <= 0) span = 1;
+    uint64_t r = rt_math_rand64();
+    return rt_int((int64_t)lo + (int64_t)(r % (uint64_t)span));
+}
+
+static RtValue rt_native_builtin(const char *name, RtValue (*fn)(RtClosure *, int, RtValue *)) {
+    RtValue v = rt_closure_new(fn, -1, 0, NULL, name, "builtin function", NULL, NULL, NULL);
+    v.cl->is_builtin = 1;
+    return v;
+}
+
+static void rt_module_export(RtValue exports, const char *name, RtValue (*fn)(RtClosure *, int, RtValue *)) {
+    rt_hash_set(exports, rt_cstr(name), rt_native_builtin(name, fn));
+}
+
+static RtValue rt_builtin_module(const char *name) {
+    if (!name || strcmp(name, "math") != 0) {
+        rt_errorf("unsupported builtin module: %s", name ? name : "");
+        return rt_nil();
+    }
+    RtValue exports = rt_hash_new();
+    rt_module_export(exports, "sqrt", rt_math_unary);
+    rt_module_export(exports, "floor", rt_math_unary);
+    rt_module_export(exports, "ceil", rt_math_unary);
+    rt_module_export(exports, "sin", rt_math_unary);
+    rt_module_export(exports, "cos", rt_math_unary);
+    rt_module_export(exports, "tan", rt_math_unary);
+    rt_module_export(exports, "asin", rt_math_unary);
+    rt_module_export(exports, "acos", rt_math_unary);
+    rt_module_export(exports, "atan", rt_math_unary);
+    rt_module_export(exports, "log", rt_math_unary);
+    rt_module_export(exports, "log2", rt_math_unary);
+    rt_module_export(exports, "log10", rt_math_unary);
+    rt_module_export(exports, "exp", rt_math_unary);
+    rt_module_export(exports, "abs", rt_math_abs);
+    rt_module_export(exports, "pow", rt_math_pow);
+    rt_module_export(exports, "round", rt_math_round);
+    rt_module_export(exports, "min", rt_math_minmax);
+    rt_module_export(exports, "max", rt_math_minmax);
+    rt_module_export(exports, "random", rt_math_random);
+    rt_module_export(exports, "randInt", rt_math_randint);
+    rt_hash_set(exports, rt_cstr("PI"), rt_float(3.141592653589793238462643383279502884));
+    rt_hash_set(exports, rt_cstr("E"), rt_float(2.718281828459045235360287471352662498));
+    rt_hash_set(exports, rt_cstr("inf"), rt_float(INFINITY));
+    RtModule *m = (RtModule *)malloc(sizeof(RtModule));
+    if (!m) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    m->name = "math";
+    m->exports = exports;
+    RtValue out = rt_nil();
+    out.tag = RT_MODULE;
+    out.mod = m;
+    return out;
 }

@@ -457,6 +457,18 @@ func (*MatchExpr) exprNode()        {}
 func (e *MatchExpr) Line() int      { return e.LineNo }
 func (e *MatchExpr) ExprType() Type { return e.Typ }
 
+// BuiltinModuleExpr constructs a supported built-in module value (currently
+// only math). The C backend maps it to rt_builtin_module(name).
+type BuiltinModuleExpr struct {
+	Name   string
+	LineNo int
+	Typ    Type
+}
+
+func (*BuiltinModuleExpr) exprNode()        {}
+func (e *BuiltinModuleExpr) Line() int      { return e.LineNo }
+func (e *BuiltinModuleExpr) ExprType() Type { return e.Typ }
+
 type Assign struct {
 	Var    *Var
 	Value  Expr

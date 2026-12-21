@@ -2,6 +2,8 @@ package ir
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -12,6 +14,14 @@ import (
 // experimental C backend. Constructs outside the initial subset are rejected
 // with a line-numbered error instead of being silently miscompiled.
 func Lower(p *ast.Program) (*Program, error) {
+	return LowerWithBase(p, "")
+}
+
+// LowerWithBase is Lower with the directory of the main source file. It is
+// used to detect local module files that the C backend does not support yet,
+// so an `import "math"` is never silently bound to the built-in module when a
+// local math.chpp shadows it in the interpreter.
+func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	if p == nil {
 		return nil, &LowerError{Msg: "C 后端首版暂不支持空程序"}
 	}
@@ -20,6 +30,7 @@ func Lower(p *ast.Program) (*Program, error) {
 		funcs:        map[string]*Function{},
 		fnAST:        map[*Function]*ast.BlockStatement{},
 		definedFuncs: map[string]bool{},
+		baseDir:      baseDir,
 	}
 	l.global = newScope(nil)
 
@@ -132,6 +143,7 @@ type lowerer struct {
 	curFn        *Function
 	inTop        bool
 	loopDepth    int
+	baseDir      string
 	anonSeq      int
 	envID        int
 	envSeq       int
@@ -305,9 +317,78 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 			return nil, err
 		}
 		return &ExprStmt{X: x, LineNo: line}, nil
+	case *ast.ImportStatement:
+		return l.lowerImport(s, line)
 	default:
 		return nil, lowerErr(line, "C 后端首版暂不支持该语句: %T", st)
 	}
+}
+
+func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
+	if s.Module == nil {
+		return nil, lowerErr(line, "import requires a module path string")
+	}
+	modPath := s.Module.Value
+	if l.baseDir != "" && localModuleExists(l.baseDir, modPath) {
+		return nil, lowerErr(line, "C 后端暂不支持本地模块文件: %s", modPath)
+	}
+	baseName := strings.TrimSuffix(filepath.Base(modPath), filepath.Ext(modPath))
+	if baseName != "math" {
+		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持内置模块 math；本地模块文件暂不支持）", modPath)
+	}
+	bindName := baseName
+	if s.Alias != nil && s.Alias.Value != "" {
+		bindName = s.Alias.Value
+	}
+	if bindName == "" {
+		bindName = baseName
+	}
+	if v := l.scope.vars[bindName]; v != nil {
+		if v.Const {
+			return nil, lowerErr(line, "cannot reassign to constant: %s", bindName)
+		}
+		value := &BuiltinModuleExpr{Name: "math", LineNo: line, Typ: TypeDyn}
+		return &ExprStmt{X: &Assign{Var: v, Value: value, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
+	}
+	global := l.curFn == nil && l.scope == l.global
+	owner := ""
+	if l.curFn != nil {
+		owner = l.curFn.Name
+	}
+	v := l.newVar(bindName, false, global, owner, TypeDyn)
+	l.scope.vars[bindName] = v
+	value := &BuiltinModuleExpr{Name: "math", LineNo: line, Typ: TypeDyn}
+	return &ExprStmt{X: &Assign{Var: v, Value: value, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
+}
+
+// localModuleExists mirrors the interpreter's local module path resolution
+// (resolveModulePathLocal) closely enough to detect shadowing files.
+func localModuleExists(baseDir, modPath string) bool {
+	exists := func(p string) bool {
+		st, err := os.Stat(p)
+		return err == nil && !st.IsDir()
+	}
+	if filepath.IsAbs(modPath) {
+		if exists(modPath) {
+			return true
+		}
+		for _, ext := range []string{".chpp", ".px"} {
+			if exists(modPath + ext) {
+				return true
+			}
+		}
+		return false
+	}
+	if exists(filepath.Join(baseDir, modPath)) {
+		return true
+	}
+	for _, ext := range []string{".chpp", ".px"} {
+		if exists(filepath.Join(baseDir, modPath+ext)) ||
+			exists(filepath.Join(baseDir, modPath, "index"+ext)) {
+			return true
+		}
+	}
+	return false
 }
 
 // lowerLocalNamedFunc lowers a named function declaration that is not a
@@ -1356,6 +1437,8 @@ func lineOfStmt(st ast.Statement) int {
 		}
 		return lineOfExpr(s.Expression)
 	case *ast.ExportStatement:
+		return s.Token.Line
+	case *ast.ImportStatement:
 		return s.Token.Line
 	case *ast.BlockStatement:
 		return s.Token.Line

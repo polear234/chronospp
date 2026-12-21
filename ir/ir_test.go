@@ -1,6 +1,8 @@
 package ir
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,6 +70,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "match 分支内使用 return"},
 		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "match 分支内使用 break"},
 		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "match 分支内使用 continue"},
+		{"import-unsupported-module", "import \"os\"\n", "暂不支持模块 import"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -206,6 +209,60 @@ func TestLowerMatchCapturesThroughClosure(t *testing.T) {
 	}
 	if !names["x"] {
 		t.Fatalf("expected closure to capture x through match, got %+v", prog.Lits[0].Captures)
+	}
+}
+
+func TestLowerMathImport(t *testing.T) {
+	src := `import "math" as m
+import "math"
+import "math" as m
+print(m.sqrt(9))
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 4 {
+		t.Fatalf("expected 4 statements, got %d", len(prog.Stmts))
+	}
+	seenVars := map[string]int{}
+	modAssigns := 0
+	for _, st := range prog.Stmts[:3] {
+		es, ok := st.(*ExprStmt)
+		if !ok {
+			t.Fatalf("import should lower to ExprStmt, got %T", st)
+		}
+		as, ok := es.X.(*Assign)
+		if !ok {
+			t.Fatalf("import should assign module value, got %T", es.X)
+		}
+		bm, ok := as.Value.(*BuiltinModuleExpr)
+		if !ok || bm.Name != "math" {
+			t.Fatalf("import value should be BuiltinModuleExpr(math), got %#v", as.Value)
+		}
+		seenVars[as.Var.Name]++
+		modAssigns++
+	}
+	if modAssigns != 3 || seenVars["m"] != 2 || seenVars["math"] != 1 {
+		t.Fatalf("unexpected import bindings: %+v", seenVars)
+	}
+	// Repeated import as m reuses the same variable.
+	first := prog.Stmts[0].(*ExprStmt).X.(*Assign).Var
+	third := prog.Stmts[2].(*ExprStmt).X.(*Assign).Var
+	if first != third {
+		t.Fatalf("repeated import of same alias should reuse variable")
+	}
+}
+
+func TestLowerRejectsLocalModuleFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "math.chpp"), []byte("fn twice(x) { return x * 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := parseForIR(t, "import \"math\"\n")
+	_, err := LowerWithBase(p, dir)
+	if err == nil || !strings.Contains(err.Error(), "本地模块文件") {
+		t.Fatalf("expected local module rejection, got %v", err)
 	}
 }
 
