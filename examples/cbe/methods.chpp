@@ -1,0 +1,28 @@
+// C 后端方法调用示例：字符串与数组的内置方法（长度、查找、切片、变换等）。
+let s = "  Hello World  "
+print("str", s.length(), s.trim().upper(), s.trim().lower())
+
+let t = "abcdef"
+print("str2", t.length(), t.contains("cd"), t.indexOf("cd"), t.indexOf("z"), t.indexOf("a", 1))
+print("str3", t.reverse(), t.join("-"), t.slice(1, 4), t.slice(-3, -1))
+print("split", "a,b,c".split(","), "xyz".split(""))
+print("replace", "a-b-a".replace("a", "X"))
+
+let a = [1, 2, 3]
+print("arr", a.length())
+a.push(4)
+print("push", a)
+print("pop", a.pop(), a)
+print("shift", a.shift(), a)
+a.unshift(0, 9)
+print("unshift", a)
+print("lookup", a.indexOf(2), a.contains(9), a.contains(99))
+print("join", a.join("-"))
+print("reverse", a.reverse())
+print("slice", a.slice(1, 3))
+print("concat", a.concat([7, 8], 9))
+a.insert(1, 42)
+print("insert", a)
+print("removeAt", a.removeAt(2), a, a.removeAt(99))
+a.clear()
+print("clear", a, a.length())

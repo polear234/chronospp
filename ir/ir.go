@@ -325,6 +325,18 @@ func (*IndexCompoundAssign) exprNode()        {}
 func (e *IndexCompoundAssign) Line() int      { return e.LineNo }
 func (e *IndexCompoundAssign) ExprType() Type { return e.Typ }
 
+type MethodCall struct {
+	Obj    Expr
+	Method string
+	Args   []Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*MethodCall) exprNode()        {}
+func (e *MethodCall) Line() int      { return e.LineNo }
+func (e *MethodCall) ExprType() Type { return e.Typ }
+
 // LowerError carries an IR/backend line number without importing parser details.
 type LowerError struct {
 	Line int

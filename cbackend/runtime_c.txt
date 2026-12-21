@@ -743,3 +743,425 @@ static RtValue rt_bmax(int argc, RtValue *argv) {
     }
     return best;
 }
+
+static int64_t rt_utf8_count(const char *s, size_t len) {
+    int64_t n = 0;
+    for (size_t p = 0; p < len; p += (size_t)rt_utf8_width((unsigned char)s[p])) n++;
+    return n;
+}
+
+static size_t rt_rune_byte_offset(const char *s, size_t len, int64_t rune_idx) {
+    size_t p = 0;
+    int64_t r = 0;
+    while (p < len && r < rune_idx) {
+        p += (size_t)rt_utf8_width((unsigned char)s[p]);
+        r++;
+    }
+    return p;
+}
+
+static const char *rt_mem_find(const char *h, size_t hl, const char *needle, size_t nl) {
+    if (nl == 0) return h;
+    if (nl > hl) return NULL;
+    for (size_t i = 0; i + nl <= hl; i++) {
+        if (memcmp(h + i, needle, nl) == 0) return h + i;
+    }
+    return NULL;
+}
+
+static int rt_mem_contains(const char *h, size_t hl, const char *needle, size_t nl) {
+    return rt_mem_find(h, hl, needle, nl) != NULL;
+}
+
+static RtValue rt_str_upper_lower(RtValue s, int upper) {
+    RtValue r = rt_strn(s.s, s.len);
+    for (size_t i = 0; i < r.len; i++) {
+        unsigned char c = (unsigned char)r.s[i];
+        if (upper && c >= 'a' && c <= 'z') r.s[i] = (char)(c - 32);
+        else if (!upper && c >= 'A' && c <= 'Z') r.s[i] = (char)(c + 32);
+    }
+    return r;
+}
+
+static int rt_utf8_decode(const char *s, size_t len, size_t p, int *width) {
+    unsigned char c = (unsigned char)s[p];
+    int w = rt_utf8_width(c);
+    if (w < 1) w = 1;
+    if (p + (size_t)w > len) {
+        *width = 1;
+        return c;
+    }
+    *width = w;
+    if (w == 2) return ((c & 0x1F) << 6) | ((unsigned char)s[p + 1] & 0x3F);
+    if (w == 3) return ((c & 0x0F) << 12) | (((unsigned char)s[p + 1] & 0x3F) << 6) | ((unsigned char)s[p + 2] & 0x3F);
+    if (w == 4) return ((c & 0x07) << 18) | (((unsigned char)s[p + 1] & 0x3F) << 12) | (((unsigned char)s[p + 2] & 0x3F) << 6) | ((unsigned char)s[p + 3] & 0x3F);
+    return c;
+}
+
+static int rt_is_space_rune(int cp) {
+    if (cp >= 0x09 && cp <= 0x0D) return 1;
+    if (cp == 0x20 || cp == 0x85 || cp == 0xA0 || cp == 0x1680 || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000) return 1;
+    if (cp >= 0x2000 && cp <= 0x200A) return 1;
+    return 0;
+}
+
+static RtValue rt_str_trim(RtValue s) {
+    // Unicode White_Space 对齐 strings.TrimSpace；upper/lower 目前仅映射 ASCII。
+    size_t p = 0, start = 0, end = 0;
+    int seen = 0;
+    while (p < s.len) {
+        int w = 0;
+        int cp = rt_utf8_decode(s.s, s.len, p, &w);
+        if (!rt_is_space_rune(cp)) {
+            if (!seen) {
+                start = p;
+                seen = 1;
+            }
+            end = p + (size_t)w;
+        }
+        p += (size_t)w;
+    }
+    if (!seen) return rt_cstr("");
+    return rt_strn(s.s + start, end - start);
+}
+
+static RtValue rt_str_reverse(RtValue s) {
+    char *out = (char *)malloc(s.len + 1);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t p = s.len, w = 0;
+    while (p > 0) {
+        size_t q = p - 1;
+        while (q > 0 && ((unsigned char)s.s[q] & 0xC0) == 0x80) q--;
+        size_t width = p - q;
+        memcpy(out + w, s.s + q, width);
+        w += width;
+        p = q;
+    }
+    out[w] = '\0';
+    RtValue r = rt_strn(out, w);
+    free(out);
+    return r;
+}
+
+static RtValue rt_str_join(RtValue s, int argc, RtValue *argv) {
+    RtValue sep = rt_cstr("");
+    if (argc >= 1 && argv[0].tag == RT_STRING) sep = argv[0];
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    size_t p = 0;
+    int64_t idx = 0;
+    while (p < s.len) {
+        int w = rt_utf8_width((unsigned char)s.s[p]);
+        if (idx > 0) rt_buf_add(&out, &len, &cap, sep.s, sep.len);
+        rt_buf_add(&out, &len, &cap, s.s + p, (size_t)w);
+        p += (size_t)w;
+        idx++;
+    }
+    RtValue r = rt_strn(out ? out : "", len);
+    free(out);
+    return r;
+}
+
+static RtValue rt_str_slice_method(RtValue s, int argc, RtValue *argv) {
+    int64_t n = rt_utf8_count(s.s, s.len);
+    int64_t start = 0, end = n;
+    if (argc >= 1) {
+        if (argv[0].tag != RT_INT) rt_errorf("slice 的起始位置必须是整数");
+        start = argv[0].i;
+    }
+    if (argc >= 2) {
+        if (argv[1].tag != RT_INT) rt_errorf("slice 的结束位置必须是整数");
+        end = argv[1].i;
+    }
+    if (start < 0) start += n;
+    if (end < 0) end += n;
+    if (start < 0) start = 0;
+    if (end > n) end = n;
+    if (end < 0) end = 0;
+    if (start > n) start = n;
+    if (start > end) start = end;
+    size_t bo = rt_rune_byte_offset(s.s, s.len, start);
+    size_t be = rt_rune_byte_offset(s.s, s.len, end);
+    return rt_strn(s.s + bo, be - bo);
+}
+
+static RtValue rt_str_indexof_method(RtValue s, int argc, RtValue *argv) {
+    if (argc < 1) rt_errorf("indexOf 需要 1 个参数（要查找的子串）");
+    if (argv[0].tag != RT_STRING) rt_errorf("indexOf 的子串必须是字符串");
+    RtValue sub = argv[0];
+    int64_t n = rt_utf8_count(s.s, s.len);
+    int64_t m = rt_utf8_count(sub.s, sub.len);
+    int64_t from = 0;
+    if (argc >= 2 && argv[1].tag == RT_INT) from = argv[1].i;
+    if (from < 0) from = 0;
+    if (from > n) return rt_int(-1);
+    for (int64_t i = from; i + m <= n; i++) {
+        size_t bo = rt_rune_byte_offset(s.s, s.len, i);
+        if (m == 0) return rt_int(i);
+        if (bo + sub.len <= s.len && memcmp(s.s + bo, sub.s, sub.len) == 0) return rt_int(i);
+    }
+    return rt_int(-1);
+}
+
+static RtValue rt_str_split_method(RtValue s, int argc, RtValue *argv) {
+    RtValue sep = rt_cstr("");
+    if (argc >= 1 && argv[0].tag == RT_STRING) sep = argv[0];
+    RtValue out = rt_array_new(0, NULL);
+    if (sep.len == 0) {
+        if (s.len == 0) return out;
+        size_t p = 0;
+        while (p < s.len) {
+            int w = rt_utf8_width((unsigned char)s.s[p]);
+            RtValue piece = rt_strn(s.s + p, (size_t)w);
+            rt_bpush(out, piece);
+            p += (size_t)w;
+        }
+        return out;
+    }
+    size_t p = 0;
+    while (1) {
+        const char *hit = rt_mem_find(s.s + p, s.len - p, sep.s, sep.len);
+        if (!hit) {
+            RtValue piece = rt_strn(s.s + p, s.len - p);
+            rt_bpush(out, piece);
+            break;
+        }
+        size_t at = (size_t)(hit - s.s);
+        RtValue piece = rt_strn(s.s + p, at - p);
+        rt_bpush(out, piece);
+        p = at + sep.len;
+    }
+    return out;
+}
+
+static RtValue rt_str_replace_method(RtValue s, int argc, RtValue *argv) {
+    if (argc < 2) rt_errorf("replace expects 2 arguments");
+    if (argv[0].tag != RT_STRING || argv[1].tag != RT_STRING) rt_errorf("replace requires string arguments");
+    RtValue old = argv[0], nw = argv[1];
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    if (old.len == 0) {
+        rt_buf_add(&out, &len, &cap, nw.s, nw.len);
+        size_t p = 0;
+        while (p < s.len) {
+            int w = rt_utf8_width((unsigned char)s.s[p]);
+            rt_buf_add(&out, &len, &cap, s.s + p, (size_t)w);
+            rt_buf_add(&out, &len, &cap, nw.s, nw.len);
+            p += (size_t)w;
+        }
+    } else {
+        size_t p = 0;
+        while (p <= s.len) {
+            const char *hit = rt_mem_find(s.s + p, s.len - p, old.s, old.len);
+            if (!hit) {
+                rt_buf_add(&out, &len, &cap, s.s + p, s.len - p);
+                break;
+            }
+            size_t at = (size_t)(hit - s.s);
+            rt_buf_add(&out, &len, &cap, s.s + p, at - p);
+            rt_buf_add(&out, &len, &cap, nw.s, nw.len);
+            p = at + old.len;
+        }
+    }
+    RtValue r = rt_strn(out ? out : "", len);
+    free(out);
+    return r;
+}
+
+static RtValue rt_str_concat_method(RtValue s, int argc, RtValue *argv) {
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    rt_buf_add(&out, &len, &cap, s.s, s.len);
+    for (int i = 0; i < argc; i++) {
+        RtValue part = rt_repr_string(argv[i]);
+        rt_buf_add(&out, &len, &cap, part.s ? part.s : "", part.len);
+    }
+    RtValue r = rt_strn(out ? out : "", len);
+    free(out);
+    return r;
+}
+
+static RtValue rt_arr_slice_method(RtValue a, int argc, RtValue *argv) {
+    int64_t n = a.arr->len;
+    int64_t start = 0, end = n;
+    if (argc >= 1 && argv[0].tag == RT_INT) start = argv[0].i;
+    if (argc >= 2 && argv[1].tag == RT_INT) end = argv[1].i;
+    if (start < 0) start = 0;
+    if (start > n) start = n;
+    if (end > n) end = n;
+    if (end < 0) end = 0;
+    if (start > end) start = end;
+    RtValue out = rt_array_new(0, NULL);
+    int64_t cnt = end - start;
+    if (cnt > 0) {
+        out = rt_array_new((int)cnt, a.arr->items + start);
+    }
+    return out;
+}
+
+static RtValue rt_arr_push_method(RtValue a, int argc, RtValue *argv) {
+    if (a.tag != RT_ARRAY) rt_errorf("push requires array, got %s", rt_typename(a));
+    for (int i = 0; i < argc; i++) a = rt_bpush(a, argv[i]);
+    return a;
+}
+
+static RtValue rt_arr_pop_method(RtValue a) { return rt_bpop(a); }
+
+static RtValue rt_arr_shift_method(RtValue a) {
+    if (a.tag != RT_ARRAY) rt_errorf("shift requires array, got %s", rt_typename(a));
+    if (a.arr->len == 0) return rt_nil();
+    RtValue first = a.arr->items[0];
+    if (a.arr->len > 1) memmove(a.arr->items, a.arr->items + 1, (size_t)(a.arr->len - 1) * sizeof(RtValue));
+    a.arr->len--;
+    return first;
+}
+
+static RtValue rt_arr_unshift_method(RtValue a, int argc, RtValue *argv) {
+    if (a.tag != RT_ARRAY) rt_errorf("unshift requires array, got %s", rt_typename(a));
+    if (argc == 0) return a;
+    int64_t old = a.arr->len;
+    int64_t need = old + argc;
+    if (need > a.arr->cap) {
+        int64_t nc = a.arr->cap < 4 ? 4 : a.arr->cap * 2;
+        while (nc < need) nc *= 2;
+        RtValue *ni = (RtValue *)realloc(a.arr->items, (size_t)nc * sizeof(RtValue));
+        if (!ni) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        a.arr->items = ni;
+        a.arr->cap = nc;
+    }
+    if (old > 0) memmove(a.arr->items + argc, a.arr->items, (size_t)old * sizeof(RtValue));
+    for (int i = 0; i < argc; i++) a.arr->items[i] = argv[i];
+    a.arr->len = need;
+    return a;
+}
+
+static RtValue rt_arr_insert_method(RtValue a, RtValue idx, RtValue val) {
+    if (a.tag != RT_ARRAY) rt_errorf("insert requires array, got %s", rt_typename(a));
+    if (idx.tag != RT_INT) rt_errorf("insert index must be integer, got %s", rt_typename(idx));
+    int64_t i = idx.i;
+    if (i < 0) i = 0;
+    if (i > a.arr->len) i = a.arr->len;
+    a = rt_bpush(a, rt_nil());
+    if (a.arr->len - 1 > i) memmove(a.arr->items + i + 1, a.arr->items + i, (size_t)(a.arr->len - 1 - i) * sizeof(RtValue));
+    a.arr->items[i] = val;
+    return a;
+}
+
+static RtValue rt_arr_remove_at_method(RtValue a, RtValue idx) {
+    if (a.tag != RT_ARRAY) rt_errorf("removeAt requires array, got %s", rt_typename(a));
+    if (idx.tag != RT_INT) rt_errorf("removeAt index must be integer, got %s", rt_typename(idx));
+    int64_t i = idx.i;
+    if (i < 0 || i >= a.arr->len) return rt_nil();
+    RtValue removed = a.arr->items[i];
+    if (i + 1 < a.arr->len) memmove(a.arr->items + i, a.arr->items + i + 1, (size_t)(a.arr->len - i - 1) * sizeof(RtValue));
+    a.arr->len--;
+    return removed;
+}
+
+static RtValue rt_arr_indexof_method(RtValue a, RtValue needle, int want_bool) {
+    if (a.tag != RT_ARRAY) rt_errorf("indexOf/contains requires array");
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        if (rt_values_equal(a.arr->items[i], needle)) {
+            return want_bool ? rt_bool(1) : rt_int(i);
+        }
+    }
+    return want_bool ? rt_bool(0) : rt_int(-1);
+}
+
+static RtValue rt_arr_concat_method(RtValue a, int argc, RtValue *argv) {
+    RtValue out = rt_array_new((int)a.arr->len, a.arr->items);
+    for (int i = 0; i < argc; i++) {
+        if (argv[i].tag == RT_ARRAY) {
+            for (int64_t j = 0; j < argv[i].arr->len; j++) out = rt_bpush(out, argv[i].arr->items[j]);
+        } else {
+            out = rt_bpush(out, argv[i]);
+        }
+    }
+    return out;
+}
+
+static RtValue rt_arr_join_method(RtValue a, int argc, RtValue *argv) {
+    RtValue sep = rt_cstr("");
+    if (argc >= 1 && argv[0].tag == RT_STRING) sep = argv[0];
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        if (i > 0) rt_buf_add(&out, &len, &cap, sep.s, sep.len);
+        RtValue es = rt_repr_string(a.arr->items[i]);
+        rt_buf_add(&out, &len, &cap, es.s ? es.s : "", es.len);
+    }
+    RtValue r = rt_strn(out ? out : "", len);
+    free(out);
+    return r;
+}
+
+static RtValue rt_arr_reverse_method(RtValue a) {
+    for (int64_t i = 0, j = a.arr->len - 1; i < j; i++, j--) {
+        RtValue t = a.arr->items[i];
+        a.arr->items[i] = a.arr->items[j];
+        a.arr->items[j] = t;
+    }
+    return a;
+}
+
+static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv) {
+    if (obj.tag == RT_STRING) {
+        if (strcmp(name, "length") == 0) return rt_int(rt_utf8_count(obj.s, obj.len));
+        if (strcmp(name, "upper") == 0) return rt_str_upper_lower(obj, 1);
+        if (strcmp(name, "lower") == 0) return rt_str_upper_lower(obj, 0);
+        if (strcmp(name, "trim") == 0) return rt_str_trim(obj);
+        if (strcmp(name, "reverse") == 0) return rt_str_reverse(obj);
+        if (strcmp(name, "join") == 0) return rt_str_join(obj, argc, argv);
+        if (strcmp(name, "slice") == 0) return rt_str_slice_method(obj, argc, argv);
+        if (strcmp(name, "indexOf") == 0) return rt_str_indexof_method(obj, argc, argv);
+        if (strcmp(name, "split") == 0) return rt_str_split_method(obj, argc, argv);
+        if (strcmp(name, "replace") == 0) return rt_str_replace_method(obj, argc, argv);
+        if (strcmp(name, "concat") == 0) return rt_str_concat_method(obj, argc, argv);
+        if (strcmp(name, "contains") == 0) {
+            if (argc != 1) rt_errorf("contains expects 1 argument");
+            if (argv[0].tag != RT_STRING) rt_errorf("contains requires string argument");
+            return rt_bool(rt_mem_contains(obj.s, obj.len, argv[0].s, argv[0].len));
+        }
+        rt_errorf("method not found: %s", name);
+    }
+    if (obj.tag == RT_ARRAY) {
+        if (strcmp(name, "length") == 0) return rt_int(obj.arr->len);
+        if (strcmp(name, "push") == 0) return rt_arr_push_method(obj, argc, argv);
+        if (strcmp(name, "pop") == 0) return rt_arr_pop_method(obj);
+        if (strcmp(name, "shift") == 0) return rt_arr_shift_method(obj);
+        if (strcmp(name, "unshift") == 0) return rt_arr_unshift_method(obj, argc, argv);
+        if (strcmp(name, "insert") == 0) {
+            if (argc != 2) rt_errorf("insert expects 2 arguments (index, value), got %d", argc);
+            return rt_arr_insert_method(obj, argv[0], argv[1]);
+        }
+        if (strcmp(name, "removeAt") == 0) {
+            if (argc != 1) rt_errorf("removeAt expects 1 argument (index), got %d", argc);
+            return rt_arr_remove_at_method(obj, argv[0]);
+        }
+        if (strcmp(name, "indexOf") == 0) {
+            if (argc != 1) rt_errorf("indexOf expects 1 argument, got %d", argc);
+            return rt_arr_indexof_method(obj, argv[0], 0);
+        }
+        if (strcmp(name, "contains") == 0) {
+            if (argc != 1) rt_errorf("contains expects 1 argument, got %d", argc);
+            return rt_arr_indexof_method(obj, argv[0], 1);
+        }
+        if (strcmp(name, "slice") == 0) return rt_arr_slice_method(obj, argc, argv);
+        if (strcmp(name, "concat") == 0) return rt_arr_concat_method(obj, argc, argv);
+        if (strcmp(name, "clear") == 0) {
+            obj.arr->len = 0;
+            return obj;
+        }
+        if (strcmp(name, "join") == 0) return rt_arr_join_method(obj, argc, argv);
+        if (strcmp(name, "reverse") == 0) return rt_arr_reverse_method(obj);
+        rt_errorf("method not found: %s", name);
+    }
+    rt_errorf("method call not supported on %s", rt_typename(obj));
+    return rt_nil();
+}

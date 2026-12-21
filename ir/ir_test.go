@@ -136,3 +136,32 @@ func TestLowerArrayAndForEach(t *testing.T) {
 		t.Fatalf("stmt 2 not ForEachStmt: %T", prog.Stmts[2])
 	}
 }
+
+func TestLowerMethodCall(t *testing.T) {
+	src := "let s = \"abc\"\nprint(s.upper(), s.slice(0, 1))\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	call, ok := prog.Stmts[1].(*ExprStmt).X.(*Call)
+	if !ok {
+		t.Fatalf("stmt 1 not Call: %T", prog.Stmts[1])
+	}
+	up, ok := call.Args[0].(*MethodCall)
+	if !ok || up.Method != "upper" || up.Typ != TypeString {
+		t.Fatalf("arg 0 not string MethodCall upper: %#v", call.Args[0])
+	}
+	sl, ok := call.Args[1].(*MethodCall)
+	if !ok || sl.Method != "slice" || len(sl.Args) != 2 {
+		t.Fatalf("arg 1 not MethodCall slice with 2 args: %#v", call.Args[1])
+	}
+}
+
+func TestLowerMethodCallRejectsUnknownAndArity(t *testing.T) {
+	if _, err := Lower(parseForIR(t, "let a = [1]\nprint(a.nope())\n")); err == nil {
+		t.Fatal("unknown method should be rejected")
+	}
+	if _, err := Lower(parseForIR(t, "let s = \"x\"\nprint(s.upper(1))\n")); err == nil {
+		t.Fatal("wrong method arity should be rejected")
+	}
+}

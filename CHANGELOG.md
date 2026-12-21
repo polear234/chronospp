@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 5 轮：字符串/数组内置方法
+
+- typed IR：新增 `MethodCall`（对象、方法名、参数列表、行号、结果类型）；`ir.Lower` 支持方法调用，
+  按 `cMethods` 表在编译期校验未知方法与参数个数，运行期分派并检查接收者类型
+- C 后端：
+  - 表达式生成有序临时变量，按“接收者 → 参数”顺序求值后调用 `rt_method`
+  - C 运行时新增字符串方法：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`，
+    长度/索引/切片/反转/拆分/替换按 UTF-8 rune 对齐解释器；`trim` 按 Unicode White_Space 对齐 strings.TrimSpace
+  - C 运行时新增数组方法：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`，
+    对齐解释器的原地修改/返回新数组/返回移除值/越界收敛语义
+  - 已知限制：`upper`/`lower` 当前仅映射 ASCII 大小写；数组高阶方法 `map/filter/forEach/reduce/find`
+    依赖闭包，仍编译期拒绝；`sort(arr, fn)` 同样不支持
+- 新增 `examples/cbe/methods.chpp`、`TestCBackendMethodsExample`；`ir/ir_test.go` 增加
+  `TestLowerMethodCall` 与 `TestLowerMethodCallRejectsUnknownAndArity`
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新；限制与测试样例说明补齐
+
 ## 未发布 —— 自研后端第 4 轮：复合赋值与循环 else
 
 - typed IR：新增 `CompoundAssign`/`IndexCompoundAssign`；`WhileStmt`/`ForRangeStmt`/`ForEachStmt` 增加 `Else []Stmt`；

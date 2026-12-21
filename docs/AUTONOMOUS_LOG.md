@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-22（第五十一轮）自研后端第 5 轮：字符串/数组内置方法
+
+**做了什么**
+
+- `ir/`：新增 `MethodCall` 表达式；`Lower` 支持字符串/数组内置方法调用（接收者与参数有序求值），
+  未知方法与参数个数在编译期报错并带行号；
+- `cbackend/`：C 代码生成 `rt_method(obj, name, argc, argv)`（先求值接收者再求值参数）；
+  C 运行时新增字符串方法 `length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`
+  与数组方法 `length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`，
+  逐项对照解释器的返回值、原地修改与边界语义实现；
+- 示例/测试：新增 `examples/cbe/methods.chpp`、`TestCBackendMethodsExample`、`TestLowerMethodCall`、
+  `TestLowerMethodCallRejectsUnknownAndArity`；边界探针（空串、负切片、重复分隔符、越界 insert/removeAt、
+  空数组 pop/shift、Unicode 长度/切片/反转）解释器与 C 后端输出一致；
+- 文档：`docs/BACKEND.md` 更新到第 5 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- `upper`/`lower` 目前只映射 ASCII 大小写（解释器使用 Go strings.ToUpper/ToLower）；
+  `trim` 已按 Unicode White_Space 对齐；
+- 数组高阶方法 `map/filter/forEach/reduce/find` 与 `sort(arr, fn)` 依赖闭包，仍编译期拒绝。
+
+**下轮建议**
+
+- 字典类型（哈希字面量、下标读写、`keys/values/has/remove/get`、`for k in dict`），然后继续闭包与函数值。
+
+---
+
 ## 2026-12-21（第五十轮）自研后端第 4 轮：复合赋值与循环 else
 
 **做了什么**

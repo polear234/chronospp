@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（首版）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 5 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 Windows 版 chpp 内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/），
 无需另行安装 C 编译器；Linux/macOS 使用 PATH 中的 tcc 或 gcc/clang。都不需要 Go 工具链。
@@ -26,12 +26,15 @@ Windows 版 chpp 内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchai
   chpp cbe <file.chpp> --cc <编译器路径>     # 指定 C 编译器（tcc/gcc/clang，也可用 CHPP_CC）
   chpp cbe --help
 
-首版支持：整数/浮点/字符串/布尔/nil、let/const、算术/比较/逻辑运算、
+当前支持：整数/浮点/字符串/布尔/nil、let/const、算术/比较/逻辑运算、
 if/else、while、for x in range(...)/数组/字符串、break/continue、顶层函数与递归、return、
 while/for ... else、复合赋值 += -= *= /=（变量/数组下标）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
+字符串/数组内置方法（length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join，
+数组 push/pop/shift/unshift/insert/removeAt/clear 等）、
 print/println/str/string/int/float/bool/type/len/abs/min/max。
-首版暂不支持：字典/切片赋值/类/接口/闭包/模块 import/异常/时间旅行/并发/类型标注等；
+暂不支持：字典/切片赋值/类/接口/闭包/数组高阶方法（map/filter/reduce）/模块 import/异常/时间旅行/并发/类型标注等；
+限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune。
 不支持的构造会在编译期报错并带行号，不会静默降级。
 `
 

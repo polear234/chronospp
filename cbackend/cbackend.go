@@ -382,11 +382,39 @@ func (g *cgen) expr(e ir.Expr) string {
 		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_index_get(%s, %s); RtValue %s = %s(%s, %s); rt_index_set(%s, %s, %s); })",
 			tRhs, g.expr(x.Value), tObj, g.expr(x.Left), tIdx, g.expr(x.Index),
 			tOld, tObj, tIdx, tNew, fn, tOld, tRhs, tObj, tIdx, tNew)
+	case *ir.MethodCall:
+		return g.methodExpr(x)
 	case *ir.Call:
 		return g.callExpr(x)
 	default:
 		return "rt_nil()"
 	}
+}
+
+func (g *cgen) methodExpr(x *ir.MethodCall) string {
+	obj := g.expr(x.Obj)
+	args := make([]string, 0, len(x.Args))
+	for _, a := range x.Args {
+		args = append(args, g.expr(a))
+	}
+	tObj := g.newTmp("mobj")
+	var b strings.Builder
+	b.WriteString("({ ")
+	fmt.Fprintf(&b, "RtValue %s = %s; ", tObj, obj)
+	tmps := make([]string, len(args))
+	for i, a := range args {
+		t := g.newTmp("marg")
+		tmps[i] = t
+		fmt.Fprintf(&b, "RtValue %s = %s; ", t, a)
+	}
+	if len(args) == 0 {
+		fmt.Fprintf(&b, "rt_method(%s, %s, 0, NULL); })", tObj, cQuoteBytes(x.Method))
+		return b.String()
+	}
+	arr := g.newTmp("margv")
+	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; rt_method(%s, %s, %d, %s); })",
+		arr, len(args), strings.Join(tmps, ", "), tObj, cQuoteBytes(x.Method), len(args), arr)
+	return b.String()
 }
 
 func arithFunc(op string) string {

@@ -61,6 +61,10 @@ func TestCBackendControlAssignExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "control_assign.chpp"))
 }
 
+func TestCBackendMethodsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "methods.chpp"))
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")

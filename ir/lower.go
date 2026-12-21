@@ -628,7 +628,29 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Index{Left: base, Index: idx, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.MethodCallExpression:
-		return nil, lowerErr(line, "C 后端首版暂不支持方法调用")
+		obj, err := l.lowerExpr(x.Object)
+		if err != nil {
+			return nil, err
+		}
+		args := make([]Expr, 0, len(x.Arguments))
+		for _, a := range x.Arguments {
+			v, err := l.lowerExpr(a)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, v)
+		}
+		sig, ok := cMethods[x.Method]
+		if !ok {
+			return nil, lowerErr(line, "C 后端暂不支持方法: %s", x.Method)
+		}
+		if len(args) < sig[0] || (sig[1] >= 0 && len(args) > sig[1]) {
+			if sig[1] < 0 {
+				return nil, lowerErr(line, "方法 %s 至少需要 %d 个参数", x.Method, sig[0])
+			}
+			return nil, lowerErr(line, "方法 %s 需要 %d-%d 个参数", x.Method, sig[0], sig[1])
+		}
+		return &MethodCall{Obj: obj, Method: x.Method, Args: args, LineNo: line, Typ: methodResultType(x.Method)}, nil
 	case *ast.PropertyExpression:
 		return nil, lowerErr(line, "C 后端首版暂不支持属性访问")
 	case *ast.ClassLiteral:
@@ -642,6 +664,44 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	default:
 		return nil, lowerErr(line, "C 后端首版暂不支持该表达式: %T", e)
 	}
+}
+
+// cMethods maps supported built-in method names to min/max argument counts
+// (max == -1 means variadic). Runtime dispatch validates the receiver type.
+var cMethods = map[string][2]int{
+	"length":   {0, 0},
+	"upper":    {0, 0},
+	"lower":    {0, 0},
+	"trim":     {0, 0},
+	"contains": {1, 1},
+	"indexOf":  {1, 2},
+	"split":    {0, 1},
+	"replace":  {2, 2},
+	"slice":    {0, 2},
+	"concat":   {0, -1},
+	"reverse":  {0, 0},
+	"join":     {0, 1},
+	"push":     {0, -1},
+	"pop":      {0, 0},
+	"shift":    {0, 0},
+	"unshift":  {0, -1},
+	"insert":   {2, 2},
+	"removeAt": {1, 1},
+	"clear":    {0, 0},
+}
+
+func methodResultType(name string) Type {
+	switch name {
+	case "length", "indexOf":
+		return TypeInt
+	case "contains":
+		return TypeBool
+	case "upper", "lower", "trim", "join", "replace":
+		return TypeString
+	case "split":
+		return TypeArray
+	}
+	return TypeDyn
 }
 
 func binaryType(op string, l, r Type) Type {
