@@ -98,6 +98,7 @@ var translations = map[string]map[string]string{
 		"usage.buildp":  "编译到指定路径（文件或目录）",
 		"usage.buildo":  "编译并指定输出名",
 		"usage.aot":     "AOT 转译为 Go 并编译成原生程序（子集，实验性）",
+		"usage.cbe":     "实验性自研 C 后端：typed IR → C → 原生程序（Windows 内置 TinyCC；不需要 Go 工具链）",
 		"usage.serve":   "把目录作为静态网站提供 HTTP 服务",
 		"usage.upgrade": "升级到最新版本",
 
@@ -187,6 +188,7 @@ var translations = map[string]map[string]string{
 		"usage.buildp":  "Compile to a given path (file or dir)",
 		"usage.buildo":  "Compile with a custom output name",
 		"usage.aot":     "AOT-transpile to Go and build a native binary (subset, experimental)",
+		"usage.cbe":     "Experimental self-developed C backend: typed IR -> C -> native (bundled TinyCC on Windows; no Go toolchain)",
 		"usage.serve":   "Serve a directory over HTTP",
 		"usage.upgrade": "Update to the latest release",
 

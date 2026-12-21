@@ -17,6 +17,7 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 | 命令行工具、Studio 编辑器、调试器 | [TOOLING.md](TOOLING.md) |
 | 架构是怎么设计的 | [ENGINEERING.md](ENGINEERING.md) |
 | 开发环境怎么搭 | [DEVTOOLS.md](DEVTOOLS.md) |
+| 自研 C 后端（`chpp cbe`）进展到哪了 | [BACKEND.md](BACKEND.md) |
 
 ---
 
@@ -58,6 +59,10 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 ### [DEVTOOLS.md](DEVTOOLS.md) — 开发环境
 
 从源码构建、跑测试、参与开发。
+
+### [BACKEND.md](BACKEND.md) — 自研 C 后端
+
+实验性 `chpp cbe`（typed IR → C → 原生程序）的支持子集、已知限制、验证命令与路线图。
 
 ---
 

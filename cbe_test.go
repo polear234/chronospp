@@ -1,0 +1,144 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"chronospp/cbackend"
+	"chronospp/interpreter"
+)
+
+func cbeCompareScript(t *testing.T, srcPath string) {
+	t.Helper()
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	if _, err := cbackend.FindCompiler(""); err != nil {
+		t.Skipf("找不到 C 编译器，跳过 C 后端端到端测试: %v", err)
+	}
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	dir := t.TempDir()
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	outPath := filepath.Join(dir, "cbe_out"+suffix)
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdCBE failed code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	out, err := exec.Command(outPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run C backend binary: %v\n%s", err, out)
+	}
+	if string(out) != interpOut.String() {
+		t.Errorf("C backend output differs from interpreter:\n--- interp ---\n%s\n--- cbe ---\n%s", interpOut.String(), string(out))
+	}
+}
+
+func TestCBackendBasicExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "basic.chpp"))
+}
+
+func TestCBackendEmitCOnly(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "t.chpp")
+	if err := os.WriteFile(srcPath, []byte("fn f(a) { return a + 1 }\nprint(f(2))\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cPath := filepath.Join(dir, "t.c")
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "--emit-c-only", cPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdCBE emit-c-only failed code=%d stderr=%s", code, stderr.String())
+	}
+	data, err := os.ReadFile(cPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"rt_add", "cbfn_", "int main(void)"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("generated C should contain %q", want)
+		}
+	}
+}
+
+func TestCBackendRejectsUnsupported(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "bad.chpp")
+	if err := os.WriteFile(srcPath, []byte("let ok = 1\nlet a = [1, 2]\nprint(a)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(dir, "bad_out")
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code == 0 {
+		t.Fatal("unsupported script should fail")
+	}
+	if !strings.Contains(stderr.String(), "C 后端") || !strings.Contains(stderr.String(), "line 2") {
+		t.Errorf("stderr should mention C backend and line 2, got: %s", stderr.String())
+	}
+	if _, err := os.Stat(outPath); err == nil {
+		t.Fatal("output should not be produced on lowering failure")
+	}
+}
+
+func TestCBackendRuntimeErrorExit(t *testing.T) {
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	if _, err := cbackend.FindCompiler(""); err != nil {
+		t.Skipf("find C compiler: %v", err)
+	}
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "err.chpp")
+	if err := os.WriteFile(srcPath, []byte("print(\"a\")\nprint(1 / 0)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err == nil {
+		t.Fatal("interpreter should error on division by zero")
+	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	outPath := filepath.Join(dir, "err"+suffix)
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("compile failed: %s", stderr.String())
+	}
+	out, runErr := exec.Command(outPath).CombinedOutput()
+	if runErr == nil {
+		t.Fatal("C backend binary should exit non-zero")
+	}
+	if !strings.Contains(string(out), "ERROR: division by zero") || !strings.Contains(string(out), "line 2") {
+		t.Errorf("runtime error output missing expected text: %q", string(out))
+	}
+}
+
+// TestCBackendCompilerSelection 验证 Windows 构建默认使用内置 TinyCC（解压到受管缓存），
+// 而不是依赖用户另行安装 GCC/Clang；非 Windows 平台至少能找到一个 C 编译器（或跳过）。
+func TestCBackendCompilerSelection(t *testing.T) {
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	cc, err := cbackend.FindCompiler("")
+	if err != nil {
+		t.Skipf("找不到 C 编译器: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.Contains(strings.ToLower(filepath.Base(cc)), "tcc") {
+			t.Fatalf("Windows should use bundled TinyCC by default, got %s", cc)
+		}
+		if st, err := os.Stat(cc); err != nil || st.IsDir() {
+			t.Fatalf("bundled TinyCC was not extracted correctly: %s (%v)", cc, err)
+		}
+	}
+}

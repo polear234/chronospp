@@ -1,0 +1,262 @@
+// Package ir defines a small backend-agnostic typed intermediate representation
+// for Chronospp. The C backend and future native backends consume this IR; the
+// existing Go AOT generator remains the semantic oracle during bring-up.
+package ir
+
+import "fmt"
+
+// Type is a conservative static type annotation for an IR expression or variable.
+// TypeDyn means the value is dynamically typed at runtime (the interpreter's
+// normal model); literal expressions and operations with predictable results
+// carry more specific annotations so future backends can emit fast paths.
+type Type int
+
+const (
+	TypeDyn Type = iota
+	TypeNil
+	TypeBool
+	TypeInt
+	TypeFloat
+	TypeString
+)
+
+func (t Type) String() string {
+	switch t {
+	case TypeNil:
+		return "NIL"
+	case TypeBool:
+		return "BOOLEAN"
+	case TypeInt:
+		return "INTEGER"
+	case TypeFloat:
+		return "FLOAT"
+	case TypeString:
+		return "STRING"
+	default:
+		return "DYN"
+	}
+}
+
+func (t Type) IsNumeric() bool { return t == TypeInt || t == TypeFloat }
+
+// Var is a resolved variable slot. IDs are unique across the program; backends
+// map IDs to native names, so user-visible names never collide with C keywords.
+type Var struct {
+	ID     int
+	Name   string
+	Const  bool
+	Global bool
+	Owner  string // enclosing function name; "" for top-level/main
+	Typ    Type
+}
+
+// Program is a lowered Chronospp program.
+type Program struct {
+	Stmts []Stmt
+	Funcs []*Function
+	Vars  []*Var
+}
+
+// Function is a top-level function definition (function values/closures are not
+// represented yet; they will extend the IR in later milestones).
+type Function struct {
+	Name   string
+	Params []*Var
+	Body   []Stmt
+	Line   int
+}
+
+type Stmt interface {
+	stmtNode()
+	Line() int
+}
+
+type Expr interface {
+	exprNode()
+	Line() int
+	ExprType() Type
+}
+
+// Statements.
+
+type LetStmt struct {
+	Var    *Var
+	Value  Expr
+	LineNo int
+}
+
+func (*LetStmt) stmtNode()   {}
+func (s *LetStmt) Line() int { return s.LineNo }
+
+type ExprStmt struct {
+	X      Expr
+	LineNo int
+}
+
+func (*ExprStmt) stmtNode()   {}
+func (s *ExprStmt) Line() int { return s.LineNo }
+
+type IfStmt struct {
+	Cond   Expr
+	Then   []Stmt
+	Else   []Stmt
+	LineNo int
+}
+
+func (*IfStmt) stmtNode()   {}
+func (s *IfStmt) Line() int { return s.LineNo }
+
+type WhileStmt struct {
+	Cond   Expr
+	Body   []Stmt
+	LineNo int
+}
+
+func (*WhileStmt) stmtNode()   {}
+func (s *WhileStmt) Line() int { return s.LineNo }
+
+// ForRangeStmt is `for Var in range(Start, End, Step)` (End exclusive; default
+// start 0, step 1; nil Start/Step mean the defaults).
+type ForRangeStmt struct {
+	Var    *Var
+	Start  Expr
+	End    Expr
+	Step   Expr
+	Body   []Stmt
+	LineNo int
+}
+
+func (*ForRangeStmt) stmtNode()   {}
+func (s *ForRangeStmt) Line() int { return s.LineNo }
+
+type ReturnStmt struct {
+	Value  Expr
+	LineNo int
+}
+
+func (*ReturnStmt) stmtNode()   {}
+func (s *ReturnStmt) Line() int { return s.LineNo }
+
+type BreakStmt struct{ LineNo int }
+
+func (*BreakStmt) stmtNode()   {}
+func (s *BreakStmt) Line() int { return s.LineNo }
+
+type ContinueStmt struct{ LineNo int }
+
+func (*ContinueStmt) stmtNode()   {}
+func (s *ContinueStmt) Line() int { return s.LineNo }
+
+// Expressions.
+
+type IntLit struct {
+	Value  int64
+	LineNo int
+}
+
+func (*IntLit) exprNode()      {}
+func (e *IntLit) Line() int    { return e.LineNo }
+func (*IntLit) ExprType() Type { return TypeInt }
+
+type FloatLit struct {
+	Value  float64
+	LineNo int
+}
+
+func (*FloatLit) exprNode()      {}
+func (e *FloatLit) Line() int    { return e.LineNo }
+func (*FloatLit) ExprType() Type { return TypeFloat }
+
+type StringLit struct {
+	Value  string
+	LineNo int
+}
+
+func (*StringLit) exprNode()      {}
+func (e *StringLit) Line() int    { return e.LineNo }
+func (*StringLit) ExprType() Type { return TypeString }
+
+type BoolLit struct {
+	Value  bool
+	LineNo int
+}
+
+func (*BoolLit) exprNode()      {}
+func (e *BoolLit) Line() int    { return e.LineNo }
+func (*BoolLit) ExprType() Type { return TypeBool }
+
+type NilLit struct {
+	LineNo int
+}
+
+func (*NilLit) exprNode()      {}
+func (e *NilLit) Line() int    { return e.LineNo }
+func (*NilLit) ExprType() Type { return TypeNil }
+
+type Ident struct {
+	Var    *Var
+	LineNo int
+	Typ    Type
+}
+
+func (*Ident) exprNode()        {}
+func (e *Ident) Line() int      { return e.LineNo }
+func (e *Ident) ExprType() Type { return e.Typ }
+
+type Unary struct {
+	Op     string
+	X      Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*Unary) exprNode()        {}
+func (e *Unary) Line() int      { return e.LineNo }
+func (e *Unary) ExprType() Type { return e.Typ }
+
+type Binary struct {
+	Op     string
+	L, R   Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*Binary) exprNode()        {}
+func (e *Binary) Line() int      { return e.LineNo }
+func (e *Binary) ExprType() Type { return e.Typ }
+
+type Call struct {
+	Name   string
+	Fn     *Function // nil for a builtin
+	Args   []Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*Call) exprNode()        {}
+func (e *Call) Line() int      { return e.LineNo }
+func (e *Call) ExprType() Type { return e.Typ }
+
+type Assign struct {
+	Var    *Var
+	Value  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*Assign) exprNode()        {}
+func (e *Assign) Line() int      { return e.LineNo }
+func (e *Assign) ExprType() Type { return e.Typ }
+
+// LowerError carries an IR/backend line number without importing parser details.
+type LowerError struct {
+	Line int
+	Msg  string
+}
+
+func (e *LowerError) Error() string {
+	if e.Line > 0 {
+		return fmt.Sprintf("%s (line %d)", e.Msg, e.Line)
+	}
+	return e.Msg
+}

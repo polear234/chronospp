@@ -1,0 +1,164 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"chronospp/cbackend"
+	"chronospp/ir"
+	"chronospp/lexer"
+	"chronospp/parser"
+)
+
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（首版）
+把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
+Windows 版 chpp 内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/），
+无需另行安装 C 编译器；Linux/macOS 使用 PATH 中的 tcc 或 gcc/clang。都不需要 Go 工具链。
+
+用法：
+  chpp cbe <file.chpp> [-o <输出文件>]
+  chpp cbe <file.chpp> --emit-c <文件>     # 同时保留生成的 C 源码
+  chpp cbe <file.chpp> --emit-c-only <文件> # 只生成 C 源码，不调用 C 编译器
+  chpp cbe <file.chpp> --cc <编译器路径>     # 指定 C 编译器（tcc/gcc/clang，也可用 CHPP_CC）
+  chpp cbe --help
+
+首版支持：整数/浮点/字符串/布尔/nil、let/const、算术/比较/逻辑运算、
+if/else、while、for x in range(...)、break/continue、顶层函数与递归、return、
+print/println/str/string/int/float/bool/type/len/abs/min/max。
+首版暂不支持：数组/字典/类/接口/闭包/模块 import/异常/时间旅行/并发/类型标注等；
+不支持的构造会在编译期报错并带行号，不会静默降级。
+`
+
+func cmdCBE(args []string, stdout, stderr io.Writer) int {
+	var srcPath, outPath, emitCPath, ccFlag string
+	emitOnly := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-o" || a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: -o 需要跟输出文件名")
+				return 2
+			}
+			i++
+			outPath = args[i]
+		case strings.HasPrefix(a, "-o="):
+			outPath = strings.TrimPrefix(a, "-o=")
+		case strings.HasPrefix(a, "--output="):
+			outPath = strings.TrimPrefix(a, "--output=")
+		case a == "--emit-c":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --emit-c 需要跟文件路径")
+				return 2
+			}
+			i++
+			emitCPath = args[i]
+		case strings.HasPrefix(a, "--emit-c="):
+			emitCPath = strings.TrimPrefix(a, "--emit-c=")
+		case a == "--emit-c-only":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --emit-c-only 需要跟文件路径")
+				return 2
+			}
+			i++
+			emitCPath = args[i]
+			emitOnly = true
+		case strings.HasPrefix(a, "--emit-c-only="):
+			emitCPath = strings.TrimPrefix(a, "--emit-c-only=")
+			emitOnly = true
+		case a == "--cc":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --cc 需要跟 C 编译器路径")
+				return 2
+			}
+			i++
+			ccFlag = args[i]
+		case strings.HasPrefix(a, "--cc="):
+			ccFlag = strings.TrimPrefix(a, "--cc=")
+		case a == "-h" || a == "--help":
+			fmt.Fprint(stdout, cbeUsage)
+			return 0
+		case strings.HasPrefix(a, "-"):
+			fmt.Fprintf(stderr, "error: 未知选项 %s\n", a)
+			return 2
+		default:
+			if srcPath != "" {
+				fmt.Fprintln(stderr, "error: 一次只能编译一个文件")
+				return 2
+			}
+			srcPath = a
+		}
+	}
+	if srcPath == "" {
+		fmt.Fprintln(stderr, "error: 缺少输入文件（用法: chpp cbe <file.chpp> [-o 输出] [--emit-c 输出.c]）")
+		return 2
+	}
+
+	src, err := os.ReadFile(srcPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: 读取 %s 失败: %v\n", srcPath, err)
+		return 1
+	}
+	l := lexer.New(string(src))
+	p := parser.New(l)
+	prog := p.ParseProgram()
+	if errs := p.Errors(); len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintf(stderr, "语法错误: %s\n", e)
+		}
+		fmt.Fprintf(stderr, "error: %s 存在 %d 处语法错误，已中止\n", srcPath, len(errs))
+		return 1
+	}
+	irProg, err := ir.Lower(prog)
+	if err != nil {
+		fmt.Fprintf(stderr, "C 后端编译失败: %v\n", err)
+		return 1
+	}
+	cSrc, err := cbackend.Generate(irProg)
+	if err != nil {
+		fmt.Fprintf(stderr, "C 后端生成失败: %v\n", err)
+		return 1
+	}
+	if emitCPath != "" {
+		if err := os.WriteFile(emitCPath, []byte(cSrc), 0o644); err != nil {
+			fmt.Fprintf(stderr, "error: 写出 C 源码失败: %v\n", err)
+			return 1
+		}
+	}
+	if emitOnly {
+		fmt.Fprintf(stdout, "✓ C 后端源码已生成: %s\n", emitCPath)
+		return 0
+	}
+
+	if outPath == "" {
+		base := filepath.Base(srcPath)
+		base = strings.TrimSuffix(base, filepath.Ext(base))
+		if base == "" {
+			base = "a.out"
+		}
+		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
+			base += ".exe"
+		}
+		outPath = base
+	}
+	cc, err := cbackend.FindCompiler(ccFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	if err := cbackend.Compile(cSrc, outPath, cc); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	var size int64
+	if st, err := os.Stat(outPath); err == nil {
+		size = st.Size()
+	}
+	fmt.Fprintf(stdout, "✓ C 后端编译完成: %s (%d 字节)\n", outPath, size)
+	fmt.Fprintln(stdout, "  产物是原生可执行文件，运行时不需要 chpp 解释器或 Go 工具链。")
+	return 0
+}

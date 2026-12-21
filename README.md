@@ -205,6 +205,7 @@ chpp run hello.chpp
 | 🔧 **C++ 风格** | **指针** `&x`/`*p` · 强类型函数 `int add(int a, int b)` · 数据流 `prints << x << endl` |
 | ⚡ **并发** | `start(fn1, fn2)` 真并行执行，实测快 3 倍 |
 | 🚀 **AOT 编译** | `chpp aot` 转译成 Go 并编译为原生可执行文件（不依赖解释器运行时；语言特性与解释器基本对齐） |
+| 🧪 **自研 C 后端（实验）** | `chpp cbe` 通过 typed IR 生成 C；Windows 内置 TinyCC，无需安装 C 编译器（不依赖 Go 工具链；首版支持核心子集，见 [docs/BACKEND.md](docs/BACKEND.md)） |
 | ⛓️ **语法糖** | 管道 `\|>` · 方法链 · 类型标注 · 复合赋值 `+= -= *= /=` |
 | 🎯 **控制流** | `if`/`elif`/`else` · `while` · `for-in` · `break`/`continue` · 循环 `else` |
 | 🧩 **模式匹配** | `match` / `case` / `default` |
@@ -232,6 +233,7 @@ chpp aot app.chpp --emit-go out.go # 同时保留生成的 Go 源码
 - 运行时错误文案、错误行号与调用栈和解释器一致（可被 `try/catch` 捕获）
 - 已知限制（本地模块二次 import 状态独立、`start()` 任务内其它阻塞内建让出 GIL、错误值作为二元算术操作数等非常规路径）和完整对齐清单见 [docs/AOT.md](docs/AOT.md)、[docs/AOT_PARITY.md](docs/AOT_PARITY.md)
 - `chpp build` 仍是「解释器 + 内嵌脚本」打包（默认加密）；需要原生执行时用 `chpp aot`
+- **自研 C 后端（实验）**：`chpp cbe app.chpp` 走独立的 typed IR → C 运行时路线，不需要 Go 工具链；Windows 版 chpp 内置 TinyCC（首次使用自动解压），Linux/macOS 使用系统 tcc/gcc/clang；首版支持子集与限制见 [docs/BACKEND.md](docs/BACKEND.md)
 
 ---
 
@@ -924,6 +926,8 @@ chpp build app.chpp -o out # 指定输出名
 chpp aot app.chpp          # 转译成 Go 并编译为原生可执行文件（无需预装 Go，首次自动下载/缓存工具链）
 chpp aot app.chpp -o app.exe        # 指定输出文件
 chpp aot app.chpp --emit-go out.go  # 保留生成的 Go 源码
+chpp cbe app.chpp          # 实验性自研 C 后端：typed IR → C（Windows 内置 TinyCC；不需要 Go）
+chpp cbe app.chpp --emit-c out.c     # 保留生成的 C 源码
 chpp unpack app K7QM-...   # 用还原密钥取回 .chpp 源码
 chpp serve [dir] -p 8080   # 起一个 HTTP 静态服务
 chpp upgrade [--check]     # 升级到最新版

@@ -1,0 +1,27 @@
+// C 后端首版示例：控制流/函数/递归/字符串/数值/内置函数。
+let x = 10
+let y = 3
+print("add", x + y, x - y, x * y, x / y, x % y)
+let f = 7.5 / 2.0
+print("float", f, 1 + 2.5, int(f), float(3), 1 == 1.0, "a" + 1)
+let s = "hi"
+print("str", s + "!", s * 3, len("你好"), type(s), str(12), bool(0), !0, !false)
+if x > 5 { print("big") } else { print("small") }
+
+let sum = 0
+for i in range(1, 6) { sum = sum + i }
+print("sum", sum)
+
+let n = 0
+while n < 3 {
+    n = n + 1
+    print("n", n)
+}
+
+fn add(a, b) { return a + b }
+fn fact(n) {
+    if n <= 1 { return 1 }
+    return n * fact(n - 1)
+}
+fn implicit() { 42 }
+print("fn", add(2, 3), fact(6), implicit())

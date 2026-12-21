@@ -1,0 +1,678 @@
+package ir
+
+import (
+	"fmt"
+
+	"chronospp/ast"
+)
+
+// Lower converts the parser AST into the typed IR subset supported by the
+// experimental C backend. Constructs outside the initial subset are rejected
+// with a line-numbered error instead of being silently miscompiled.
+func Lower(p *ast.Program) (*Program, error) {
+	if p == nil {
+		return nil, &LowerError{Msg: "C 后端首版暂不支持空程序"}
+	}
+	l := &lowerer{
+		prog:         &Program{},
+		funcs:        map[string]*Function{},
+		fnAST:        map[*Function]*ast.BlockStatement{},
+		definedFuncs: map[string]bool{},
+	}
+	l.global = newScope(nil)
+
+	// Collect top-level functions first so calls resolve and C can forward-declare them.
+	for _, st := range p.Statements {
+		es, ok := st.(*ast.ExpressionStatement)
+		if !ok {
+			continue
+		}
+		fl, ok := es.Expression.(*ast.FunctionLiteral)
+		if !ok || fl.Name == "" {
+			continue
+		}
+		if err := l.collectFunc(fl); err != nil {
+			return nil, err
+		}
+	}
+
+	// Top-level statements run in order. Function declarations only make the
+	// function callable from this point on (definition-order check below).
+	l.scope = l.global
+	l.inTop = true
+	for _, st := range p.Statements {
+		if es, ok := st.(*ast.ExpressionStatement); ok {
+			if fl, ok := es.Expression.(*ast.FunctionLiteral); ok && fl.Name != "" {
+				l.definedFuncs[fl.Name] = true
+				continue
+			}
+		}
+		stmt, err := l.lowerStmt(st)
+		if err != nil {
+			return nil, err
+		}
+		if stmt != nil {
+			l.prog.Stmts = append(l.prog.Stmts, stmt)
+		}
+	}
+	l.inTop = false
+
+	// Function bodies are lowered after all top-level globals exist, so a
+	// function can refer to any top-level variable (resolved at call time in the
+	// interpreter; the first C backend milestone only supports already-declared
+	// variables at lowering time).
+	for _, fn := range l.fnOrder {
+		l.curFn = fn
+		l.loopDepth = 0
+		l.scope = newScope(l.global)
+		for _, pv := range fn.Params {
+			l.scope.vars[pv.Name] = pv
+		}
+		body := l.fnAST[fn]
+		if body == nil {
+			continue
+		}
+		for _, st := range body.Statements {
+			stmt, err := l.lowerStmt(st)
+			if err != nil {
+				return nil, err
+			}
+			if stmt != nil {
+				fn.Body = append(fn.Body, stmt)
+			}
+		}
+	}
+	l.curFn = nil
+	l.scope = l.global
+	return l.prog, nil
+}
+
+type scope struct {
+	parent *scope
+	vars   map[string]*Var
+}
+
+func newScope(parent *scope) *scope {
+	return &scope{parent: parent, vars: map[string]*Var{}}
+}
+
+func (s *scope) lookup(name string) *Var {
+	for sc := s; sc != nil; sc = sc.parent {
+		if v, ok := sc.vars[name]; ok {
+			return v
+		}
+	}
+	return nil
+}
+
+type lowerer struct {
+	prog         *Program
+	funcs        map[string]*Function
+	fnAST        map[*Function]*ast.BlockStatement
+	fnOrder      []*Function
+	definedFuncs map[string]bool
+	scope        *scope
+	global       *scope
+	curFn        *Function
+	inTop        bool
+	loopDepth    int
+}
+
+type builtinSig struct {
+	min, max int // max == -1 means variadic
+	ret      Type
+}
+
+var cBuiltins = map[string]builtinSig{
+	"print":   {0, -1, TypeNil},
+	"println": {0, -1, TypeNil},
+	"str":     {1, 1, TypeString},
+	"string":  {1, 1, TypeString},
+	"int":     {1, 1, TypeInt},
+	"float":   {1, 1, TypeFloat},
+	"bool":    {1, 1, TypeBool},
+	"type":    {1, 1, TypeString},
+	"len":     {1, 1, TypeInt},
+	"abs":     {1, 1, TypeDyn},
+	"min":     {1, -1, TypeDyn},
+	"max":     {1, -1, TypeDyn},
+}
+
+func (l *lowerer) newVar(name string, isConst, global bool, owner string, typ Type) *Var {
+	v := &Var{ID: len(l.prog.Vars), Name: name, Const: isConst, Global: global, Owner: owner, Typ: typ}
+	l.prog.Vars = append(l.prog.Vars, v)
+	return v
+}
+
+func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
+	line := lineOfExpr(fl)
+	if _, dup := l.funcs[fl.Name]; dup {
+		return lowerErr(line, "C 后端首版暂不支持函数重载/重定义: %s", fl.Name)
+	}
+	if fl.ReturnType != "" {
+		return lowerErr(line, "C 后端首版暂不支持函数返回类型标注: %s", fl.Name)
+	}
+	if len(fl.TypeParams) > 0 {
+		return lowerErr(line, "C 后端首版暂不支持泛型函数: %s", fl.Name)
+	}
+	if fl.Alternative != nil {
+		return lowerErr(line, "C 后端首版暂不支持函数 else 分支: %s", fl.Name)
+	}
+	fn := &Function{Name: fl.Name, Line: line}
+	seen := map[string]bool{}
+	for _, p := range fl.Parameters {
+		if p == nil || p.Value == "" {
+			return lowerErr(line, "C 后端首版暂不支持空参数名")
+		}
+		if p.TypeHint != "" {
+			return lowerErr(lineOfExpr(p), "C 后端首版暂不支持参数类型标注: %s", p.Value)
+		}
+		if seen[p.Value] {
+			return lowerErr(lineOfExpr(p), "C 后端首版暂不支持同名参数: %s", p.Value)
+		}
+		seen[p.Value] = true
+		pv := l.newVar(p.Value, false, false, fl.Name, TypeDyn)
+		fn.Params = append(fn.Params, pv)
+	}
+	l.funcs[fl.Name] = fn
+	l.fnAST[fn] = fl.Body
+	l.fnOrder = append(l.fnOrder, fn)
+	l.prog.Funcs = append(l.prog.Funcs, fn)
+	return nil
+}
+
+func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
+	line := lineOfStmt(st)
+	switch s := st.(type) {
+	case *ast.ExpressionStatement:
+		if s.Expression == nil {
+			return nil, nil
+		}
+		switch e := s.Expression.(type) {
+		case *ast.FunctionLiteral:
+			if e.Name != "" {
+				return nil, lowerErr(line, "C 后端首版仅支持顶层函数声明，不支持嵌套命名函数: %s", e.Name)
+			}
+			return nil, lowerErr(line, "C 后端首版暂不支持匿名函数")
+		case *ast.IfExpression:
+			return l.lowerIf(e)
+		case *ast.WhileExpression:
+			return l.lowerWhile(e)
+		case *ast.ForExpression:
+			return l.lowerFor(e)
+		default:
+			x, err := l.lowerExpr(s.Expression)
+			if err != nil {
+				return nil, err
+			}
+			return &ExprStmt{X: x, LineNo: line}, nil
+		}
+	case *ast.LetStatement:
+		return l.lowerLet(s.Name, s.Value, false, line, s.IsTraveller, s.VarType)
+	case *ast.ConstStatement:
+		return l.lowerLet(s.Name, s.Value, true, line, false, "")
+	case *ast.ReturnStatement:
+		if l.curFn == nil {
+			return nil, lowerErr(line, "C 后端首版不支持顶层 return")
+		}
+		var val Expr
+		var err error
+		if s.ReturnValue == nil {
+			val = &NilLit{LineNo: line}
+		} else {
+			val, err = l.lowerExpr(s.ReturnValue)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return &ReturnStmt{Value: val, LineNo: line}, nil
+	case *ast.BreakStatement:
+		if l.loopDepth == 0 {
+			return nil, lowerErr(line, "C 后端首版不支持循环外的 break")
+		}
+		return &BreakStmt{LineNo: line}, nil
+	case *ast.ContinueStatement:
+		if l.loopDepth == 0 {
+			return nil, lowerErr(line, "C 后端首版不支持循环外的 continue")
+		}
+		return &ContinueStmt{LineNo: line}, nil
+	case *ast.BlockStatement:
+		return nil, lowerErr(line, "C 后端首版暂不支持独立块语句")
+	default:
+		return nil, lowerErr(line, "C 后端首版暂不支持该语句: %T", st)
+	}
+}
+
+func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst bool, line int, trav bool, varType string) (Stmt, error) {
+	if name == nil || name.Value == "" {
+		return nil, lowerErr(line, "C 后端首版暂不支持未命名声明")
+	}
+	if trav {
+		return nil, lowerErr(line, "C 后端首版暂不支持 traveller 变量: %s", name.Value)
+	}
+	if varType != "" {
+		return nil, lowerErr(line, "C 后端首版暂不支持类型标注: %s %s", varType, name.Value)
+	}
+	if value == nil {
+		return nil, lowerErr(line, "C 后端首版暂不支持无初始值的声明: %s", name.Value)
+	}
+	if _, exists := l.scope.vars[name.Value]; exists {
+		return nil, lowerErr(line, "C 后端首版暂不支持重复声明: %s", name.Value)
+	}
+	global := l.curFn == nil
+	owner := ""
+	if l.curFn != nil {
+		owner = l.curFn.Name
+	}
+	v := l.newVar(name.Value, isConst, global, owner, TypeDyn)
+	l.scope.vars[name.Value] = v
+	x, err := l.lowerExpr(value)
+	if err != nil {
+		return nil, err
+	}
+	return &LetStmt{Var: v, Value: x, LineNo: line}, nil
+}
+
+func (l *lowerer) lowerBlockSameScope(block *ast.BlockStatement) ([]Stmt, error) {
+	if block == nil {
+		return nil, nil
+	}
+	var out []Stmt
+	for _, st := range block.Statements {
+		s, err := l.lowerStmt(st)
+		if err != nil {
+			return nil, err
+		}
+		if s != nil {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (l *lowerer) lowerIf(ie *ast.IfExpression) (Stmt, error) {
+	cond, err := l.lowerExpr(ie.Condition)
+	if err != nil {
+		return nil, err
+	}
+	thenStmts, err := l.lowerBlockSameScope(ie.Consequence)
+	if err != nil {
+		return nil, err
+	}
+	elseStmts, err := l.lowerBlockSameScope(ie.Alternative)
+	if err != nil {
+		return nil, err
+	}
+	return &IfStmt{Cond: cond, Then: thenStmts, Else: elseStmts, LineNo: lineOfExpr(ie)}, nil
+}
+
+func (l *lowerer) lowerWhile(we *ast.WhileExpression) (Stmt, error) {
+	if we.Alternative != nil {
+		return nil, lowerErr(lineOfExpr(we), "C 后端首版暂不支持 while ... else")
+	}
+	cond, err := l.lowerExpr(we.Condition)
+	if err != nil {
+		return nil, err
+	}
+	l.loopDepth++
+	body, err := l.lowerBlockSameScope(we.Body)
+	l.loopDepth--
+	if err != nil {
+		return nil, err
+	}
+	return &WhileStmt{Cond: cond, Body: body, LineNo: lineOfExpr(we)}, nil
+}
+
+func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
+	line := lineOfExpr(fe)
+	if fe.Alternative != nil {
+		return nil, lowerErr(line, "C 后端首版暂不支持 for ... else")
+	}
+	if fe.Variable == nil || fe.Variable.Value == "" {
+		return nil, lowerErr(line, "C 后端首版不支持缺少循环变量的 for")
+	}
+	call, ok := fe.Iterable.(*ast.CallExpression)
+	if !ok {
+		return nil, lowerErr(line, "C 后端首版仅支持 for x in range(...)，暂不支持数组/字符串/字典迭代")
+	}
+	callee, ok := call.Function.(*ast.Identifier)
+	if !ok || callee.Value != "range" {
+		return nil, lowerErr(line, "C 后端首版仅支持 for x in range(...)")
+	}
+	if len(call.Arguments) < 1 || len(call.Arguments) > 3 {
+		return nil, lowerErr(line, "range 需要 1-3 个参数")
+	}
+	args := make([]Expr, 0, len(call.Arguments))
+	for _, a := range call.Arguments {
+		x, err := l.lowerExpr(a)
+		if err != nil {
+			return nil, err
+		}
+		if x.ExprType() != TypeDyn && x.ExprType() != TypeInt {
+			return nil, lowerErr(lineOfExpr(a), "range 的参数必须是整数（C 后端首版）")
+		}
+		args = append(args, x)
+	}
+	child := newScope(l.scope)
+	l.scope = child
+	l.loopDepth++
+	global := l.curFn == nil
+	owner := ""
+	if l.curFn != nil {
+		owner = l.curFn.Name
+	}
+	loopVar := l.newVar(fe.Variable.Value, false, global, owner, TypeInt)
+	child.vars[fe.Variable.Value] = loopVar
+	body, err := l.lowerBlockSameScope(fe.Body)
+	l.loopDepth--
+	l.scope = l.scope.parent
+	if err != nil {
+		return nil, err
+	}
+	st := &ForRangeStmt{Var: loopVar, Body: body, LineNo: line}
+	switch len(args) {
+	case 1:
+		st.End = args[0]
+	case 2:
+		st.Start, st.End = args[0], args[1]
+	case 3:
+		st.Start, st.End, st.Step = args[0], args[1], args[2]
+	}
+	return st, nil
+}
+
+func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
+	line := lineOfExpr(e)
+	switch x := e.(type) {
+	case *ast.IntegerLiteral:
+		return &IntLit{Value: x.Value, LineNo: line}, nil
+	case *ast.FloatLiteral:
+		return &FloatLit{Value: x.Value, LineNo: line}, nil
+	case *ast.StringLiteral:
+		return &StringLit{Value: x.Value, LineNo: line}, nil
+	case *ast.BooleanLiteral:
+		return &BoolLit{Value: x.Value, LineNo: line}, nil
+	case *ast.NilLiteral:
+		return &NilLit{LineNo: line}, nil
+	case *ast.BigIntLiteral:
+		return nil, lowerErr(line, "C 后端首版暂不支持大整数字面量")
+	case *ast.Identifier:
+		v := l.scope.lookup(x.Value)
+		if v == nil {
+			if _, ok := l.funcs[x.Value]; ok {
+				return nil, lowerErr(line, "C 后端首版暂不支持函数值: %s", x.Value)
+			}
+			if _, ok := cBuiltins[x.Value]; ok {
+				return nil, lowerErr(line, "C 后端首版暂不支持内置函数值: %s", x.Value)
+			}
+			return nil, lowerErr(line, "identifier not found: %s", x.Value)
+		}
+		typ := v.Typ
+		return &Ident{Var: v, LineNo: line, Typ: typ}, nil
+	case *ast.PrefixExpression:
+		if x.Operator != "-" && x.Operator != "!" && x.Operator != "not" {
+			return nil, lowerErr(line, "C 后端首版暂不支持前缀运算符: %s", x.Operator)
+		}
+		right, err := l.lowerExpr(x.Right)
+		if err != nil {
+			return nil, err
+		}
+		typ := TypeBool
+		if x.Operator == "-" {
+			typ = TypeDyn
+			if right.ExprType() == TypeInt {
+				typ = TypeInt
+			} else if right.ExprType() == TypeFloat {
+				typ = TypeFloat
+			}
+		}
+		return &Unary{Op: x.Operator, X: right, LineNo: line, Typ: typ}, nil
+	case *ast.InfixExpression:
+		switch x.Operator {
+		case "+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "&&", "||", "and", "or":
+		default:
+			return nil, lowerErr(line, "C 后端首版暂不支持运算符: %s", x.Operator)
+		}
+		left, err := l.lowerExpr(x.Left)
+		if err != nil {
+			return nil, err
+		}
+		right, err := l.lowerExpr(x.Right)
+		if err != nil {
+			return nil, err
+		}
+		return &Binary{Op: x.Operator, L: left, R: right, LineNo: line, Typ: binaryType(x.Operator, left.ExprType(), right.ExprType())}, nil
+	case *ast.CallExpression:
+		if x.Alternative != nil {
+			return nil, lowerErr(line, "C 后端首版暂不支持调用后的 else 分支")
+		}
+		callee, ok := x.Function.(*ast.Identifier)
+		if !ok {
+			return nil, lowerErr(line, "C 后端首版暂不支持函数值/方法调用")
+		}
+		name := callee.Value
+		args := make([]Expr, 0, len(x.Arguments))
+		for _, a := range x.Arguments {
+			v, err := l.lowerExpr(a)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, v)
+		}
+		if fn, ok := l.funcs[name]; ok {
+			if l.inTop && !l.definedFuncs[name] {
+				return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前调用: %s", name)
+			}
+			if len(args) != len(fn.Params) {
+				return nil, lowerErr(line, "C 后端首版编译期参数个数检查失败: %s 期望 %d 个参数, 收到 %d", name, len(fn.Params), len(args))
+			}
+			return &Call{Name: name, Fn: fn, Args: args, LineNo: line, Typ: TypeDyn}, nil
+		}
+		if name == "range" {
+			return nil, lowerErr(line, "C 后端首版 range 仅支持用于 for 循环")
+		}
+		sig, ok := cBuiltins[name]
+		if !ok {
+			if v := l.scope.lookup(name); v != nil {
+				return nil, lowerErr(line, "C 后端首版暂不支持函数值调用: %s", name)
+			}
+			return nil, lowerErr(line, "identifier not found: %s", name)
+		}
+		if len(args) < sig.min || (sig.max >= 0 && len(args) > sig.max) {
+			if sig.max < 0 {
+				return nil, lowerErr(line, "%s 至少需要 %d 个参数", name, sig.min)
+			}
+			if sig.min == sig.max {
+				return nil, lowerErr(line, "%s 需要 %d 个参数", name, sig.min)
+			}
+			return nil, lowerErr(line, "%s 需要 %d-%d 个参数", name, sig.min, sig.max)
+		}
+		return &Call{Name: name, Args: args, LineNo: line, Typ: sig.ret}, nil
+	case *ast.AssignExpression:
+		if x.Token.Literal != "=" {
+			return nil, lowerErr(line, "C 后端首版暂不支持复合赋值: %s", x.Token.Literal)
+		}
+		id, ok := x.Left.(*ast.Identifier)
+		if !ok {
+			return nil, lowerErr(line, "C 后端首版仅支持变量赋值的左侧")
+		}
+		v := l.scope.lookup(id.Value)
+		if v == nil {
+			return nil, lowerErr(line, "identifier not found: %s（C 后端首版不支持隐式创建变量）", id.Value)
+		}
+		if v.Const {
+			return nil, lowerErr(line, "cannot reassign to constant: %s", id.Value)
+		}
+		val, err := l.lowerExpr(x.Value)
+		if err != nil {
+			return nil, err
+		}
+		return &Assign{Var: v, Value: val, LineNo: line, Typ: val.ExprType()}, nil
+	case *ast.FunctionLiteral:
+		return nil, lowerErr(line, "C 后端首版暂不支持匿名函数/函数值")
+	case *ast.IfExpression, *ast.WhileExpression, *ast.ForExpression:
+		return nil, lowerErr(line, "C 后端首版暂不支持把控制流当表达式")
+	case *ast.ArrayLiteral:
+		return nil, lowerErr(line, "C 后端首版暂不支持数组")
+	case *ast.HashLiteral:
+		return nil, lowerErr(line, "C 后端首版暂不支持字典")
+	case *ast.IndexExpression:
+		return nil, lowerErr(line, "C 后端首版暂不支持下标/切片")
+	case *ast.MethodCallExpression:
+		return nil, lowerErr(line, "C 后端首版暂不支持方法调用")
+	case *ast.PropertyExpression:
+		return nil, lowerErr(line, "C 后端首版暂不支持属性访问")
+	case *ast.ClassLiteral:
+		return nil, lowerErr(line, "C 后端首版暂不支持类")
+	case *ast.NewExpression:
+		return nil, lowerErr(line, "C 后端首版暂不支持 new")
+	case *ast.ThisExpression, *ast.SuperExpression:
+		return nil, lowerErr(line, "C 后端首版暂不支持 this/super")
+	case *ast.MatchExpression:
+		return nil, lowerErr(line, "C 后端首版暂不支持 match")
+	default:
+		return nil, lowerErr(line, "C 后端首版暂不支持该表达式: %T", e)
+	}
+}
+
+func binaryType(op string, l, r Type) Type {
+	switch op {
+	case "&&", "and", "||", "or", "==", "!=", "<", "<=", ">", ">=":
+		return TypeBool
+	case "+":
+		if l == TypeString && r == TypeString {
+			return TypeString
+		}
+		if (l == TypeString && r.IsNumeric()) || (l.IsNumeric() && r == TypeString) {
+			return TypeString
+		}
+		if l == TypeBool && r == TypeBool {
+			return TypeInt
+		}
+		if l == TypeInt && r == TypeInt {
+			return TypeInt
+		}
+		if l.IsNumeric() && r.IsNumeric() {
+			return TypeFloat
+		}
+	case "-":
+		if l == TypeInt && r == TypeInt {
+			return TypeInt
+		}
+		if l.IsNumeric() && r.IsNumeric() {
+			return TypeFloat
+		}
+	case "*":
+		if (l == TypeString && r == TypeInt) || (l == TypeInt && r == TypeString) {
+			return TypeString
+		}
+		if l == TypeBool && r == TypeBool {
+			return TypeInt
+		}
+		if l == TypeInt && r == TypeInt {
+			return TypeInt
+		}
+		if l.IsNumeric() && r.IsNumeric() {
+			return TypeFloat
+		}
+	case "/", "%":
+		if l == TypeInt && r == TypeInt {
+			return TypeInt
+		}
+		if l.IsNumeric() && r.IsNumeric() {
+			return TypeFloat
+		}
+	}
+	return TypeDyn
+}
+
+func lowerErr(line int, format string, args ...any) error {
+	return &LowerError{Line: line, Msg: fmt.Sprintf(format, args...)}
+}
+
+func lineOfStmt(st ast.Statement) int {
+	switch s := st.(type) {
+	case *ast.LetStatement:
+		return s.Token.Line
+	case *ast.ConstStatement:
+		return s.Token.Line
+	case *ast.ReturnStatement:
+		return s.Token.Line
+	case *ast.BreakStatement:
+		return s.Token.Line
+	case *ast.ContinueStatement:
+		return s.Token.Line
+	case *ast.ExpressionStatement:
+		if s.Token.Line > 0 {
+			return s.Token.Line
+		}
+		return lineOfExpr(s.Expression)
+	case *ast.BlockStatement:
+		return s.Token.Line
+	}
+	return 0
+}
+
+func lineOfExpr(e ast.Expression) int {
+	if e == nil {
+		return 0
+	}
+	switch x := e.(type) {
+	case *ast.Identifier:
+		return x.Token.Line
+	case *ast.IntegerLiteral:
+		return x.Token.Line
+	case *ast.BigIntLiteral:
+		return x.Token.Line
+	case *ast.FloatLiteral:
+		return x.Token.Line
+	case *ast.StringLiteral:
+		return x.Token.Line
+	case *ast.BooleanLiteral:
+		return x.Token.Line
+	case *ast.NilLiteral:
+		return x.Token.Line
+	case *ast.PrefixExpression:
+		return x.Token.Line
+	case *ast.InfixExpression:
+		if x.Token.Line > 0 {
+			return x.Token.Line
+		}
+		return lineOfExpr(x.Left)
+	case *ast.CallExpression:
+		return x.Token.Line
+	case *ast.IndexExpression:
+		return x.Token.Line
+	case *ast.ArrayLiteral:
+		return x.Token.Line
+	case *ast.HashLiteral:
+		return x.Token.Line
+	case *ast.AssignExpression:
+		return x.Token.Line
+	case *ast.PropertyExpression:
+		return x.Token.Line
+	case *ast.MethodCallExpression:
+		return x.Token.Line
+	case *ast.IfExpression:
+		return x.Token.Line
+	case *ast.WhileExpression:
+		return x.Token.Line
+	case *ast.ForExpression:
+		return x.Token.Line
+	case *ast.FunctionLiteral:
+		return x.Token.Line
+	case *ast.ClassLiteral:
+		return x.Token.Line
+	case *ast.NewExpression:
+		return x.Token.Line
+	case *ast.ThisExpression:
+		return x.Token.Line
+	case *ast.SuperExpression:
+		return x.Token.Line
+	case *ast.MatchExpression:
+		return x.Token.Line
+	case *ast.InterfaceLiteral:
+		return x.Token.Line
+	}
+	return 0
+}

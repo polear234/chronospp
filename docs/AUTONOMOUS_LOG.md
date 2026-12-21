@@ -6,6 +6,50 @@
 
 ---
 
+## 2026-12-21（第四十七轮）自研后端第 1 轮：typed IR + C 后端 + Windows 内置 TinyCC
+
+**做了什么**
+
+- 新增 `ir/`（typed IR）：
+  - `ir/ir.go` 定义后端无关 IR：`Program`/`Function`/`Var`/`Stmt`/`Expr`，表达式保守静态类型
+    （`INTEGER`/`FLOAT`/`STRING`/`BOOLEAN`/`NIL`/`DYN`），变量解析为唯一 ID；
+  - `ir/lower.go`：AST → IR，处理顶层函数收集/顺序检查、变量作用域、let/const、if/else、while、
+    for range、break/continue、return、表达式与内置函数；不支持构造返回带行号错误；
+- 新增 `cbackend/`：
+  - `cbackend.go`：从 IR 生成 C（GNU statement expressions 保证求值顺序），支持函数原型/递归、
+    局部变量提升、顶层全局变量、while/for range、隐式 `_res` 返回（部分控制流）、运行时错误行号；
+  - `runtime_c.txt`：动态 `RtValue` 运行时（nil/bool/int64/float64/string），匹配解释器主要运算/
+    比较/逻辑/打印/类型转换/len（UTF-8 计数）/abs/min/max 语义；Windows 使用二进制模式输出 LF；
+  - `compiler.go`：C 编译器查找与编译驱动；TinyCC 支持（`-B`、Windows 不传 `-lm`、GNU 扩展兼容）；
+- 按用户选择接入 **TinyCC**（方案 2：用户免安装、内部带编译器）：
+  - Windows 构建内嵌 TinyCC 0.9.27 win64（`cbackend/tcc-win64.zip`，LGPL-2.1+，附 `TCC-LICENSE.txt`）；
+  - 首次 `chpp cbe` 自动解压到 `CHPP_TOOLCHAINS_DIR`/`~/.chronos/toolchains/tcc-0.9.27-win64/` 并复用；
+  - 查找顺序：`--cc` > `CHPP_CC` > 内置/受管 TinyCC > PATH `tcc` > PATH/Windows 常见 gcc/clang/cc；
+  - tinycc 兼容修复：Windows 用 `_strtoi64` 替代 msvcrt 缺失的 `strtoll`；
+- 新增 CLI `chpp cbe`（别名 `chpp backend`），支持 `-o`、`--emit-c`、`--emit-c-only`、`--cc`、`--help`；
+  不修改现有 Go AOT；
+- 新增 `examples/cbe/basic.chpp`、`ir/ir_test.go`、`cbe_test.go`；新增 `docs/BACKEND.md`；更新 README 中英文、
+  `docs/README.md`、`i18n.go`、`main.go`。
+
+**验证**
+
+- `go build -o chpp.exe .` / `go vet ./...` 通过；`GOOS=js GOARCH=wasm go build` 通过；
+  `go test ./...` 全绿（`ok chronospp 100.717s`，含 `chronospp/ir`）
+- `go test -run TestCBackend -v .`：5 项 PASS（基础示例对比、emit-c-only、不支持构造拒绝、
+  运行时除零错误、Windows 默认内置 TinyCC 选择）
+- 实测 `examples/cbe/basic.chpp`：解释器与 C 后端（内置 TinyCC 0.9.27）输出逐字节一致；
+  `--cc C:\msys64\mingw64\bin\gcc.exe` 回退路径也编译运行通过
+- Windows 端到端：内置 TinyCC 解压到受管缓存，生成可执行文件约 35 KB（TCC 静态链接）
+
+**下轮建议**
+
+- 继续沿 `docs/BACKEND.md` 路线扩展：数组/字典/下标切片 → 闭包/类/接口 → 异常/模块 → 时间旅行/并发；
+- 支持 Linux/macOS 的受管 TinyCC 归档（当前非 Windows 使用 PATH 中 tcc/gcc/clang）；
+- 修复 C 后端首版已知限制（函数前向调用顺序、隐式返回的循环/分支边界、运行时错误栈）；
+- 现有 Go AOT 仍为语义 oracle，不切换默认后端。
+
+---
+
 ## 2026-12-21（第四十六轮）AOT 本地模块二次 import 状态独立 + 清理 AOT.md 旧限制
 
 **做了什么**

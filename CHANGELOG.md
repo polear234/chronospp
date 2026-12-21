@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 1 轮：typed IR + C 后端 + Windows 内置 TinyCC（chpp cbe）
+
+- 新增 **typed IR**（`ir/`）：后端无关的 `Program`/`Function`/`Stmt`/`Expr`/`Var`，带保守静态类型
+  （`INTEGER`/`FLOAT`/`STRING`/`BOOLEAN`/`NIL`/`DYN`）、作用域与唯一变量 ID 解析；不支持的构造带行号报错
+- 新增 **C 后端**（`cbackend/`）：
+  - AST → `ir.Lower` → C 代码生成器 → 内嵌 C 运行时（`runtime_c.txt`，动态 `RtValue`）；
+  - 首版支持：int64/float64/string/bool/nil、let/const、算术/比较/逻辑、if/else、while、
+    for x in range(...)、break/continue、顶层函数/递归/return、print/println/str/string/int/float/bool/type/len/abs/min/max；
+  - Windows 构建**内嵌 TinyCC 0.9.27 win64**（`tcc-win64.zip`，约 490 KB，LGPL-2.1+）；
+    首次 `chpp cbe` 自动解压到 `~/.chronos/toolchains/tcc-0.9.27-win64/`，无需预装 GCC/Clang，也不需要 Go 工具链；
+  - 编译器顺序：`--cc` > `CHPP_CC` > 内置/受管 TinyCC > PATH `tcc` > PATH/已知路径 `gcc`/`clang`/`cc`；
+  - TCC 兼容：Windows 用 `_strtoi64` 替代 msvcrt 缺失的 `strtoll`；Windows 输出二进制模式保持 LF；
+  - 运行时错误 `ERROR: msg (line N)` + `error: runtime error` + exit 1；不支持构造编译期拒绝
+- 新增 CLI **`chpp cbe`**（别名 `chpp backend`）：`-o`、`--emit-c`、`--emit-c-only`、`--cc`；
+  不改变现有 `chpp aot` 默认路径
+- 新增示例 `examples/cbe/basic.chpp`；`ir/ir_test.go`；`cbe_test.go`（解释器对比、emit-c-only、拒绝不支持语法、
+  除零错误、Windows 默认使用内置 TinyCC）
+- 新增 `docs/BACKEND.md`（支持清单、限制、验证、路线图）；README 中英文与 docs/README.md 补充入口
+
 ## 未发布 —— AOT 第 44 轮：本地模块二次 import 状态独立 + AOT.md 限制说明清理
 
 - 本地模块/第三方包模块编译改为生成**模块工厂函数**（`aotModInitN()`）：

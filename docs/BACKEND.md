@@ -1,0 +1,99 @@
+# 自研后端（BACKEND.md）
+
+Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Chronospp → Go 源码 → `go build`）
+保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
+工具链也能产出原生可执行文件。
+
+## 当前状态（第 1 轮）
+
+**已有骨架（实验性）**：
+
+```
+Chronospp AST
+  └─ ir.Lower（类型标注 + 作用域/变量 ID 解析 + 支持子集校验）
+       └─ typed IR（ir/）
+            ├─ Go AOT 生成器（现有 oracle，历史代码）
+            └─ C 后端（cbackend/：生成 C + 运行时，调用本机 GCC/Clang）
+```
+
+- `ir/`：后端无关的 typed IR（`Program` / `Function` / `Stmt` / `Expr` / `Var`），
+  表达式带保守静态类型（`INTEGER`/`FLOAT`/`STRING`/`BOOLEAN`/`NIL`/`DYN`），
+  变量解析为唯一 ID（不受 C 关键字/作用域重名影响）
+- `cbackend/`：C 代码生成器 + 内嵌 C 运行时（`runtime_c.txt`）+ C 编译器驱动（`compiler.go`）；
+  Windows 构建内嵌 TinyCC 0.9.27 win64（`tcc-win64.zip`），首次 `chpp cbe` 自动解压到
+  `~/.chronos/toolchains/tcc-0.9.27-win64/`，之后离线复用
+- `chpp cbe`：实验性 CLI 入口（不改变默认 Go AOT）
+
+```bash
+chpp cbe app.chpp                    # 编译为 app（Windows 为 app.exe）
+chpp cbe app.chpp -o app.exe         # 指定输出
+chpp cbe app.chpp --emit-c out.c     # 同时保留生成的 C 源码
+chpp cbe app.chpp --emit-c-only out.c # 只生成 C，不调用 C 编译器
+chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
+```
+
+不需要 Go 工具链，也不需要用户单独安装 C 编译器：
+
+- **Windows**：`chpp.exe` 内嵌 TinyCC 0.9.27 win64（zip 约 490 KB，首次使用自动解压到
+  `~/.chronos/toolchains/tcc-0.9.27-win64/tcc/`，可用 `CHPP_TOOLCHAINS_DIR` 覆盖缓存根目录）
+- **Linux/macOS**：当前使用 `PATH` 中的 `tcc`（若无则回退 `gcc`/`clang`/`cc`），可用 `CHPP_CC` 指定；
+  跨平台预编译 TCC 归档将在后续里程碑接入
+- **显式覆盖**：`--cc <路径>` > `CHPP_CC` 环境变量 > 内置/受管 TinyCC > `PATH` 编译器
+- 生成代码使用 GNU statement expressions；TinyCC/GCC/Clang 均支持，MSVC 直接编译暂不支持
+- TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
+  `cbackend/TCC-LICENSE.txt`
+
+## 第 1 轮支持的子集
+
+| 类别 | 支持 |
+|---|---|
+| 字面量/值 | int64、float64、string、bool、nil（动态 `RtValue` 运行时） |
+| 变量 | `let` / `const`；顶层变量与函数作用域；`for` 循环变量 |
+| 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
+| 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`break`、`continue` |
+| 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形） |
+| 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max` |
+| 运行时 | 动态类型、字符串 UTF-8 `len`、除零等运行时错误（`ERROR: msg (line N)` + exit 1） |
+
+### 首版暂不支持（编译期报错并带行号）
+
+数组、字典、下标/切片、类/接口/`new`/`this`/`super`、匿名函数/闭包/函数值、嵌套命名函数、
+模块 `import`/`export`、`try/catch/finally/throw`、`match`、`transaction`、traveller/时间旅行、
+`start()`/`close()` 并发、参数/返回类型标注、泛型、运算符重载、复合赋值、隐式创建变量、
+`while/for ... else`、`for` 迭代数组/字符串/字典等。**不支持的构造不会被静默降级。**
+
+### 已知限制（首版）
+
+- 函数在 C 中按顶层声明提升；调用顺序检查只在顶层调用点做，函数体内调用运行期未定义函数不在首版检查范围
+- 参数个数/内置函数参数个数在编译期检查；解释器是运行期报错
+- 运行时错误无调用栈（只有 `ERROR: msg (line N)`）；语句级行号按语句近似
+- 内存使用 `malloc` 且不释放（短程序/原型阶段）；GC/所有权模型后续实现
+- 顶层 `const` 重赋值在编译期拒绝（不是运行时错误）
+- 自增/自减、带类型注解的变量/函数、隐式返回值在循环/复杂分支末尾的精确语义后续补齐
+- Windows 使用 TinyCC 0.9.27（支持 GNU statement expressions）；Linux/macOS 需系统 tcc/gcc/clang；
+  MSVC 直接编译暂不支持
+
+## 验证
+
+```bash
+go build -o chpp.exe .
+go vet ./...
+go test ./...            # 含 ir 测试、C 后端端到端对比测试（无 C 编译器时跳过）
+go test -run TestCBackend -v .
+GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
+```
+
+测试示例：
+
+- `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
+- `cbe_test.go`：`examples/cbe/basic.chpp` 解释器 vs C 后端输出对比；`--emit-c-only`；不支持语法拒绝；运行时除零错误；
+  Windows 上验证默认选择内置 TinyCC 并成功解压
+
+## 路线
+
+1. **typed IR 完善**：数组/字典/字符串索引/切片、控制流表达式、函数值/闭包、类/接口、异常、模块、时间旅行/并发
+2. **C 后端扩展**：完整运行时（数组/字典/异常栈/GC 或引用计数、并发、时间旅行、标准库模块）、
+   类型特化优化、静态链接/发布
+3. **C 运行时/语义对齐**：补齐与解释器/AOT 的差异测试（错误文案、隐式返回、重载、类型标注等）
+4. **后续原生后端评估**：在 typed IR + C 后端稳定后，再评估直接生成机器码/LLVM 后端，
+   或继续以 C 后端作为自研后端交付（不依赖 Go 工具链）

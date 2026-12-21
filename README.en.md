@@ -163,6 +163,7 @@ chpp run hello.chpp
 | Errors | `try`/`catch`/`throw`, precise error messages with line and column |
 | Concurrency | Real parallelism with `parallel` |
 | AOT | `chpp aot` transpiles a script to Go and builds a native executable (no interpreter runtime; near-complete parity with the interpreter) |
+| Self-developed C backend (experimental) | `chpp cbe` lowers through a typed IR to C; Windows builds bundle TinyCC so no C compiler install is needed (no Go toolchain; core subset only, see [docs/BACKEND.md](docs/BACKEND.md)) |
 | Modules | `import`/`export`, package manager with `.chm` bundles |
 | Tooling | test, lint, fmt, doc, bench, impact, record/replay, profile, migrate, deps, explain, diff, watch, stats |
 | Editors | Chronospp Studio (Win32 + GTK3), Android IDE, VSCode extension |
@@ -186,6 +187,7 @@ chpp aot app.chpp --emit-go out.go # keep the generated Go source
 - Runtime error messages, line numbers and call stacks match the interpreter and are catchable with `try/catch`
 - Known gaps (local-module re-import state independence, yielding to other blocking builtins in `start()` tasks, error values as binary arithmetic operands, etc.) and the full checklist are in [docs/AOT.md](docs/AOT.md) and [docs/AOT_PARITY.md](docs/AOT_PARITY.md)
 - `chpp build` remains the "interpreter + embedded script" bundle (encrypted by default); use `chpp aot` when you want a real native binary
+- **Self-developed C backend (experimental)**: `chpp cbe app.chpp` uses a separate typed IR → C runtime path (no Go toolchain); Windows builds bundle TinyCC and extract it on first use, while Linux/macOS use a system tcc/gcc/clang; see [docs/BACKEND.md](docs/BACKEND.md) for the supported subset and limits
 
 ---
 
@@ -298,6 +300,8 @@ chpp build <f.chpp> -p <path>     Compile to a given path (file or dir)
 chpp build <file.chpp> -o <name>  Compile with a custom output name
 chpp aot <file.chpp> [-o <out>]   AOT-transpile to Go and build a native binary (needs Go)
 chpp aot <file.chpp> --emit-go <file.go>  Keep the generated Go source
+chpp cbe <file.chpp> [-o <out>]   Experimental self-developed C backend (typed IR -> C; bundled TinyCC on Windows)
+chpp cbe <file.chpp> --emit-c <file.c>  Keep the generated C source
 chpp serve [dir] [-p port]        Serve a directory over HTTP
 chpp upgrade [--check]            Update to the latest release
 ```

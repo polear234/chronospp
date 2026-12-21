@@ -1,0 +1,507 @@
+/* Chronospp experimental C runtime (first backend milestone).
+ * Dynamic values; supported tags: nil / bool / int64 / float64 / string.
+ * Memory is intentionally leak-on-exit for now; GC/ownership comes later.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdarg.h>
+#include <math.h>
+#include <errno.h>
+#include <ctype.h>
+#ifdef _WIN32
+#include <io.h>
+#include <fcntl.h>
+#endif
+
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4 } RtTag;
+
+typedef struct {
+    RtTag tag;
+    int b;
+    int64_t i;
+    double f;
+    char *s;
+    size_t len;
+} RtValue;
+
+static int rt_line = 1;
+
+static void rt_init_io(void) {
+#ifdef _WIN32
+    // Keep LF output on Windows so bytes match the interpreter/Go runtime.
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
+}
+
+static void rt_errorf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("ERROR: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, " (line %d)\n", rt_line);
+    fprintf(stderr, "error: runtime error\n");
+    exit(1);
+}
+
+static const char *rt_typename(RtValue v) {
+    switch (v.tag) {
+    case RT_NIL: return "NIL";
+    case RT_BOOL: return "BOOLEAN";
+    case RT_INT: return "INTEGER";
+    case RT_FLOAT: return "FLOAT";
+    case RT_STRING: return "STRING";
+    }
+    return "UNKNOWN";
+}
+
+static RtValue rt_nil(void) {
+    RtValue v;
+    memset(&v, 0, sizeof(v));
+    v.tag = RT_NIL;
+    return v;
+}
+static RtValue rt_bool(int b) {
+    RtValue v = rt_nil();
+    v.tag = RT_BOOL;
+    v.b = b ? 1 : 0;
+    return v;
+}
+static RtValue rt_int(int64_t i) {
+    RtValue v = rt_nil();
+    v.tag = RT_INT;
+    v.i = i;
+    return v;
+}
+static RtValue rt_float(double f) {
+    RtValue v = rt_nil();
+    v.tag = RT_FLOAT;
+    v.f = f;
+    return v;
+}
+static RtValue rt_strn(const char *s, size_t n) {
+    RtValue v = rt_nil();
+    v.tag = RT_STRING;
+    v.len = n;
+    v.s = (char *)malloc(n + 1);
+    if (!v.s) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    if (n > 0 && s) memcpy(v.s, s, n);
+    v.s[n] = '\0';
+    return v;
+}
+static RtValue rt_cstr(const char *s) {
+    return rt_strn(s ? s : "", s ? strlen(s) : 0);
+}
+
+static int rt_truthy(RtValue v) {
+    if (v.tag == RT_NIL) return 0;
+    if (v.tag == RT_BOOL) return v.b != 0;
+    return 1;
+}
+static int rt_logical_truthy(RtValue v) {
+    if (v.tag == RT_INT) return v.i != 0;
+    if (v.tag == RT_FLOAT) return v.f != 0;
+    return rt_truthy(v);
+}
+static int rt_is_num(RtValue v) {
+    return v.tag == RT_INT || v.tag == RT_FLOAT;
+}
+static double rt_num(RtValue v) {
+    return v.tag == RT_INT ? (double)v.i : v.f;
+}
+
+static void rt_fix_exp(const char *src, char *dst, size_t cap) {
+    // Convert shortest %g output containing an exponent to Go FormatFloat('f', -1, 64) style.
+    const char *ep = strchr(src, 'e');
+    if (!ep) ep = strchr(src, 'E');
+    if (!ep) {
+        snprintf(dst, cap, "%s", src);
+        return;
+    }
+    int neg = 0;
+    const char *p = src;
+    if (*p == '-') { neg = 1; p++; }
+    if (*p == '+') p++;
+    char digits[64];
+    int nd = 0;
+    int dotpos = -1;
+    while (p < ep) {
+        if (*p == '.') { dotpos = nd; }
+        else if (*p >= '0' && *p <= '9') {
+            if (nd < (int)sizeof(digits) - 1) digits[nd++] = *p;
+        }
+        p++;
+    }
+    digits[nd] = '\0';
+    int exp10 = atoi(ep + 1);
+    int point = (dotpos >= 0 ? dotpos : nd) + exp10;
+    char out[512];
+    int oi = 0;
+    if (neg && oi < (int)sizeof(out) - 1) out[oi++] = '-';
+    if (point <= 0) {
+        if (oi < (int)sizeof(out) - 1) out[oi++] = '0';
+        if (oi < (int)sizeof(out) - 1) out[oi++] = '.';
+        for (int i = 0; i < -point && oi < (int)sizeof(out) - 1; i++) out[oi++] = '0';
+        for (int i = 0; i < nd && oi < (int)sizeof(out) - 1; i++) out[oi++] = digits[i];
+    } else {
+        for (int i = 0; i < point; i++) {
+            if (oi >= (int)sizeof(out) - 1) break;
+            out[oi++] = (i < nd) ? digits[i] : '0';
+        }
+        if (point < nd) {
+            if (oi < (int)sizeof(out) - 1) out[oi++] = '.';
+            for (int i = point; i < nd && oi < (int)sizeof(out) - 1; i++) out[oi++] = digits[i];
+        }
+    }
+    out[oi] = '\0';
+    snprintf(dst, cap, "%s", out);
+}
+
+static void rt_format_double(double v, char *buf, size_t cap) {
+    if (isnan(v)) { snprintf(buf, cap, "NaN"); return; }
+    if (isinf(v)) { snprintf(buf, cap, v < 0 ? "-Inf" : "+Inf"); return; }
+    char shortbuf[128];
+    for (int prec = 1; prec <= 17; prec++) {
+        snprintf(shortbuf, sizeof(shortbuf), "%.*g", prec, v);
+        char *end = NULL;
+        errno = 0;
+        double back = strtod(shortbuf, &end);
+        if (end != shortbuf && *end == '\0' && back == v) {
+            rt_fix_exp(shortbuf, buf, cap);
+            return;
+        }
+    }
+    snprintf(shortbuf, sizeof(shortbuf), "%.17g", v);
+    rt_fix_exp(shortbuf, buf, cap);
+}
+
+static RtValue rt_repr_string(RtValue v) {
+    char buf[512];
+    switch (v.tag) {
+    case RT_NIL: return rt_cstr("nil");
+    case RT_BOOL: return rt_cstr(v.b ? "true" : "false");
+    case RT_INT:
+        snprintf(buf, sizeof(buf), "%lld", (long long)v.i);
+        return rt_cstr(buf);
+    case RT_FLOAT:
+        rt_format_double(v.f, buf, sizeof(buf));
+        return rt_cstr(buf);
+    case RT_STRING: return v;
+    }
+    return rt_cstr("");
+}
+
+static RtValue rt_concat(RtValue a, RtValue b) {
+    size_t n = a.len + b.len;
+    char *p = (char *)malloc(n + 1);
+    if (!p) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    if (a.len) memcpy(p, a.s, a.len);
+    if (b.len) memcpy(p + a.len, b.s, b.len);
+    p[n] = '\0';
+    RtValue v = rt_nil();
+    v.tag = RT_STRING;
+    v.s = p;
+    v.len = n;
+    return v;
+}
+
+static void rt_fprint_val(FILE *out, RtValue v) {
+    switch (v.tag) {
+    case RT_NIL: fputs("nil", out); break;
+    case RT_BOOL: fputs(v.b ? "true" : "false", out); break;
+    case RT_INT: fprintf(out, "%lld", (long long)v.i); break;
+    case RT_FLOAT: {
+        char buf[512];
+        rt_format_double(v.f, buf, sizeof(buf));
+        fputs(buf, out);
+        break;
+    }
+    case RT_STRING:
+        if (v.len) fwrite(v.s, 1, v.len, out);
+        break;
+    }
+}
+
+static RtValue rt_add(RtValue l, RtValue r) {
+    if (l.tag == RT_INT && r.tag == RT_INT) {
+        return rt_int((int64_t)((uint64_t)l.i + (uint64_t)r.i));
+    }
+    if (rt_is_num(l) && rt_is_num(r)) {
+        return rt_float(rt_num(l) + rt_num(r));
+    }
+    if (l.tag == RT_STRING && r.tag == RT_STRING) {
+        return rt_concat(l, r);
+    }
+    if (l.tag == RT_STRING && rt_is_num(r)) {
+        return rt_concat(l, rt_repr_string(r));
+    }
+    if (rt_is_num(l) && r.tag == RT_STRING) {
+        return rt_concat(rt_repr_string(l), r);
+    }
+    if (l.tag == RT_BOOL && r.tag == RT_BOOL) {
+        return rt_int((int64_t)l.b + (int64_t)r.b);
+    }
+    rt_errorf("type mismatch: %s + %s", rt_typename(l), rt_typename(r));
+    return rt_nil();
+}
+
+static RtValue rt_sub(RtValue l, RtValue r) {
+    if (l.tag == RT_INT && r.tag == RT_INT) {
+        return rt_int((int64_t)((uint64_t)l.i - (uint64_t)r.i));
+    }
+    if (rt_is_num(l) && rt_is_num(r)) {
+        return rt_float(rt_num(l) - rt_num(r));
+    }
+    rt_errorf("type mismatch: %s - %s", rt_typename(l), rt_typename(r));
+    return rt_nil();
+}
+
+static RtValue rt_repeat(RtValue s, int64_t count) {
+    if (count < 0) rt_errorf("strings: negative Repeat count");
+    size_t n = s.len * (size_t)count;
+    char *p = (char *)malloc(n + 1);
+    if (!p) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int64_t i = 0; i < count; i++) {
+        if (s.len) memcpy(p + (size_t)i * s.len, s.s, s.len);
+    }
+    p[n] = '\0';
+    RtValue v = rt_nil();
+    v.tag = RT_STRING;
+    v.s = p;
+    v.len = n;
+    return v;
+}
+
+static RtValue rt_mul(RtValue l, RtValue r) {
+    if (l.tag == RT_STRING && r.tag == RT_INT) return rt_repeat(l, r.i);
+    if (l.tag == RT_INT && r.tag == RT_STRING) return rt_repeat(r, l.i);
+    if (l.tag == RT_INT && r.tag == RT_INT) {
+        return rt_int((int64_t)((uint64_t)l.i * (uint64_t)r.i));
+    }
+    if (rt_is_num(l) && rt_is_num(r)) {
+        return rt_float(rt_num(l) * rt_num(r));
+    }
+    if (l.tag == RT_BOOL && r.tag == RT_BOOL) {
+        return rt_int((int64_t)l.b * (int64_t)r.b);
+    }
+    rt_errorf("type mismatch: %s * %s", rt_typename(l), rt_typename(r));
+    return rt_nil();
+}
+
+static RtValue rt_div(RtValue l, RtValue r) {
+    if (l.tag == RT_INT && r.tag == RT_INT) {
+        if (r.i == 0) rt_errorf("division by zero");
+        return rt_int(l.i / r.i);
+    }
+    if (rt_is_num(l) && rt_is_num(r)) {
+        double rv = rt_num(r);
+        if (rv == 0) rt_errorf("division by zero");
+        return rt_float(rt_num(l) / rv);
+    }
+    rt_errorf("type mismatch: %s / %s", rt_typename(l), rt_typename(r));
+    return rt_nil();
+}
+
+static RtValue rt_mod(RtValue l, RtValue r) {
+    if (l.tag == RT_INT && r.tag == RT_INT) {
+        if (r.i == 0) rt_errorf("modulo by zero");
+        return rt_int(l.i % r.i);
+    }
+    if (rt_is_num(l) && rt_is_num(r)) {
+        int64_t li = (int64_t)rt_num(l);
+        int64_t ri = (int64_t)rt_num(r);
+        if (ri == 0) rt_errorf("modulo by zero");
+        return rt_float((double)(li % ri));
+    }
+    rt_errorf("type mismatch: %s %% %s", rt_typename(l), rt_typename(r));
+    return rt_nil();
+}
+
+static int rt_str_cmp(RtValue a, RtValue b) {
+    size_t n = a.len < b.len ? a.len : b.len;
+    int c = n ? memcmp(a.s, b.s, n) : 0;
+    if (c != 0) return c < 0 ? -1 : 1;
+    if (a.len < b.len) return -1;
+    if (a.len > b.len) return 1;
+    return 0;
+}
+
+#define RT_CMP_BODY(NAME, OP) \
+static RtValue NAME(RtValue l, RtValue r) { \
+    if (rt_is_num(l) && rt_is_num(r)) return rt_bool(rt_num(l) OP rt_num(r)); \
+    if (l.tag == RT_STRING && r.tag == RT_STRING) return rt_bool(rt_str_cmp(l, r) OP 0); \
+    rt_errorf("type mismatch: %s " #OP " %s", rt_typename(l), rt_typename(r)); \
+    return rt_nil(); \
+}
+RT_CMP_BODY(rt_lt, <)
+RT_CMP_BODY(rt_le, <=)
+RT_CMP_BODY(rt_gt, >)
+RT_CMP_BODY(rt_ge, >=)
+#undef RT_CMP_BODY
+
+static int rt_values_equal(RtValue l, RtValue r) {
+    if (rt_is_num(l) && rt_is_num(r)) return rt_num(l) == rt_num(r);
+    if (l.tag != r.tag) return 0;
+    switch (l.tag) {
+    case RT_NIL: return 1;
+    case RT_BOOL: return l.b == r.b;
+    case RT_STRING: return l.len == r.len && (l.len == 0 || memcmp(l.s, r.s, l.len) == 0);
+    case RT_INT: return l.i == r.i;
+    case RT_FLOAT: return l.f == r.f;
+    }
+    return 0;
+}
+static RtValue rt_eq(RtValue l, RtValue r) { return rt_bool(rt_values_equal(l, r)); }
+static RtValue rt_ne(RtValue l, RtValue r) { return rt_bool(!rt_values_equal(l, r)); }
+
+static RtValue rt_and(RtValue l, RtValue r) {
+    return rt_bool(rt_logical_truthy(l) && rt_logical_truthy(r));
+}
+static RtValue rt_or(RtValue l, RtValue r) {
+    return rt_bool(rt_logical_truthy(l) || rt_logical_truthy(r));
+}
+static RtValue rt_not(RtValue v) { return rt_bool(!rt_truthy(v)); }
+static RtValue rt_neg(RtValue v) {
+    if (v.tag == RT_INT) return rt_int((int64_t)(0 - (uint64_t)v.i));
+    if (v.tag == RT_FLOAT) return rt_float(-v.f);
+    rt_errorf("unknown operator: -%s", rt_typename(v));
+    return rt_nil();
+}
+
+static RtValue rt_bprint(int argc, RtValue *argv) {
+    for (int i = 0; i < argc; i++) {
+        if (i) fputc(' ', stdout);
+        rt_fprint_val(stdout, argv[i]);
+    }
+    fputc('\n', stdout);
+    return rt_nil();
+}
+
+static void rt_trim_copy(const char *s, char *dst, size_t cap) {
+    size_t n = strlen(s);
+    while (n > 0 && isspace((unsigned char)s[0])) { s++; n--; }
+    while (n > 0 && isspace((unsigned char)s[n - 1])) n--;
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, s, n);
+    dst[n] = '\0';
+}
+
+static RtValue rt_bint(RtValue v) {
+    if (v.tag == RT_INT) return v;
+    if (v.tag == RT_FLOAT) return rt_int((int64_t)v.f);
+    if (v.tag == RT_BOOL) return rt_int(v.b ? 1 : 0);
+    if (v.tag == RT_STRING) {
+        char buf[128];
+        rt_trim_copy(v.s, buf, sizeof(buf));
+        char *end = NULL;
+        errno = 0;
+        long long x;
+#ifdef _WIN32
+        x = _strtoi64(buf, &end, 10);
+#else
+        x = strtoll(buf, &end, 10);
+#endif
+        if (end != buf && *end == '\0' && errno == 0) return rt_int((int64_t)x);
+        rt_errorf("cannot convert \"%s\" to int", v.s);
+    }
+    rt_errorf("cannot convert %s to int", rt_typename(v));
+    return rt_nil();
+}
+
+static RtValue rt_bfloat(RtValue v) {
+    if (v.tag == RT_FLOAT) return v;
+    if (v.tag == RT_INT) return rt_float((double)v.i);
+    if (v.tag == RT_STRING) {
+        char buf[128];
+        rt_trim_copy(v.s, buf, sizeof(buf));
+        char *end = NULL;
+        errno = 0;
+        double x = strtod(buf, &end);
+        if (end != buf && *end == '\0' && errno == 0) return rt_float(x);
+        rt_errorf("cannot convert \"%s\" to float", v.s);
+    }
+    rt_errorf("cannot convert %s to float", rt_typename(v));
+    return rt_nil();
+}
+
+static RtValue rt_bbool(RtValue v) {
+    switch (v.tag) {
+    case RT_BOOL: return v;
+    case RT_INT: return rt_bool(v.i != 0);
+    case RT_FLOAT: return rt_bool(v.f != 0);
+    case RT_STRING: return rt_bool(v.len > 0);
+    case RT_NIL: return rt_bool(0);
+    }
+    return rt_bool(1);
+}
+
+static RtValue rt_bstr(RtValue v) {
+    if (v.tag == RT_STRING) return v;
+    return rt_repr_string(v);
+}
+
+static RtValue rt_btype(RtValue v) {
+    return rt_cstr(rt_typename(v));
+}
+
+static RtValue rt_blen(RtValue v) {
+    if (v.tag == RT_STRING) {
+        int64_t count = 0;
+        for (size_t i = 0; i < v.len; i++) {
+            if (((unsigned char)v.s[i] & 0xC0) != 0x80) count++;
+        }
+        return rt_int(count);
+    }
+    rt_errorf("len not supported on %s", rt_typename(v));
+    return rt_nil();
+}
+
+static RtValue rt_babs(RtValue v) {
+    if (v.tag == RT_INT) return rt_int(v.i < 0 ? -v.i : v.i);
+    if (v.tag == RT_FLOAT) return rt_float(v.f < 0 ? -v.f : v.f);
+    rt_errorf("abs expects a number, got %s", rt_typename(v));
+    return rt_nil();
+}
+
+static RtValue rt_bmin(int argc, RtValue *argv);
+static RtValue rt_bmax(int argc, RtValue *argv);
+
+static int64_t rt_range_int(RtValue v) {
+    if (v.tag != RT_INT) {
+        rt_errorf("range arguments must be integers, got %s", rt_typename(v));
+    }
+    return v.i;
+}
+
+static RtValue rt_bmin(int argc, RtValue *argv) {
+    if (argc < 1) rt_errorf("min 至少需要 1 个参数");
+    RtValue best = argv[0];
+    if (!rt_is_num(best)) rt_errorf("min 需要数字，收到 %s", rt_typename(best));
+    for (int i = 1; i < argc; i++) {
+        if (!rt_is_num(argv[i])) rt_errorf("min 需要数字，收到 %s", rt_typename(argv[i]));
+        if (rt_num(argv[i]) < rt_num(best)) best = argv[i];
+    }
+    return best;
+}
+static RtValue rt_bmax(int argc, RtValue *argv) {
+    if (argc < 1) rt_errorf("max 至少需要 1 个参数");
+    RtValue best = argv[0];
+    if (!rt_is_num(best)) rt_errorf("max 需要数字，收到 %s", rt_typename(best));
+    for (int i = 1; i < argc; i++) {
+        if (!rt_is_num(argv[i])) rt_errorf("max 需要数字，收到 %s", rt_typename(argv[i]));
+        if (rt_num(argv[i]) > rt_num(best)) best = argv[i];
+    }
+    return best;
+}
