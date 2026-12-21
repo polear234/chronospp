@@ -188,3 +188,75 @@ func TestLowerHashLiteralAndEmptyDict(t *testing.T) {
 		t.Fatalf("let dict e = {} should lower to empty HashLit, got %#v", e.Value)
 	}
 }
+
+func TestLowerFunctionLiteralCaptures(t *testing.T) {
+	src := "fn builder(a) {\n    let x = 10\n    return fn(b) { return a + b + x }\n}\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Lits) != 1 {
+		t.Fatalf("expected 1 literal, got %d", len(prog.Lits))
+	}
+	lit := prog.Lits[0]
+	caps := map[string]bool{}
+	for _, v := range lit.Captures {
+		caps[v.Name] = true
+	}
+	if !caps["a"] || !caps["x"] || len(caps) != 2 {
+		t.Fatalf("literal captures = %v, want a and x", caps)
+	}
+	if lit.EnvID == 0 {
+		t.Fatal("literal should have its own environment id")
+	}
+}
+
+func TestLowerNestedLiteralCapturePropagation(t *testing.T) {
+	src := "fn outer(a) {\n    return fn(b) {\n        return fn(c) { return a + b + c }\n    }\n}\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Lits) != 2 {
+		t.Fatalf("expected 2 literals, got %d", len(prog.Lits))
+	}
+	// prog.Lits 顺序为内层先（降低时先完成），外层后。
+	inner, outer := prog.Lits[0], prog.Lits[1]
+	names := func(vs []*Var) map[string]bool {
+		m := map[string]bool{}
+		for _, v := range vs {
+			m[v.Name] = true
+		}
+		return m
+	}
+	ic, oc := names(inner.Captures), names(outer.Captures)
+	if !ic["a"] || !ic["b"] || len(ic) != 2 {
+		t.Fatalf("inner captures = %v, want a and b", ic)
+	}
+	if !oc["a"] || len(oc) != 1 {
+		t.Fatalf("outer captures = %v, want a (propagated for inner)", oc)
+	}
+}
+
+func TestLowerFuncRefAndDynamicCall(t *testing.T) {
+	src := "fn add(a, b) { return a + b }\nlet f = add\nprint(f(2, 3))\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	let, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	if _, ok := let.Value.(*FuncRef); !ok {
+		t.Fatalf("let f = add should lower to FuncRef, got %T", let.Value)
+	}
+	call, ok := prog.Stmts[1].(*ExprStmt).X.(*Call)
+	if !ok {
+		t.Fatalf("stmt 1 not Call: %#v", prog.Stmts[1])
+	}
+	dyn, ok := call.Args[0].(*Call)
+	if !ok || dyn.Callee == nil {
+		t.Fatalf("f(2, 3) should be a dynamic call with Callee, got %#v", call.Args[0])
+	}
+}

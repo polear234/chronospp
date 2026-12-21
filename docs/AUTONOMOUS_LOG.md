@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-22（第五十三轮）自研后端第 7 轮：闭包与函数值
+
+**做了什么**
+
+- `ir/`：新增 `FunctionLit`/`FuncRef`/`Call.Callee`/`Program.Lits`，变量/函数/匿名函数新增 `EnvID`；
+  `Lower` 支持匿名函数、顶层函数值引用、任意函数值调用表达式；新增 `ir/captures.go` 计算自由变量并向外层闭包传播；
+  顶层 `for` 循环体里的 `let` 改为循环环境局部变量；
+- `cbackend/`：变量改为 `RtCell *` 单元并按环境预分配（主环境、函数/闭包调用、每次 `for` 迭代）；
+  闭包按引用捕获 cell，`while`/`if` 共享所在环境、`for` 每轮新 cell（与解释器环境语义对齐）；
+  运行时新增 `RT_FUNCTION`、`RtClosure`、`rt_cell_*`、`rt_closure_new`、`rt_call`；
+  顶层函数值使用单例包装器，匿名函数每次求值新对象；动态调用先求值被调表达式再按序求值实参；
+  函数值打印/type/身份相等/arity 错误/非函数错误对齐解释器；
+  数组高阶方法 `map/filter/forEach/find/reduce` 通过 `rt_call` 实现；
+- 示例/测试：新增 `examples/cbe/closures.chpp`、`TestCBackendClosuresExample`、
+  `TestLowerFunctionLiteralCaptures`、`TestLowerNestedLiteralCapturePropagation`、`TestLowerFuncRefAndDynamicCall`、
+  `TestCBackendFunctionValueErrors`；闭包环境/循环类型/嵌套捕获/共享修改/显示文本/错误文案探针与解释器一致；
+- 文档：`docs/BACKEND.md` 更新到第 7 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 闭包只能捕获字面量之前已声明的外层局部变量；前向引用局部闭包与互递归闭包暂不支持。
+- 内置函数值 `let f = print`、全局形式 `map(arr, fn)`、`sort(arr, fn)` 仍编译期拒绝（数组方法形式已支持）。
+
+**下轮建议**
+
+- `try/catch/finally/throw` 异常机制（与运行时 `rt_errorf` 结合），然后类/接口与模块。
+
+---
+
 ## 2026-12-22（第五十二轮）自研后端第 6 轮：字典类型
 
 **做了什么**

@@ -1,0 +1,131 @@
+package ir
+
+import "sort"
+
+// collectLitCaptures computes the free local variables of a function literal.
+// Globals are accessed directly, and variables owned by the literal itself are
+// locals. Captures required by nested literals are propagated to the enclosing
+// literal so it can pass the same cells down at closure creation time.
+func collectLitCaptures(lit *FunctionLit) []*Var {
+	refs := map[*Var]bool{}
+	for _, st := range lit.Body {
+		walkStmtRefs(st, refs)
+	}
+	out := make([]*Var, 0, len(refs))
+	for v := range refs {
+		if v == nil || v.Global || v.Owner == lit.Name {
+			continue
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func walkStmtRefs(st Stmt, refs map[*Var]bool) {
+	switch s := st.(type) {
+	case *LetStmt:
+		walkExprRefs(s.Value, refs)
+	case *ExprStmt:
+		walkExprRefs(s.X, refs)
+	case *IfStmt:
+		walkExprRefs(s.Cond, refs)
+		for _, c := range s.Then {
+			walkStmtRefs(c, refs)
+		}
+		for _, c := range s.Else {
+			walkStmtRefs(c, refs)
+		}
+	case *WhileStmt:
+		walkExprRefs(s.Cond, refs)
+		for _, c := range s.Body {
+			walkStmtRefs(c, refs)
+		}
+		for _, c := range s.Else {
+			walkStmtRefs(c, refs)
+		}
+	case *ForRangeStmt:
+		walkExprRefs(s.Start, refs)
+		walkExprRefs(s.End, refs)
+		walkExprRefs(s.Step, refs)
+		for _, c := range s.Body {
+			walkStmtRefs(c, refs)
+		}
+		for _, c := range s.Else {
+			walkStmtRefs(c, refs)
+		}
+	case *ForEachStmt:
+		walkExprRefs(s.Iterable, refs)
+		for _, c := range s.Body {
+			walkStmtRefs(c, refs)
+		}
+		for _, c := range s.Else {
+			walkStmtRefs(c, refs)
+		}
+	case *ReturnStmt:
+		walkExprRefs(s.Value, refs)
+	}
+}
+
+func walkExprRefs(e Expr, refs map[*Var]bool) {
+	switch x := e.(type) {
+	case *Ident:
+		if x.Var != nil {
+			refs[x.Var] = true
+		}
+	case *Unary:
+		walkExprRefs(x.X, refs)
+	case *Binary:
+		walkExprRefs(x.L, refs)
+		walkExprRefs(x.R, refs)
+	case *Call:
+		if x.Callee != nil {
+			walkExprRefs(x.Callee, refs)
+		}
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *Assign:
+		if x.Var != nil {
+			refs[x.Var] = true
+		}
+		walkExprRefs(x.Value, refs)
+	case *CompoundAssign:
+		if x.Var != nil {
+			refs[x.Var] = true
+		}
+		walkExprRefs(x.Value, refs)
+	case *ArrayLit:
+		for _, el := range x.Elems {
+			walkExprRefs(el, refs)
+		}
+	case *HashLit:
+		for _, p := range x.Pairs {
+			walkExprRefs(p.Key, refs)
+			walkExprRefs(p.Value, refs)
+		}
+	case *Index:
+		walkExprRefs(x.Left, refs)
+		walkExprRefs(x.Index, refs)
+		walkExprRefs(x.Upper, refs)
+	case *IndexAssign:
+		walkExprRefs(x.Left, refs)
+		walkExprRefs(x.Index, refs)
+		walkExprRefs(x.Value, refs)
+	case *IndexCompoundAssign:
+		walkExprRefs(x.Left, refs)
+		walkExprRefs(x.Index, refs)
+		walkExprRefs(x.Value, refs)
+	case *MethodCall:
+		walkExprRefs(x.Obj, refs)
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *FunctionLit:
+		// Do not look into the nested body directly; only its already-computed
+		// captures matter to the enclosing literal.
+		for _, v := range x.Captures {
+			refs[v] = true
+		}
+	}
+}

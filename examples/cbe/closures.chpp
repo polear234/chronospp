@@ -1,0 +1,66 @@
+// C 后端闭包与函数值示例：函数引用、匿名函数、捕获变量、递归、工厂函数、
+// 数组高阶方法 map/filter/forEach/find/reduce，以及 for 循环每轮独立绑定。
+fn add(a, b) { return a + b }
+let f = add
+print("ref", f(2, 3), add == f, type(f), f)
+
+fn apply(fn2, x) { return fn2(x) }
+let dbl = fn(x) { return x * 2 }
+print("apply", apply(dbl, 21), apply(fn(v) { return v + 1 }, 41))
+
+let fns = [fn() { return 1 }, fn(x) { return x + 1 }]
+print("arr", fns[0](), fns[1](10), fns.length())
+
+fn makeCounter(start) {
+    let count = start
+    return fn(step) {
+        count += step
+        return count
+    }
+}
+let c = makeCounter(10)
+let c2 = makeCounter(100)
+print("counter", c(1), c(5), c2(7), c(-2))
+
+let fact = fn(n) { if n <= 1 { return 1 }; return n * fact(n - 1) }
+print("fact", fact(6))
+fn outerFact() {
+    let f = fn(n) { if n <= 1 { return 1 }; return n * f(n - 1) }
+    return f(5)
+}
+print("nested-fact", outerFact())
+
+fn makeAdder(a) { return fn(b) { return a + b } }
+print("nested", makeAdder(5)(7))
+let pair = fn(a) { return fn(b) { return fn(c) { return a + b + c } } }
+print("deep", pair(1)(2)(3))
+
+let nums = [1, 2, 3, 4]
+print("map", nums.map(fn(x) { return x * 2 }))
+print("filter", nums.filter(fn(x) { return x % 2 == 0 }))
+let seen = []
+nums.forEach(fn(x) { seen.push(x * 10) })
+print("forEach", seen)
+print("find", nums.find(fn(x) { return x > 2 }), nums.find(fn(x) { return x > 9 }))
+print("reduce", nums.reduce(fn(acc, x) { return acc + x }), nums.reduce(fn(acc, x) { return acc + x }, 10))
+
+let adders = []
+for i in range(3) { adders.push(fn(x) { return x + i }) }
+print("loop", adders[0](10), adders[1](10), adders[2](10))
+
+let bodyfs = []
+for j in range(3) { let base = j * 10; bodyfs.push(fn() { return base + j }) }
+print("body", bodyfs[0](), bodyfs[1](), bodyfs[2]())
+
+fn shared() {
+    let n = 0
+    let inc = fn() { n += 1; return n }
+    let get = fn() { return n }
+    return [inc, get]
+}
+let sh = shared()
+print("shared", sh[0](), sh[0](), sh[1]())
+
+let total = 0
+fn bumpBy(n) { total += n; return total }
+print("global", bumpBy(2), bumpBy(3), total)

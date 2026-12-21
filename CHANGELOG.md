@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 7 轮：闭包与函数值
+
+- typed IR：新增 `FunctionLit`（匿名函数、捕获列表、独立环境 ID）、`FuncRef`（顶层函数引用）、
+  `Call.Callee`（动态调用）与 `Program.Lits`；变量/函数/匿名函数新增 `EnvID`；
+  `Lower` 支持匿名函数、顶层函数值引用和任意函数值调用表达式；
+  新增 `ir/captures.go` 计算并向外层闭包传播捕获变量；无标注顶层 `for` 循环体里的 `let` 归入循环环境（不再全局）
+- C 后端：变量全面改为 `RtCell *` 单元（全局/参数/局部），按主环境、函数/闭包调用、每次 `for` 迭代预分配 cell：
+  - 闭包捕获为按引用共享 cell；`for` 每轮新 cell / 循环体变量新 cell，`while`/`if` 共享所在环境（对齐解释器）
+  - 运行时新增 `RT_FUNCTION`、`RtClosure`（函数指针/arity/捕获/显示文本）、`rt_cell_*`、`rt_closure_new`、`rt_call`
+  - 顶层函数值用单例包装器（`add == add` 为 true）；匿名函数每次求值新对象；动态调用先求值被调表达式再按序求值实参
+  - 函数值 `type`/`print`/`str`/`==` 对齐解释器（如 `fn add(a, b) {...}`、`fn (x) {...}`）；
+    函数值调用运行期检查 arity 并输出与解释器一致的中文错误、`not a function: TYPE`
+  - 数组高阶方法 `map/filter/forEach/find/reduce` 接入 `rt_method`（回调通过 `rt_call`，`reduce` 支持初值）
+- 示例/测试：新增 `examples/cbe/closures.chpp`、`TestCBackendClosuresExample`、
+  `TestLowerFunctionLiteralCaptures`、`TestLowerNestedLiteralCapturePropagation`、`TestLowerFuncRefAndDynamicCall`、
+  `TestCBackendFunctionValueErrors`；边界探针（闭包环境/循环类型/嵌套捕获/共享修改/显示文本/错误文案）与解释器一致
+- 已知限制：闭包只能捕获字面量之前已声明的外层局部变量（前向引用/互递归闭包暂不支持）；
+  内置函数值 `let f = print`、全局形式 `map(arr, fn)`、`sort(arr, fn)` 仍编译期拒绝
+- 文档：`docs/BACKEND.md` 更新到第 7 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 6 轮：字典类型
 
 - typed IR：新增 `TypeHash`、`HashPair`/`HashLit`；`Lower` 支持字典字面量（按行号与键打印形式稳定排序）、

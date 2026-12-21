@@ -1,5 +1,5 @@
 /* Chronospp experimental C runtime (first backend milestone).
- * Dynamic values; supported tags: nil / bool / int64 / float64 / string / array / hash.
+ * Dynamic values; supported tags: nil / bool / int64 / float64 / string / array / hash / function.
  * Memory is intentionally leak-on-exit for now; GC/ownership comes later.
  */
 #include <stdio.h>
@@ -15,10 +15,12 @@
 #include <fcntl.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
+typedef struct RtCell RtCell;
+typedef struct RtClosure RtClosure;
 
 typedef struct {
     RtTag tag;
@@ -29,6 +31,7 @@ typedef struct {
     size_t len;
     RtArray *arr;
     RtHash *hash;
+    RtClosure *cl;
 } RtValue;
 
 struct RtArray {
@@ -46,6 +49,19 @@ struct RtHash {
     int64_t len;
     int64_t cap;
     RtHashEntry *entries;
+};
+
+struct RtCell {
+    RtValue value;
+};
+
+struct RtClosure {
+    RtValue (*fn)(RtClosure *self, int argc, RtValue *argv);
+    int arity;
+    int cap_count;
+    RtCell **caps;
+    const char *name;    // NULL for anonymous functions
+    const char *display; // Function.Inspect-compatible text
 };
 
 static int rt_line = 1;
@@ -78,6 +94,7 @@ static const char *rt_typename(RtValue v) {
     case RT_STRING: return "STRING";
     case RT_ARRAY: return "ARRAY";
     case RT_HASH: return "HASH";
+    case RT_FUNCTION: return "FUNCTION";
     }
     return "UNKNOWN";
 }
@@ -121,6 +138,70 @@ static RtValue rt_strn(const char *s, size_t n) {
 }
 static RtValue rt_cstr(const char *s) {
     return rt_strn(s ? s : "", s ? strlen(s) : 0);
+}
+
+static RtCell *rt_cell_new(RtValue v) {
+    RtCell *c = (RtCell *)malloc(sizeof(RtCell));
+    if (!c) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    c->value = v;
+    return c;
+}
+
+static RtValue rt_cell_get(RtCell *c) {
+    if (!c) return rt_nil();
+    return c->value;
+}
+
+static RtValue rt_cell_set(RtCell *c, RtValue v) {
+    if (c) c->value = v;
+    return v;
+}
+
+static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *argv), int arity,
+                              int cap_count, RtCell **caps, const char *name, const char *display) {
+    RtValue v = rt_nil();
+    v.tag = RT_FUNCTION;
+    RtClosure *cl = (RtClosure *)malloc(sizeof(RtClosure));
+    if (!cl) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    cl->fn = fn;
+    cl->arity = arity;
+    cl->cap_count = cap_count;
+    cl->caps = NULL;
+    if (cap_count > 0) {
+        cl->caps = (RtCell **)malloc((size_t)cap_count * sizeof(RtCell *));
+        if (!cl->caps) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        for (int i = 0; i < cap_count; i++) cl->caps[i] = caps[i];
+    }
+    cl->name = name;
+    cl->display = display;
+    v.cl = cl;
+    return v;
+}
+
+static RtValue rt_call(RtValue callee, int argc, RtValue *argv) {
+    if (callee.tag != RT_FUNCTION) {
+        rt_errorf("not a function: %s", rt_typename(callee));
+        return rt_nil();
+    }
+    RtClosure *cl = callee.cl;
+    if (argc != cl->arity) {
+        if (cl->name && cl->name[0]) {
+            rt_errorf("%s 需要 %d 个参数，收到 %d 个", cl->name, cl->arity, argc);
+        } else {
+            rt_errorf("匿名函数 需要 %d 个参数，收到 %d 个", cl->arity, argc);
+        }
+        return rt_nil();
+    }
+    return cl->fn(cl, argc, argv);
 }
 
 static RtValue rt_array_new(int argc, RtValue *argv) {
@@ -548,6 +629,7 @@ static RtValue rt_repr_string(RtValue v) {
     case RT_STRING: return v;
     case RT_ARRAY: return rt_repr_array(v);
     case RT_HASH: return rt_repr_hash(v);
+    case RT_FUNCTION: return rt_cstr(v.cl->display ? v.cl->display : "fn (...) {...}");
     }
     return rt_cstr("");
 }
@@ -624,6 +706,11 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_HASH: {
         RtValue s = rt_repr_hash(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
+        break;
+    }
+    case RT_FUNCTION: {
+        const char *d = v.cl->display ? v.cl->display : "fn (...) {...}";
+        fputs(d, out);
         break;
     }
     }
@@ -763,6 +850,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_FLOAT: return l.f == r.f;
     case RT_ARRAY: return l.arr == r.arr;
     case RT_HASH: return l.hash == r.hash;
+    case RT_FUNCTION: return l.cl == r.cl;
     }
     return 0;
 }
@@ -1278,6 +1366,67 @@ static RtValue rt_arr_reverse_method(RtValue a) {
     return a;
 }
 
+static RtValue rt_arr_map_method(RtValue a, RtValue cb) {
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue arg = a.arr->items[i];
+        RtValue r = rt_call(cb, 1, &arg);
+        out = rt_bpush(out, r);
+    }
+    return out;
+}
+
+static RtValue rt_arr_filter_method(RtValue a, RtValue cb) {
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue arg = a.arr->items[i];
+        RtValue r = rt_call(cb, 1, &arg);
+        if (rt_truthy(r)) out = rt_bpush(out, a.arr->items[i]);
+    }
+    return out;
+}
+
+static RtValue rt_arr_foreach_method(RtValue a, RtValue cb) {
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue arg = a.arr->items[i];
+        rt_call(cb, 1, &arg);
+    }
+    return rt_nil();
+}
+
+static RtValue rt_arr_find_method(RtValue a, RtValue cb) {
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue arg = a.arr->items[i];
+        RtValue r = rt_call(cb, 1, &arg);
+        if (rt_truthy(r)) return a.arr->items[i];
+    }
+    return rt_nil();
+}
+
+static RtValue rt_arr_reduce_method(RtValue a, int argc, RtValue *argv) {
+    if (a.arr->len == 0) {
+        if (argc >= 2) return argv[1];
+        rt_errorf("reduce of empty array with no initial value");
+        return rt_nil();
+    }
+    RtValue cb = argv[0];
+    int64_t start = 0;
+    RtValue acc;
+    if (argc >= 2) {
+        acc = argv[1];
+    } else {
+        acc = a.arr->items[0];
+        start = 1;
+    }
+    for (int64_t i = start; i < a.arr->len; i++) {
+        RtValue args[2];
+        args[0] = acc;
+        args[1] = a.arr->items[i];
+        acc = rt_call(cb, 2, args);
+    }
+    return acc;
+}
+
 static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv) {
     if (obj.tag == RT_STRING) {
         if (strcmp(name, "length") == 0) return rt_int(rt_utf8_count(obj.s, obj.len));
@@ -1299,6 +1448,26 @@ static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv)
         rt_errorf("method not found: %s", name);
     }
     if (obj.tag == RT_ARRAY) {
+        if (strcmp(name, "map") == 0) {
+            if (argc < 1) rt_errorf("map expects a function argument");
+            return rt_arr_map_method(obj, argv[0]);
+        }
+        if (strcmp(name, "filter") == 0) {
+            if (argc < 1) rt_errorf("filter expects a function argument");
+            return rt_arr_filter_method(obj, argv[0]);
+        }
+        if (strcmp(name, "forEach") == 0) {
+            if (argc < 1) rt_errorf("forEach expects a function argument");
+            return rt_arr_foreach_method(obj, argv[0]);
+        }
+        if (strcmp(name, "find") == 0) {
+            if (argc < 1) rt_errorf("find expects a function argument");
+            return rt_arr_find_method(obj, argv[0]);
+        }
+        if (strcmp(name, "reduce") == 0) {
+            if (argc < 1) rt_errorf("reduce expects a function argument");
+            return rt_arr_reduce_method(obj, argc, argv);
+        }
         if (strcmp(name, "length") == 0) return rt_int(obj.arr->len);
         if (strcmp(name, "push") == 0) return rt_arr_push_method(obj, argc, argv);
         if (strcmp(name, "pop") == 0) return rt_arr_pop_method(obj);

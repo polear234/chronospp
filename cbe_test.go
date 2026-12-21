@@ -69,6 +69,10 @@ func TestCBackendDictExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "dict.chpp"))
 }
 
+func TestCBackendClosuresExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "closures.chpp"))
+}
+
 func TestCBackendEmitCOnly(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "t.chpp")
@@ -142,6 +146,54 @@ func TestCBackendRuntimeErrorExit(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "ERROR: division by zero") || !strings.Contains(string(out), "line 2") {
 		t.Errorf("runtime error output missing expected text: %q", string(out))
+	}
+}
+
+func TestCBackendFunctionValueErrors(t *testing.T) {
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	if _, err := cbackend.FindCompiler(""); err != nil {
+		t.Skipf("找不到 C 编译器，跳过 C 后端测试: %v", err)
+	}
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"anon-arity", "let f = fn(a, b) { return a + b }\nprint(f(1))\n", "匿名函数 需要 2 个参数，收到 1 个"},
+		{"named-ref-arity", "fn add(a, b) { return a + b }\nlet g = add\nprint(g(1))\n", "add 需要 2 个参数，收到 1 个"},
+		{"not-a-function", "let x = 5\nprint(x())\n", "not a function: INTEGER"},
+	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			srcPath := filepath.Join(dir, "f.chpp")
+			if err := os.WriteFile(srcPath, []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var interpOut bytes.Buffer
+			oldOut := interpreter.SetOutput(&interpOut)
+			err := runFile(srcPath, &interpOut)
+			interpreter.SetOutput(oldOut)
+			if err == nil {
+				t.Fatal("interpreter should fail")
+			}
+			outPath := filepath.Join(dir, "f"+suffix)
+			var stdout, stderr bytes.Buffer
+			if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+				t.Fatalf("compile failed: %s", stderr.String())
+			}
+			out, runErr := exec.Command(outPath).CombinedOutput()
+			if runErr == nil {
+				t.Fatal("C backend binary should exit non-zero")
+			}
+			if !strings.Contains(string(out), tc.want) {
+				t.Errorf("C backend error %q should contain %q", string(out), tc.want)
+			}
+		})
 	}
 }
 

@@ -53,6 +53,7 @@ type Var struct {
 	Const  bool
 	Global bool
 	Owner  string // enclosing function name; "" for top-level/main
+	EnvID  int    // runtime environment binding group (main/function/for-loop body)
 	Typ    Type
 }
 
@@ -60,6 +61,7 @@ type Var struct {
 type Program struct {
 	Stmts []Stmt
 	Funcs []*Function
+	Lits  []*FunctionLit
 	Vars  []*Var
 }
 
@@ -70,6 +72,7 @@ type Function struct {
 	Params []*Var
 	Body   []Stmt
 	Line   int
+	EnvID  int
 }
 
 type Stmt interface {
@@ -249,6 +252,7 @@ func (e *Binary) ExprType() Type { return e.Typ }
 type Call struct {
 	Name   string
 	Fn     *Function // nil for a builtin
+	Callee Expr      // non-nil for a dynamic call (function value)
 	Args   []Expr
 	LineNo int
 	Typ    Type
@@ -257,6 +261,33 @@ type Call struct {
 func (*Call) exprNode()        {}
 func (e *Call) Line() int      { return e.LineNo }
 func (e *Call) ExprType() Type { return e.Typ }
+
+// FunctionLit is an anonymous function expression. Name is an internal unique
+// identifier used to associate its locals; Captures are outer local variables
+// (including variables of enclosing function literals) accessed by the body,
+// determined after lowering and propagated to enclosing literals.
+type FunctionLit struct {
+	Name     string
+	Params   []*Var
+	Body     []Stmt
+	Captures []*Var
+	LineNo   int
+	EnvID    int
+}
+
+func (*FunctionLit) exprNode()      {}
+func (e *FunctionLit) Line() int    { return e.LineNo }
+func (*FunctionLit) ExprType() Type { return TypeDyn }
+
+// FuncRef references a top-level named function as a first-class value.
+type FuncRef struct {
+	Func   *Function
+	LineNo int
+}
+
+func (*FuncRef) exprNode()      {}
+func (e *FuncRef) Line() int    { return e.LineNo }
+func (*FuncRef) ExprType() Type { return TypeDyn }
 
 type Assign struct {
 	Var    *Var

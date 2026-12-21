@@ -65,12 +65,15 @@ func Lower(p *ast.Program) (*Program, error) {
 	for _, fn := range l.fnOrder {
 		l.curFn = fn
 		l.loopDepth = 0
+		oldEnv := l.envID
+		l.envID = fn.EnvID
 		l.scope = newScope(l.global)
 		for _, pv := range fn.Params {
 			l.scope.vars[pv.Name] = pv
 		}
 		body := l.fnAST[fn]
 		if body == nil {
+			l.envID = oldEnv
 			continue
 		}
 		for _, st := range body.Statements {
@@ -82,6 +85,7 @@ func Lower(p *ast.Program) (*Program, error) {
 				fn.Body = append(fn.Body, stmt)
 			}
 		}
+		l.envID = oldEnv
 	}
 	l.curFn = nil
 	l.scope = l.global
@@ -117,6 +121,14 @@ type lowerer struct {
 	curFn        *Function
 	inTop        bool
 	loopDepth    int
+	anonSeq      int
+	envID        int
+	envSeq       int
+}
+
+func (l *lowerer) newEnvID() int {
+	l.envSeq++
+	return l.envSeq
 }
 
 type builtinSig struct {
@@ -142,7 +154,7 @@ var cBuiltins = map[string]builtinSig{
 }
 
 func (l *lowerer) newVar(name string, isConst, global bool, owner string, typ Type) *Var {
-	v := &Var{ID: len(l.prog.Vars), Name: name, Const: isConst, Global: global, Owner: owner, Typ: typ}
+	v := &Var{ID: len(l.prog.Vars), Name: name, Const: isConst, Global: global, Owner: owner, EnvID: l.envID, Typ: typ}
 	l.prog.Vars = append(l.prog.Vars, v)
 	return v
 }
@@ -162,6 +174,7 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 		return lowerErr(line, "C 后端首版暂不支持函数 else 分支: %s", fl.Name)
 	}
 	fn := &Function{Name: fl.Name, Line: line}
+	fn.EnvID = l.newEnvID()
 	seen := map[string]bool{}
 	for _, p := range fl.Parameters {
 		if p == nil || p.Value == "" {
@@ -175,6 +188,7 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 		}
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, fl.Name, TypeDyn)
+		pv.EnvID = fn.EnvID
 		fn.Params = append(fn.Params, pv)
 	}
 	l.funcs[fl.Name] = fn
@@ -262,7 +276,7 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 	if _, exists := l.scope.vars[name.Value]; exists {
 		return nil, lowerErr(line, "C 后端首版暂不支持重复声明: %s", name.Value)
 	}
-	global := l.curFn == nil
+	global := l.curFn == nil && l.scope == l.global
 	owner := ""
 	if l.curFn != nil {
 		owner = l.curFn.Name
@@ -343,19 +357,23 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
+		loopEnv := l.newEnvID()
+		oldEnv := l.envID
+		l.envID = loopEnv
 		child := newScope(l.scope)
 		l.scope = child
 		l.loopDepth++
-		global := l.curFn == nil
 		owner := ""
 		if l.curFn != nil {
 			owner = l.curFn.Name
 		}
-		loopVar := l.newVar(fe.Variable.Value, false, global, owner, TypeDyn)
+		// 循环变量每次迭代都会重新绑定（用于闭包捕获每轮独立变量），因此在 C 后端总是局部 cell，包括顶层循环。
+		loopVar := l.newVar(fe.Variable.Value, false, false, owner, TypeDyn)
 		child.vars[fe.Variable.Value] = loopVar
 		body, err := l.lowerBlockSameScope(fe.Body)
 		l.loopDepth--
 		l.scope = l.scope.parent
+		l.envID = oldEnv
 		if err != nil {
 			return nil, err
 		}
@@ -379,19 +397,22 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 		}
 		args = append(args, x)
 	}
+	loopEnv := l.newEnvID()
+	oldEnv := l.envID
+	l.envID = loopEnv
 	child := newScope(l.scope)
 	l.scope = child
 	l.loopDepth++
-	global := l.curFn == nil
 	owner := ""
 	if l.curFn != nil {
 		owner = l.curFn.Name
 	}
-	loopVar := l.newVar(fe.Variable.Value, false, global, owner, TypeInt)
+	loopVar := l.newVar(fe.Variable.Value, false, false, owner, TypeInt)
 	child.vars[fe.Variable.Value] = loopVar
 	body, err := l.lowerBlockSameScope(fe.Body)
 	l.loopDepth--
 	l.scope = l.scope.parent
+	l.envID = oldEnv
 	if err != nil {
 		return nil, err
 	}
@@ -430,8 +451,11 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	case *ast.Identifier:
 		v := l.scope.lookup(x.Value)
 		if v == nil {
-			if _, ok := l.funcs[x.Value]; ok {
-				return nil, lowerErr(line, "C 后端首版暂不支持函数值: %s", x.Value)
+			if fn, ok := l.funcs[x.Value]; ok {
+				if l.inTop && !l.definedFuncs[x.Value] {
+					return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前引用: %s", x.Value)
+				}
+				return &FuncRef{Func: fn, LineNo: line}, nil
 			}
 			if _, ok := cBuiltins[x.Value]; ok {
 				return nil, lowerErr(line, "C 后端首版暂不支持内置函数值: %s", x.Value)
@@ -477,11 +501,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		if x.Alternative != nil {
 			return nil, lowerErr(line, "C 后端首版暂不支持调用后的 else 分支")
 		}
-		callee, ok := x.Function.(*ast.Identifier)
-		if !ok {
-			return nil, lowerErr(line, "C 后端首版暂不支持函数值/方法调用")
-		}
-		name := callee.Value
 		args := make([]Expr, 0, len(x.Arguments))
 		for _, a := range x.Arguments {
 			v, err := l.lowerExpr(a)
@@ -490,35 +509,42 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			args = append(args, v)
 		}
-		if fn, ok := l.funcs[name]; ok {
-			if l.inTop && !l.definedFuncs[name] {
-				return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前调用: %s", name)
+		if callee, ok := x.Function.(*ast.Identifier); ok {
+			name := callee.Value
+			if fn, ok := l.funcs[name]; ok {
+				if l.inTop && !l.definedFuncs[name] {
+					return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前调用: %s", name)
+				}
+				if len(args) != len(fn.Params) {
+					return nil, lowerErr(line, "C 后端首版编译期参数个数检查失败: %s 期望 %d 个参数, 收到 %d", name, len(fn.Params), len(args))
+				}
+				return &Call{Name: name, Fn: fn, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
-			if len(args) != len(fn.Params) {
-				return nil, lowerErr(line, "C 后端首版编译期参数个数检查失败: %s 期望 %d 个参数, 收到 %d", name, len(fn.Params), len(args))
+			if name == "range" {
+				return nil, lowerErr(line, "C 后端首版 range 仅支持用于 for 循环")
 			}
-			return &Call{Name: name, Fn: fn, Args: args, LineNo: line, Typ: TypeDyn}, nil
-		}
-		if name == "range" {
-			return nil, lowerErr(line, "C 后端首版 range 仅支持用于 for 循环")
-		}
-		sig, ok := cBuiltins[name]
-		if !ok {
+			if sig, ok := cBuiltins[name]; ok {
+				if len(args) < sig.min || (sig.max >= 0 && len(args) > sig.max) {
+					if sig.max < 0 {
+						return nil, lowerErr(line, "%s 至少需要 %d 个参数", name, sig.min)
+					}
+					if sig.min == sig.max {
+						return nil, lowerErr(line, "%s 需要 %d 个参数", name, sig.min)
+					}
+					return nil, lowerErr(line, "%s 需要 %d-%d 个参数", name, sig.min, sig.max)
+				}
+				return &Call{Name: name, Args: args, LineNo: line, Typ: sig.ret}, nil
+			}
 			if v := l.scope.lookup(name); v != nil {
-				return nil, lowerErr(line, "C 后端首版暂不支持函数值调用: %s", name)
+				return &Call{Name: name, Callee: &Ident{Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			return nil, lowerErr(line, "identifier not found: %s", name)
 		}
-		if len(args) < sig.min || (sig.max >= 0 && len(args) > sig.max) {
-			if sig.max < 0 {
-				return nil, lowerErr(line, "%s 至少需要 %d 个参数", name, sig.min)
-			}
-			if sig.min == sig.max {
-				return nil, lowerErr(line, "%s 需要 %d 个参数", name, sig.min)
-			}
-			return nil, lowerErr(line, "%s 需要 %d-%d 个参数", name, sig.min, sig.max)
+		fnExpr, err := l.lowerExpr(x.Function)
+		if err != nil {
+			return nil, err
 		}
-		return &Call{Name: name, Args: args, LineNo: line, Typ: sig.ret}, nil
+		return &Call{Name: "", Callee: fnExpr, Args: args, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.AssignExpression:
 		compound := ""
 		switch x.Token.Literal {
@@ -580,7 +606,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return nil, lowerErr(line, "C 后端首版仅支持变量/数组下标赋值的左侧")
 		}
 	case *ast.FunctionLiteral:
-		return nil, lowerErr(line, "C 后端首版暂不支持匿名函数/函数值")
+		return l.lowerFunctionLit(x)
 	case *ast.IfExpression, *ast.WhileExpression, *ast.ForExpression:
 		return nil, lowerErr(line, "C 后端首版暂不支持把控制流当表达式")
 	case *ast.ArrayLiteral:
@@ -694,6 +720,75 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	}
 }
 
+func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
+	line := lineOfExpr(x)
+	if x.Name != "" {
+		return nil, lowerErr(line, "C 后端首版仅支持顶层函数声明，不支持嵌套命名函数: %s", x.Name)
+	}
+	if x.ReturnType != "" {
+		return nil, lowerErr(line, "C 后端首版暂不支持匿名函数返回类型标注")
+	}
+	if len(x.TypeParams) > 0 {
+		return nil, lowerErr(line, "C 后端首版暂不支持泛型匿名函数")
+	}
+	if x.Alternative != nil {
+		return nil, lowerErr(line, "C 后端首版暂不支持函数 else 分支")
+	}
+	l.anonSeq++
+	name := fmt.Sprintf("$anon%d", l.anonSeq)
+	lit := &FunctionLit{Name: name, LineNo: line}
+	lit.EnvID = l.newEnvID()
+
+	oldFn := l.curFn
+	oldTop := l.inTop
+	oldLoop := l.loopDepth
+	oldScope := l.scope
+	oldEnv := l.envID
+	defer func() {
+		l.curFn = oldFn
+		l.inTop = oldTop
+		l.loopDepth = oldLoop
+		l.scope = oldScope
+		l.envID = oldEnv
+	}()
+	l.curFn = &Function{Name: name}
+	l.inTop = false
+	l.loopDepth = 0
+	l.scope = newScope(oldScope)
+	l.envID = lit.EnvID
+
+	seen := map[string]bool{}
+	for _, p := range x.Parameters {
+		if p == nil || p.Value == "" {
+			return nil, lowerErr(line, "C 后端首版暂不支持空参数名")
+		}
+		if p.TypeHint != "" {
+			return nil, lowerErr(lineOfExpr(p), "C 后端首版暂不支持参数类型标注: %s", p.Value)
+		}
+		if seen[p.Value] {
+			return nil, lowerErr(lineOfExpr(p), "C 后端首版暂不支持同名参数: %s", p.Value)
+		}
+		seen[p.Value] = true
+		pv := l.newVar(p.Value, false, false, name, TypeDyn)
+		lit.Params = append(lit.Params, pv)
+		l.scope.vars[p.Value] = pv
+	}
+	if x.Body != nil {
+		for _, st := range x.Body.Statements {
+			s, err := l.lowerStmt(st)
+			if err != nil {
+				return nil, err
+			}
+			if s != nil {
+				lit.Body = append(lit.Body, s)
+			}
+		}
+	}
+	lit.Captures = collectLitCaptures(lit)
+	l.prog.Lits = append(l.prog.Lits, lit)
+	return lit, nil
+}
+
 // cMethods maps supported built-in method names to min/max argument counts
 // (max == -1 means variadic). Runtime dispatch validates the receiver type.
 var cMethods = map[string][2]int{
@@ -721,6 +816,11 @@ var cMethods = map[string][2]int{
 	"has":      {1, 1},
 	"remove":   {1, 1},
 	"get":      {1, 2},
+	"map":      {1, -1},
+	"filter":   {1, -1},
+	"forEach":  {1, -1},
+	"reduce":   {1, -1},
+	"find":     {1, -1},
 }
 
 func methodResultType(name string) Type {
@@ -731,7 +831,7 @@ func methodResultType(name string) Type {
 		return TypeBool
 	case "upper", "lower", "trim", "join", "replace":
 		return TypeString
-	case "split", "keys", "values":
+	case "split", "keys", "values", "map", "filter":
 		return TypeArray
 	}
 	return TypeDyn
