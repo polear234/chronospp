@@ -1,5 +1,32 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 17 轮：本地模块文件 import
+
+- typed IR：新增 `ModuleLit`（调用模块入口闭包，每次执行返回独立模块实例）、`ModuleExport` 与
+  `ModuleCreateExpr`（把模块入口闭包根环境的活 cell 绑定到模块对象）；`LowerWithBase` 支持递归解析本地模块文件：
+  按解释器规则相对导入文件目录/绝对路径查找 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`，
+  本地文件优先于内置 math；按（绝对路径+模块显示名）缓存编译后的模块入口，每次 import 运行时仍执行独立实例；
+  嵌套导入使用各自文件目录；编译期循环 import 检测；模块顶层 `return` 编译期拒绝
+- 模块入口 lowering：把模块文件作为隔离闭包 lowered（独立 scope/funcs/global/环境 ID），顶层语句顺序执行、
+  模块顶层命名函数作为局部闭包绑定到根环境变量、import 绑定也进入根环境；模块根环境全部绑定（函数、let/const、
+  类/接口、导入模块）按变量 ID 顺序导出；`export` 不筛选导出；模块对象名称 = `filepath.Base(import 写法)`；
+  模块顶层函数支持自递归/闭包捕获/模块变量活绑定（前向引用/互递归与局部命名函数同限制）
+- C 运行时：新增内部 `RT_CELL` 包装（模块导出活 cell）；`rt_module_lookup` 解析模块导出并解引用 live cell；
+  模块属性/方法调用使用该查表（内置 math 继续用静态导出）；新增 `rt_module_new`/`rt_module_bind_cell`；
+  模块对象继续支持 MODULE type、`<module name>` str、身份相等
+- C 后端：`ModuleLit` 生成 `rt_call(<入口闭包>, 0, NULL)`（每次执行新实例），`ModuleCreateExpr` 生成创建模块对象
+  并绑定 cell 的语句表达式；`cbe` 传入主文件目录，本地模块与内置模块解析与解释器一致
+- 示例/测试：新增 `TestCBackendLocalModulesExample`（`examples/aot_local_modules/main.chpp`）、
+  `TestCBackendModuleReimportExample`（`examples/aot_module_reimport/main.chpp`）、`TestCBackendLocalModuleShadowsMath`、
+  `TestLowerLocalModuleImportAndCache`、`TestLowerLocalModuleShadowsBuiltin`、`TestLowerModuleCircularImport`、
+  `TestLowerModuleTopLevelReturnRejected`；原 `TestLowerRejectsLocalModuleFile` 替换为本地模块支持测试；
+  探针覆盖模块活状态、重复导入独立实例、函数内导入、嵌套导入、alias 默认绑定、成员缺失错误与模块名显示，
+  解释器与 C 后端输出逐字节一致
+- 已知限制：其他内置模块与 `~/.chronos/packages` 尚未支持；循环 import 为编译期检测（不可达分支中的环也会拒绝）；
+  模块顶层函数/变量的前向引用/互递归不支持；模块顶层 return 编译期拒绝；命名导入名字列表按解释器语义忽略；
+  math.random/randInt 随机序列与 Go 不同
+- 文档：`docs/BACKEND.md` 更新到第 17 轮，`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 16 轮：内置 math 模块
 
 - typed IR：新增 `BuiltinModuleExpr`；`LowerWithBase` 接受主文件目录，`lowerImport` 支持 `import "math"`/

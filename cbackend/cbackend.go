@@ -731,6 +731,10 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.matchExpr(x)
 	case *ir.BuiltinModuleExpr:
 		return fmt.Sprintf("rt_builtin_module(%s)", cQuoteBytes(x.Name))
+	case *ir.ModuleLit:
+		return fmt.Sprintf("rt_call(%s, 0, NULL)", g.closureExpr(x.Entry))
+	case *ir.ModuleCreateExpr:
+		return g.moduleCreateExpr(x)
 	case *ir.Unary:
 		v := g.expr(x.X)
 		switch x.Op {
@@ -903,6 +907,17 @@ func (g *cgen) closureExprNamed(lit *ir.FunctionLit, methodName string) string {
 	arr := g.newTmp("caps")
 	return fmt.Sprintf("({ RtCell *%s[%d] = {%s}; rt_closure_new(%s, %d, %d, %s, %s, %s, %s, %s, %s); })",
 		arr, len(caps), strings.Join(caps, ", "), g.litNames[lit], len(lit.Params), len(caps), arr, nameArg, cQuoteBytes(display), pt, pn, retArg)
+}
+
+func (g *cgen) moduleCreateExpr(x *ir.ModuleCreateExpr) string {
+	t := g.newTmp("mod")
+	var b strings.Builder
+	fmt.Fprintf(&b, "({ RtValue %s = rt_module_new(%s); ", t, cQuoteBytes(x.Name))
+	for _, e := range x.Exports {
+		fmt.Fprintf(&b, "rt_module_bind_cell(%s, %s, %s); ", t, cQuoteBytes(e.Name), cVar(e.Var))
+	}
+	fmt.Fprintf(&b, "%s; })", t)
+	return b.String()
 }
 
 func (g *cgen) classLitExpr(x *ir.ClassLit) string {

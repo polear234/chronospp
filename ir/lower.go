@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"chronospp/ast"
+	"chronospp/lexer"
+	"chronospp/parser"
 )
 
 // Lower converts the parser AST into the typed IR subset supported by the
@@ -31,6 +33,8 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		fnAST:        map[*Function]*ast.BlockStatement{},
 		definedFuncs: map[string]bool{},
 		baseDir:      baseDir,
+		moduleCache:  map[string]*FunctionLit{},
+		importChain:  map[string]bool{},
 	}
 	l.global = newScope(nil)
 
@@ -144,6 +148,10 @@ type lowerer struct {
 	inTop        bool
 	loopDepth    int
 	baseDir      string
+	moduleCache  map[string]*FunctionLit
+	importChain  map[string]bool
+	moduleSeq    int
+	moduleTop    bool
 	anonSeq      int
 	envID        int
 	envSeq       int
@@ -262,6 +270,9 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 	case *ast.ConstStatement:
 		return l.lowerLet(s.Name, s.Value, true, line, false, "")
 	case *ast.ReturnStatement:
+		if l.moduleTop {
+			return nil, lowerErr(line, "C 后端暂不支持模块顶层 return")
+		}
 		if l.matchDepth > 0 {
 			return nil, lowerErr(line, "C 后端暂不支持在 match 分支内使用 return（解释器会返回 ReturnValue 对象）")
 		}
@@ -329,26 +340,61 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 		return nil, lowerErr(line, "import requires a module path string")
 	}
 	modPath := s.Module.Value
-	if l.baseDir != "" && localModuleExists(l.baseDir, modPath) {
-		return nil, lowerErr(line, "C 后端暂不支持本地模块文件: %s", modPath)
-	}
 	baseName := strings.TrimSuffix(filepath.Base(modPath), filepath.Ext(modPath))
-	if baseName != "math" {
-		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持内置模块 math；本地模块文件暂不支持）", modPath)
-	}
+	displayName := filepath.Base(modPath)
 	bindName := baseName
 	if s.Alias != nil && s.Alias.Value != "" {
 		bindName = s.Alias.Value
 	}
 	if bindName == "" {
-		bindName = baseName
+		bindName = strings.TrimSuffix(modPath, filepath.Ext(modPath))
+	}
+
+	var moduleValue Expr
+	fullPath, foundLocal := "", false
+	if l.baseDir != "" {
+		fullPath, foundLocal = resolveLocalModule(l.baseDir, modPath)
+	}
+	if foundLocal {
+		absPath, aerr := filepath.Abs(fullPath)
+		if aerr != nil {
+			absPath = filepath.Clean(fullPath)
+		}
+		if l.importChain[absPath] {
+			return nil, lowerErr(line, "circular import detected: %s", modPath)
+		}
+		cacheKey := absPath + "\x00" + displayName
+		entry := l.moduleCache[cacheKey]
+		if entry == nil {
+			src, rerr := os.ReadFile(absPath)
+			if rerr != nil {
+				return nil, lowerErr(line, "cannot read module %s: %v", modPath, rerr)
+			}
+			p := parser.New(lexer.New(string(src)))
+			modProg := p.ParseProgram()
+			if errs := p.Errors(); len(errs) > 0 {
+				return nil, lowerErr(line, "parse error in module %s: %s", modPath, errs[0])
+			}
+			l.importChain[absPath] = true
+			var entryErr error
+			entry, entryErr = l.lowerModuleEntry(modProg, absPath, displayName, line)
+			delete(l.importChain, absPath)
+			if entryErr != nil {
+				return nil, entryErr
+			}
+			l.moduleCache[cacheKey] = entry
+		}
+		moduleValue = &ModuleLit{Entry: entry, LineNo: line, Typ: TypeDyn}
+	} else if baseName == "math" {
+		moduleValue = &BuiltinModuleExpr{Name: "math", LineNo: line, Typ: TypeDyn}
+	} else {
+		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math）", modPath)
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {
 			return nil, lowerErr(line, "cannot reassign to constant: %s", bindName)
 		}
-		value := &BuiltinModuleExpr{Name: "math", LineNo: line, Typ: TypeDyn}
-		return &ExprStmt{X: &Assign{Var: v, Value: value, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
+		return &ExprStmt{X: &Assign{Var: v, Value: moduleValue, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
 	}
 	global := l.curFn == nil && l.scope == l.global
 	owner := ""
@@ -357,38 +403,131 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	}
 	v := l.newVar(bindName, false, global, owner, TypeDyn)
 	l.scope.vars[bindName] = v
-	value := &BuiltinModuleExpr{Name: "math", LineNo: line, Typ: TypeDyn}
-	return &ExprStmt{X: &Assign{Var: v, Value: value, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
+	return &ExprStmt{X: &Assign{Var: v, Value: moduleValue, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
 }
 
-// localModuleExists mirrors the interpreter's local module path resolution
-// (resolveModulePathLocal) closely enough to detect shadowing files.
-func localModuleExists(baseDir, modPath string) bool {
-	exists := func(p string) bool {
+// resolveLocalModule mirrors the interpreter's resolveModulePathLocal:
+// relative/absolute path, optional .chpp/.px extension, and index files.
+func resolveLocalModule(baseDir, modPath string) (string, bool) {
+	exists := func(p string) (string, bool) {
 		st, err := os.Stat(p)
-		return err == nil && !st.IsDir()
+		if err == nil && !st.IsDir() {
+			return filepath.Clean(p), true
+		}
+		return "", false
 	}
 	if filepath.IsAbs(modPath) {
-		if exists(modPath) {
-			return true
+		if p, ok := exists(modPath); ok {
+			return p, true
 		}
 		for _, ext := range []string{".chpp", ".px"} {
-			if exists(modPath + ext) {
-				return true
+			if p, ok := exists(modPath + ext); ok {
+				return p, true
 			}
 		}
-		return false
+		return "", false
 	}
-	if exists(filepath.Join(baseDir, modPath)) {
-		return true
+	dir := baseDir
+	if dir == "" {
+		dir = "."
+	}
+	if p, ok := exists(filepath.Join(dir, modPath)); ok {
+		return p, true
 	}
 	for _, ext := range []string{".chpp", ".px"} {
-		if exists(filepath.Join(baseDir, modPath+ext)) ||
-			exists(filepath.Join(baseDir, modPath, "index"+ext)) {
-			return true
+		if p, ok := exists(filepath.Join(dir, modPath+ext)); ok {
+			return p, true
+		}
+		if p, ok := exists(filepath.Join(dir, modPath, "index"+ext)); ok {
+			return p, true
 		}
 	}
-	return false
+	return "", false
+}
+
+// lowerModuleEntry compiles a local module file as an isolated closure with its
+// own root environment. Every call of the returned entry closure creates fresh
+// cells/closures for that import instance. Module-level named functions are
+// lowered sequentially as local closures (so they capture live module cells);
+// forward references between module functions/variables follow the same
+// limitations as local named functions in function bodies.
+func (l *lowerer) lowerModuleEntry(p *ast.Program, absPath, displayName string, importLine int) (*FunctionLit, error) {
+	oldFn := l.curFn
+	oldTop := l.inTop
+	oldLoop := l.loopDepth
+	oldMatchDepth := l.matchDepth
+	oldMatchBases := l.matchLoopBases
+	oldModuleTop := l.moduleTop
+	oldScope := l.scope
+	oldEnv := l.envID
+	oldFuncs := l.funcs
+	oldGlobal := l.global
+	oldDefined := l.definedFuncs
+	oldBase := l.baseDir
+	oldThis := l.thisVar
+	oldSuper := l.superVar
+	defer func() {
+		l.curFn = oldFn
+		l.inTop = oldTop
+		l.loopDepth = oldLoop
+		l.matchDepth = oldMatchDepth
+		l.matchLoopBases = oldMatchBases
+		l.moduleTop = oldModuleTop
+		l.scope = oldScope
+		l.envID = oldEnv
+		l.funcs = oldFuncs
+		l.global = oldGlobal
+		l.definedFuncs = oldDefined
+		l.baseDir = oldBase
+		l.thisVar = oldThis
+		l.superVar = oldSuper
+	}()
+	l.moduleSeq++
+	name := fmt.Sprintf("$module%d", l.moduleSeq)
+	entry := &FunctionLit{Name: name, LineNo: importLine}
+	entry.EnvID = l.newEnvID()
+	l.curFn = &Function{Name: name}
+	l.inTop = false
+	l.loopDepth = 0
+	l.matchDepth = 0
+	l.matchLoopBases = nil
+	l.moduleTop = true
+	l.funcs = map[string]*Function{}
+	l.global = newScope(nil)
+	l.definedFuncs = map[string]bool{}
+	l.scope = newScope(nil)
+	l.envID = entry.EnvID
+	l.baseDir = filepath.Dir(absPath)
+	l.thisVar = nil
+	l.superVar = nil
+
+	for _, st := range p.Statements {
+		s, err := l.lowerStmt(st)
+		if err != nil {
+			return nil, err
+		}
+		if s != nil {
+			entry.Body = append(entry.Body, s)
+		}
+	}
+
+	exportNames := make([]string, 0, len(l.scope.vars))
+	for n := range l.scope.vars {
+		exportNames = append(exportNames, n)
+	}
+	sort.Slice(exportNames, func(i, j int) bool {
+		return l.scope.vars[exportNames[i]].ID < l.scope.vars[exportNames[j]].ID
+	})
+	exports := make([]ModuleExport, 0, len(exportNames))
+	for _, n := range exportNames {
+		exports = append(exports, ModuleExport{Name: n, Var: l.scope.vars[n]})
+	}
+	entry.Body = append(entry.Body, &ExprStmt{
+		X:      &ModuleCreateExpr{Name: displayName, Exports: exports, LineNo: importLine, Typ: TypeDyn},
+		LineNo: importLine,
+	})
+	l.prog.Lits = append(l.prog.Lits, entry)
+	return entry, nil
 }
 
 // lowerLocalNamedFunc lowers a named function declaration that is not a
@@ -1005,6 +1144,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	oldLoop := l.loopDepth
 	oldMatchDepth := l.matchDepth
 	oldMatchBases := l.matchLoopBases
+	oldModuleTop := l.moduleTop
 	oldScope := l.scope
 	oldEnv := l.envID
 	defer func() {
@@ -1013,6 +1153,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 		l.loopDepth = oldLoop
 		l.matchDepth = oldMatchDepth
 		l.matchLoopBases = oldMatchBases
+		l.moduleTop = oldModuleTop
 		l.scope = oldScope
 		l.envID = oldEnv
 	}()
@@ -1021,6 +1162,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	l.loopDepth = 0
 	l.matchDepth = 0
 	l.matchLoopBases = nil
+	l.moduleTop = false
 	l.scope = newScope(oldScope)
 	l.envID = lit.EnvID
 
@@ -1235,6 +1377,7 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	oldLoop := l.loopDepth
 	oldMatchDepth := l.matchDepth
 	oldMatchBases := l.matchLoopBases
+	oldModuleTop := l.moduleTop
 	oldScope := l.scope
 	oldEnv := l.envID
 	oldThis := l.thisVar
@@ -1245,6 +1388,7 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 		l.loopDepth = oldLoop
 		l.matchDepth = oldMatchDepth
 		l.matchLoopBases = oldMatchBases
+		l.moduleTop = oldModuleTop
 		l.scope = oldScope
 		l.envID = oldEnv
 		l.thisVar = oldThis
@@ -1255,6 +1399,7 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	l.loopDepth = 0
 	l.matchDepth = 0
 	l.matchLoopBases = nil
+	l.moduleTop = false
 	l.scope = newScope(oldScope)
 	l.envID = lit.EnvID
 

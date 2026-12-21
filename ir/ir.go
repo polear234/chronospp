@@ -469,6 +469,38 @@ func (*BuiltinModuleExpr) exprNode()        {}
 func (e *BuiltinModuleExpr) Line() int      { return e.LineNo }
 func (e *BuiltinModuleExpr) ExprType() Type { return e.Typ }
 
+// ModuleLit evaluates a local module entry fresh on every execution, returning
+// a new module object bound to that instance's live root cells.
+type ModuleLit struct {
+	Entry  *FunctionLit
+	LineNo int
+	Typ    Type
+}
+
+func (*ModuleLit) exprNode()        {}
+func (e *ModuleLit) Line() int      { return e.LineNo }
+func (e *ModuleLit) ExprType() Type { return e.Typ }
+
+// ModuleExport binds an exported name to a cell in the module root environment.
+type ModuleExport struct {
+	Name string
+	Var  *Var
+}
+
+// ModuleCreateExpr builds a module object from the live cells exported by a
+// local module instance. It is appended as the final statement of a module
+// entry closure.
+type ModuleCreateExpr struct {
+	Name    string
+	Exports []ModuleExport
+	LineNo  int
+	Typ     Type
+}
+
+func (*ModuleCreateExpr) exprNode()        {}
+func (e *ModuleCreateExpr) Line() int      { return e.LineNo }
+func (e *ModuleCreateExpr) ExprType() Type { return e.Typ }
+
 type Assign struct {
 	Var    *Var
 	Value  Expr

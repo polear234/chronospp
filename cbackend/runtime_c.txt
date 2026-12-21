@@ -17,7 +17,7 @@
 #include <fcntl.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -42,6 +42,7 @@ typedef struct {
     RtInstance *inst;
     RtInterface *iface;
     RtModule *mod;
+    RtCell *cell; /* internal: live module export wrapper */
 } RtValue;
 
 struct RtArray {
@@ -197,6 +198,7 @@ static const char *rt_typename(RtValue v) {
     case RT_INSTANCE: return "INSTANCE";
     case RT_INTERFACE: return "INTERFACE";
     case RT_MODULE: return "MODULE";
+    case RT_CELL: return "CELL";
     }
     return "UNKNOWN";
 }
@@ -991,6 +993,17 @@ static RtValue rt_hash_values(RtValue h) {
     return out;
 }
 
+static RtValue rt_module_lookup(RtValue obj, const char *name, int *found) {
+    if (found) *found = 0;
+    if (obj.tag != RT_MODULE || !obj.mod) return rt_nil();
+    RtValue key = rt_cstr(name);
+    if (rt_hash_find(obj.mod->exports, key) < 0) return rt_nil();
+    RtValue v = rt_hash_get(obj.mod->exports, key);
+    if (v.tag == RT_CELL) v = rt_cell_get(v.cell);
+    if (found) *found = 1;
+    return v;
+}
+
 static RtValue rt_prop_get(RtValue obj, const char *name) {
     if (obj.tag == RT_INSTANCE) {
         int at = rt_field_find(obj.inst->fields, obj.inst->nfields, name);
@@ -1010,9 +1023,9 @@ static RtValue rt_prop_get(RtValue obj, const char *name) {
         return rt_nil();
     }
     if (obj.tag == RT_MODULE) {
-        RtValue key = rt_cstr(name);
-        if (rt_hash_find(obj.mod->exports, key) < 0) return rt_nil();
-        return rt_hash_get(obj.mod->exports, key);
+        int found = 0;
+        RtValue v = rt_module_lookup(obj, name, &found);
+        return found ? v : rt_nil();
     }
     if (obj.tag == RT_HASH) {
         RtValue key = rt_cstr(name);
@@ -1323,6 +1336,7 @@ static RtValue rt_repr_string(RtValue v) {
         snprintf(buf, sizeof(buf), "<module %s>", v.mod && v.mod->name ? v.mod->name : "");
         return rt_cstr(buf);
     }
+    case RT_CELL: return v.cell ? rt_repr_string(rt_cell_get(v.cell)) : rt_cstr("nil");
     }
     return rt_cstr("");
 }
@@ -1433,7 +1447,8 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_CLASS:
     case RT_INSTANCE:
     case RT_INTERFACE:
-    case RT_MODULE: {
+    case RT_MODULE:
+    case RT_CELL: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -1580,6 +1595,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_INSTANCE: return l.inst == r.inst;
     case RT_INTERFACE: return l.iface == r.iface;
     case RT_MODULE: return l.mod == r.mod;
+    case RT_CELL: return l.cell == r.cell;
     }
     return 0;
 }
@@ -2356,11 +2372,11 @@ static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv)
         rt_errorf("method not found: %s", name);
     }
     if (obj.tag == RT_MODULE) {
-        RtValue key = rt_cstr(name);
-        if (rt_hash_find(obj.mod->exports, key) < 0) {
+        int found = 0;
+        RtValue val = rt_module_lookup(obj, name, &found);
+        if (!found) {
             rt_errorf("module %s has no member: %s", obj.mod->name ? obj.mod->name : "", name);
         }
-        RtValue val = rt_hash_get(obj.mod->exports, key);
         if (val.tag == RT_FUNCTION || val.tag == RT_CLASS) return rt_call(val, argc, argv);
         rt_errorf("not a function: %s", rt_typename(val));
         return rt_nil();
@@ -2553,4 +2569,26 @@ static RtValue rt_builtin_module(const char *name) {
     out.tag = RT_MODULE;
     out.mod = m;
     return out;
+}
+
+static RtValue rt_module_new(const char *name) {
+    RtModule *m = (RtModule *)malloc(sizeof(RtModule));
+    if (!m) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    m->name = name;
+    m->exports = rt_hash_new();
+    RtValue out = rt_nil();
+    out.tag = RT_MODULE;
+    out.mod = m;
+    return out;
+}
+
+static void rt_module_bind_cell(RtValue module, const char *name, RtCell *cell) {
+    if (module.tag != RT_MODULE || !module.mod) return;
+    RtValue cv = rt_nil();
+    cv.tag = RT_CELL;
+    cv.cell = cell;
+    rt_hash_set(module.mod->exports, rt_cstr(name), cv);
 }

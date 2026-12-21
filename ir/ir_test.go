@@ -254,15 +254,116 @@ print(m.sqrt(9))
 	}
 }
 
-func TestLowerRejectsLocalModuleFile(t *testing.T) {
+func TestLowerLocalModuleImportAndCache(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "math.chpp"), []byte("fn twice(x) { return x * 2 }\n"), 0o644); err != nil {
+	modSrc := `let count = 0
+fn inc() { count += 1; return count }
+export fn plus(a, b) { return a + b }
+`
+	if err := os.WriteFile(filepath.Join(dir, "mod.chpp"), []byte(modSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p := parseForIR(t, "import \"math\"\n")
-	_, err := LowerWithBase(p, dir)
-	if err == nil || !strings.Contains(err.Error(), "本地模块文件") {
-		t.Fatalf("expected local module rejection, got %v", err)
+	src := "import \"mod\" as m\nimport \"mod\" as m\nprint(m.inc(), m.count, m.plus(2, 3))\n"
+	prog, err := LowerWithBase(parseForIR(t, src), dir)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	first, ok := prog.Stmts[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not ExprStmt: %T", prog.Stmts[0])
+	}
+	as0, ok := first.X.(*Assign)
+	if !ok {
+		t.Fatalf("import 0 not Assign: %T", first.X)
+	}
+	ml0, ok := as0.Value.(*ModuleLit)
+	if !ok || ml0.Entry == nil {
+		t.Fatalf("import 0 not ModuleLit: %#v", as0.Value)
+	}
+	second := prog.Stmts[1].(*ExprStmt).X.(*Assign)
+	ml1, ok := second.Value.(*ModuleLit)
+	if !ok || ml1.Entry != ml0.Entry {
+		t.Fatalf("repeated import should reuse cached module entry")
+	}
+	entry := ml0.Entry
+	if len(entry.Body) == 0 {
+		t.Fatalf("module entry has no body")
+	}
+	last, ok := entry.Body[len(entry.Body)-1].(*ExprStmt)
+	if !ok {
+		t.Fatalf("module entry last stmt not ExprStmt: %T", entry.Body[len(entry.Body)-1])
+	}
+	mc, ok := last.X.(*ModuleCreateExpr)
+	if !ok {
+		t.Fatalf("module entry last expr not ModuleCreateExpr: %T", last.X)
+	}
+	if mc.Name != "mod" {
+		t.Fatalf("module display name = %q, want mod", mc.Name)
+	}
+	exported := map[string]bool{}
+	for _, e := range mc.Exports {
+		exported[e.Name] = e.Var != nil
+	}
+	for _, want := range []string{"count", "inc", "plus"} {
+		if !exported[want] {
+			t.Fatalf("module export %q missing: %+v", want, exported)
+		}
+	}
+	if len(prog.Lits) != 3 {
+		t.Fatalf("expected 2 module function closures + module entry, got %d", len(prog.Lits))
+	}
+}
+
+func TestLowerLocalModuleShadowsBuiltin(t *testing.T) {
+	dir := t.TempDir()
+	modSrc := "let V = 7\nfn twice(x) { return x * 2 }\n"
+	if err := os.WriteFile(filepath.Join(dir, "math.chpp"), []byte(modSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prog, err := LowerWithBase(parseForIR(t, "import \"math\"\n"), dir)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	as := prog.Stmts[0].(*ExprStmt).X.(*Assign)
+	ml, ok := as.Value.(*ModuleLit)
+	if !ok || ml.Entry == nil {
+		t.Fatalf("local math.chpp should lower as ModuleLit, got %#v", as.Value)
+	}
+	last := ml.Entry.Body[len(ml.Entry.Body)-1].(*ExprStmt).X.(*ModuleCreateExpr)
+	if last.Name != "math" {
+		t.Fatalf("module runtime name = %q, want math", last.Name)
+	}
+	exported := map[string]bool{}
+	for _, e := range last.Exports {
+		exported[e.Name] = true
+	}
+	if !exported["V"] || !exported["twice"] {
+		t.Fatalf("local math module exports missing: %+v", exported)
+	}
+}
+
+func TestLowerModuleCircularImport(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.chpp"), []byte("import \"./b.chpp\" as b\nfn fa() { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.chpp"), []byte("import \"./a.chpp\" as a\nfn fb() { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LowerWithBase(parseForIR(t, "import \"./a.chpp\"\n"), dir)
+	if err == nil || !strings.Contains(err.Error(), "circular import") {
+		t.Fatalf("expected circular import error, got %v", err)
+	}
+}
+
+func TestLowerModuleTopLevelReturnRejected(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mod.chpp"), []byte("let x = 1\nreturn x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LowerWithBase(parseForIR(t, "import \"mod\"\n"), dir)
+	if err == nil || !strings.Contains(err.Error(), "模块顶层 return") {
+		t.Fatalf("expected module top-level return rejection, got %v", err)
 	}
 }
 

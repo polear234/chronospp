@@ -165,6 +165,15 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		}
 	case *BuiltinModuleExpr:
 		// No variable references; the value is created by the runtime.
+	case *ModuleLit:
+		// The module entry is isolated; it captures no variables from the
+		// importing environment.
+	case *ModuleCreateExpr:
+		for _, e := range x.Exports {
+			if e.Var != nil {
+				refs[e.Var] = true
+			}
+		}
 	case *SuperGet:
 		if x.ThisVar != nil {
 			refs[x.ThisVar] = true

@@ -6,6 +6,32 @@
 
 ---
 
+## 2026-12-22（第六十三轮）自研后端第 17 轮：本地模块文件 import
+
+**做了什么**
+
+- `ir/`：新增 `ModuleLit`/`ModuleExport`/`ModuleCreateExpr`；`lowerImport` 支持本地模块文件解析（相对导入文件目录、
+  绝对路径、`.chpp`/`.px`/`index`）、本地优先、按（绝对路径+模块显示名）缓存入口、`importChain` 编译期循环检测、
+  模块顶层 return 编译期拒绝；`lowerModuleEntry` 用隔离闭包 lowering 模块文件（独立 scope/funcs/global/环境 ID、
+  模块顶层函数按顺序作为局部闭包、导入绑定进入根环境、根环境全部绑定活 cell 导出）；
+- `cbackend/`：运行时新增内部 `RT_CELL` 与 `rt_module_lookup`/`rt_module_new`/`rt_module_bind_cell`，
+  模块属性/方法查表解引用 live cell；`ModuleLit` 每次求值调用入口闭包创建新实例；
+  `ModuleCreateExpr` 生成模块对象并绑定导出 cell；`BuiltinModuleExpr`/math 保持静态导出；
+- 示例/测试：复用 `examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 做 CBE 对比，
+  新增临时目录本地 `math.chpp` 遮蔽内置模块对比；IR 测试覆盖入口缓存/导入独立/循环 import/顶层 return 拒绝；
+  模块活状态、重复导入独立实例、函数内导入、嵌套导入、模块名显示/成员错误全部与解释器逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新。
+
+**已知限制**
+
+- 其他内置模块、`~/.chronos/packages` 尚未支持；循环 import 编译期检测（不可达分支环也会拒绝）。
+- 模块顶层函数/变量前向引用/互递归不支持（与局部命名函数同限制）；模块顶层 return 拒绝。
+- 命名导入名字列表按解释器现有语义忽略；math.random/randInt 与 Go 随机序列不同。
+
+**下轮建议**
+
+- 继续补齐标准库模块（json/fs/os/crypto/stream/test/server 等），优先实现纯值/路径/JSON 与文件 API 的最小常用子集。
+
 ## 2026-12-22（第六十二轮）自研后端第 16 轮：内置 math 模块
 
 **做了什么**

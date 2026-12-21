@@ -109,6 +109,28 @@ func TestCBackendMathModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "math_module.chpp"))
 }
 
+func TestCBackendLocalModulesExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_local_modules", "main.chpp"))
+}
+
+func TestCBackendModuleReimportExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_module_reimport", "main.chpp"))
+}
+
+func TestCBackendLocalModuleShadowsMath(t *testing.T) {
+	dir := t.TempDir()
+	modSrc := "let V = 7\nfn twice(x) { return x * 2 }\n"
+	if err := os.WriteFile(filepath.Join(dir, "math.chpp"), []byte(modSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := "import \"math\"\nprint(math.twice(4), math.V, type(math), str(math))\ntry { math.nope() } catch (e) { print(e) }\n"
+	mainPath := filepath.Join(dir, "main.chpp")
+	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbeCompareScript(t, mainPath)
+}
+
 func TestCBackendLocalNamedFunctionErrors(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "local_fn.chpp")
