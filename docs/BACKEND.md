@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 8 轮）
+## 当前状态（第 9 轮）
 
 **已有骨架（实验性）**：
 
@@ -43,7 +43,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 8 轮）
+## 当前支持的子集（第 9 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -51,18 +51,20 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 变量 | `let` / `const`；顶层变量与函数作用域；`for` 循环变量 |
 | 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
 | 字典 | 字面量 `{key: value, ...}`（键支持整数/浮点/字符串/布尔）；`let dict d = {}` 造空字典（无标注的 `{}` 仍为空列表，这是解析器既有语义）；下标读缺失返回 nil、下标写新增/更新；复合赋值支持字典下标；`len`/`type`/`for k in 字典`（遍历键）；方法 `length/keys/values/has/remove/get`（`get(key, default)` 支持缺省值） |
-| 方法 | 字符串：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`；数组：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`；数组高阶方法 `map/filter/forEach/find/reduce`（回调为函数值，`reduce` 支持初值）；类型分派与参数个数在运行期检查 |
+| 方法 | 字符串：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`；数组：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`；数组高阶方法 `map/filter/forEach/find/reduce`（回调为函数值，`reduce` 支持初值）；类型分派与参数个数在运行期检查（用户类方法同样在运行期查找） |
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
 | 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`for x in 数组/字符串`、`break`、`continue`、`while/for ... else`（自然结束执行、break 跳过） |
 | 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器 |
+| 类 | `class Name { field = expr; fn method(...) {...} }` 声明（顶层或函数/闭包内局部类）；属性默认值在类声明时求值、实例构造时浅拷贝（与解释器一致，数组/字典默认值跨实例共享）；`new C(args)` 与 `C(args)` 构造（调用 `init`，参数按解释器语义缺省 nil/多余忽略）；`this` 字段读写、属性访问/动态新增字段、属性复合赋值；实例方法与字段函数调用；方法绑定 `let f = obj.method`（`type` 为 `METHOD`、打印 `<method name>`、调用允许缺省/多余参数）；类成员访问 `C.method`（未绑定 `FUNCTION`）；`type`/`str` 输出 `CLASS`/`INSTANCE` 与 `<class Name>`/`<instance of Name>`；方法体内闭包按引用捕获 `this` |
 | 异常 | `throw`（字符串按原文、其它值按 Inspect 文本作为消息）；`try/catch/finally`；`catch (e)` 绑定错误消息字符串，catch 有独立环境（闭包可捕获 catch 变量/局部变量，每次 catch 执行独立 cell）；运行时错误（除零、下标、函数值调用错误等）可被捕获；`finally` 总是执行（含 `return`/`break`/`continue` 与异常路径），finally 自身的 `return`/`break`/`continue` 结果按解释器语义忽略；未捕获异常输出 `ERROR` 并以退出码 1 结束 |
 | 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop` |
 | 运行时 | 动态类型、字符串 UTF-8 `len`/索引、数组 Inspect/值语义、除零等运行时错误（`ERROR: msg (line N)` + exit 1） |
 
 ### 首版暂不支持（编译期报错并带行号）
 
-切片赋值、`sort(arr, fn)`、类/接口/`new`/`this`/`super`、嵌套命名函数、内置函数值（如 `let f = print`）、
+切片赋值、`sort(arr, fn)`、类继承/`super`/接口 `implements`/泛型类/带类型标注的方法/方法 `else`/struct/类重定义/表达式位置 `class`、
+嵌套命名函数、内置函数值（如 `let f = print`）、
 全局形式 `map(arr, fn)`、函数 `else` 分支、
 模块 `import`/`export`、`match`、`transaction`、traveller/时间旅行、
 `start()`/`close()` 并发、参数/返回类型标注、泛型、运算符重载、隐式创建变量、
@@ -71,7 +73,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 ### 已知限制（首版）
 
 - 函数在 C 中按顶层声明提升；调用顺序检查只在顶层调用点做，函数体内调用运行期未定义函数不在首版检查范围
-- 参数个数/内置函数参数个数在编译期检查；解释器是运行期报错
+- 顶层函数直调与内置函数参数个数在编译期检查；函数值、内置方法、用户类方法在运行期检查。
+  绑定方法按解释器语义允许缺省参数为 nil、忽略多余实参；未绑定类方法引用仍做严格 arity 检查
 - 运行时错误无调用栈（只有 `ERROR: msg (line N)`）；语句级行号按语句近似
 - 字符串 `upper`/`lower` 目前只映射 ASCII 大小写（`é` 等非 ASCII 字母暂不转换；解释器用 Go strings.ToUpper/ToLower）；
   `trim` 已按 Unicode White_Space 对齐；其余字符串方法按 UTF-8 rune 处理。字典/切片赋值/数组高阶方法后续补齐
@@ -81,6 +84,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
   顶层 `for` 循环体里的 `let` 是循环环境局部变量（不再是全局变量），闭包按每轮独立 cell 捕获
 - 异常输出没有解释器的调用栈帧：未捕获的运行时错误只输出 `ERROR: msg (line N)`，显式 `throw` 按解释器
   `newError` 语义不带行号（函数调用栈 `at f() line N` 尚未实现）
+- 类仅支持基础实例模型：暂不支持继承/`super`、接口/`implements`、泛型类、方法参数/返回类型标注、方法 `else`；
+  类名在同一作用域重复声明会编译期拒绝；`this` 在方法外是运行期可捕获错误；类只能出现在声明语句位置
 - 字典遍历顺序：解释器的 Go map 顺序本身不确定；C 后端按插入顺序遍历/打印。依赖顺序的脚本两边都不可移植
   （`==` 对字典/数组按对象身份比较，与解释器 objectsEqual 一致）
 - 顶层 `const` 重赋值在编译期拒绝（不是运行时错误）
@@ -101,7 +106,7 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions 解释器 vs C 后端输出对比；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes 解释器 vs C 后端输出对比；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；未捕获 throw（finally 后终止、退出码非零）
   Windows 上验证默认选择内置 TinyCC 并成功解压

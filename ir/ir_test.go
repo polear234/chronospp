@@ -63,6 +63,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let int x = 1\n", "类型标注"},
 		{"typed-param", "fn f(int a) { return a }\n", "参数类型标注"},
+		{"class-extends", "class A {}\nclass B extends A {}\n", "继承"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -156,12 +157,18 @@ func TestLowerMethodCall(t *testing.T) {
 	}
 }
 
-func TestLowerMethodCallRejectsUnknownAndArity(t *testing.T) {
-	if _, err := Lower(parseForIR(t, "let a = [1]\nprint(a.nope())\n")); err == nil {
-		t.Fatal("unknown method should be rejected")
+func TestLowerMethodCallAllowsUserMethods(t *testing.T) {
+	prog, err := Lower(parseForIR(t, "let a = [1]\nprint(a.nope())\nlet s = \"x\"\nprint(s.upper(1))\n"))
+	if err != nil {
+		t.Fatalf("method calls should lower for runtime dispatch: %v", err)
 	}
-	if _, err := Lower(parseForIR(t, "let s = \"x\"\nprint(s.upper(1))\n")); err == nil {
-		t.Fatal("wrong method arity should be rejected")
+	call, ok := prog.Stmts[1].(*ExprStmt).X.(*Call)
+	if !ok {
+		t.Fatalf("stmt 1 not Call: %T", prog.Stmts[1])
+	}
+	mc, ok := call.Args[0].(*MethodCall)
+	if !ok || mc.Method != "nope" || mc.Typ != TypeDyn {
+		t.Fatalf("user method call should lower with Dyn type: %#v", call.Args[0])
 	}
 }
 
@@ -292,5 +299,58 @@ func TestLowerTryStatementAndCatchCapture(t *testing.T) {
 	}
 	if !caps["e"] {
 		t.Fatalf("literal inside catch should capture catch var e, got %v", caps)
+	}
+}
+
+func TestLowerClassDeclarationAndMethodCaptures(t *testing.T) {
+	src := "class Point {\n" +
+		"    x = 0\n" +
+		"    fn init(v) { this.x = v }\n" +
+		"    fn get() { return this.x }\n" +
+		"}\n" +
+		"fn makeBox(a) {\n" +
+		"    class Local {\n" +
+		"        v = 0\n" +
+		"        fn init() { this.v = a }\n" +
+		"        fn get() { return this.v + a }\n" +
+		"    }\n" +
+		"    return new Local()\n" +
+		"}\n" +
+		"let b = new Point(3)\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	let, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	cls, ok := let.Value.(*ClassLit)
+	if !ok || cls.Name != "Point" || len(cls.Properties) != 1 || len(cls.Methods) != 2 {
+		t.Fatalf("stmt 0 not Point ClassLit: %#v", let.Value)
+	}
+	if _, ok := let.Value.(*ClassLit); ok && let.Var.Name != "Point" {
+		t.Fatalf("class variable should be named Point, got %s", let.Var.Name)
+	}
+	if len(prog.Lits) != 4 {
+		t.Fatalf("expected 4 method literals, got %d", len(prog.Lits))
+	}
+	for i, lit := range prog.Lits {
+		if lit.ThisVar == nil {
+			t.Fatalf("method literal %d should have ThisVar", i)
+		}
+	}
+	// 后面的两个方法字面量属于局部类 Local，应捕获外层参数 a（而不是捕获自己的 this）。
+	for _, lit := range prog.Lits[2:] {
+		caps := map[string]bool{}
+		for _, v := range lit.Captures {
+			caps[v.Name] = true
+		}
+		if !caps["a"] {
+			t.Fatalf("Local method should capture a: %v", caps)
+		}
+		if caps["this"] {
+			t.Fatalf("method should not capture its own this: %v", caps)
+		}
 	}
 }

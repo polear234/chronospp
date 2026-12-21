@@ -293,6 +293,7 @@ type FunctionLit struct {
 	Captures []*Var
 	LineNo   int
 	EnvID    int
+	ThisVar  *Var
 }
 
 func (*FunctionLit) exprNode()      {}
@@ -308,6 +309,89 @@ type FuncRef struct {
 func (*FuncRef) exprNode()      {}
 func (e *FuncRef) Line() int    { return e.LineNo }
 func (*FuncRef) ExprType() Type { return TypeDyn }
+
+// ClassProperty is a field initializer evaluated when a class declaration runs.
+type ClassProperty struct {
+	Name  string
+	Value Expr
+}
+
+// MethodDef is a method of a class. Lit is also present in Program.Lits so the
+// C backend emits its function body; class creation only stores a closure value.
+type MethodDef struct {
+	Name string
+	Lit  *FunctionLit
+}
+
+type ClassLit struct {
+	Name       string
+	Properties []ClassProperty
+	Methods    []MethodDef
+	LineNo     int
+}
+
+func (*ClassLit) exprNode()      {}
+func (e *ClassLit) Line() int    { return e.LineNo }
+func (*ClassLit) ExprType() Type { return TypeDyn }
+
+type NewExpr struct {
+	Class  Expr
+	Args   []Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*NewExpr) exprNode()        {}
+func (e *NewExpr) Line() int      { return e.LineNo }
+func (e *NewExpr) ExprType() Type { return e.Typ }
+
+type Property struct {
+	Obj    Expr
+	Name   string
+	LineNo int
+	Typ    Type
+}
+
+func (*Property) exprNode()        {}
+func (e *Property) Line() int      { return e.LineNo }
+func (e *Property) ExprType() Type { return e.Typ }
+
+type PropertyAssign struct {
+	Obj    Expr
+	Name   string
+	Value  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*PropertyAssign) exprNode()        {}
+func (e *PropertyAssign) Line() int      { return e.LineNo }
+func (e *PropertyAssign) ExprType() Type { return e.Typ }
+
+type PropertyCompoundAssign struct {
+	Obj    Expr
+	Name   string
+	Op     string
+	Value  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*PropertyCompoundAssign) exprNode()        {}
+func (e *PropertyCompoundAssign) Line() int      { return e.LineNo }
+func (e *PropertyCompoundAssign) ExprType() Type { return e.Typ }
+
+// ErrorExpr raises a catchable runtime error at evaluation time (used for
+// constructs like `this` outside a method where the interpreter reports an error).
+type ErrorExpr struct {
+	Message string
+	LineNo  int
+	Typ     Type
+}
+
+func (*ErrorExpr) exprNode()        {}
+func (e *ErrorExpr) Line() int      { return e.LineNo }
+func (e *ErrorExpr) ExprType() Type { return e.Typ }
 
 type Assign struct {
 	Var    *Var

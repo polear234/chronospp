@@ -1,5 +1,5 @@
 /* Chronospp experimental C runtime (first backend milestone).
- * Dynamic values; supported tags: nil / bool / int64 / float64 / string / array / hash / function.
+ * Dynamic values; supported tags: nil / bool / int64 / float64 / string / array / hash / function / class / instance.
  * Memory is intentionally leak-on-exit for now; GC/ownership comes later.
  */
 #include <stdio.h>
@@ -16,12 +16,14 @@
 #include <fcntl.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
 typedef struct RtCell RtCell;
 typedef struct RtClosure RtClosure;
+typedef struct RtClass RtClass;
+typedef struct RtInstance RtInstance;
 
 typedef struct {
     RtTag tag;
@@ -33,6 +35,8 @@ typedef struct {
     RtArray *arr;
     RtHash *hash;
     RtClosure *cl;
+    RtClass *clazz;
+    RtInstance *inst;
 } RtValue;
 
 struct RtArray {
@@ -63,6 +67,35 @@ struct RtClosure {
     RtCell **caps;
     const char *name;    // NULL for anonymous functions
     const char *display; // Function.Inspect-compatible text
+    int is_bound;        // bound instance method (permissive args, METHOD type)
+    RtValue receiver;
+};
+
+typedef struct {
+    const char *name;
+    RtValue value;
+} RtField;
+
+typedef struct {
+    const char *name;
+    RtValue fn; // unbound method closure
+} RtMethodEntry;
+
+struct RtClass {
+    const char *name;
+    RtField *fields;
+    int nfields;
+    int field_cap;
+    RtMethodEntry *methods;
+    int nmethods;
+    int method_cap;
+};
+
+struct RtInstance {
+    RtClass *cls;
+    RtField *fields;
+    int nfields;
+    int field_cap;
 };
 
 static int rt_line = 1;
@@ -122,7 +155,9 @@ static const char *rt_typename(RtValue v) {
     case RT_STRING: return "STRING";
     case RT_ARRAY: return "ARRAY";
     case RT_HASH: return "HASH";
-    case RT_FUNCTION: return "FUNCTION";
+    case RT_FUNCTION: return v.cl && v.cl->is_bound ? "METHOD" : "FUNCTION";
+    case RT_CLASS: return "CLASS";
+    case RT_INSTANCE: return "INSTANCE";
     }
     return "UNKNOWN";
 }
@@ -215,17 +250,39 @@ static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *
     }
     cl->name = name;
     cl->display = display;
+    cl->is_bound = 0;
+    cl->receiver = rt_nil();
     v.cl = cl;
     return v;
 }
 
+static RtValue rt_bind_method(RtValue fnv, RtValue receiver) {
+    if (fnv.tag != RT_FUNCTION) return fnv;
+    RtClosure *src = fnv.cl;
+    RtClosure *cl = (RtClosure *)malloc(sizeof(RtClosure));
+    if (!cl) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    *cl = *src;
+    cl->is_bound = 1;
+    cl->receiver = receiver;
+    RtValue out = rt_nil();
+    out.tag = RT_FUNCTION;
+    out.cl = cl;
+    return out;
+}
+
+static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv);
+
 static RtValue rt_call(RtValue callee, int argc, RtValue *argv) {
+    if (callee.tag == RT_CLASS) return rt_construct_instance(callee, argc, argv);
     if (callee.tag != RT_FUNCTION) {
         rt_errorf("not a function: %s", rt_typename(callee));
         return rt_nil();
     }
     RtClosure *cl = callee.cl;
-    if (argc != cl->arity) {
+    if (!cl->is_bound && argc != cl->arity) {
         if (cl->name && cl->name[0]) {
             rt_errorf("%s 需要 %d 个参数，收到 %d 个", cl->name, cl->arity, argc);
         } else {
@@ -234,6 +291,124 @@ static RtValue rt_call(RtValue callee, int argc, RtValue *argv) {
         return rt_nil();
     }
     return cl->fn(cl, argc, argv);
+}
+
+static RtValue rt_new_class(const char *name) {
+    RtValue v = rt_nil();
+    v.tag = RT_CLASS;
+    RtClass *cl = (RtClass *)malloc(sizeof(RtClass));
+    if (!cl) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    cl->name = name;
+    cl->fields = NULL;
+    cl->nfields = 0;
+    cl->field_cap = 0;
+    cl->methods = NULL;
+    cl->nmethods = 0;
+    cl->method_cap = 0;
+    v.clazz = cl;
+    return v;
+}
+
+static int rt_field_find(RtField *fields, int n, const char *name) {
+    for (int i = 0; i < n; i++) {
+        if (fields[i].name == name || strcmp(fields[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
+static void rt_field_add_or_set(RtField **fields, int *n, int *cap, const char *name, RtValue val) {
+    int at = rt_field_find(*fields, *n, name);
+    if (at >= 0) {
+        (*fields)[at].value = val;
+        return;
+    }
+    if (*n >= *cap) {
+        int nc = *cap < 4 ? 4 : *cap * 2;
+        RtField *nf = (RtField *)realloc(*fields, (size_t)nc * sizeof(RtField));
+        if (!nf) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        *fields = nf;
+        *cap = nc;
+    }
+    (*fields)[*n].name = name;
+    (*fields)[*n].value = val;
+    (*n)++;
+}
+
+static void rt_class_add_field(RtValue cls, const char *name, RtValue val) {
+    if (cls.tag != RT_CLASS) rt_errorf("class field requires class");
+    rt_field_add_or_set(&cls.clazz->fields, &cls.clazz->nfields, &cls.clazz->field_cap, name, val);
+}
+
+static void rt_class_add_method(RtValue cls, const char *name, RtValue fn) {
+    if (cls.tag != RT_CLASS) rt_errorf("class method requires class");
+    RtClass *cl = cls.clazz;
+    for (int i = 0; i < cl->nmethods; i++) {
+        if (cl->methods[i].name == name || strcmp(cl->methods[i].name, name) == 0) {
+            cl->methods[i].fn = fn;
+            return;
+        }
+    }
+    if (cl->nmethods >= cl->method_cap) {
+        int nc = cl->method_cap < 4 ? 4 : cl->method_cap * 2;
+        RtMethodEntry *nm = (RtMethodEntry *)realloc(cl->methods, (size_t)nc * sizeof(RtMethodEntry));
+        if (!nm) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        cl->methods = nm;
+        cl->method_cap = nc;
+    }
+    cl->methods[cl->nmethods].name = name;
+    cl->methods[cl->nmethods].fn = fn;
+    cl->nmethods++;
+}
+
+static RtValue rt_class_find_method(RtValue cls, const char *name) {
+    if (cls.tag != RT_CLASS) return rt_nil();
+    RtClass *cl = cls.clazz;
+    for (int i = 0; i < cl->nmethods; i++) {
+        if (cl->methods[i].name == name || strcmp(cl->methods[i].name, name) == 0) return cl->methods[i].fn;
+    }
+    return rt_nil();
+}
+
+static RtValue rt_construct_instance(RtValue cls, int argc, RtValue *argv) {
+    if (cls.tag != RT_CLASS) {
+        rt_errorf("new requires a class, got %s", rt_typename(cls));
+        return rt_nil();
+    }
+    RtClass *cl = cls.clazz;
+    RtInstance *inst = (RtInstance *)malloc(sizeof(RtInstance));
+    if (!inst) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    inst->cls = cl;
+    inst->fields = NULL;
+    inst->nfields = 0;
+    inst->field_cap = 0;
+    for (int i = 0; i < cl->nfields; i++) {
+        rt_field_add_or_set(&inst->fields, &inst->nfields, &inst->field_cap, cl->fields[i].name, cl->fields[i].value);
+    }
+    RtValue out = rt_nil();
+    out.tag = RT_INSTANCE;
+    out.inst = inst;
+    RtValue init = rt_class_find_method(cls, "init");
+    if (init.tag == RT_FUNCTION) {
+        RtValue bound = rt_bind_method(init, out);
+        (void)rt_call(bound, argc, argv);
+    }
+    return out;
+}
+
+static RtValue rt_new_instance(RtValue cls, int argc, RtValue *argv) {
+    return rt_construct_instance(cls, argc, argv);
 }
 
 static RtValue rt_array_new(int argc, RtValue *argv) {
@@ -410,6 +585,41 @@ static RtValue rt_hash_values(RtValue h) {
     RtValue out = rt_array_new(0, NULL);
     for (int64_t i = 0; i < h.hash->len; i++) out = rt_bpush(out, h.hash->entries[i].value);
     return out;
+}
+
+static RtValue rt_prop_get(RtValue obj, const char *name) {
+    if (obj.tag == RT_INSTANCE) {
+        int at = rt_field_find(obj.inst->fields, obj.inst->nfields, name);
+        if (at >= 0) return obj.inst->fields[at].value;
+        RtValue cv = rt_nil();
+        cv.tag = RT_CLASS;
+        cv.clazz = obj.inst->cls;
+        RtValue m = rt_class_find_method(cv, name);
+        if (m.tag == RT_FUNCTION) return rt_bind_method(m, obj);
+        return rt_nil();
+    }
+    if (obj.tag == RT_CLASS) {
+        RtValue m = rt_class_find_method(obj, name);
+        if (m.tag == RT_FUNCTION) return m;
+        int at = rt_field_find(obj.clazz->fields, obj.clazz->nfields, name);
+        if (at >= 0) return obj.clazz->fields[at].value;
+        return rt_nil();
+    }
+    if (obj.tag == RT_HASH) {
+        RtValue key = rt_cstr(name);
+        return rt_hash_get(obj, key);
+    }
+    rt_errorf("property access not supported on %s", rt_typename(obj));
+    return rt_nil();
+}
+
+static RtValue rt_prop_set(RtValue obj, const char *name, RtValue val) {
+    if (obj.tag == RT_INSTANCE) {
+        rt_field_add_or_set(&obj.inst->fields, &obj.inst->nfields, &obj.inst->field_cap, name, val);
+        return val;
+    }
+    rt_errorf("cannot access property of %s", rt_typename(obj));
+    return rt_nil();
 }
 
 static int rt_utf8_width(unsigned char c) {
@@ -661,7 +871,24 @@ static RtValue rt_repr_string(RtValue v) {
     case RT_STRING: return v;
     case RT_ARRAY: return rt_repr_array(v);
     case RT_HASH: return rt_repr_hash(v);
-    case RT_FUNCTION: return rt_cstr(v.cl->display ? v.cl->display : "fn (...) {...}");
+    case RT_FUNCTION: {
+        if (v.cl->is_bound) {
+            char buf[512];
+            snprintf(buf, sizeof(buf), "<method %s>", v.cl->name ? v.cl->name : "");
+            return rt_cstr(buf);
+        }
+        return rt_cstr(v.cl->display ? v.cl->display : "fn (...) {...}");
+    }
+    case RT_CLASS: {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "<class %s>", v.clazz->name ? v.clazz->name : "");
+        return rt_cstr(buf);
+    }
+    case RT_INSTANCE: {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "<instance of %s>", v.inst->cls->name ? v.inst->cls->name : "");
+        return rt_cstr(buf);
+    }
     }
     return rt_cstr("");
 }
@@ -768,9 +995,11 @@ static void rt_fprint_val(FILE *out, RtValue v) {
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
     }
-    case RT_FUNCTION: {
-        const char *d = v.cl->display ? v.cl->display : "fn (...) {...}";
-        fputs(d, out);
+    case RT_FUNCTION:
+    case RT_CLASS:
+    case RT_INSTANCE: {
+        RtValue s = rt_repr_string(v);
+        if (s.len) fwrite(s.s, 1, s.len, out);
         break;
     }
     }
@@ -911,6 +1140,8 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_ARRAY: return l.arr == r.arr;
     case RT_HASH: return l.hash == r.hash;
     case RT_FUNCTION: return l.cl == r.cl;
+    case RT_CLASS: return l.clazz == r.clazz;
+    case RT_INSTANCE: return l.inst == r.inst;
     }
     return 0;
 }
@@ -1488,6 +1719,26 @@ static RtValue rt_arr_reduce_method(RtValue a, int argc, RtValue *argv) {
 }
 
 static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv) {
+    if (obj.tag == RT_INSTANCE) {
+        RtValue cv = rt_nil();
+        cv.tag = RT_CLASS;
+        cv.clazz = obj.inst->cls;
+        RtValue m = rt_class_find_method(cv, name);
+        if (m.tag == RT_FUNCTION) {
+            RtValue bound = rt_bind_method(m, obj);
+            return rt_call(bound, argc, argv);
+        }
+        int at = rt_field_find(obj.inst->fields, obj.inst->nfields, name);
+        if (at >= 0) {
+            RtValue f = obj.inst->fields[at].value;
+            if (f.tag == RT_FUNCTION) {
+                RtValue bound = rt_bind_method(f, obj);
+                return rt_call(bound, argc, argv);
+            }
+            return rt_call(f, argc, argv);
+        }
+        rt_errorf("method not found: %s", name);
+    }
     if (obj.tag == RT_STRING) {
         if (strcmp(name, "length") == 0) return rt_int(rt_utf8_count(obj.s, obj.len));
         if (strcmp(name, "upper") == 0) return rt_str_upper_lower(obj, 1);

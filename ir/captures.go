@@ -139,5 +139,27 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		for _, v := range x.Captures {
 			refs[v] = true
 		}
+	case *NewExpr:
+		walkExprRefs(x.Class, refs)
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *Property:
+		walkExprRefs(x.Obj, refs)
+	case *PropertyAssign:
+		walkExprRefs(x.Obj, refs)
+		walkExprRefs(x.Value, refs)
+	case *PropertyCompoundAssign:
+		walkExprRefs(x.Obj, refs)
+		walkExprRefs(x.Value, refs)
+	case *ClassLit:
+		for _, p := range x.Properties {
+			walkExprRefs(p.Value, refs)
+		}
+		for _, m := range x.Methods {
+			for _, v := range m.Lit.Captures {
+				refs[v] = true
+			}
+		}
 	}
 }

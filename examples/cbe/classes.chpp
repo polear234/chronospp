@@ -1,0 +1,74 @@
+// C 后端类与实例示例：属性/方法/this/new/类调用、方法绑定、类成员访问、
+// 局部类与闭包捕获 this；不含继承/接口（当前 C 后端子集）。
+class Point {
+    x = 0
+    y = 0
+    fn init(x, y) { this.x = x; this.y = y }
+    fn sum() { return this.x + this.y }
+    fn move(dx) { this.x += dx; return this.x }
+    fn descriptor() { return "(" + str(this.x) + "," + str(this.y) + ")" }
+}
+let p = new Point(3, 4)
+print(p.x, p.y, p.sum(), type(p), type(Point), str(p), str(Point))
+print(p.move(5), p.x)
+let q = Point(1, 2)
+print(q.sum(), q.descriptor())
+p.x = 10
+print(p.x, p.sum())
+
+class Counter {
+    n = 0
+    fn init(v) { this.n = v }
+    fn inc() { this.n += 1; return this.n }
+    fn get() { return this.n }
+}
+let c = new Counter(10)
+print(c.inc(), c.inc(), c.get())
+let m = c.inc
+print(type(m), str(m), m(), m(99), c.n)
+let cm = Counter.inc
+print(type(cm), str(cm))
+let cb = Counter(5)
+print(cb.get())
+
+class Holder {
+    fn init() { this.callback = fn(x) { return x * 2 } }
+}
+let h = new Holder()
+print(h.callback(21), h.callback, type(h.callback))
+
+class Adder {
+    n = 0
+    fn maker() { return fn(d) { this.n = this.n + d; return this.n } }
+}
+let ad = new Adder()
+let inc = ad.maker()
+print(inc(2), inc(3), ad.n)
+
+class Box { items = [] }
+let b1 = new Box()
+let b2 = new Box()
+b1.items.push(1)
+print(b1.items, b2.items)
+
+class Plain { a = 1; fn f(x) { return x } }
+let one = new Plain()
+print(one.f(1, 2), one.f(), one.missing)
+let g = one.f
+print(g(5, 6, 7), g())
+
+fn outer(x) {
+    class Local {
+        v = 0
+        fn init() { this.v = x }
+        fn get() { return this.v + x }
+    }
+    return new Local()
+}
+let lc = outer(5)
+print(lc.get(), lc.v, type(lc))
+try { print(this) } catch (e) { print("this err", e) }
+let ar = [1]
+try { print(ar.zzz) } catch (e) { print("prop err", e) }
+try { print(ar.missing()) } catch (e) { print("method err", e) }
+try { print(5.prop) } catch (e) { print("prop2 err", e) }

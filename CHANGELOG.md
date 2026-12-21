@@ -1,5 +1,28 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 9 轮：类与实例（基础）
+
+- typed IR：新增 `ClassLit`/`ClassProperty`/`MethodDef`、`NewExpr`、`Property`/`PropertyAssign`/`PropertyCompoundAssign`、
+  `ErrorExpr`；`FunctionLit` 增加 `ThisVar`；`Lower` 支持 class 声明（顶层与函数/闭包内局部类）、
+  属性默认值、方法（隐含 `this`）、`new`/`this`/属性读写、属性复合赋值、类名调用；
+  `ir/captures.go` 遍历新表达式并传播方法闭包捕获；方法内闭包捕获 `this`
+- 方法调用 lowering 改为运行期分派（不再按内置方法白名单编译期拒绝），支持用户自定义类方法；
+  未知方法/错误接收者在运行期报错
+- C 运行时新增 `RT_CLASS`/`RT_INSTANCE`、`RtClass`/`RtInstance`/`RtField`/`RtMethodEntry`、
+  `rt_new_class`/`rt_class_add_field`/`rt_class_add_method`/`rt_class_find_method`、
+  `rt_prop_get`/`rt_prop_set`、`rt_construct_instance`/`rt_new_instance`、`rt_bind_method`；
+  `RtClosure` 支持绑定方法（`is_bound`、`receiver`，type `METHOD`、打印 `<method name>`、参数缺省/多余按解释器语义）；
+  `rt_call` 支持类调用实例化；`rt_repr_string`/`rt_fprint_val`/`rt_values_equal`/`rt_method` 接入实例与类；
+  `type`/`str` 输出 CLASS/INSTANCE/METHOD 与 `<class Name>`/`<instance of Name>`/`<method name>`
+- C 后端：类字面量生成类对象并添加属性/方法闭包；类声明作为带预分配 cell 的 LetStmt；`newExpr`/属性读写/复合属性赋值；
+  emitClosure 在方法入口把 `this` cell 初始化为 `self->receiver`
+- 示例/测试：新增 `examples/cbe/classes.chpp`、`TestCBackendClassesExample`、`TestLowerClassDeclarationAndMethodCaptures`、
+  `TestLowerMethodCallAllowsUserMethods`；`TestLowerRejectsUnsupportedWithLine` 增加 class extends 拒绝样例；
+  探针验证属性/方法/init/this/绑定方法/类成员访问/局部类/闭包捕获 this/默认数组字段共享等与解释器一致
+- 已知限制：暂不支持继承/`super`/接口/泛型类/带类型标注的方法/方法 `else`/struct/类重定义/表达式位置 class；
+  方法参数直接在运行期按实例方法语义填充 nil 或忽略多余参数；未绑定类方法引用严格 arity 检查
+- 文档：`docs/BACKEND.md` 更新到第 9 轮，`cbe.go` 帮助、CHANGELOG 更新
+
 ## 未发布 —— 自研后端第 8 轮：异常处理
 
 - typed IR：新增 `TryStmt`（try/catch/finally、`CatchVar`、`CatchEnvID`）与 `ThrowStmt`；`Lower` 支持

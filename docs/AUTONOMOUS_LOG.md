@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-12-22（第五十五轮）自研后端第 9 轮：类与实例（基础）
+
+**做了什么**
+
+- `ir/`：新增 `ClassLit`/`NewExpr`/`Property`/`PropertyAssign`/`PropertyCompoundAssign`/`ErrorExpr`；
+  `FunctionLit` 增加 `ThisVar`；`Lower` 支持 class 声明（顶层/函数内局部类）、属性默认值、方法、`new`、`this`、
+  属性读写/复合赋值、类名调用；方法内闭包捕获 `this`；`ir/captures.go` 纳入新节点；
+  方法调用不再按 builtin 白名单编译期拒绝，改为运行期分派以支持用户类方法；
+- `cbackend/`：新增 `RT_CLASS`/`RT_INSTANCE` 运行时（类、实例、字段表、方法表、绑定方法）；
+  `rt_new_class`/`rt_class_add_*`/`rt_prop_get`/`rt_prop_set`/`rt_new_instance`/`rt_bind_method`；
+  `rt_call` 支持类调用构造；bound method 为 `METHOD`、打印 `<method name>`，允许缺省/多余参数；
+  `rt_repr_string`/`rt_values_equal`/`rt_method` 接入类与实例；emitClosure 在方法入口绑定 `self->receiver` 到 this cell；
+- 示例/测试：新增 `examples/cbe/classes.chpp`、`TestCBackendClassesExample`、
+  `TestLowerClassDeclarationAndMethodCaptures`、`TestLowerMethodCallAllowsUserMethods`；
+  class extends 加入不支持样例；探针验证类/实例/this/绑定方法/类成员访问/局部类/闭包捕获 this 与解释器一致；
+- 文档：`docs/BACKEND.md` 更新到第 9 轮，`cbe.go` 帮助与 CHANGELOG 更新。
+
+**已知限制**
+
+- 暂不支持继承/`super`、接口/`implements`、泛型类、方法参数/返回类型标注、方法 `else`、struct、类重定义、表达式位置 class。
+- 类属性默认值在类声明时求值并浅拷贝到实例（数组/字典默认值跨实例共享，与解释器一致）。
+
+**下轮建议**
+
+- 继承与 `super`（父类链、字段/方法查找），然后接口/`implements` 与模块。
+
+---
+
 ## 2026-12-22（第五十四轮）自研后端第 8 轮：异常处理
 
 **做了什么**

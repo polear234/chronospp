@@ -206,6 +206,9 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 			g.w("RtCell *%s = NULL;", cVar(v))
 		}
 	}
+	if lit.ThisVar != nil {
+		g.w("rt_cell_set(%s, self->receiver);", cVar(lit.ThisVar))
+	}
 	g.emitStmts(lit.Body)
 	g.w("return _res;")
 	g.indent--
@@ -611,6 +614,18 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.closureExpr(x)
 	case *ir.FuncRef:
 		return g.fnValName(x.Func)
+	case *ir.ClassLit:
+		return g.classLitExpr(x)
+	case *ir.NewExpr:
+		return g.newExpr(x)
+	case *ir.Property:
+		return g.propGetExpr(x)
+	case *ir.PropertyAssign:
+		return g.propAssignExpr(x)
+	case *ir.PropertyCompoundAssign:
+		return g.propCompoundAssignExpr(x)
+	case *ir.ErrorExpr:
+		return fmt.Sprintf("({ rt_errorf(\"%%s\", %s); rt_nil(); })", cQuoteBytes(x.Message))
 	case *ir.Unary:
 		v := g.expr(x.X)
 		switch x.Op {
@@ -757,18 +772,86 @@ func (g *cgen) methodExpr(x *ir.MethodCall) string {
 }
 
 func (g *cgen) closureExpr(lit *ir.FunctionLit) string {
-	display := fnDisplay("", lit.Params)
+	return g.closureExprNamed(lit, "")
+}
+
+func (g *cgen) closureExprNamed(lit *ir.FunctionLit, methodName string) string {
+	display := fnDisplay(methodName, lit.Params)
+	nameArg := "NULL"
+	if methodName != "" {
+		nameArg = cQuoteBytes(methodName)
+	}
 	if len(lit.Captures) == 0 {
-		return fmt.Sprintf("rt_closure_new(%s, %d, 0, NULL, NULL, %s)",
-			g.litNames[lit], len(lit.Params), cQuoteBytes(display))
+		return fmt.Sprintf("rt_closure_new(%s, %d, 0, NULL, %s, %s)",
+			g.litNames[lit], len(lit.Params), nameArg, cQuoteBytes(display))
 	}
 	caps := make([]string, 0, len(lit.Captures))
 	for _, v := range lit.Captures {
 		caps = append(caps, cVar(v))
 	}
 	arr := g.newTmp("caps")
-	return fmt.Sprintf("({ RtCell *%s[%d] = {%s}; rt_closure_new(%s, %d, %d, %s, NULL, %s); })",
-		arr, len(caps), strings.Join(caps, ", "), g.litNames[lit], len(lit.Params), len(caps), arr, cQuoteBytes(display))
+	return fmt.Sprintf("({ RtCell *%s[%d] = {%s}; rt_closure_new(%s, %d, %d, %s, %s, %s); })",
+		arr, len(caps), strings.Join(caps, ", "), g.litNames[lit], len(lit.Params), len(caps), arr, nameArg, cQuoteBytes(display))
+}
+
+func (g *cgen) classLitExpr(x *ir.ClassLit) string {
+	t := g.newTmp("cls")
+	var b strings.Builder
+	fmt.Fprintf(&b, "({ RtValue %s = rt_new_class(%s); ", t, cQuoteBytes(x.Name))
+	for _, p := range x.Properties {
+		fmt.Fprintf(&b, "rt_class_add_field(%s, %s, %s); ", t, cQuoteBytes(p.Name), g.expr(p.Value))
+	}
+	for _, m := range x.Methods {
+		fmt.Fprintf(&b, "rt_class_add_method(%s, %s, %s); ", t, cQuoteBytes(m.Name), g.closureExprNamed(m.Lit, m.Name))
+	}
+	fmt.Fprintf(&b, "%s; })", t)
+	return b.String()
+}
+
+func (g *cgen) newExpr(x *ir.NewExpr) string {
+	tcls := g.newTmp("newcls")
+	var b strings.Builder
+	fmt.Fprintf(&b, "({ RtValue %s = %s; ", tcls, g.expr(x.Class))
+	if len(x.Args) == 0 {
+		fmt.Fprintf(&b, "rt_new_instance(%s, 0, NULL); })", tcls)
+		return b.String()
+	}
+	args := make([]string, 0, len(x.Args))
+	for _, a := range x.Args {
+		args = append(args, g.expr(a))
+	}
+	tmps := make([]string, len(args))
+	for i, a := range args {
+		t := g.newTmp("narg")
+		tmps[i] = t
+		fmt.Fprintf(&b, "RtValue %s = %s; ", t, a)
+	}
+	arr := g.newTmp("nargv")
+	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; rt_new_instance(%s, %d, %s); })",
+		arr, len(args), strings.Join(tmps, ", "), tcls, len(args), arr)
+	return b.String()
+}
+
+func (g *cgen) propGetExpr(x *ir.Property) string {
+	t := g.newTmp("pobj")
+	return fmt.Sprintf("({ RtValue %s = %s; rt_prop_get(%s, %s); })", t, g.expr(x.Obj), t, cQuoteBytes(x.Name))
+}
+
+func (g *cgen) propAssignExpr(x *ir.PropertyAssign) string {
+	tv := g.newTmp("pval")
+	to := g.newTmp("pobj")
+	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; rt_prop_set(%s, %s, %s); })",
+		tv, g.expr(x.Value), to, g.expr(x.Obj), to, cQuoteBytes(x.Name), tv)
+}
+
+func (g *cgen) propCompoundAssignExpr(x *ir.PropertyCompoundAssign) string {
+	fn := arithFunc(x.Op)
+	tr := g.newTmp("prhs")
+	to := g.newTmp("pobj")
+	told := g.newTmp("pold")
+	tnew := g.newTmp("pnew")
+	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_prop_get(%s, %s); RtValue %s = %s(%s, %s); rt_prop_set(%s, %s, %s); })",
+		tr, g.expr(x.Value), to, g.expr(x.Obj), told, to, cQuoteBytes(x.Name), tnew, fn, told, tr, to, cQuoteBytes(x.Name), tnew)
 }
 
 func (g *cgen) dynamicCallExpr(x *ir.Call) string {

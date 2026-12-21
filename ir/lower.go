@@ -124,6 +124,7 @@ type lowerer struct {
 	anonSeq      int
 	envID        int
 	envSeq       int
+	thisVar      *Var
 }
 
 func (l *lowerer) newEnvID() int {
@@ -217,6 +218,8 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 			return l.lowerWhile(e)
 		case *ast.ForExpression:
 			return l.lowerFor(e)
+		case *ast.ClassLiteral:
+			return l.lowerClassDecl(e)
 		default:
 			x, err := l.lowerExpr(s.Expression)
 			if err != nil {
@@ -660,8 +663,24 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				return &IndexCompoundAssign{Left: base, Index: idx, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
 			}
 			return &IndexAssign{Left: base, Index: idx, Value: val, LineNo: line, Typ: val.ExprType()}, nil
+		case *ast.PropertyExpression:
+			if _, isSuper := target.Object.(*ast.SuperExpression); isSuper {
+				return nil, lowerErr(line, "C 后端暂不支持 super 与类继承")
+			}
+			obj, err := l.lowerExpr(target.Object)
+			if err != nil {
+				return nil, err
+			}
+			val, err := l.lowerExpr(x.Value)
+			if err != nil {
+				return nil, err
+			}
+			if compound != "" {
+				return &PropertyCompoundAssign{Obj: obj, Name: target.Property, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
+			}
+			return &PropertyAssign{Obj: obj, Name: target.Property, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		default:
-			return nil, lowerErr(line, "C 后端首版仅支持变量/数组下标赋值的左侧")
+			return nil, lowerErr(line, "C 后端首版仅支持变量/数组下标/属性赋值的左侧")
 		}
 	case *ast.FunctionLiteral:
 		return l.lowerFunctionLit(x)
@@ -740,6 +759,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Index{Left: base, Index: idx, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.MethodCallExpression:
+		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
+			return nil, lowerErr(line, "C 后端暂不支持 super 与类继承")
+		}
 		obj, err := l.lowerExpr(x.Object)
 		if err != nil {
 			return nil, err
@@ -752,25 +774,42 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			args = append(args, v)
 		}
-		sig, ok := cMethods[x.Method]
-		if !ok {
-			return nil, lowerErr(line, "C 后端暂不支持方法: %s", x.Method)
-		}
-		if len(args) < sig[0] || (sig[1] >= 0 && len(args) > sig[1]) {
-			if sig[1] < 0 {
-				return nil, lowerErr(line, "方法 %s 至少需要 %d 个参数", x.Method, sig[0])
-			}
-			return nil, lowerErr(line, "方法 %s 需要 %d-%d 个参数", x.Method, sig[0], sig[1])
-		}
 		return &MethodCall{Obj: obj, Method: x.Method, Args: args, LineNo: line, Typ: methodResultType(x.Method)}, nil
 	case *ast.PropertyExpression:
-		return nil, lowerErr(line, "C 后端首版暂不支持属性访问")
+		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
+			return nil, lowerErr(line, "C 后端暂不支持 super 与类继承")
+		}
+		obj, err := l.lowerExpr(x.Object)
+		if err != nil {
+			return nil, err
+		}
+		return &Property{Obj: obj, Name: x.Property, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.ClassLiteral:
-		return nil, lowerErr(line, "C 后端首版暂不支持类")
+		return nil, lowerErr(line, "C 后端暂不支持在表达式中使用 class，仅支持 class 声明语句")
 	case *ast.NewExpression:
-		return nil, lowerErr(line, "C 后端首版暂不支持 new")
-	case *ast.ThisExpression, *ast.SuperExpression:
-		return nil, lowerErr(line, "C 后端首版暂不支持 this/super")
+		if len(x.TypeArgs) > 0 {
+			return nil, lowerErr(line, "C 后端暂不支持泛型类/类型实参")
+		}
+		cls, err := l.lowerExpr(x.Class)
+		if err != nil {
+			return nil, err
+		}
+		args := make([]Expr, 0, len(x.Arguments))
+		for _, a := range x.Arguments {
+			v, err := l.lowerExpr(a)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, v)
+		}
+		return &NewExpr{Class: cls, Args: args, LineNo: line, Typ: TypeDyn}, nil
+	case *ast.ThisExpression:
+		if l.thisVar == nil {
+			return &ErrorExpr{Message: "'this' used outside of method", LineNo: line, Typ: TypeDyn}, nil
+		}
+		return &Ident{Var: l.thisVar, LineNo: line, Typ: l.thisVar.Typ}, nil
+	case *ast.SuperExpression:
+		return &ErrorExpr{Message: "'super' must be followed by a method/property access", LineNo: line, Typ: TypeDyn}, nil
 	case *ast.MatchExpression:
 		return nil, lowerErr(line, "C 后端首版暂不支持 match")
 	default:
@@ -825,6 +864,142 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 		}
 		if seen[p.Value] {
 			return nil, lowerErr(lineOfExpr(p), "C 后端首版暂不支持同名参数: %s", p.Value)
+		}
+		seen[p.Value] = true
+		pv := l.newVar(p.Value, false, false, name, TypeDyn)
+		lit.Params = append(lit.Params, pv)
+		l.scope.vars[p.Value] = pv
+	}
+	if x.Body != nil {
+		for _, st := range x.Body.Statements {
+			s, err := l.lowerStmt(st)
+			if err != nil {
+				return nil, err
+			}
+			if s != nil {
+				lit.Body = append(lit.Body, s)
+			}
+		}
+	}
+	lit.Captures = collectLitCaptures(lit)
+	l.prog.Lits = append(l.prog.Lits, lit)
+	return lit, nil
+}
+
+func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
+	line := lineOfExpr(cl)
+	if cl.Name == nil || cl.Name.Value == "" {
+		return nil, lowerErr(line, "class 缺少名字")
+	}
+	if cl.SuperClass != nil {
+		return nil, lowerErr(line, "C 后端暂不支持类继承: %s", cl.Name.Value)
+	}
+	if len(cl.Interfaces) > 0 {
+		return nil, lowerErr(line, "C 后端暂不支持 implements/接口: %s", cl.Name.Value)
+	}
+	if len(cl.TypeParams) > 0 {
+		return nil, lowerErr(line, "C 后端暂不支持泛型类: %s", cl.Name.Value)
+	}
+	if cl.IsStruct {
+		return nil, lowerErr(line, "C 后端暂不支持 struct: %s", cl.Name.Value)
+	}
+	name := cl.Name.Value
+	if _, exists := l.scope.vars[name]; exists {
+		return nil, lowerErr(line, "C 后端暂不支持重复声明类/变量: %s", name)
+	}
+	global := l.curFn == nil && l.scope == l.global
+	owner := ""
+	if l.curFn != nil {
+		owner = l.curFn.Name
+	}
+	classVar := l.newVar(name, false, global, owner, TypeDyn)
+
+	// 属性初始化表达式在类名绑定之前解析（与解释器 evalClassLiteral 一致）。
+	propNames := make([]string, 0, len(cl.Properties))
+	for pn := range cl.Properties {
+		propNames = append(propNames, pn)
+	}
+	sort.Strings(propNames)
+	props := make([]ClassProperty, 0, len(propNames))
+	for _, pn := range propNames {
+		val, err := l.lowerExpr(cl.Properties[pn])
+		if err != nil {
+			return nil, err
+		}
+		props = append(props, ClassProperty{Name: pn, Value: val})
+	}
+
+	l.scope.vars[name] = classVar
+	methodNames := make([]string, 0, len(cl.Methods))
+	for mn := range cl.Methods {
+		methodNames = append(methodNames, mn)
+	}
+	sort.Strings(methodNames)
+	methods := make([]MethodDef, 0, len(methodNames))
+	for _, mn := range methodNames {
+		fnAST := cl.Methods[mn]
+		if fnAST == nil {
+			return nil, lowerErr(line, "方法 %s 解析失败", mn)
+		}
+		lit, err := l.lowerMethodLit(mn, fnAST)
+		if err != nil {
+			return nil, err
+		}
+		methods = append(methods, MethodDef{Name: mn, Lit: lit})
+	}
+	return &LetStmt{Var: classVar, Value: &ClassLit{Name: name, Properties: props, Methods: methods, LineNo: line}, LineNo: line}, nil
+}
+
+func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*FunctionLit, error) {
+	line := lineOfExpr(x)
+	if x.ReturnType != "" {
+		return nil, lowerErr(line, "C 后端暂不支持方法返回类型标注: %s", methodName)
+	}
+	if len(x.TypeParams) > 0 {
+		return nil, lowerErr(line, "C 后端暂不支持泛型方法: %s", methodName)
+	}
+	if x.Alternative != nil {
+		return nil, lowerErr(line, "C 后端暂不支持方法 else 分支: %s", methodName)
+	}
+	l.anonSeq++
+	name := fmt.Sprintf("$method%d", l.anonSeq)
+	lit := &FunctionLit{Name: name, LineNo: line}
+	lit.EnvID = l.newEnvID()
+
+	oldFn := l.curFn
+	oldTop := l.inTop
+	oldLoop := l.loopDepth
+	oldScope := l.scope
+	oldEnv := l.envID
+	oldThis := l.thisVar
+	defer func() {
+		l.curFn = oldFn
+		l.inTop = oldTop
+		l.loopDepth = oldLoop
+		l.scope = oldScope
+		l.envID = oldEnv
+		l.thisVar = oldThis
+	}()
+	l.curFn = &Function{Name: name}
+	l.inTop = false
+	l.loopDepth = 0
+	l.scope = newScope(oldScope)
+	l.envID = lit.EnvID
+
+	thisVar := l.newVar("this", false, false, name, TypeDyn)
+	lit.ThisVar = thisVar
+	l.thisVar = thisVar
+
+	seen := map[string]bool{}
+	for _, p := range x.Parameters {
+		if p == nil || p.Value == "" {
+			return nil, lowerErr(line, "C 后端暂不支持空参数名")
+		}
+		if p.TypeHint != "" {
+			return nil, lowerErr(lineOfExpr(p), "C 后端暂不支持方法参数类型标注: %s", p.Value)
+		}
+		if seen[p.Value] {
+			return nil, lowerErr(lineOfExpr(p), "C 后端暂不支持同名参数: %s", p.Value)
 		}
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, name, TypeDyn)
