@@ -52,7 +52,12 @@ func cbeCompareScriptInput(t *testing.T, srcPath string, lines []string) {
 		t.Skipf("找不到 C 编译器，跳过 C 后端端到端测试: %v", err)
 	}
 	idx := 0
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
 	interpreter.SetInput(func(prompt string) string {
+		if prompt != "" {
+			interpOut.WriteString(prompt)
+		}
 		if idx >= len(lines) {
 			return ""
 		}
@@ -60,8 +65,6 @@ func cbeCompareScriptInput(t *testing.T, srcPath string, lines []string) {
 		idx++
 		return v
 	})
-	var interpOut bytes.Buffer
-	oldOut := interpreter.SetOutput(&interpOut)
 	err := runFile(srcPath, &interpOut)
 	interpreter.SetOutput(oldOut)
 	interpreter.SetInput(nil)
@@ -225,6 +228,12 @@ func TestCBackendCollectionBuiltinsExample(t *testing.T) {
 
 func TestCBackendMathTimeExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "math_time.chpp"))
+}
+
+func TestCBackendInputBuiltinsExample(t *testing.T) {
+	cbeCompareScriptInput(t, filepath.Join("examples", "cbe", "input_builtins.chpp"), []string{
+		"hello", "Bob", "7", " 42 ", " 3.5 ", "abc", "x", "5", "2.5", "tail", "9",
+	})
 }
 
 func TestCBackendMakeDeclarationsInput(t *testing.T) {

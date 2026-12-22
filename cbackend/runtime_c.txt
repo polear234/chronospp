@@ -2186,6 +2186,60 @@ static RtValue rt_belapsed(int argc, RtValue *argv) {
     return rt_float(rt_now_seconds() - start);
 }
 
+/* ---- input / inputInt / inputFloat：提示打印 + 读取一行（复用 stream 行读取） ---- */
+
+static char *rt_stream_read_line(size_t *out_len);
+static char *rt_go_quote_alloc(const char *s, size_t len);
+static int rt_parse_int64(const char *s, size_t len, int64_t *out);
+
+static RtValue rt_binput(int argc, RtValue *argv) {
+    if (argc > 0) {
+        RtValue p = rt_repr_string(argv[0]);
+        if (p.len > 0) {
+            fwrite(p.s, 1, p.len, stdout);
+            fflush(stdout);
+        }
+    }
+    size_t len = 0;
+    char *raw = rt_stream_read_line(&len);
+    RtValue res = rt_strn(raw ? raw : "", len);
+    free(raw);
+    return res;
+}
+
+static RtValue rt_binputInt(int argc, RtValue *argv) {
+    RtValue raw = rt_binput(argc, argv);
+    RtValue trimmed = rt_str_trim(raw);
+    int64_t iv = 0;
+    if (trimmed.len == 0 || !rt_parse_int64(trimmed.s, trimmed.len, &iv)) {
+        char *q = rt_go_quote_alloc(trimmed.s, trimmed.len);
+        rt_errorf("inputInt: 无法解析整数 %s", q);
+    }
+    return rt_int(iv);
+}
+
+static RtValue rt_binputFloat(int argc, RtValue *argv) {
+    RtValue raw = rt_binput(argc, argv);
+    RtValue trimmed = rt_str_trim(raw);
+    char *tmp = (char *)malloc(trimmed.len + 1);
+    if (!tmp) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    if (trimmed.len > 0) memcpy(tmp, trimmed.s, trimmed.len);
+    tmp[trimmed.len] = '\0';
+    errno = 0;
+    char *end = NULL;
+    double d = strtod(tmp, &end);
+    int ok = trimmed.len > 0 && end == tmp + trimmed.len && errno != ERANGE;
+    free(tmp);
+    if (!ok) {
+        char *q = rt_go_quote_alloc(trimmed.s, trimmed.len);
+        rt_errorf("inputFloat: 无法解析浮点数 %s", q);
+    }
+    return rt_float(d);
+}
+
 /* ---- builtin function values (let f = print): singleton closure per name ---- */
 
 static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv);
@@ -2254,6 +2308,9 @@ static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv) {
     if (strcmp(name, "sleep") == 0) return rt_bsleep(argc, argv);
     if (strcmp(name, "now") == 0) return rt_bnow(argc, argv);
     if (strcmp(name, "elapsed") == 0) return rt_belapsed(argc, argv);
+    if (strcmp(name, "input") == 0) return rt_binput(argc, argv);
+    if (strcmp(name, "inputInt") == 0) return rt_binputInt(argc, argv);
+    if (strcmp(name, "inputFloat") == 0) return rt_binputFloat(argc, argv);
     if (strcmp(name, "assert") == 0) return rt_bassert(argc, argv);
     if (strcmp(name, "assertEq") == 0) return rt_basserteq(argc, argv);
     if (strcmp(name, "assertThrows") == 0) return rt_bassertthrows(argc, argv);

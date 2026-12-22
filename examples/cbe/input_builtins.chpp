@@ -1,0 +1,18 @@
+// input / inputInt / inputFloat 演示：可选提示（仅第一个参数生效）先打印到 stdout，再读取一行；
+// input 返回去掉行尾 \r\n 的字符串（EOF 返回 ""），inputInt/inputFloat 对 TrimSpace 后的内容解析，
+// 失败时报 inputInt: 无法解析整数 "..." / inputFloat: 无法解析浮点数 "..."，可被 try/catch 捕获。
+
+let a = input()
+let b = input("Name: ")
+let c = input(42)
+print("[" + a + "]", "[" + b + "]", "[" + c + "]")
+let i = inputInt("n: ")
+let f = inputFloat("f: ")
+print(i, f, type(i), type(f))
+try { inputInt("bad: ") } catch (e) { print(e) }
+try { inputFloat("badf: ") } catch (e) { print(e) }
+print(inputInt(), inputFloat())
+print(input("x", "ignored"), inputInt(1, 2))
+print("eof:", "[" + input() + "]")
+try { inputInt() } catch (e) { print("eofi:", e) }
+print("end")

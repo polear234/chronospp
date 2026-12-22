@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-22（第七十七轮）自研后端第 31 轮：input / inputInt / inputFloat
+
+**做了什么**
+
+- `ir/lower.go`：cBuiltins 增加 input/inputInt/inputFloat（0+ 参数，返回 STRING/INTEGER/FLOAT）；
+- `cbackend/runtime_c.txt`：新增 `rt_binput`/`rt_binputInt`/`rt_binputFloat`；提示取第一个参数 `rt_repr_string` 写到
+  stdout 并 flush；复用 `rt_stream_read_line` 读一行；inputInt/inputFloat 用 `rt_str_trim` 去空白，`rt_parse_int64` /
+  `strtod` 完整匹配，失败用 `rt_go_quote_alloc` 生成与 Go `%q` 对齐的错误引号；错误可 catch；
+  前向声明 `rt_stream_read_line`/`rt_go_quote_alloc`/`rt_parse_int64`（定义在 runtime 后部）；
+- `cbackend/cbackend.go`：callExpr 分发 3 个新内置；`rt_builtin_dispatch` 增加对应分支；
+- 测试辅助 `cbeCompareScriptInput`：在解释器 SetInput 回调中输出非空 prompt，与 CLI 解释器行为一致；
+- 示例/测试：新增 `examples/cbe/input_builtins.chpp`、`TestCBackendInputBuiltinsExample`、`TestLowerInputBuiltins`；
+  覆盖提示（字符串/数字/多余参数）、空行/TrimSpace、解析失败 catch、EOF 空串与 EOF 解析错误；
+  既有 stream/make 输入测试通过；CLI 探针解释器与 CBE 输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- 提示/输入按字节处理（极端非 UTF-8 字节与 Go 字符串行为可能不同）；
+- inputFloat 的 NaN/Inf/十六进制等极端格式接受范围按 C strtod，与 Go strconv.ParseFloat 可能有边缘差异；
+- `range(...)` 作为函数值/独立调用尚未实现（for 循环中的 range 可用）；
+- 其他内置模块（server/requests/process/ffi/ui）、traveller、并发仍未实现。
+
+**下轮建议**
+
+- 实现 `range(...)` 作为函数值/独立调用（返回 Range 对象，支持 len/for/索引等与解释器一致）；
+- 或实现 requests/server 网络常用子集，或 process/ffi/ui。
+
+---
+
 ## 2026-12-22（第七十六轮）自研后端第 30 轮：数学与时间内置函数
 
 **做了什么**

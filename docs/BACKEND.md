@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 30 轮）
+## 当前状态（第 31 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 30 轮）
+## 当前支持的子集（第 31 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -76,7 +76,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 泛型类 | `class Box<T, U>` 声明；`new Box<int, string>(...)` 特化（每次 new 创建特化类，名称如 `GB<int>`）；类型实参个数/非泛型带类型参数错误文案与解释器一致；`new GB(...)` 缺少类型参数报错；方法参数/返回类型中的类型参数替换为实参类型；按解释器规则从自身 `init` 参数名与类型替换推断字段类型约束，并在字段赋值时转换/检查；泛型类继承/`super`、实例 `str`/`type`；直接 `G(...)` 调用不特化（与解释器一致） |
 | 异常 | `throw`（字符串按原文、其它值按 Inspect 文本作为消息）；`try/catch/finally`；`catch (e)` 绑定错误消息字符串，catch 有独立环境（闭包可捕获 catch 变量/局部变量，每次 catch 执行独立 cell）；运行时错误（除零、下标、函数值调用错误等）可被捕获；`finally` 总是执行（含 `return`/`break`/`continue` 与异常路径），finally 自身的 `return`/`break`/`continue` 结果按解释器语义忽略；未捕获异常输出 `ERROR` 并以退出码 1 结束 |
 | 事务 | `transaction { ... }` 语句：入口快照当前运行时环境可见的非 const 变量值（浅快照：仅变量绑定，数组内容/实例属性等对象内部变更不撤销）；体内 `throw` 或运行时错误时恢复这些变量并把原错误（含原行号）重新抛出；成功不回滚；`return`/`break`/`continue` 不回滚，并按外层 try/循环语义传播；嵌套 transaction 逐层回滚（内层回滚后重新抛给外层，外层再回滚并继续抛）；体内新声明的变量不在入口快照内，回滚后仍保留；外层环境（全局/外层函数/闭包捕获的变量）不属于当前环境快照，不回滚；const 变量不恢复（对齐 `SnapshotMark`/`RestoreMark`） |
-| 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop`/`shift`/`unshift`/`keys`/`values`/`unique`/`flatten`/`zip`/`enumerate`/`sum`/`product`/`floor`/`ceil`/`round`/`sqrt`/`pow`/`random`/`sleep`/`now`/`elapsed`/`assert`/`assertEq`/`assertThrows`；`min`/`max` 支持可变参数与单个数组参数（数字字符串按 `toFloat`）；`shift`/`unshift` 原地修改数组并返回首元素/数组，`keys`/`values` 返回字典键/值数组（顺序为 C 后端插入序，解释器 Go map 顺序不确定），`unique` 按严格 objectsEqual 去重保序（int 1 与 float 1.0 不同），`flatten` 展平一层，`zip` 按最短长度组合二维数组，`enumerate` 生成 `[[下标,值],...]`（第二参数为整数时作起点，否则忽略），`sum`/`product` 仅接受数字（全整数返回 INTEGER，否则 FLOAT）；`floor`/`ceil`/`round` 返回 INTEGER（参数须为数字/数字字符串，错误 `floor expects 1 number` 等），`sqrt` 返回 FLOAT（负数报 `sqrt 不能对负数开方`），`pow` 返回 FLOAT（错误 `pow expects 2 arguments`/`pow 需要两个数字`），`random()` 返回 `[0,1)` FLOAT、`random(n)` 返回 `[0,n)` INTEGER、`random(a,b)` 返回 `[a,b)` INTEGER（错误 `random(n) 需要正数`/`random(a, b) 需要 b > a`/`random 最多接受 2 个参数`），`sleep(秒)` 只接受 INT/FLOAT 并单线程阻塞（错误 `sleep expects a number, got T`/`sleep: 秒数不能为负`），`now()` 忽略参数返回 Unix 秒 FLOAT，`elapsed(start)` 返回 FLOAT（错误 `elapsed expects a number, got T`）；错误文案对齐解释器；**内置函数值**：`let f = print` / 作为参数、返回值、数组或字典元素、数组高阶方法回调、间接调用；`type` 为 `BUILTIN`、`str`/打印为 `builtin function`；同一内置名在运行时为单例闭包（`print == print` 为真、不同内置名不等）；通过函数值调用时参数个数/类型错误为运行时可捕获错误，文案对齐解释器（如 `len expects 1 argument, got 0`、`push expects 2 arguments, got 1`） |
+| 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop`/`shift`/`unshift`/`keys`/`values`/`unique`/`flatten`/`zip`/`enumerate`/`sum`/`product`/`floor`/`ceil`/`round`/`sqrt`/`pow`/`random`/`sleep`/`now`/`elapsed`/`input`/`inputInt`/`inputFloat`/`assert`/`assertEq`/`assertThrows`；`min`/`max` 支持可变参数与单个数组参数（数字字符串按 `toFloat`）；`shift`/`unshift` 原地修改数组并返回首元素/数组，`keys`/`values` 返回字典键/值数组（顺序为 C 后端插入序，解释器 Go map 顺序不确定），`unique` 按严格 objectsEqual 去重保序（int 1 与 float 1.0 不同），`flatten` 展平一层，`zip` 按最短长度组合二维数组，`enumerate` 生成 `[[下标,值],...]`（第二参数为整数时作起点，否则忽略），`sum`/`product` 仅接受数字（全整数返回 INTEGER，否则 FLOAT）；`floor`/`ceil`/`round` 返回 INTEGER（参数须为数字/数字字符串，错误 `floor expects 1 number` 等），`sqrt` 返回 FLOAT（负数报 `sqrt 不能对负数开方`），`pow` 返回 FLOAT（错误 `pow expects 2 arguments`/`pow 需要两个数字`），`random()` 返回 `[0,1)` FLOAT、`random(n)` 返回 `[0,n)` INTEGER、`random(a,b)` 返回 `[a,b)` INTEGER（错误 `random(n) 需要正数`/`random(a, b) 需要 b > a`/`random 最多接受 2 个参数`），`sleep(秒)` 只接受 INT/FLOAT 并单线程阻塞（错误 `sleep expects a number, got T`/`sleep: 秒数不能为负`），`now()` 忽略参数返回 Unix 秒 FLOAT，`elapsed(start)` 返回 FLOAT（错误 `elapsed expects a number, got T`）；`input([prompt...])` 先输出第一个参数的 Inspect 作为提示（无换行），再读一行去掉 `\r\n`（EOF 返回 `""`），多余参数忽略；`inputInt`/`inputFloat` 对 TrimSpace 后的内容解析并返回 INTEGER/FLOAT，失败报 `inputInt: 无法解析整数 "..."` / `inputFloat: 无法解析浮点数 "..."`（可 catch）；错误文案对齐解释器；**内置函数值**：`let f = print` / 作为参数、返回值、数组或字典元素、数组高阶方法回调、间接调用；`type` 为 `BUILTIN`、`str`/打印为 `builtin function`；同一内置名在运行时为单例闭包（`print == print` 为真、不同内置名不等）；通过函数值调用时参数个数/类型错误为运行时可捕获错误，文案对齐解释器（如 `len expects 1 argument, got 0`、`push expects 2 arguments, got 1`） |
 | 运行时 | 动态类型、字符串 UTF-8 `len`/索引、数组 Inspect/值语义、除零等运行时错误（`ERROR: msg (line N)` + exit 1） |
 
 ### 首版暂不支持（编译期报错并带行号）
@@ -97,7 +97,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   绑定方法/构造 `init`/字段方法按解释器 Method/instantiate 语义只转换参数、缺省 nil、忽略多余实参，不做参数错误检查与返回类型/void 检查；
   内置函数直接调用参数个数仍在编译期检查（`assert`/`assertEq`/`assertThrows` 例外：参数个数错误抛出运行时可捕获错误，对齐解释器）；
   通过内置函数值（如 `let f = len; f()`）调用时参数个数/类型错误均为运行时可捕获错误，文案对齐解释器；
-内置函数值仅覆盖当前 C 后端已支持的内置函数（range 函数形式/input/inputInt/inputFloat 等尚未支持）；
+内置函数值仅覆盖当前 C 后端已支持的内置函数（`range(...)` 作为函数值/独立调用尚未支持，for 循环中的 `range(...)` 可用）；
 `keys`/`values` 顺序跟随哈希实现（C 后端为插入顺序，解释器 Go map 不确定），依赖顺序的脚本应先 `sort`
 - `now()` 在 Windows 上使用 `time(NULL)` 整秒精度（Linux/macOS 用 `clock_gettime` 亚秒）；`sleep` 在 Windows 上用 `clock()` 忙等模拟（非真正挂起，C 后端单线程）；
   `random` 由 C `rand()` + 时间种子生成，序列与解释器 Go `math/rand` 不同（只保证类型/范围与错误语义）

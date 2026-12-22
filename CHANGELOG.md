@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 31 轮：input / inputInt / inputFloat
+
+- IR：cBuiltins 新增 `input`/`inputInt`/`inputFloat`（0+ 参数；返回 STRING/INTEGER/FLOAT；BuiltinRef/内置函数值自动覆盖）
+- C 运行时：新增 `rt_binput`/`rt_binputInt`/`rt_binputFloat`（`(int argc, RtValue *argv)` 统一签名）；
+  `rt_binput` 把第一个参数的 `rt_repr_string`（Inspect）写到 stdout 并 flush，再复用 `rt_stream_read_line` 读取一行
+  （去 `\r\n`，EOF 返回 `""`）；`inputInt`/`inputFloat` 用 `rt_str_trim` 去空白后解析（`rt_parse_int64` / `strtod` 完整匹配），
+  失败用 `rt_go_quote_alloc` 报 `inputInt: 无法解析整数 "..."` / `inputFloat: 无法解析浮点数 "..."`，可被 catch；
+  多余参数忽略
+- C 后端：callExpr 分发 3 个新内置；`rt_builtin_dispatch` 增加对应分支（`let f = input/inputInt/inputFloat` 可用）
+- 测试辅助：`cbeCompareScriptInput` 在解释器 SetInput 回调中把非空提示写入输出缓冲，使测试内解释器行为与 CLI
+  （提示先打印）一致；既有无提示输入测试不受影响
+- 示例/测试：新增 `examples/cbe/input_builtins.chpp`、`TestCBackendInputBuiltinsExample`、`TestLowerInputBuiltins`；
+  覆盖无提示/字符串提示/数字提示/多余参数、空行与 TrimSpace、解析失败 catch、EOF 空串与 EOF 解析错误；
+  解释器 CLI 探针与 CBE 输出逐字节一致
+- 已知限制：提示/输入按字节处理（非 UTF-8 字节行为可能与 Go 字符串不同）；`inputFloat` 对 NaN/Inf/十六进制等极端格式的
+  接受范围按 C `strtod` 处理，与 Go `strconv.ParseFloat` 可能有边缘差异；`range(...)` 函数形式尚未实现
+- 文档：`docs/BACKEND.md` 第 31 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 30 轮：数学与时间内置函数
 
 - IR：cBuiltins 新增 `floor`/`ceil`/`round`/`sqrt`/`pow`/`random`/`sleep`/`now`/`elapsed`（对应返回类型与 arity；

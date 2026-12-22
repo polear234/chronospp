@@ -1298,6 +1298,12 @@ func (g *cgen) callExpr(x *ir.Call) string {
 		return g.orderedVariadic("rt_bnow", args)
 	case "elapsed":
 		return g.orderedVariadic("rt_belapsed", args)
+	case "input":
+		return g.orderedVariadic("rt_binput", args)
+	case "inputInt":
+		return g.orderedVariadic("rt_binputInt", args)
+	case "inputFloat":
+		return g.orderedVariadic("rt_binputFloat", args)
 	case "min":
 		return g.orderedVariadic("rt_bmin", args)
 	case "max":
