@@ -287,22 +287,22 @@ var builtins = map[string]*object.Builtin{
 			case *object.Boolean:
 				return v
 			case *object.Integer:
-				return &object.Boolean{Value: v.Value != 0}
+				return nativeBoolToBooleanObject(v.Value != 0)
 			case *object.Float:
-				return &object.Boolean{Value: v.Value != 0}
+				return nativeBoolToBooleanObject(v.Value != 0)
 			case *object.String:
-				return &object.Boolean{Value: v.Value != ""}
+				return nativeBoolToBooleanObject(v.Value != "")
 			case *object.BigInt:
-				return &object.Boolean{Value: v.Value.Sign() != 0}
+				return nativeBoolToBooleanObject(v.Value.Sign() != 0)
 			case *object.BigFloat:
-				return &object.Boolean{Value: v.Value.Sign() != 0}
+				return nativeBoolToBooleanObject(v.Value.Sign() != 0)
 			case *object.Array:
-				return &object.Boolean{Value: len(v.Elements) > 0}
+				return nativeBoolToBooleanObject(len(v.Elements) > 0)
 			case *object.Hash:
 				v.RLock()
 				empty := len(v.Pairs) == 0
 				v.RUnlock()
-				return &object.Boolean{Value: !empty}
+				return nativeBoolToBooleanObject(!empty)
 			case *object.Nil:
 				return FALSE
 			default:

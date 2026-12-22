@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 27 轮）
+## 当前状态（第 28 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 27 轮）
+## 当前支持的子集（第 28 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -55,6 +55,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
 | 字典 | 字面量 `{key: value, ...}`（键支持整数/浮点/字符串/布尔）；`let dict d = {}` 造空字典（无标注的 `{}` 仍为空列表，这是解析器既有语义）；下标读缺失返回 nil、下标写新增/更新；复合赋值支持字典下标；`len`/`type`/`for k in 字典`（遍历键）；方法 `length/keys/values/has/remove/get`（`get(key, default)` 支持缺省值） |
 | 方法 | 字符串：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`；数组：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`；数组高阶方法 `map/filter/forEach/find/reduce`（回调为函数值，`reduce` 支持初值）；类型分派与参数个数在运行期检查（用户类方法同样在运行期查找） |
+| 全局数组高阶函数 / sort | 调用点形式 `map(arr, fn)` / `filter(arr, fn)` / `forEach(arr, fn)` / `find(arr, fn)` / `reduce(arr, fn[, init])` 与 `sort(arr)` / `sort(arr, fn)`（仅在无同名用户函数/绑定时生效，用户同名声明优先）；高阶函数参数个数/首参数类型/回调非函数错误为可捕获运行时错误，文案对齐解释器（如 `map expects at least 2 arguments (array, function), got 1`、`map: first argument must be array, got INTEGER`）；`filter`/`find` 真值按解释器 `isTruthy`（nil/false 为假，其余为真，经 `bool()` 返回的布尔已修复为规范 TRUE/FALSE）；`sort` 返回新数组不改原数组、稳定排序，默认数字升序（含数字字符串，按解释器 `toFloat`）否则按 `Inspect()` 字符串比较，比较器必须返回数字（错误可捕获），参数个数/首参数/比较器类型错误文案对齐解释器 |
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
 | 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`for x in 数组/字符串`、`break`、`continue`、`while/for ... else`（自然结束执行、break 跳过） |
 | match | `match (value) { case cond: { ... } default: { ... } }` 作为表达式/语句/返回值；按 case 顺序惰性比较条件；`objectsEqual` 严格类型比较（int 与 float 不相等）、数组/字典/函数/实例按身份比较；无匹配且无 default 返回 nil；嵌套 match；分支内 `let`/`if`/`for`/`try/catch`/闭包/局部命名函数；分支内的 `break`/`continue` 可作用于分支内部循环 |
@@ -80,9 +81,9 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 
 ### 首版暂不支持（编译期报错并带行号）
 
-切片赋值、`sort(arr, fn)`、方法 `else`/struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
+切片赋值、方法 `else`/struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
 命名函数作为表达式值（如 `let f = fn named() {...}`）、
-全局形式 `map(arr, fn)`、函数 `else` 分支、
+函数 `else` 分支、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、traveller/时间旅行、

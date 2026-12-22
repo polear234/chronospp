@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 28 轮：全局数组高阶函数与 sort（含解释器 bool 修复）
+
+- IR：`lowerExpr` 调用点识别全局 `map`/`filter`/`forEach`/`reduce`/`find` 与 `sort`（无同名用户变量/函数时）；
+  参数个数/类型在运行时检查并可被 catch；内置函数表中不加入这些名字（`let f = map` 仍按解释器报 identifier not found）
+- C 运行时：新增 `rt_global_hof` 与 `rt_global_map/rt_global_filter/rt_global_foreach/rt_global_reduce/rt_global_find`
+  包装；复用已有数组高阶方法实现与错误文案；`sort` 新增 `rt_sort_builtin`/`rt_sort_less`：
+  返回新数组不改原数组、稳定插入排序、默认数字升序（数字字符串按 `rt_to_float_value`）否则 Inspect 字符串比较、
+  比较器须返回数字、比较器只接受普通函数（拒绝内置/绑定方法），错误可捕获
+- C 运行时：新增 `rt_to_float_value`（int/float/数值字符串，对齐解释器 `toFloat`）；`rt_bmin/rt_bmax` 改用该转换，
+  因此 `min("3","1")` / `max(["3","1"])` 等与解释器一致
+- C 后端：callExpr 新增全局 map/filter/forEach/reduce/find/sort 分发（`orderedVariadic` 保持参数求值顺序）
+- 解释器修复：`bool()` 之前直接构造新的 `*object.Boolean`，与解释器 `isTruthy` 的哨兵指针比较不一致导致
+  `if bool(0)` 为真、`filter(arr, bool)` 全部保留；现改为 `nativeBoolToBooleanObject` 返回规范 TRUE/FALSE，
+  `zeroValueOfType("bool")` 返回 FALSE；CBE 与解释器真值行为一致
+- 示例/测试：新增 `examples/cbe/global_hof.chpp`、`TestCBackendGlobalHOFExample`、`TestCBackendGlobalHOFShadowing`、
+  `TestLowerGlobalHOFAndSort`；探针覆盖全局高阶函数、reduce 初值/空数组、sort 默认/比较器/稳定性/不改原数组/
+  数字字符串/错误文案、用户同名遮蔽；解释器与 CBE 输出逐字节一致
+- 文档：`docs/BACKEND.md` 第 28 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 27 轮：内置函数值（min/max 数组参数）
 
 - IR：新增 `BuiltinRef`（标识符解析到 cBuiltins 时生成）；`lowerExpr` 不再拒绝内置函数值，改为生成 BuiltinRef；

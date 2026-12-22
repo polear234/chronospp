@@ -1,0 +1,42 @@
+// 全局形式数组高阶函数 map/filter/forEach/reduce/find 与 sort 演示。
+// 语义对齐解释器调用点拦截：仅在无同名用户绑定/函数时生效；参数个数/类型错误为可捕获运行时错误。
+// sort(arr) / sort(arr, fn)：稳定排序，返回新数组、不修改原数组；默认数字升序，其它按 Inspect 字符串比较。
+
+print(min("3", "1"), max("3", "1"))
+print(min(["3", "1"]), max(["3", "1"]))
+try { print(min("x", "1")) } catch (e) { print("minstr:", e) }
+let a = [1, 2, 3]
+print(map(a, fn(x) { return x * 2 }))
+print(map(a, str))
+print(filter(a, fn(x) { return x > 1 }))
+print(filter([0, 1, 2, ""], bool))
+print(find(a, fn(x) { return x == 2 }))
+print(find(a, fn(x) { return x == 9 }))
+print(reduce(a, fn(acc, x) { return acc + x }))
+print(reduce(a, fn(acc, x) { return acc + x }, 10))
+print(reduce([], fn(acc, x) { return acc + x }, 99))
+try { print(reduce([], fn(acc, x) { return acc + x })) } catch (e) { print("re0:", e) }
+let seen = []
+forEach(a, fn(x) { push(seen, x * 3) })
+print(seen)
+print(sort([3, 1, 2]))
+print(sort(["b", "a", "c"]))
+print(sort([10, 2, 1]))
+print(sort(["10", "2", "1"]))
+print(sort([1, 2, 3], fn(x, y) { return y - x }))
+let pairs = [["a", 2], ["b", 1], ["c", 2], ["d", 1]]
+print(sort(pairs, fn(x, y) { return x[1] - y[1] }))
+let orig = [3, 1, 2]
+let sorted = sort(orig)
+print(orig, sorted, orig == sorted)
+try { map() } catch (e) { print("m0:", e) }
+try { map([1]) } catch (e) { print("m1:", e) }
+try { map(5, str) } catch (e) { print("m5:", e) }
+try { map([1], 5) } catch (e) { print("mnot:", e) }
+try { filter([1], 5) } catch (e) { print("fnot:", e) }
+try { sort() } catch (e) { print("s0:", e) }
+try { sort(5) } catch (e) { print("s5:", e) }
+try { sort([1, 2], 5) } catch (e) { print("sn:", e) }
+try { sort([1, 2], print) } catch (e) { print("sb:", e) }
+try { sort([1, 2], fn(x, y) { return "x" }) } catch (e) { print("sor:", e) }
+print("end")

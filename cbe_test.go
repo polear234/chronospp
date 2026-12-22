@@ -193,6 +193,32 @@ func TestCBackendBuiltinValuesExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "builtin_values.chpp"))
 }
 
+func TestCBackendGlobalHOFExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "global_hof.chpp"))
+}
+
+func TestCBackendGlobalHOFShadowing(t *testing.T) {
+	src := `fn map(a, b) {
+    return "user-map"
+}
+print(map([1, 2], str))
+let sort = fn(x) {
+    return "local-sort"
+}
+print(sort([3, 1]))
+fn filter(a, b, c) {
+    return c
+}
+print(filter(1, 2, 3))
+print("done")
+`
+	p := filepath.Join(t.TempDir(), "hof_shadow_probe.chpp")
+	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbeCompareScript(t, p)
+}
+
 func TestCBackendMakeDeclarationsInput(t *testing.T) {
 	src := `import "stream"
 make int i

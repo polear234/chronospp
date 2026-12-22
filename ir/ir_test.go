@@ -515,6 +515,34 @@ g([1, 2])
 	}
 }
 
+func TestLowerGlobalHOFAndSort(t *testing.T) {
+	src := `let a = [1, 2]
+print(map(a, str))
+print(filter(a, fn(x) { return x > 1 }))
+print(sort(a))
+print(sort(a, fn(x, y) { return x - y }))
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	want := []string{"map", "filter", "sort", "sort"}
+	for i, name := range want {
+		est, ok := prog.Stmts[i+1].(*ExprStmt)
+		if !ok {
+			t.Fatalf("stmt %d = %T, want *ExprStmt", i+1, prog.Stmts[i+1])
+		}
+		outer, ok := est.X.(*Call)
+		if !ok || outer.Name != "print" || len(outer.Args) == 0 {
+			t.Fatalf("stmt %d = %#v, want print(...)", i+1, est.X)
+		}
+		inner, ok := outer.Args[0].(*Call)
+		if !ok || inner.Name != name || inner.Callee != nil {
+			t.Fatalf("stmt %d inner = %#v, want special Call(%s)", i+1, outer.Args[0], name)
+		}
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

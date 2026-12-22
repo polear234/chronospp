@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-22（第七十四轮）自研后端第 28 轮：全局数组高阶函数与 sort
+
+**做了什么**
+
+- `ir/lower.go`：调用点特殊识别 `map`/`filter`/`forEach`/`reduce`/`find`/`sort`（只在无同名用户绑定/函数时）；
+  不加入 cBuiltins（因此 `let f = map` 仍不可用，与解释器特殊拦截一致）；不检查编译期 arity，错误运行时可捕获；
+- `cbackend/runtime_c.txt`：新增 `rt_global_hof` 与 5 个 `rt_global_*` 包装，复用 `rt_arr_map/filter/foreach/find/reduce_method`；
+  新增 `rt_sort_builtin`/`rt_sort_less`（稳定插入排序、返回新数组、默认数值/数字字符串优先否则 Inspect 字符串比较、
+  比较器返回数字检查、只接受普通函数）；新增 `rt_to_float_value` 对齐解释器 `toFloat`（int/float/数值字符串），
+  `rt_bmin`/`rt_bmax` 改用它；
+- `cbackend/cbackend.go`：callExpr 分发六个全局名字（`orderedVariadic`）；
+- 解释器 bug 修复：`bool()` 返回的 Boolean 不是规范 TRUE/FALSE 哨兵，导致 `if bool(0)` / `filter(arr, bool)` 错误；
+  改为 `nativeBoolToBooleanObject`，`zeroValueOfType("bool")` 返回 FALSE；
+- 示例/测试：新增 `examples/cbe/global_hof.chpp`、`TestCBackendGlobalHOFExample`、`TestCBackendGlobalHOFShadowing`、
+  `TestLowerGlobalHOFAndSort`；探针覆盖全局 HOF、reduce 初值/空数组错误、sort 默认/比较器/稳定性/原数组不变/
+  数字字符串/错误文案、用户同名遮蔽；解释器与 CBE 输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- sort 使用稳定插入排序（比较器调用顺序与 Go sort.SliceStable 的 pdqsort 不完全相同，非传递/混合比较器的大数组结果可能不同）；
+- 数值字符串解析按完整 Trim 后字符串（解释器 `fmt.Sscanf("%g")` 对带尾随字符等极端输入更宽松）；
+- 全局特殊调用在参数个数错误时会先求值实参（解释器先检查 argExprs 长度）；解释器其余内置/模块、traveller、并发仍未实现。
+
+**下轮建议**
+
+- 实现 `requests` 或 `server` 的网络常用子集，或 process/ffi/ui；
+- 或实现其余解释器内置函数（keys/values/unique/flatten/sum/range/sleep/now/input 等）。
+
+---
+
 ## 2026-12-22（第七十三轮）自研后端第 27 轮：内置函数值（min/max 数组参数）
 
 **做了什么**

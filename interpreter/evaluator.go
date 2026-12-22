@@ -472,7 +472,7 @@ func zeroValueOfType(t string) object.Object {
 	case "string":
 		return &object.String{Value: ""}
 	case "bool":
-		return &object.Boolean{Value: false}
+		return FALSE
 	case "array":
 		return &object.Array{Elements: []object.Object{}}
 	case "dict":
@@ -3168,5 +3168,4 @@ func nativeBoolToBooleanObject(b bool) *object.Boolean {
 func init() {
 	SetTestApplyFunc(applyFunction)
 }
-
 

@@ -1053,6 +1053,11 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				}
 				return &Call{Name: name, Args: args, LineNo: line, Typ: sig.ret}, nil
 			}
+			// 解释器的全局数组高阶函数与 sort 是调用点拦截的特殊形式（不是 builtins 表成员），
+			// 只有在没有同名用户绑定/函数时才生效；参数个数/类型错误在运行时检查并可被 catch。
+			if name == "map" || name == "filter" || name == "forEach" || name == "reduce" || name == "find" || name == "sort" {
+				return &Call{Name: name, Args: args, LineNo: line, Typ: TypeDyn}, nil
+			}
 			return nil, lowerErr(line, "identifier not found: %s", name)
 		}
 		fnExpr, err := l.lowerExpr(x.Function)

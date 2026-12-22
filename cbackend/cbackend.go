@@ -1264,6 +1264,18 @@ func (g *cgen) callExpr(x *ir.Call) string {
 		return g.orderedVariadic("rt_bmin", args)
 	case "max":
 		return g.orderedVariadic("rt_bmax", args)
+	case "map":
+		return g.orderedVariadic("rt_global_map", args)
+	case "filter":
+		return g.orderedVariadic("rt_global_filter", args)
+	case "forEach":
+		return g.orderedVariadic("rt_global_foreach", args)
+	case "reduce":
+		return g.orderedVariadic("rt_global_reduce", args)
+	case "find":
+		return g.orderedVariadic("rt_global_find", args)
+	case "sort":
+		return g.orderedVariadic("rt_sort_builtin", args)
 	case "assert":
 		return g.orderedVariadic("rt_bassert", args)
 	case "assertEq":
