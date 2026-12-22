@@ -2052,6 +2052,140 @@ static RtValue rt_bproduct(int argc, RtValue *argv) {
     return allInt ? rt_int(iProd) : rt_float(fProd);
 }
 
+/* ---- 数学与时间内置函数：floor/ceil/round/sqrt/pow/random/sleep/now/elapsed ---- */
+
+static RtValue rt_bfloor(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("floor expects 1 number");
+    double f = 0;
+    if (!rt_to_float_value(argv[0], &f)) rt_errorf("floor expects 1 number");
+    return rt_int((int64_t)floor(f));
+}
+
+static RtValue rt_bceil(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("ceil expects 1 number");
+    double f = 0;
+    if (!rt_to_float_value(argv[0], &f)) rt_errorf("ceil expects 1 number");
+    return rt_int((int64_t)ceil(f));
+}
+
+static RtValue rt_bround(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("round expects 1 number");
+    double f = 0;
+    if (!rt_to_float_value(argv[0], &f)) rt_errorf("round expects 1 number");
+    return rt_int((int64_t)round(f));
+}
+
+static RtValue rt_bsqrt(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("sqrt expects 1 number");
+    double f = 0;
+    if (!rt_to_float_value(argv[0], &f)) rt_errorf("sqrt expects 1 number");
+    if (f < 0) rt_errorf("sqrt 不能对负数开方");
+    return rt_float(sqrt(f));
+}
+
+static RtValue rt_bpow(int argc, RtValue *argv) {
+    if (argc != 2) rt_errorf("pow expects 2 arguments");
+    double a = 0, b = 0;
+    if (!rt_to_float_value(argv[0], &a) || !rt_to_float_value(argv[1], &b)) rt_errorf("pow 需要两个数字");
+    return rt_float(pow(a, b));
+}
+
+static int rt_rand_seeded = 0;
+
+static void rt_rand_seed_once(void) {
+    if (!rt_rand_seeded) {
+        srand((unsigned)time(NULL));
+        rt_rand_seeded = 1;
+    }
+}
+
+static uint64_t rt_rand64(void) {
+    uint64_t a = (uint32_t)rand();
+    uint64_t b = (uint32_t)rand();
+    return (a << 32) | b;
+}
+
+static RtValue rt_brandom(int argc, RtValue *argv) {
+    if (argc == 0) {
+        rt_rand_seed_once();
+        return rt_float((double)rand() / ((double)RAND_MAX + 1.0));
+    }
+    if (argc == 1) {
+        double n = 0;
+        if (!rt_to_float_value(argv[0], &n) || n <= 0) rt_errorf("random(n) 需要正数");
+        int64_t bound = (int64_t)n;
+        if (bound <= 0) rt_errorf("random(n) 需要正数");
+        rt_rand_seed_once();
+        return rt_int((int64_t)(rt_rand64() % (uint64_t)bound));
+    }
+    if (argc == 2) {
+        double a = 0, b = 0;
+        if (!rt_to_float_value(argv[0], &a) || !rt_to_float_value(argv[1], &b) || b <= a)
+            rt_errorf("random(a, b) 需要 b > a");
+        int64_t lo = (int64_t)a;
+        int64_t span = (int64_t)(b - a);
+        if (span <= 0) rt_errorf("random(a, b) 需要 b > a");
+        rt_rand_seed_once();
+        return rt_int(lo + (int64_t)(rt_rand64() % (uint64_t)span));
+    }
+    rt_errorf("random 最多接受 2 个参数");
+    return rt_nil();
+}
+
+static double rt_now_seconds(void) {
+#ifdef _WIN32
+    return (double)time(NULL);
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+    return (double)time(NULL);
+#endif
+}
+
+static RtValue rt_bsleep(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("sleep expects 1 argument (seconds), got %d", argc);
+    double sec = 0;
+    if (argv[0].tag == RT_INT) sec = (double)argv[0].i;
+    else if (argv[0].tag == RT_FLOAT) sec = argv[0].f;
+    else {
+        rt_errorf("sleep expects a number, got %s", rt_typename(argv[0]));
+        return rt_nil();
+    }
+    if (sec < 0) rt_errorf("sleep: 秒数不能为负");
+    if (sec > 0) {
+#ifdef _WIN32
+        clock_t start = clock();
+        double ticks = sec * (double)CLOCKS_PER_SEC;
+        while ((double)(clock() - start) < ticks) { }
+#else
+        struct timespec ts;
+        ts.tv_sec = (time_t)sec;
+        ts.tv_nsec = (long)((sec - (double)ts.tv_sec) * 1e9);
+        if (ts.tv_nsec < 0) ts.tv_nsec = 0;
+        nanosleep(&ts, NULL);
+#endif
+    }
+    return rt_nil();
+}
+
+static RtValue rt_bnow(int argc, RtValue *argv) {
+    (void)argc;
+    (void)argv;
+    return rt_float(rt_now_seconds());
+}
+
+static RtValue rt_belapsed(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("elapsed expects 1 argument");
+    double start = 0;
+    if (argv[0].tag == RT_INT) start = (double)argv[0].i;
+    else if (argv[0].tag == RT_FLOAT) start = argv[0].f;
+    else {
+        rt_errorf("elapsed expects a number, got %s", rt_typename(argv[0]));
+        return rt_nil();
+    }
+    return rt_float(rt_now_seconds() - start);
+}
+
 /* ---- builtin function values (let f = print): singleton closure per name ---- */
 
 static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv);
@@ -2111,6 +2245,15 @@ static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv) {
     if (strcmp(name, "enumerate") == 0) return rt_benumerate(argc, argv);
     if (strcmp(name, "sum") == 0) return rt_bsum(argc, argv);
     if (strcmp(name, "product") == 0) return rt_bproduct(argc, argv);
+    if (strcmp(name, "floor") == 0) return rt_bfloor(argc, argv);
+    if (strcmp(name, "ceil") == 0) return rt_bceil(argc, argv);
+    if (strcmp(name, "round") == 0) return rt_bround(argc, argv);
+    if (strcmp(name, "sqrt") == 0) return rt_bsqrt(argc, argv);
+    if (strcmp(name, "pow") == 0) return rt_bpow(argc, argv);
+    if (strcmp(name, "random") == 0) return rt_brandom(argc, argv);
+    if (strcmp(name, "sleep") == 0) return rt_bsleep(argc, argv);
+    if (strcmp(name, "now") == 0) return rt_bnow(argc, argv);
+    if (strcmp(name, "elapsed") == 0) return rt_belapsed(argc, argv);
     if (strcmp(name, "assert") == 0) return rt_bassert(argc, argv);
     if (strcmp(name, "assertEq") == 0) return rt_basserteq(argc, argv);
     if (strcmp(name, "assertThrows") == 0) return rt_bassertthrows(argc, argv);

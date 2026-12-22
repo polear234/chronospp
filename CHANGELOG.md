@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 30 轮：数学与时间内置函数
+
+- IR：cBuiltins 新增 `floor`/`ceil`/`round`/`sqrt`/`pow`/`random`/`sleep`/`now`/`elapsed`（对应返回类型与 arity；
+  内置函数值自动覆盖这些名字）
+- C 运行时：新增 `rt_bfloor`/`rt_bceil`/`rt_bround`/`rt_bsqrt`/`rt_bpow`/`rt_brandom`/`rt_bsleep`/`rt_bnow`/`rt_belapsed`；
+  `floor`/`ceil`/`round` 返回 INTEGER，`sqrt`/`pow` 返回 FLOAT，`random()`/`random(n)`/`random(a,b)` 返回 FLOAT/INTEGER/INTEGER，
+  `sleep` 只接受 INT/FLOAT（字符串报 `sleep expects a number, got T`）、负数报错并单线程阻塞，`now` 忽略参数返回 Unix 秒 FLOAT，
+  `elapsed` 返回 FLOAT；参数/类型/范围错误文案逐条对齐解释器；数字参数复用 `rt_to_float_value`（数字字符串可用）
+- C 后端：callExpr 分发 9 个新内置；`rt_builtin_dispatch` 增加对应分支（`let f = sqrt/pow/random/sleep/now/...` 内置函数值可用）
+- 示例/测试：新增 `examples/cbe/math_time.chpp`、`TestCBackendMathTimeExample`、`TestLowerMathTimeBuiltins`；
+  探针覆盖全部正常返回值/类型/范围、错误文案、内置函数值形式；输出中只打印随机/时间相关的类型与范围判断，
+  解释器与 CBE 输出逐字节一致
+- 已知限制：`now()` 在 Windows 为整秒精度（Linux/macOS 亚秒）；`sleep` 在 Windows 用 `clock()` 忙等；
+  `random` 用 C rand + 时间种子，序列与解释器 Go math/rand 不同（仅保证类型/范围/错误语义）
+- 文档：`docs/BACKEND.md` 第 30 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 29 轮：集合内置函数
 
 - IR：cBuiltins 新增 `shift`/`unshift`/`keys`/`values`/`unique`/`flatten`/`zip`/`enumerate`/`sum`/`product`；

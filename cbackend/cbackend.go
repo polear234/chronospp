@@ -1280,6 +1280,24 @@ func (g *cgen) callExpr(x *ir.Call) string {
 		return g.orderedVariadic("rt_bsum", args)
 	case "product":
 		return g.orderedVariadic("rt_bproduct", args)
+	case "floor":
+		return g.orderedVariadic("rt_bfloor", args)
+	case "ceil":
+		return g.orderedVariadic("rt_bceil", args)
+	case "round":
+		return g.orderedVariadic("rt_bround", args)
+	case "sqrt":
+		return g.orderedVariadic("rt_bsqrt", args)
+	case "pow":
+		return g.orderedVariadic("rt_bpow", args)
+	case "random":
+		return g.orderedVariadic("rt_brandom", args)
+	case "sleep":
+		return g.orderedVariadic("rt_bsleep", args)
+	case "now":
+		return g.orderedVariadic("rt_bnow", args)
+	case "elapsed":
+		return g.orderedVariadic("rt_belapsed", args)
 	case "min":
 		return g.orderedVariadic("rt_bmin", args)
 	case "max":

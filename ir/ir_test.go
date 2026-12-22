@@ -578,6 +578,41 @@ let pk = product
 	}
 }
 
+func TestLowerMathTimeBuiltins(t *testing.T) {
+	src := `let f = floor
+let p = pow
+let n = now
+print(floor(2.5), pow(2, 3), now(), f(3.5), p(2, 4), n())
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 4 {
+		t.Fatalf("expected 4 statements, got %d", len(prog.Stmts))
+	}
+	for i, want := range []string{"floor", "pow", "now"} {
+		let, ok := prog.Stmts[i].(*LetStmt)
+		if !ok {
+			t.Fatalf("stmt %d = %T, want *LetStmt", i, prog.Stmts[i])
+		}
+		br, ok := let.Value.(*BuiltinRef)
+		if !ok || br.Name != want {
+			t.Fatalf("stmt %d value = %#v, want *BuiltinRef(%s)", i, let.Value, want)
+		}
+	}
+	printCall, ok := prog.Stmts[3].(*ExprStmt).X.(*Call)
+	if !ok || printCall.Name != "print" || len(printCall.Args) != 6 {
+		t.Fatalf("stmt 3 = %#v, want print(...) with 6 args", prog.Stmts[3])
+	}
+	for i, want := range []string{"floor", "pow", "now", "f", "p", "n"} {
+		call, ok := printCall.Args[i].(*Call)
+		if !ok || call.Name != want {
+			t.Fatalf("arg %d = %#v, want Call(%s)", i, printCall.Args[i], want)
+		}
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

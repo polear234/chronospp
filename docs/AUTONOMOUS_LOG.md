@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-22（第七十六轮）自研后端第 30 轮：数学与时间内置函数
+
+**做了什么**
+
+- `ir/lower.go`：cBuiltins 增加 floor/ceil/round/sqrt/pow/random/sleep/now/elapsed（arity 与返回类型；
+  BuiltinRef/内置函数值自动覆盖）；
+- `cbackend/runtime_c.txt`：新增对应 `rt_b*` 运行时函数；数字参数复用 `rt_to_float_value`；
+  错误文案对齐解释器；`random` 使用 C rand + 时间种子（0/1/2 参数）；`sleep` Windows 用 clock() 忙等、
+  其它平台 nanosleep；`now` Windows 用 time(NULL)、其它平台 clock_gettime；
+- `cbackend/cbackend.go`：callExpr 分发 9 个新内置；`rt_builtin_dispatch` 增加对应分支；
+- 示例/测试：新增 `examples/cbe/math_time.chpp`、`TestCBackendMathTimeExample`、`TestLowerMathTimeBuiltins`；
+  探针覆盖返回值/类型/范围、错误文案、内置函数值调用；只打印随机/时间相关的类型与范围判断，解释器与 CBE
+  输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- `now()` Windows 整秒精度（time(NULL)）；Linux/macOS 亚秒（clock_gettime）；
+- `sleep` Windows 用 clock() 忙等（C 后端单线程，无 start/close 并发）；
+- `random` 序列由 C rand + 时间种子生成，与解释器 Go math/rand 不同（类型/范围/错误语义一致）；
+- 解释器其余内置（range 函数形式/input/inputInt/inputFloat）未实现；其他模块/traveller/并发未实现。
+
+**下轮建议**
+
+- 实现 input/inputInt/inputFloat（复用 stream 行读取逻辑，测试用 cbeCompareScriptInput）；
+- 或实现 requests/server 网络常用子集，或 process/ffi/ui。
+
+---
+
 ## 2026-12-22（第七十五轮）自研后端第 29 轮：集合内置函数
 
 **做了什么**

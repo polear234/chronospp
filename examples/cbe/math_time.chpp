@@ -1,0 +1,46 @@
+// 数学与时间内置函数演示：floor/ceil/round/sqrt/pow/random/sleep/now/elapsed。
+// 错误文案与解释器一致；random/now 的数值不确定，这里只打印类型与范围判断。
+// sleep 在 C 后端单线程阻塞（Windows 用 clock 忙等）；now 在 Windows 为整秒分辨率。
+
+print(floor(2.7), floor(-2.1), type(floor(2.7)))
+print(ceil(2.1), ceil(-2.7), type(ceil(2.1)))
+print(round(2.5), round(-2.5), round(2.4), type(round(2.5)))
+print(sqrt(9), sqrt(2), type(sqrt(4)))
+print(pow(2, 3), pow(2, 0.5), type(pow(2, 3)))
+print(floor("3.9"), ceil("3.1"), sqrt("16"), pow("2", "5"))
+let r = random()
+print(type(r), r >= 0.0, r < 1.0)
+let n = random(5)
+print(type(n), n >= 0, n < 5)
+let m = random(3, 8)
+print(type(m), m >= 3, m < 8)
+print(type(now()), now() > 0, type(elapsed(now())), elapsed(now()) >= -0.01)
+print(sleep(0), sleep(0.01), type(sleep(0.0)))
+try { floor("x") } catch (e) { print(e) }
+try { ceil(true) } catch (e) { print(e) }
+try { round([]) } catch (e) { print(e) }
+try { sqrt(-1) } catch (e) { print(e) }
+try { sqrt("x") } catch (e) { print(e) }
+try { pow(2, "x") } catch (e) { print(e) }
+try { random(0) } catch (e) { print(e) }
+try { random("x") } catch (e) { print(e) }
+try { random(5, 2) } catch (e) { print(e) }
+try { random(1, "x") } catch (e) { print(e) }
+try { sleep("1") } catch (e) { print(e) }
+try { sleep(-1) } catch (e) { print(e) }
+try { elapsed("x") } catch (e) { print(e) }
+let fl = floor
+let pw = pow
+let rd = random
+let sl = sleep
+let el = elapsed
+let nw = now
+let sq = sqrt
+try { fl() } catch (e) { print(e) }
+try { pw(2) } catch (e) { print(e) }
+try { rd(1, 2, 3) } catch (e) { print(e) }
+try { sl() } catch (e) { print(e) }
+try { el() } catch (e) { print(e) }
+print(type(nw()), type(nw(1, 2)))
+print(sq(25), type(rd(4)), type(sl(0)), type(el(nw())))
+print("end")
