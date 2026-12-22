@@ -1,0 +1,55 @@
+// 集合内置函数演示：shift/unshift/keys/values/unique/flatten/zip/enumerate/sum/product。
+// 语义与错误文案对齐解释器；这些函数也可以作为内置函数值保存并调用。
+// 字典 keys/values 顺序：C 后端为插入顺序，解释器 Go map 顺序不确定，所以先 sort 再打印。
+
+let a = [1, 2, 3]
+print(shift(a), a)
+print(unshift(a, 0), a)
+print(shift([]), unshift([1], 9))
+let d = {"b": 2, "a": 1, "c": 3}
+print(sort(keys(d)))
+print(sort(values(d)))
+print(len(keys(d)), len(values(d)))
+try { print(keys(5)) } catch (e) { print("keys err:", e) }
+try { print(values([1])) } catch (e) { print("values err:", e) }
+print(unique([1, 1, 2, 1.0, "a", "a", true, true]))
+print(len(unique([[1], [1]])))
+print(flatten([[1, 2], [3], 4, [[5]]]))
+print(zip([1, 2, 3], ["a", "b"], [true, false, true]))
+print(zip([], [1]))
+print(enumerate(["a", "b"]))
+print(enumerate(["a", "b"], 5))
+print(enumerate(["a", "b"], "x"))
+print(sum([1, 2, 3]), sum([1, 2.5]), sum([]))
+print(product([2, 3, 4]), product([2, 2.5]), product([]))
+
+let sh = shift
+let un = unshift
+let ks = keys
+let vs = values
+let uq = unique
+let fl = flatten
+let zp = zip
+let en = enumerate
+let sm = sum
+let pr = product
+let b = [5, 6]
+print(sh(b), un(b, 4), b)
+print(sort(ks(d)), sort(vs(d)))
+print(uq([1, 1, 2]), fl([[1], 2]), zp([1, 2], [3, 4]), en([7, 8]), sm([2, 3]), pr([2, 3]))
+try { sh() } catch (e) { print("sh0:", e) }
+try { ks() } catch (e) { print("ks0:", e) }
+try { zp([1]) } catch (e) { print("z1:", e) }
+try { en() } catch (e) { print("e0:", e) }
+try { un(b) } catch (e) { print("un1:", e) }
+try { sh(5) } catch (e) { print("sh5:", e) }
+try { un(5, 1) } catch (e) { print("un5:", e) }
+try { uq("x") } catch (e) { print("uq:", e) }
+try { fl("x") } catch (e) { print("fl:", e) }
+try { zp([1], 5) } catch (e) { print("zp:", e) }
+try { en(5) } catch (e) { print("en:", e) }
+try { sm(5) } catch (e) { print("sm:", e) }
+try { sm(["a"]) } catch (e) { print("sm2:", e) }
+try { pr(5) } catch (e) { print("pr:", e) }
+try { pr([1, "x"]) } catch (e) { print("pr2:", e) }
+print("end")

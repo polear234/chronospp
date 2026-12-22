@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 29 轮：集合内置函数
+
+- IR：cBuiltins 新增 `shift`/`unshift`/`keys`/`values`/`unique`/`flatten`/`zip`/`enumerate`/`sum`/`product`；
+  内置函数值（BuiltinRef）自动覆盖这些名字；编译期 arity 沿用现有内置直接调用规则
+- C 运行时：新增 `rt_bshift`/`rt_bunshift`/`rt_bkeys`/`rt_bvalues`/`rt_bunique`/`rt_bflatten`/`rt_bzip`/
+  `rt_benumerate`/`rt_bsum`/`rt_bproduct`（统一 `(int argc, RtValue *argv)` 签名），参数个数/类型/元素错误文案
+  逐条对齐解释器；`unique` 使用 `rt_match_values_equal` 严格相等（int 1 与 float 1.0 不同、数组/字典按身份）；
+  `flatten` 只展平一层；`zip` 取最短长度；`enumerate` 第二参数仅整数生效；`sum`/`product` 全整数返回 INTEGER，
+  出现 FLOAT 返回 FLOAT；`shift`/`unshift` 原地修改数组
+- C 后端：callExpr 分发 10 个新内置（orderedVariadic 保持参数求值顺序）；`rt_builtin_dispatch` 同步分发，
+  支持 `let f = keys/unique/zip/...` 等内置函数值调用
+- 示例/测试：新增 `examples/cbe/collection_builtins.chpp`、`TestCBackendCollectionBuiltinsExample`、
+  `TestLowerCollectionBuiltins`；探针覆盖全部正常语义、数组/字典类型、错误文案、内置函数值形式，解释器与 CBE
+  输出逐字节一致（字典 keys/values 使用 sort 消除解释器 Go map 顺序不确定）
+- 已知限制：keys/values 顺序 C 后端插入序、解释器 Go map 不确定；解释器其余内置（range 函数形式/sleep/now/
+  elapsed/input/inputInt/inputFloat/floor/ceil/round/sqrt/pow/random）尚未实现
+- 文档：`docs/BACKEND.md` 第 29 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 28 轮：全局数组高阶函数与 sort（含解释器 bool 修复）
 
 - IR：`lowerExpr` 调用点识别全局 `map`/`filter`/`forEach`/`reduce`/`find` 与 `sort`（无同名用户变量/函数时）；

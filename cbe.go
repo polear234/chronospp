@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 28 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 29 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -64,7 +64,8 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 泛型继承/super、实例类型名；直接类调用不特化与解释器一致）、
 字符串/数组内置方法（length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join，
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
-print/println/str/string/int/float/bool/type/len/abs/min/max/assert/assertEq/assertThrows；
+print/println/str/string/int/float/bool/type/len/abs/min/max/push/pop/shift/unshift/keys/values/unique/flatten/
+zip/enumerate/sum/product/assert/assertEq/assertThrows；集合函数语义/错误文案对齐解释器（keys/values 顺序为插入序）；
 内置函数值（let f = print/len/...；type BUILTIN、str builtin function、同一内置名单例相等、可作为参数/返回值/数组元素/
 高阶方法回调，调用时参数个数/类型错误为可捕获运行时错误）；min/max 支持数组参数。
 全局形式数组高阶函数 map/filter/forEach/find/reduce(arr, fn...) 与 sort(arr[, fn])（稳定排序返回新数组；

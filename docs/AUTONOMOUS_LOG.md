@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-22（第七十五轮）自研后端第 29 轮：集合内置函数
+
+**做了什么**
+
+- `ir/lower.go`：cBuiltins 增加 10 个集合函数（shift/unshift/keys/values/unique/flatten/zip/enumerate/sum/product），
+  自动参与 BuiltinRef 与内置函数值路径；
+- `cbackend/runtime_c.txt`：新增 10 个 `rt_b*` 运行时函数（统一 `(int argc, RtValue *argv)`）；
+  `unique` 用 `rt_match_values_equal` 严格相等；`flatten` 一层；`zip` 最短长度；`enumerate` 仅整数起点生效；
+  `sum`/`product` 全整数返回 INTEGER、含 FLOAT 返回 FLOAT（int64 乘法/加法按无符号回绕避免 UB）；
+  `shift`/`unshift` 原地修改；全部错误文案对齐解释器；
+- `cbackend/cbackend.go`：callExpr 分发 10 个新内置；`rt_builtin_dispatch` 增加对应分支（内置函数值调用）；
+- 示例/测试：新增 `examples/cbe/collection_builtins.chpp`、`TestCBackendCollectionBuiltinsExample`、
+  `TestLowerCollectionBuiltins`；探针覆盖正常语义、错误文案（arity/type/element）、内置函数值形式；
+  字典 keys/values 顺序不确定，示例与测试用 sort 后比较；解释器与 CBE 输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- `keys`/`values` 顺序：C 后端插入序，解释器 Go map 不确定；依赖顺序应先 `sort`；
+- 解释器其余内置（range 函数形式/sleep/now/elapsed/input/inputInt/inputFloat/floor/ceil/round/sqrt/pow/random）未实现；
+- 其他内置模块、traveller、并发仍未实现。
+
+**下轮建议**
+
+- 实现数学内置函数（floor/ceil/round/sqrt/pow/random）或 input/inputInt/inputFloat；
+- 或实现 requests/server 网络常用子集，或 process/ffi/ui。
+
+---
+
 ## 2026-12-22（第七十四轮）自研后端第 28 轮：全局数组高阶函数与 sort
 
 **做了什么**

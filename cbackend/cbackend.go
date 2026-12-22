@@ -1260,6 +1260,26 @@ func (g *cgen) callExpr(x *ir.Call) string {
 		if len(args) == 1 {
 			return g.orderedCall("rt_bpop", args)
 		}
+	case "shift":
+		return g.orderedVariadic("rt_bshift", args)
+	case "unshift":
+		return g.orderedVariadic("rt_bunshift", args)
+	case "keys":
+		return g.orderedVariadic("rt_bkeys", args)
+	case "values":
+		return g.orderedVariadic("rt_bvalues", args)
+	case "unique":
+		return g.orderedVariadic("rt_bunique", args)
+	case "flatten":
+		return g.orderedVariadic("rt_bflatten", args)
+	case "zip":
+		return g.orderedVariadic("rt_bzip", args)
+	case "enumerate":
+		return g.orderedVariadic("rt_benumerate", args)
+	case "sum":
+		return g.orderedVariadic("rt_bsum", args)
+	case "product":
+		return g.orderedVariadic("rt_bproduct", args)
 	case "min":
 		return g.orderedVariadic("rt_bmin", args)
 	case "max":

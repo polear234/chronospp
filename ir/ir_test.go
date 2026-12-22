@@ -543,6 +543,41 @@ print(sort(a, fn(x, y) { return x - y }))
 	}
 }
 
+func TestLowerCollectionBuiltins(t *testing.T) {
+	src := `let a = [1, 2]
+let b = shift(a)
+unshift(a, 0)
+print(keys({"k": 1}), unique(a), flatten([[1]]), zip(a, b), enumerate(a), sum(a), product(b))
+let sh = shift
+let pk = product
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 6 {
+		t.Fatalf("expected 6 statements, got %d", len(prog.Stmts))
+	}
+	call, ok := prog.Stmts[1].(*LetStmt).Value.(*Call)
+	if !ok || call.Name != "shift" || call.Callee != nil || len(call.Args) != 1 {
+		t.Fatalf("stmt 1 value = %#v, want Call(shift)", prog.Stmts[1])
+	}
+	un, ok := prog.Stmts[2].(*ExprStmt).X.(*Call)
+	if !ok || un.Name != "unshift" || len(un.Args) != 2 {
+		t.Fatalf("stmt 2 = %#v, want Call(unshift)", prog.Stmts[2])
+	}
+	for i, want := range []string{"shift", "product"} {
+		let, ok := prog.Stmts[4+i].(*LetStmt)
+		if !ok {
+			t.Fatalf("stmt %d = %T, want *LetStmt", 4+i, prog.Stmts[4+i])
+		}
+		br, ok := let.Value.(*BuiltinRef)
+		if !ok || br.Name != want {
+			t.Fatalf("stmt %d value = %#v, want *BuiltinRef(%s)", 4+i, let.Value, want)
+		}
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

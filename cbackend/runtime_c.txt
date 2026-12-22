@@ -1891,6 +1891,167 @@ static RtValue rt_bmax(int argc, RtValue *argv) {
     return best;
 }
 
+/* ---- 集合内置函数：shift/unshift/keys/values/unique/flatten/zip/enumerate/sum/product ---- */
+
+static RtValue rt_bshift(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("shift expects 1 argument, got %d", argc);
+    RtValue a = argv[0];
+    if (a.tag != RT_ARRAY) rt_errorf("shift requires array, got %s", rt_typename(a));
+    if (a.arr->len == 0) return rt_nil();
+    RtValue first = a.arr->items[0];
+    if (a.arr->len > 1) memmove(a.arr->items, a.arr->items + 1, (size_t)(a.arr->len - 1) * sizeof(RtValue));
+    a.arr->len--;
+    return first;
+}
+
+static RtValue rt_bunshift(int argc, RtValue *argv) {
+    if (argc != 2) rt_errorf("unshift expects 2 arguments, got %d", argc);
+    RtValue a = argv[0];
+    if (a.tag != RT_ARRAY) rt_errorf("unshift requires array, got %s", rt_typename(a));
+    if (a.arr->len >= a.arr->cap) {
+        int64_t nc = a.arr->cap < 4 ? 4 : a.arr->cap * 2;
+        RtValue *ni = (RtValue *)realloc(a.arr->items, (size_t)nc * sizeof(RtValue));
+        if (!ni) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        a.arr->items = ni;
+        a.arr->cap = nc;
+    }
+    if (a.arr->len > 0) memmove(a.arr->items + 1, a.arr->items, (size_t)a.arr->len * sizeof(RtValue));
+    a.arr->items[0] = argv[1];
+    a.arr->len++;
+    return a;
+}
+
+static RtValue rt_bkeys(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("keys expects 1 argument, got %d", argc);
+    RtValue h = argv[0];
+    if (h.tag != RT_HASH) rt_errorf("keys requires hash, got %s", rt_typename(h));
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < h.hash->len; i++) out = rt_bpush(out, h.hash->entries[i].key);
+    return out;
+}
+
+static RtValue rt_bvalues(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("values expects 1 argument, got %d", argc);
+    RtValue h = argv[0];
+    if (h.tag != RT_HASH) rt_errorf("values requires hash, got %s", rt_typename(h));
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < h.hash->len; i++) out = rt_bpush(out, h.hash->entries[i].value);
+    return out;
+}
+
+static RtValue rt_bunique(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("unique expects 1 argument, got %d", argc);
+    RtValue a = argv[0];
+    if (a.tag != RT_ARRAY) rt_errorf("unique 的参数必须是数组，收到 %s", rt_typename(a));
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        int seen = 0;
+        for (int64_t j = 0; j < out.arr->len; j++) {
+            if (rt_match_values_equal(out.arr->items[j], a.arr->items[i])) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen) out = rt_bpush(out, a.arr->items[i]);
+    }
+    return out;
+}
+
+static RtValue rt_bflatten(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("flatten expects 1 argument, got %d", argc);
+    RtValue a = argv[0];
+    if (a.tag != RT_ARRAY) rt_errorf("flatten 的参数必须是数组，收到 %s", rt_typename(a));
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue e = a.arr->items[i];
+        if (e.tag == RT_ARRAY) {
+            for (int64_t j = 0; j < e.arr->len; j++) out = rt_bpush(out, e.arr->items[j]);
+        } else {
+            out = rt_bpush(out, e);
+        }
+    }
+    return out;
+}
+
+static RtValue rt_bzip(int argc, RtValue *argv) {
+    if (argc < 2) rt_errorf("zip 至少需要 2 个数组");
+    int64_t minLen = -1;
+    for (int i = 0; i < argc; i++) {
+        if (argv[i].tag != RT_ARRAY) rt_errorf("zip 的参数必须都是数组，收到 %s", rt_typename(argv[i]));
+        if (minLen < 0 || argv[i].arr->len < minLen) minLen = argv[i].arr->len;
+    }
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < minLen; i++) {
+        RtValue row = rt_array_new(0, NULL);
+        for (int j = 0; j < argc; j++) row = rt_bpush(row, argv[j].arr->items[i]);
+        out = rt_bpush(out, row);
+    }
+    return out;
+}
+
+static RtValue rt_benumerate(int argc, RtValue *argv) {
+    if (argc < 1 || argc > 2) rt_errorf("enumerate expects 1-2 arguments, got %d", argc);
+    RtValue a = argv[0];
+    if (a.tag != RT_ARRAY) rt_errorf("enumerate 的参数必须是数组，收到 %s", rt_typename(a));
+    int64_t start = 0;
+    if (argc == 2 && argv[1].tag == RT_INT) start = argv[1].i;
+    RtValue out = rt_array_new(0, NULL);
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue row = rt_array_new(0, NULL);
+        row = rt_bpush(row, rt_int(start + i));
+        row = rt_bpush(row, a.arr->items[i]);
+        out = rt_bpush(out, row);
+    }
+    return out;
+}
+
+static RtValue rt_bsum(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("sum expects 1 argument, got %d", argc);
+    RtValue a = argv[0];
+    if (a.tag != RT_ARRAY) rt_errorf("sum 的参数必须是数组，收到 %s", rt_typename(a));
+    int allInt = 1;
+    int64_t iSum = 0;
+    double fSum = 0;
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue e = a.arr->items[i];
+        if (e.tag == RT_INT) {
+            iSum = (int64_t)((uint64_t)iSum + (uint64_t)e.i);
+            fSum += (double)e.i;
+        } else if (e.tag == RT_FLOAT) {
+            allInt = 0;
+            fSum += e.f;
+        } else {
+            rt_errorf("sum 只支持数字，收到 %s", rt_typename(e));
+        }
+    }
+    return allInt ? rt_int(iSum) : rt_float(fSum);
+}
+
+static RtValue rt_bproduct(int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("product expects 1 argument, got %d", argc);
+    RtValue a = argv[0];
+    if (a.tag != RT_ARRAY) rt_errorf("product 的参数必须是数组，收到 %s", rt_typename(a));
+    int allInt = 1;
+    int64_t iProd = 1;
+    double fProd = 1;
+    for (int64_t i = 0; i < a.arr->len; i++) {
+        RtValue e = a.arr->items[i];
+        if (e.tag == RT_INT) {
+            iProd = (int64_t)((uint64_t)iProd * (uint64_t)e.i);
+            fProd *= (double)e.i;
+        } else if (e.tag == RT_FLOAT) {
+            allInt = 0;
+            fProd *= e.f;
+        } else {
+            rt_errorf("product 只支持数字，收到 %s", rt_typename(e));
+        }
+    }
+    return allInt ? rt_int(iProd) : rt_float(fProd);
+}
+
 /* ---- builtin function values (let f = print): singleton closure per name ---- */
 
 static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv);
@@ -1940,6 +2101,16 @@ static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv) {
         if (argc != 1) rt_builtin_arity(name, 1, argc);
         return rt_bpop(argv[0]);
     }
+    if (strcmp(name, "shift") == 0) return rt_bshift(argc, argv);
+    if (strcmp(name, "unshift") == 0) return rt_bunshift(argc, argv);
+    if (strcmp(name, "keys") == 0) return rt_bkeys(argc, argv);
+    if (strcmp(name, "values") == 0) return rt_bvalues(argc, argv);
+    if (strcmp(name, "unique") == 0) return rt_bunique(argc, argv);
+    if (strcmp(name, "flatten") == 0) return rt_bflatten(argc, argv);
+    if (strcmp(name, "zip") == 0) return rt_bzip(argc, argv);
+    if (strcmp(name, "enumerate") == 0) return rt_benumerate(argc, argv);
+    if (strcmp(name, "sum") == 0) return rt_bsum(argc, argv);
+    if (strcmp(name, "product") == 0) return rt_bproduct(argc, argv);
     if (strcmp(name, "assert") == 0) return rt_bassert(argc, argv);
     if (strcmp(name, "assertEq") == 0) return rt_basserteq(argc, argv);
     if (strcmp(name, "assertThrows") == 0) return rt_bassertthrows(argc, argv);

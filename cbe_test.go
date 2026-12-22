@@ -219,6 +219,10 @@ print("done")
 	cbeCompareScript(t, p)
 }
 
+func TestCBackendCollectionBuiltinsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "collection_builtins.chpp"))
+}
+
 func TestCBackendMakeDeclarationsInput(t *testing.T) {
 	src := `import "stream"
 make int i
