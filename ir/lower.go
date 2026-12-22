@@ -209,6 +209,7 @@ var cBuiltins = map[string]builtinSig{
 	"sleep":        {1, 1, TypeNil},
 	"now":          {0, -1, TypeFloat},
 	"elapsed":      {1, 1, TypeFloat},
+	"range":        {1, 3, TypeDyn},
 	"input":        {0, -1, TypeString},
 	"inputInt":     {0, -1, TypeInt},
 	"inputFloat":   {0, -1, TypeFloat},
@@ -884,6 +885,10 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	if isRange {
 		if callee, ok := call.Function.(*ast.Identifier); !ok || callee.Value != "range" {
 			isRange = false
+		} else if l.scope.lookup("range") != nil {
+			isRange = false
+		} else if _, shadowed := l.funcs["range"]; shadowed {
+			isRange = false
 		}
 	}
 	if !isRange {
@@ -1059,9 +1064,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 					return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前调用: %s", name)
 				}
 				return &Call{Name: name, Fn: fn, Args: args, LineNo: line, Typ: TypeDyn}, nil
-			}
-			if name == "range" {
-				return nil, lowerErr(line, "C 后端首版 range 仅支持用于 for 循环")
 			}
 			if sig, ok := cBuiltins[name]; ok {
 				if len(args) < sig.min || (sig.max >= 0 && len(args) > sig.max) {

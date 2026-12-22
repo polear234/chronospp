@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-23（第七十八轮）自研后端第 32 轮：range(...) 函数值与 Range 对象
+
+**做了什么**
+
+- `cbackend/runtime_c.txt`：新增 RT_RANGE/RtRange 与 range 辅助（count/at/new）；`rt_brange` 实现 1-3 个整数参数、
+  step 非 0 与错误文案；`rt_typename`/`rt_repr_string`/`rt_fprint_val`/`rt_blen`/`rt_iter_len`/`rt_iter_at`/
+  `rt_values_equal` 支持 RANGE；`rt_builtin_dispatch` 增加 range；下标不支持错误文案统一为
+  `index operator not supported: T`；
+- `ir/lower.go`：cBuiltins 增加 range（1-3 参数）；移除调用期“仅支持用于 for 循环”拒绝；
+  `lowerFor` 检测同名用户变量/函数遮蔽 range 时回退通用 ForEach；cbackend callExpr 分发 rt_brange；
+- 示例/测试：新增 `examples/cbe/range_value.chpp`、`TestCBackendRangeValueExample`、`TestCBackendRangeShadowing`、
+  `TestLowerRangeBuiltinAndForShadowing`；探针覆盖正/负步长、len/for/type/str/打印、>1000 显示、相等、
+  类型/step 错误、下标/方法错误、函数返回 Range、内置函数值、直接 for-range、同名遮蔽；解释器与 CBE 输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- Range 不可下标/调用数组方法（与解释器一致）；超大 Range 打印不展开（`<range: N items>`）；
+- 解释器全局内置函数表现已全部覆盖；仍缺其他模块（requests/server/process/ffi/ui）、traveller、并发等语言特性。
+
+**下轮建议**
+
+- 实现 `requests` 或 `server` 的网络常用子集（先 HTTP 客户端/服务端）；
+- 或实现 `process`/`ffi`/`ui`、并发（start/close）或 traveller（mark/restore/diff/withSnapshot）。
+
+---
+
 ## 2026-12-22（第七十七轮）自研后端第 31 轮：input / inputInt / inputFloat
 
 **做了什么**

@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 32 轮：range(...) 函数值与 Range 对象
+
+- C 运行时：`RtTag` 新增 `RT_RANGE`（值 13），`RtValue` 增加 `RtRange *rng`，新增 `RtRange{start,end,step}`；
+  新增 `rt_range_count_value`/`rt_range_value_at`/`rt_range_new` 与 `rt_brange`（1-3 个整数参数、step 非 0，
+  错误文案对齐解释器：`range expects 1-3 arguments, got N`、`range arguments must be integers, got T`、
+  `range step cannot be zero`）
+- C 运行时：`rt_typename` 返回 RANGE；`rt_repr_string` 展开为 `[a, b, ...]`（>1000 元素为 `<range: N items>`）；
+  `rt_fprint_val`/`rt_blen`/`rt_iter_len`/`rt_iter_at`/`rt_values_equal` 支持 RT_RANGE；`for x in r`（r 为变量/返回值）
+  走通用 ForEach 迭代 RANGE；`range(...)` 作为内置函数值与 `BuiltinRef` 可用
+- IR/后端：cBuiltins 新增 `range`（1-3 参数）；移除 `range 仅支持用于 for 循环` 的调用期拒绝；callExpr 分发
+  `rt_brange`；`for i in range(...)` 仍保留 ForRange 快路径，但同名用户变量/函数遮蔽 `range` 时回退 ForEach（对齐解释器环境查找）
+- C 运行时：不支持下标的类型错误文案改为 `index operator not supported: T`（对齐解释器）
+- 示例/测试：新增 `examples/cbe/range_value.chpp`、`TestCBackendRangeValueExample`、`TestCBackendRangeShadowing`、
+  `TestLowerRangeBuiltinAndForShadowing`；探针覆盖 Range 正/负步长、len/for/type/str/打印、>1000 显示、相等、
+  错误文案、下标/方法错误、函数返回值 Range、range 内置函数值、直接 for-range；解释器与 CBE 输出逐字节一致
+- 已知限制：Range 不支持下标/数组方法（与解释器一致）；`rt_repr_string` 对超大 Range 不展开（与解释器一致）
+- 文档：`docs/BACKEND.md` 第 32 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 31 轮：input / inputInt / inputFloat
 
 - IR：cBuiltins 新增 `input`/`inputInt`/`inputFloat`（0+ 参数；返回 STRING/INTEGER/FLOAT；BuiltinRef/内置函数值自动覆盖）

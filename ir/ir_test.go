@@ -648,6 +648,48 @@ print(input(), input("x"), inputInt("y"), inputFloat("z"), f("a"), g("b"), h("c"
 	}
 }
 
+func TestLowerRangeBuiltinAndForShadowing(t *testing.T) {
+	src := `let r = range(3)
+let f = range
+print(r, len(r), f(1, 4))
+for x in r { print(x) }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	letR, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 = %T, want *LetStmt", prog.Stmts[0])
+	}
+	if call, ok := letR.Value.(*Call); !ok || call.Name != "range" {
+		t.Fatalf("stmt 0 value = %#v, want Call(range)", letR.Value)
+	}
+	letF, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 = %T, want *LetStmt", prog.Stmts[1])
+	}
+	if br, ok := letF.Value.(*BuiltinRef); !ok || br.Name != "range" {
+		t.Fatalf("stmt 1 value = %#v, want *BuiltinRef(range)", letF.Value)
+	}
+	if _, ok := prog.Stmts[3].(*ForEachStmt); !ok {
+		t.Fatalf("stmt 3 = %T, want *ForEachStmt over range variable", prog.Stmts[3])
+	}
+
+	shadowSrc := `fn range(a) {
+    return [1, 2]
+}
+for x in range(3) { print(x) }
+`
+	prog2, err := Lower(parseForIR(t, shadowSrc))
+	if err != nil {
+		t.Fatalf("lower shadowed range: %v", err)
+	}
+	if _, ok := prog2.Stmts[0].(*ForEachStmt); !ok {
+		t.Fatalf("shadowed range loop = %T, want *ForEachStmt", prog2.Stmts[0])
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

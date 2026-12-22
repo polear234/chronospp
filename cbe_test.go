@@ -236,6 +236,36 @@ func TestCBackendInputBuiltinsExample(t *testing.T) {
 	})
 }
 
+func TestCBackendRangeValueExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "range_value.chpp"))
+}
+
+func TestCBackendRangeShadowing(t *testing.T) {
+	src := `let range = fn(x) {
+    return [7, 8]
+}
+for x in range(5) { print("var", x) }
+print("end")
+`
+	p := filepath.Join(t.TempDir(), "range_shadow_probe.chpp")
+	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbeCompareScript(t, p)
+
+	src2 := `fn range(a) {
+    return [1, 2]
+}
+for x in range(3) { print("fn", x) }
+print("end")
+`
+	p2 := filepath.Join(t.TempDir(), "range_shadow_fn_probe.chpp")
+	if err := os.WriteFile(p2, []byte(src2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbeCompareScript(t, p2)
+}
+
 func TestCBackendMakeDeclarationsInput(t *testing.T) {
 	src := `import "stream"
 make int i

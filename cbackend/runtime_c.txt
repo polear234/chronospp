@@ -23,7 +23,7 @@
 #include <dirent.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -33,6 +33,7 @@ typedef struct RtClass RtClass;
 typedef struct RtInstance RtInstance;
 typedef struct RtInterface RtInterface;
 typedef struct RtModule RtModule;
+typedef struct RtRange RtRange;
 
 typedef struct {
     RtTag tag;
@@ -49,12 +50,19 @@ typedef struct {
     RtInterface *iface;
     RtModule *mod;
     RtCell *cell; /* internal: live module export wrapper */
+    RtRange *rng;
 } RtValue;
 
 struct RtArray {
     int64_t len;
     int64_t cap;
     RtValue *items;
+};
+
+struct RtRange {
+    int64_t start;
+    int64_t end;
+    int64_t step;
 };
 
 typedef struct {
@@ -206,6 +214,7 @@ static const char *rt_typename(RtValue v) {
     case RT_INTERFACE: return "INTERFACE";
     case RT_MODULE: return "MODULE";
     case RT_CELL: return "CELL";
+    case RT_RANGE: return "RANGE";
     }
     return "UNKNOWN";
 }
@@ -1097,7 +1106,7 @@ static RtValue rt_index_get(RtValue obj, RtValue idx) {
         int w = rt_utf8_width((unsigned char)obj.s[p]);
         return rt_strn(obj.s + p, (size_t)w);
     }
-    rt_errorf("index not supported on %s", rt_typename(obj));
+    rt_errorf("index operator not supported: %s", rt_typename(obj));
     return rt_nil();
 }
 
@@ -1112,9 +1121,40 @@ static RtValue rt_index_set(RtValue obj, RtValue idx, RtValue val) {
     return val;
 }
 
+static int64_t rt_range_count_value(RtValue v) {
+    int64_t start = v.rng->start, end = v.rng->end, step = v.rng->step;
+    if (step == 0) return 0;
+    if (step > 0) {
+        if (end <= start) return 0;
+        return (end - start + step - 1) / step;
+    }
+    if (end >= start) return 0;
+    return (start - end + (-step) - 1) / (-step);
+}
+
+static int64_t rt_range_value_at(RtValue v, int64_t i) {
+    return v.rng->start + i * v.rng->step;
+}
+
+static RtValue rt_range_new(int64_t start, int64_t end, int64_t step) {
+    RtValue v = rt_nil();
+    v.tag = RT_RANGE;
+    RtRange *r = (RtRange *)malloc(sizeof(RtRange));
+    if (!r) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    r->start = start;
+    r->end = end;
+    r->step = step;
+    v.rng = r;
+    return v;
+}
+
 static int64_t rt_iter_len(RtValue v) {
     if (v.tag == RT_ARRAY) return v.arr->len;
     if (v.tag == RT_HASH) return v.hash->len;
+    if (v.tag == RT_RANGE) return rt_range_count_value(v);
     if (v.tag == RT_STRING) {
         int64_t count = 0;
         for (size_t p = 0; p < v.len; p += (size_t)rt_utf8_width((unsigned char)v.s[p])) count++;
@@ -1139,6 +1179,10 @@ static RtValue rt_iter_at(RtValue v, int64_t i) {
         if (p >= v.len) return rt_nil();
         int w = rt_utf8_width((unsigned char)v.s[p]);
         return rt_strn(v.s + p, (size_t)w);
+    }
+    if (v.tag == RT_RANGE) {
+        if (i < 0 || i >= rt_range_count_value(v)) return rt_nil();
+        return rt_int(rt_range_value_at(v, i));
     }
     return rt_nil();
 }
@@ -1315,6 +1359,27 @@ static RtValue rt_repr_string(RtValue v) {
     case RT_STRING: return v;
     case RT_ARRAY: return rt_repr_array(v);
     case RT_HASH: return rt_repr_hash(v);
+    case RT_RANGE: {
+        int64_t n = rt_range_count_value(v);
+        if (n > 1000) {
+            char rb[128];
+            snprintf(rb, sizeof(rb), "<range: %lld items>", (long long)n);
+            return rt_cstr(rb);
+        }
+        char *out = NULL;
+        size_t olen = 0, ocap = 0;
+        rt_buf_add(&out, &olen, &ocap, "[", 1);
+        for (int64_t i = 0; i < n; i++) {
+            if (i > 0) rt_buf_add(&out, &olen, &ocap, ", ", 2);
+            char nb[64];
+            snprintf(nb, sizeof(nb), "%lld", (long long)rt_range_value_at(v, i));
+            rt_buf_add(&out, &olen, &ocap, nb, strlen(nb));
+        }
+        rt_buf_add(&out, &olen, &ocap, "]", 1);
+        RtValue res = rt_strn(out ? out : "[]", olen);
+        free(out);
+        return res;
+    }
     case RT_FUNCTION: {
         if (v.cl->is_builtin) return rt_cstr("builtin function");
         if (v.cl->is_bound) {
@@ -1456,7 +1521,8 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_INSTANCE:
     case RT_INTERFACE:
     case RT_MODULE:
-    case RT_CELL: {
+    case RT_CELL:
+    case RT_RANGE: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -1604,6 +1670,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_INTERFACE: return l.iface == r.iface;
     case RT_MODULE: return l.mod == r.mod;
     case RT_CELL: return l.cell == r.cell;
+    case RT_RANGE: return l.rng == r.rng;
     }
     return 0;
 }
@@ -1785,6 +1852,7 @@ static RtValue rt_blen(RtValue v) {
     }
     if (v.tag == RT_ARRAY) return rt_int(v.arr->len);
     if (v.tag == RT_HASH) return rt_int(v.hash->len);
+    if (v.tag == RT_RANGE) return rt_int(rt_range_count_value(v));
     rt_errorf("len not supported on %s", rt_typename(v));
     return rt_nil();
 }
@@ -2186,6 +2254,28 @@ static RtValue rt_belapsed(int argc, RtValue *argv) {
     return rt_float(rt_now_seconds() - start);
 }
 
+/* ---- range(...) 作为普通内置函数值返回惰性 RtRange ---- */
+
+static RtValue rt_brange(int argc, RtValue *argv) {
+    if (argc < 1 || argc > 3) rt_errorf("range expects 1-3 arguments, got %d", argc);
+    for (int i = 0; i < argc; i++) {
+        if (argv[i].tag != RT_INT) rt_errorf("range arguments must be integers, got %s", rt_typename(argv[i]));
+    }
+    int64_t start = 0, end = 0, step = 1;
+    if (argc == 1) {
+        end = argv[0].i;
+    } else if (argc == 2) {
+        start = argv[0].i;
+        end = argv[1].i;
+    } else {
+        start = argv[0].i;
+        end = argv[1].i;
+        step = argv[2].i;
+    }
+    if (step == 0) rt_errorf("range step cannot be zero");
+    return rt_range_new(start, end, step);
+}
+
 /* ---- input / inputInt / inputFloat：提示打印 + 读取一行（复用 stream 行读取） ---- */
 
 static char *rt_stream_read_line(size_t *out_len);
@@ -2308,6 +2398,7 @@ static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv) {
     if (strcmp(name, "sleep") == 0) return rt_bsleep(argc, argv);
     if (strcmp(name, "now") == 0) return rt_bnow(argc, argv);
     if (strcmp(name, "elapsed") == 0) return rt_belapsed(argc, argv);
+    if (strcmp(name, "range") == 0) return rt_brange(argc, argv);
     if (strcmp(name, "input") == 0) return rt_binput(argc, argv);
     if (strcmp(name, "inputInt") == 0) return rt_binputInt(argc, argv);
     if (strcmp(name, "inputFloat") == 0) return rt_binputFloat(argc, argv);
