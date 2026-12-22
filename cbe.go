@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 26 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 27 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -64,8 +64,10 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 泛型继承/super、实例类型名；直接类调用不特化与解释器一致）、
 字符串/数组内置方法（length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join，
 数组 push/pop/shift/unshift/insert/removeAt/clear，以及数组高阶方法 map/filter/forEach/find/reduce）、
-print/println/str/string/int/float/bool/type/len/abs/min/max/assert/assertEq/assertThrows。
-暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/内置函数值/
+print/println/str/string/int/float/bool/type/len/abs/min/max/assert/assertEq/assertThrows；
+内置函数值（let f = print/len/...；type BUILTIN、str builtin function、同一内置名单例相等、可作为参数/返回值/数组元素/
+高阶方法回调，调用时参数个数/类型错误为可捕获运行时错误）；min/max 支持数组参数。
+暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
 全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件已支持；第三方包解析暂不支持）/
 时间旅行/并发/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；

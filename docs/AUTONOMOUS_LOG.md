@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-22（第七十三轮）自研后端第 27 轮：内置函数值（min/max 数组参数）
+
+**做了什么**
+
+- `ir/`：新增 `BuiltinRef`；标识符解析到 cBuiltins 时不再报“不支持内置函数值”，生成 BuiltinRef；用户变量/函数同名仍优先；
+- `cbackend/runtime_c.txt`：新增 `rt_builtin_dispatch` / `rt_builtin_value` / `rt_builtin_arity`；每个内置名缓存一个
+  `RtClosure` 单例（`is_builtin=1`、arity=-1），type/str/`==` 与解释器共享 `*object.Builtin` 的语义一致；分发到已有
+  rt_bprint/rt_bstr/rt_bint/rt_bfloat/rt_bbool/rt_btype/rt_blen/rt_babs/rt_bmin/rt_bmax/rt_bpush/rt_bpop/rt_bassert/
+  rt_basserteq/rt_bassertthrows，并补齐运行时参数个数/类型错误文案；
+- `rt_bmin`/`rt_bmax` 支持单个数组参数（空数组/非数字元素错误对齐解释器）；
+- `cbackend/cbackend.go`：BuiltinRef 生成 `rt_builtin_value("name")`；内置函数值可用于变量、参数、返回值、数组/字典元素、
+  数组高阶方法回调与间接调用；
+- 示例/测试：新增 `examples/cbe/builtin_values.chpp`、`TestCBackendBuiltinValuesExample`、
+  `TestLowerBuiltinFunctionValues`；探针覆盖 print/println/str/string/int/float/bool/type/len/abs/min/max/push/pop/
+  assert/assertEq/assertThrows 的函数值、身份相等、数组高阶回调、arity/type 错误、assertThrows/test.run 拒绝内置函数、
+  min/max 数组与错误；解释器与 CBE 输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- 内置函数值仅覆盖 C 后端已实现的内置函数；解释器其余内置（keys/values/unique/flatten/sum/range/sleep/now/input 等）未实现；
+- 全局 map/filter/forEach/reduce/find/sort 与 sort(arr, fn) 仍未实现；
+- 其他内置模块、traveller、并发仍未实现。
+
+**下轮建议**
+
+- 实现全局 map/filter/forEach/reduce/find 与 sort(arr[, fn])（复用已有内置函数值/数组高阶运行时）；
+- 或实现 requests/server 网络常用子集，或 process/ffi/ui。
+
+---
+
 ## 2026-12-22（第七十二轮）自研后端第 26 轮：类型化变量赋值检查
 
 **做了什么**

@@ -483,6 +483,38 @@ make y
 	}
 }
 
+func TestLowerBuiltinFunctionValues(t *testing.T) {
+	src := `let f = print
+let g = len
+print(f, type(g))
+g([1, 2])
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 4 {
+		t.Fatalf("expected 4 statements, got %d", len(prog.Stmts))
+	}
+	for i, want := range []string{"print", "len"} {
+		let, ok := prog.Stmts[i].(*LetStmt)
+		if !ok {
+			t.Fatalf("stmt %d = %T, want *LetStmt", i, prog.Stmts[i])
+		}
+		br, ok := let.Value.(*BuiltinRef)
+		if !ok || br.Name != want {
+			t.Fatalf("stmt %d value = %#v, want *BuiltinRef(%s)", i, let.Value, want)
+		}
+	}
+	call, ok := prog.Stmts[3].(*ExprStmt).X.(*Call)
+	if !ok || call.Name != "g" {
+		t.Fatalf("stmt 3 = %#v, want Call(g)", prog.Stmts[3])
+	}
+	if _, ok := call.Callee.(*Ident); !ok {
+		t.Fatalf("stmt 3 callee = %T, want *Ident", call.Callee)
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

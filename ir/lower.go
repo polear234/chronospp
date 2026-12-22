@@ -970,7 +970,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				return &FuncRef{Func: fn, LineNo: line}, nil
 			}
 			if _, ok := cBuiltins[x.Value]; ok {
-				return nil, lowerErr(line, "C 后端首版暂不支持内置函数值: %s", x.Value)
+				return &BuiltinRef{Name: x.Value, LineNo: line}, nil
 			}
 			return nil, lowerErr(line, "identifier not found: %s", x.Value)
 		}

@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 27 轮：内置函数值（min/max 数组参数）
+
+- IR：新增 `BuiltinRef`（标识符解析到 cBuiltins 时生成）；`lowerExpr` 不再拒绝内置函数值，改为生成 BuiltinRef；
+  用户变量/函数同名时仍按原优先级遮蔽内置
+- C 运行时：新增 `rt_builtin_dispatch`、`rt_builtin_value`（按名字缓存单例 RtClosure，`is_builtin=1`，arity=-1）与
+  `rt_builtin_arity`；调用时按名字分发到 rt_bprint/rt_bstr/rt_bint/rt_bfloat/rt_bbool/rt_btype/rt_blen/rt_babs/
+  rt_bmin/rt_bmax/rt_bpush/rt_bpop/rt_bassert/rt_basserteq/rt_bassertthrows，参数个数/类型错误文案对齐解释器；
+  `type` 为 BUILTIN、`str`/打印为 `builtin function`、同一内置名 `==` 为真（单例闭包）
+- C 运行时：`rt_bmin`/`rt_bmax` 支持单个数组参数（空数组报 `min/max 不能用于空数组`，非数字元素报 `min/max 需要数字，收到 T`）
+- C 后端：`BuiltinRef` 生成 `rt_builtin_value("name")`；内置函数值可作为普通函数值保存、传参、返回、数组元素、
+  数组高阶方法回调（map/filter 等）与间接调用
+- 示例/测试：新增 `examples/cbe/builtin_values.chpp`、`TestCBackendBuiltinValuesExample`、
+  `TestLowerBuiltinFunctionValues`；探针覆盖全部内置函数值调用、type/str/身份相等、数组高阶方法回调、
+  参数个数/类型错误、assertThrows/test.run 拒绝内置函数、min/max 数组与错误；解释器与 CBE 输出逐字节一致
+- 已知限制：仅覆盖当前 C 后端已支持的内置函数；解释器其余内置（keys/values/unique/flatten/sum/range/sleep/now/input 等）
+  与全局 map/sort 尚未实现
+- 文档：`docs/BACKEND.md` 第 27 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 26 轮：类型化变量赋值检查
 
 - C 运行时：`RtCell` 增加 `vtype`（类型约束，`rt_cell_new` 初始化为 NULL）；新增

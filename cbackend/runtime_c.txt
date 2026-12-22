@@ -1808,23 +1808,123 @@ static int64_t rt_range_int(RtValue v) {
 
 static RtValue rt_bmin(int argc, RtValue *argv) {
     if (argc < 1) rt_errorf("min 至少需要 1 个参数");
-    RtValue best = argv[0];
+    RtValue best;
+    int start = 1;
+    int count = argc;
+    RtValue *vals = argv;
+    if (argc == 1 && argv[0].tag == RT_ARRAY) {
+        if (argv[0].arr->len == 0) rt_errorf("min 不能用于空数组");
+        vals = argv[0].arr->items;
+        count = (int)argv[0].arr->len;
+        start = 1;
+    }
+    best = vals[0];
     if (!rt_is_num(best)) rt_errorf("min 需要数字，收到 %s", rt_typename(best));
-    for (int i = 1; i < argc; i++) {
-        if (!rt_is_num(argv[i])) rt_errorf("min 需要数字，收到 %s", rt_typename(argv[i]));
-        if (rt_num(argv[i]) < rt_num(best)) best = argv[i];
+    for (int i = start; i < count; i++) {
+        if (!rt_is_num(vals[i])) rt_errorf("min 需要数字，收到 %s", rt_typename(vals[i]));
+        if (rt_num(vals[i]) < rt_num(best)) best = vals[i];
     }
     return best;
 }
 static RtValue rt_bmax(int argc, RtValue *argv) {
     if (argc < 1) rt_errorf("max 至少需要 1 个参数");
-    RtValue best = argv[0];
+    RtValue best;
+    int start = 1;
+    int count = argc;
+    RtValue *vals = argv;
+    if (argc == 1 && argv[0].tag == RT_ARRAY) {
+        if (argv[0].arr->len == 0) rt_errorf("max 不能用于空数组");
+        vals = argv[0].arr->items;
+        count = (int)argv[0].arr->len;
+        start = 1;
+    }
+    best = vals[0];
     if (!rt_is_num(best)) rt_errorf("max 需要数字，收到 %s", rt_typename(best));
-    for (int i = 1; i < argc; i++) {
-        if (!rt_is_num(argv[i])) rt_errorf("max 需要数字，收到 %s", rt_typename(argv[i]));
-        if (rt_num(argv[i]) > rt_num(best)) best = argv[i];
+    for (int i = start; i < count; i++) {
+        if (!rt_is_num(vals[i])) rt_errorf("max 需要数字，收到 %s", rt_typename(vals[i]));
+        if (rt_num(vals[i]) > rt_num(best)) best = vals[i];
     }
     return best;
+}
+
+/* ---- builtin function values (let f = print): singleton closure per name ---- */
+
+static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv);
+
+static void rt_builtin_arity(const char *name, int want, int argc) {
+    rt_errorf("%s expects %d argument%s, got %d", name, want, want == 1 ? "" : "s", argc);
+}
+
+static RtValue rt_builtin_dispatch(RtClosure *self, int argc, RtValue *argv) {
+    const char *name = (self && self->name) ? self->name : "";
+    if (strcmp(name, "print") == 0 || strcmp(name, "println") == 0) return rt_bprint(argc, argv);
+    if (strcmp(name, "str") == 0 || strcmp(name, "string") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_bstr(argv[0]);
+    }
+    if (strcmp(name, "int") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_bint(argv[0]);
+    }
+    if (strcmp(name, "float") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_bfloat(argv[0]);
+    }
+    if (strcmp(name, "bool") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_bbool(argv[0]);
+    }
+    if (strcmp(name, "type") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_btype(argv[0]);
+    }
+    if (strcmp(name, "len") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_blen(argv[0]);
+    }
+    if (strcmp(name, "abs") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_babs(argv[0]);
+    }
+    if (strcmp(name, "min") == 0) return rt_bmin(argc, argv);
+    if (strcmp(name, "max") == 0) return rt_bmax(argc, argv);
+    if (strcmp(name, "push") == 0) {
+        if (argc != 2) rt_builtin_arity(name, 2, argc);
+        return rt_bpush(argv[0], argv[1]);
+    }
+    if (strcmp(name, "pop") == 0) {
+        if (argc != 1) rt_builtin_arity(name, 1, argc);
+        return rt_bpop(argv[0]);
+    }
+    if (strcmp(name, "assert") == 0) return rt_bassert(argc, argv);
+    if (strcmp(name, "assertEq") == 0) return rt_basserteq(argc, argv);
+    if (strcmp(name, "assertThrows") == 0) return rt_bassertthrows(argc, argv);
+    rt_errorf("unknown builtin: %s", name);
+    return rt_nil();
+}
+
+typedef struct {
+    const char *name;
+    RtValue val;
+} RtBuiltinCacheEntry;
+
+static RtBuiltinCacheEntry rt_builtin_cache[32];
+static int rt_builtin_cache_len = 0;
+
+static RtValue rt_builtin_value(const char *name) {
+    if (!name) name = "";
+    for (int i = 0; i < rt_builtin_cache_len; i++) {
+        if (strcmp(rt_builtin_cache[i].name, name) == 0) return rt_builtin_cache[i].val;
+    }
+    if (rt_builtin_cache_len >= 32) {
+        rt_errorf("too many builtin function values");
+    }
+    RtValue v = rt_closure_new(rt_builtin_dispatch, -1, 0, NULL, name, "builtin function", NULL, NULL, NULL);
+    v.cl->is_builtin = 1;
+    rt_builtin_cache[rt_builtin_cache_len].name = name;
+    rt_builtin_cache[rt_builtin_cache_len].val = v;
+    rt_builtin_cache_len++;
+    return v;
 }
 
 static int64_t rt_utf8_count(const char *s, size_t len) {

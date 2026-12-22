@@ -330,6 +330,18 @@ func (*FuncRef) exprNode()      {}
 func (e *FuncRef) Line() int    { return e.LineNo }
 func (*FuncRef) ExprType() Type { return TypeDyn }
 
+// BuiltinRef is a reference to a built-in function value (e.g. let f = print).
+// The runtime returns a singleton closure per builtin name, so identity and
+// type/str behavior match the interpreter's shared *object.Builtin entries.
+type BuiltinRef struct {
+	Name   string
+	LineNo int
+}
+
+func (*BuiltinRef) exprNode()      {}
+func (e *BuiltinRef) Line() int    { return e.LineNo }
+func (*BuiltinRef) ExprType() Type { return TypeDyn }
+
 // ClassProperty is a field initializer evaluated when a class declaration runs.
 type ClassProperty struct {
 	Name  string

@@ -777,6 +777,8 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.closureExpr(x)
 	case *ir.FuncRef:
 		return g.fnValName(x.Func)
+	case *ir.BuiltinRef:
+		return fmt.Sprintf("rt_builtin_value(%s)", cQuoteBytes(x.Name))
 	case *ir.SuperGet:
 		return g.superGetExpr(x)
 	case *ir.ClassLit:

@@ -189,6 +189,10 @@ func TestCBackendTypedAssignExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "typed_assign.chpp"))
 }
 
+func TestCBackendBuiltinValuesExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "builtin_values.chpp"))
+}
+
 func TestCBackendMakeDeclarationsInput(t *testing.T) {
 	src := `import "stream"
 make int i
