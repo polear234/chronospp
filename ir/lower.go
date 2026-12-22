@@ -579,7 +579,24 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 		return nil, lowerErr(line, "C 后端首版暂不支持类型标注: %s %s", varType, name.Value)
 	}
 	if value == nil {
-		return nil, lowerErr(line, "C 后端首版暂不支持无初始值的声明: %s", name.Value)
+		// `make T x`（以及无初始值的 let）按解释器 zeroValueOfType 语义取 T 的零值。
+		switch varType {
+		case "int":
+			value = &ast.IntegerLiteral{Value: 0}
+		case "float":
+			value = &ast.FloatLiteral{Value: 0}
+		case "string":
+			value = &ast.StringLiteral{Value: ""}
+		case "bool":
+			value = &ast.BooleanLiteral{Value: false}
+		case "array":
+			value = &ast.ArrayLiteral{Elements: []ast.Expression{}}
+		case "dict":
+			value = &ast.HashLiteral{Pairs: map[ast.Expression]ast.Expression{}}
+		default:
+			// 无类型标注（或 any）的 make/let：解释器零值为 nil。
+			value = &ast.NilLiteral{}
+		}
 	}
 	if _, exists := l.scope.vars[name.Value]; exists {
 		return nil, lowerErr(line, "C 后端首版暂不支持重复声明: %s", name.Value)

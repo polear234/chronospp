@@ -1,0 +1,39 @@
+// make 无初始值声明演示：按解释器 zeroValueOfType 取零值。
+// int → 0、float → 0、string → ""、bool → false、array → []、dict → {}；
+// 无类型标注（make x）或 any → nil。声明后按正常变量使用。
+
+make int i
+make float f
+make string s
+make bool b
+make array a
+make dict d
+make any x
+make y
+print(i, type(i), f, type(f), "[" + s + "]", type(s), b, type(b), a, type(a), d, type(d), x, type(x), y, type(y))
+i = 7
+f = 2.5
+s = "hi"
+b = true
+push(a, 1)
+d["k"] = 2
+print(i, f, s, b, a, d, len(a), len(d))
+
+fn counter() {
+    make int n
+    n = n + 1
+    return n
+}
+print(counter(), counter())
+for k in range(3) {
+    make int z
+    z = z + k
+    print("z", k, z)
+}
+fn outer() {
+    make string name
+    let add = fn() { name = name + "x"; return name }
+    print(add(), add())
+}
+outer()
+print("done")

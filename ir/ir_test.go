@@ -446,6 +446,43 @@ transaction { g = 7 }
 	}
 }
 
+func TestLowerMakeDeclarations(t *testing.T) {
+	src := `make int i
+make float f
+make string s
+make bool b
+make array a
+make dict d
+make any x
+make y
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 8 {
+		t.Fatalf("expected 8 statements, got %d", len(prog.Stmts))
+	}
+	want := []string{"INTEGER", "FLOAT", "STRING", "BOOLEAN", "ARRAY", "HASH", "NIL", "NIL"}
+	wantInput := []string{"int", "float", "string", "bool", "array", "dict", "any", ""}
+	for i, st := range prog.Stmts {
+		let, ok := st.(*LetStmt)
+		if !ok {
+			t.Fatalf("stmt %d = %T, want *LetStmt", i, st)
+		}
+		val := let.Value
+		if tc, ok := val.(*TypeCoerceExpr); ok {
+			val = tc.Value
+		}
+		if got := val.ExprType().String(); got != want[i] {
+			t.Fatalf("stmt %d zero value type = %s, want %s", i, got, want[i])
+		}
+		if let.Var.InputType != wantInput[i] {
+			t.Fatalf("stmt %d input type = %q, want %q", i, let.Var.InputType, wantInput[i])
+		}
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

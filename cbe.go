@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 24 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 25 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -43,6 +43,7 @@ import "crypto"（md5/sha1/sha256/sha512 十六进制哈希、hmacSha256、base6
 randomBytes；标准算法与 Go 结果一致、常见编解码错误文案对齐）、
 import "stream" 启用 prints/cout << 输出链（endl/flush）与 inputs >> 按行读入（int/float/bool/默认字符串，
 未标注变量按初值推断类型，错误文案对齐）；let 带初值类型标注 int/float/bool/string/any/array/dict 及初值转换/检查、
+make 无初始值声明（int→0、float→0、string→""、bool→false、array→[]、dict→{}、any/无类型→nil）、
 import "test"（test.run 校验参数后跳过、test.skip；独立运行不在测试收集器上下文）、
 assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格类型相等；assertThrows 捕获 throw/运行时错误）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
@@ -64,7 +65,7 @@ interface 声明与 implements 校验（类声明时校验接口存在/类型/�
 print/println/str/string/int/float/bool/type/len/abs/min/max/assert/assertEq/assertThrows。
 暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/内置函数值/
 全局形式 map(arr,fn)/sort(arr,fn)/其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件已支持；第三方包解析暂不支持）/
-时间旅行/并发/无初始值的类型化声明（make int x）/大数或指针类型标注等；
+时间旅行/并发/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；

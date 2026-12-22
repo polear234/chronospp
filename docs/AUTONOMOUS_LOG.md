@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-12-22（第七十一轮）自研后端第 25 轮：make 无初始值声明
+
+**做了什么**
+
+- `ir/lower.go`：`lowerLet` 在 `value == nil` 时不再拒绝，而是按解释器 `zeroValueOfType` 合成零值 AST：
+  `int→0`、`float→0`、`string→""`、`bool→false`、`array→[]`、`dict→{}`、`any`/无类型→`nil`；
+  合成后继续走原有 `lowerExpr`、`TypeCoerceExpr`（int/float/string/bool/array/dict）、`InputType` 元数据路径，
+  因此 `make int i` 后可正常用于 `inputs >>`；`make x` 保持 nil 与“无类型”输入错误；
+- C 后端无需新增运行时代码：零值 literal 由已有 codegen 生成；函数/闭包/for 每轮 cell 初始化时 `make` 正常写入零值；
+- 示例/测试：新增 `examples/cbe/make_decl.chpp`、`TestCBackendMakeDeclExample`、
+  `TestCBackendMakeDeclarationsInput`、`TestLowerMakeDeclarations`；探针覆盖全部零值类型、type/len/输出、赋值、
+  函数/循环/闭包、stream 输入；解释器与 CBE 输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- 仅支持 `int/float/string/bool/array/dict/any`/无类型；`big int`/`long`/`big float`/指针等类型标注仍明确拒绝；
+- 变量声明后的普通赋值类型检查沿用 C 后端既有行为（与解释器的类型化变量赋值检查存在差异）；
+- 其他内置模块（server/requests/process/ffi/ui）、traveller、并发仍未实现。
+
+**下轮建议**
+
+- 实现 `requests` 或 `server` 的网络常用子集（先 HTTP 客户端/服务端），或 process/ffi/ui；
+- 或补齐类型化变量赋值检查、内置函数值、全局 map/sort 等语言语义。
+
+---
+
 ## 2026-12-22（第七十轮）自研后端第 24 轮：transaction 事务块
 
 **做了什么**

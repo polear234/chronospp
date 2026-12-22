@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 24 轮）
+## 当前状态（第 25 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,12 +46,12 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 24 轮）
+## 当前支持的子集（第 25 轮）
 
 | 类别 | 支持 |
 |---|---|
 | 字面量/值 | int64、float64、string、bool、nil（动态 `RtValue` 运行时） |
-| 变量 | `let` / `const`；顶层变量与函数作用域；`for` 循环变量 |
+| 变量 | `let` / `const` / `make`（无初始值声明，按 `zeroValueOfType` 取零值：int→0、float→0、string→""、bool→false、array→[]、dict→{}、any/无类型→nil）；顶层变量与函数作用域；`for` 循环变量 |
 | 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
 | 字典 | 字面量 `{key: value, ...}`（键支持整数/浮点/字符串/布尔）；`let dict d = {}` 造空字典（无标注的 `{}` 仍为空列表，这是解析器既有语义）；下标读缺失返回 nil、下标写新增/更新；复合赋值支持字典下标；`len`/`type`/`for k in 字典`（遍历键）；方法 `length/keys/values/has/remove/get`（`get(key, default)` 支持缺省值） |
 | 方法 | 字符串：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`；数组：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`；数组高阶方法 `map/filter/forEach/find/reduce`（回调为函数值，`reduce` 支持初值）；类型分派与参数个数在运行期检查（用户类方法同样在运行期查找） |
@@ -86,7 +86,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、traveller/时间旅行、
-`start()`/`close()` 并发、无初始值的类型化声明（`make int x`）、运算符重载、隐式创建变量、
+`start()`/`close()` 并发、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
 ### 已知限制（首版）
@@ -157,9 +157,10 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
 - 接口目前仅在类声明时按名称校验（与解释器一致）：不检查方法参数个数/类型，不支持接口继承、运行时接口类型标注或鸭子类型；
   接口对象不可调用、不可访问属性；重复声明接口在编译期拒绝
 - 类型标注限制：`big int`/`big big int`/`long`/`long long`/`big float`/`long double` 与指针类型标注编译期明确拒绝；
-  变量类型标注仅支持带初值的 `let int/float/bool/string/any/array/dict`（无初始值的 `make int x` 仍拒绝）；
+  变量类型标注支持带初值的 `let int/float/bool/string/any/array/dict` 与无初始值的 `make`（`make int/float/string/bool/array/dict` 取对应零值，`make any x` / 无类型 `make x` 为 nil；`big`/指针等类型标注仍拒绝）；
   不带标注的 let 用字面量初值静态推断流输入类型，其它初值使用运行时推断（少数复合表达式初值在被重新赋值为不同类型
-  后再 `inputs >>` 的极端情形可能不同）；普通 `=` 赋值仍不执行类型检查（与解释器一致）；
+  后再 `inputs >>` 的极端情形可能不同）；普通 `=` 赋值当前不执行类型化变量的类型转换/检查
+  （解释器会对类型化变量赋值做 `coerceToType` + `checkVarType`，这是 C 后端已知差异）；
   泛型函数仅忽略类型参数（不等同于泛型特化）；泛型类由 `new` 特化，
   不支持泛型接口/泛型方法独立类型参数/类型别名；字段类型约束只按自身 `init` 参数名启发式推断（与解释器一致）
 - 字典遍历顺序：解释器的 Go map 顺序本身不确定；C 后端按插入顺序遍历/打印。依赖顺序的脚本两边都不可移植

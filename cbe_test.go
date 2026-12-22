@@ -181,6 +181,34 @@ func TestCBackendTransactionExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "transaction.chpp"))
 }
 
+func TestCBackendMakeDeclExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "make_decl.chpp"))
+}
+
+func TestCBackendMakeDeclarationsInput(t *testing.T) {
+	src := `import "stream"
+make int i
+make float f
+make string s
+make bool b
+make any u
+make v
+inputs >> i
+inputs >> f
+inputs >> s
+inputs >> b
+inputs >> u
+print(i, f, "[" + s + "]", b, type(u), u, type(v), v)
+try { inputs >> v } catch (e) { print("v:", e) }
+print("done")
+`
+	p := filepath.Join(t.TempDir(), "make_input_probe.chpp")
+	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbeCompareScriptInput(t, p, []string{"12", "2.5", "hi", "yes", "raw"})
+}
+
 func TestCBackendStreamInput(t *testing.T) {
 	writeScript := func(src string) string {
 		t.Helper()

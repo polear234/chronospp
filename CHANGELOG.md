@@ -1,5 +1,19 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 25 轮：make 无初始值声明
+
+- IR：`lowerLet` 在 `value == nil` 时按解释器 `zeroValueOfType` 生成零值表达式：
+  `int→0`、`float→0`、`string→""`、`bool→false`、`array→[]`、`dict→{}`、`any`/无类型→`nil`；
+  之后复用已有 typed let 的 `TypeCoerceExpr`、`InputType` 元数据与 `inputs >>` 类型路径
+- C 后端：`make` 声明与普通 let 一样生成 cell 初始化（零值由已有 literal codegen 产生）；函数、闭包、for 循环
+  每轮环境中的 `make` 均正确初始化为零值；无类型 `make x` 得到 nil 并保持流输入“无类型”错误语义
+- 示例/测试：新增 `examples/cbe/make_decl.chpp`、`TestCBackendMakeDeclExample`、
+  `TestCBackendMakeDeclarationsInput`（make 变量接 `inputs >>` 显式类型/any/无类型错误对比）、`TestLowerMakeDeclarations`；
+  探针覆盖全部零值类型、type/len/输出、重新赋值、函数/循环/闭包、make 与 stream 输入；解释器与 CBE 输出逐字节一致
+- 已知限制：`big int`/`long`/`big float`/指针等类型标注仍编译期拒绝；`make` 的零值只覆盖上述类型；
+  变量声明后的普通赋值类型检查仍沿用 C 后端现状（见已知限制）
+- 文档：`docs/BACKEND.md` 第 25 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 24 轮：transaction 事务块
 
 - IR：新增 `TransactionStmt{Body, Snap}`；`lowerStmt` 接受 `transaction { ... }`，`lowerTransaction` 在入口按声明顺序收集
