@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-22（第七十二轮）自研后端第 26 轮：类型化变量赋值检查
+
+**做了什么**
+
+- `cbackend/runtime_c.txt`：`RtCell` 增加 `const char *vtype`（rt_cell_new 初始化为 NULL）；在 coerce/type_ok 之后新增
+  `rt_infer_var_type`（int/float/string/bool，其余 NULL）、`rt_cell_declare`（声明时设置值与类型约束）、
+  `rt_cell_declare_infer`（运行时按初值推断约束）、`rt_cell_set_vtype`、`rt_cell_assign`（coerce + check，
+  失败 `type mismatch: declared T, got U`，不写回）；
+- `cbackend/cbackend.go`：LetStmt 对非 const 变量按 `InferInput` / `InputType` 生成 declare_infer / declare，
+  无元数据保持 raw；`*ir.Assign`、`*ir.CompoundAssign` 改用 `rt_cell_assign`；emitFunction/emitClosure 在创建参数
+  cell 后按 `TypeHint` 设置 vtype；循环/catch/this/super/模块绑定/事务回滚/inputs >> 保持 raw；
+- 语义对齐解释器：显式类型 let/make、无标注标量初值（含运行时推断表达式）以及带类型标注的函数/闭包/方法参数，
+  后续赋值均做隐式转换/类型检查；数组/字典/nil 初值无标注变量与 any 保持动态；
+- 示例/测试：新增 `examples/cbe/typed_assign.chpp`、`TestCBackendTypedAssignExample`；探针覆盖
+  a="x"/a="42"/a=3.9、float→int、int→float、string/bool 错误、array/dict 动态、any、make int、复合赋值、
+  表达式初值推断、函数/闭包/方法参数、全局变量、事务回滚；解释器与 CBE 输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- 类型约束保存在运行时 cell；`inputs >>` 与事务回滚直接写值（与解释器 env.Set/RestoreMark 一致），不重复做转换/检查；
+- 类型标注本身仍不支持 big/指针类型；其他内置模块（server/requests/process/ffi/ui）、traveller、并发仍未实现。
+
+**下轮建议**
+
+- 实现 `requests` 或 `server` 的网络常用子集，或 process/ffi/ui；
+- 或实现内置函数值 / 全局 map/sort / 函数 else 等语言语义。
+
+---
+
 ## 2026-12-22（第七十一轮）自研后端第 25 轮：make 无初始值声明
 
 **做了什么**

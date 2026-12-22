@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 25 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 26 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -44,6 +44,8 @@ randomBytes；标准算法与 Go 结果一致、常见编解码错误文案对�
 import "stream" 启用 prints/cout << 输出链（endl/flush）与 inputs >> 按行读入（int/float/bool/默认字符串，
 未标注变量按初值推断类型，错误文案对齐）；let 带初值类型标注 int/float/bool/string/any/array/dict 及初值转换/检查、
 make 无初始值声明（int→0、float→0、string→""、bool→false、array→[]、dict→{}、any/无类型→nil）、
+类型化变量的 =/复合赋值做隐式转换与类型检查（显式 let/make、标量初值推断的无标注 let、带类型标注参数；
+失败报 type mismatch: declared T, got U，可 catch 且不改原值；数组/字典/nil/any 无约束）、
 import "test"（test.run 校验参数后跳过、test.skip；独立运行不在测试收集器上下文）、
 assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格类型相等；assertThrows 捕获 throw/运行时错误）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、

@@ -194,6 +194,9 @@ func (g *cgen) emitFunction(fn *ir.Function) {
 	g.w("(void)_res;")
 	for _, p := range fn.Params {
 		g.w("RtCell *%s = rt_cell_new(%s);", cVar(p), cArg(p))
+		if p.TypeHint != "" {
+			g.w("rt_cell_set_vtype(%s, %s);", cVar(p), cQuoteBytes(p.TypeHint))
+		}
 	}
 	for _, v := range g.p.Vars {
 		if v.Global || v.Owner != fn.Name || params[v.ID] {
@@ -242,6 +245,9 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 	}
 	for i, p := range lit.Params {
 		g.w("RtCell *%s = rt_cell_new(argc > %d ? argv[%d] : rt_nil());", cVar(p), i, i)
+		if p.TypeHint != "" {
+			g.w("rt_cell_set_vtype(%s, %s);", cVar(p), cQuoteBytes(p.TypeHint))
+		}
 	}
 	for _, v := range g.p.Vars {
 		if v.Global || v.Owner != lit.Name || params[v.ID] {
@@ -355,7 +361,16 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 	}
 	switch s := st.(type) {
 	case *ir.LetStmt:
-		g.w("rt_cell_set(%s, %s);", cVar(s.Var), g.expr(s.Value))
+		if s.Var.Const {
+			g.w("rt_cell_set(%s, %s);", cVar(s.Var), g.expr(s.Value))
+		} else if s.Var.InferInput {
+			// 未标注初值按运行时值推断类型约束（解释器 inferVarType）
+			g.w("rt_cell_declare_infer(%s, %s);", cVar(s.Var), g.expr(s.Value))
+		} else if s.Var.InputType != "" {
+			g.w("rt_cell_declare(%s, %s, %s);", cVar(s.Var), g.expr(s.Value), cQuoteBytes(s.Var.InputType))
+		} else {
+			g.w("rt_cell_set(%s, %s);", cVar(s.Var), g.expr(s.Value))
+		}
 	case *ir.ExprStmt:
 		g.w("_res = %s;", g.expr(s.X))
 	case *ir.IfStmt:
@@ -839,7 +854,7 @@ func (g *cgen) expr(e ir.Expr) string {
 		t2 := g.newTmp("r")
 		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s(%s, %s); })", t1, l, t2, r, fn, t1, t2)
 	case *ir.Assign:
-		return fmt.Sprintf("rt_cell_set(%s, %s)", cVar(x.Var), g.expr(x.Value))
+		return fmt.Sprintf("rt_cell_assign(%s, %s)", cVar(x.Var), g.expr(x.Value))
 	case *ir.ArrayLit:
 		elems := make([]string, 0, len(x.Elems))
 		for _, el := range x.Elems {
@@ -890,7 +905,7 @@ func (g *cgen) expr(e ir.Expr) string {
 		old := g.newTmp("old")
 		nv := g.newTmp("new")
 		v := cVar(x.Var)
-		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = rt_cell_get(%s); RtValue %s = %s(%s, %s); rt_cell_set(%s, %s); })",
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = rt_cell_get(%s); RtValue %s = %s(%s, %s); rt_cell_assign(%s, %s); })",
 			rhs, g.expr(x.Value), old, v, nv, fn, old, rhs, v, nv)
 	case *ir.IndexCompoundAssign:
 		fn := arithFunc(x.Op)

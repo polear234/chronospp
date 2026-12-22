@@ -185,6 +185,10 @@ func TestCBackendMakeDeclExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "make_decl.chpp"))
 }
 
+func TestCBackendTypedAssignExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "typed_assign.chpp"))
+}
+
 func TestCBackendMakeDeclarationsInput(t *testing.T) {
 	src := `import "stream"
 make int i

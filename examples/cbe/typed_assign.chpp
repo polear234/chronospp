@@ -1,0 +1,86 @@
+// 类型化变量赋值演示：对齐解释器 evalAssignTarget 的 coerceToType + checkVarType。
+// 显式类型 let/make、标量初值推断出的类型、带类型标注的函数/闭包/方法参数，
+// 在后续 = / 复合赋值时都会做隐式转换与类型检查；错误可被 try/catch 捕获且不改变原值。
+// 数组/字典/nil 初值的无标注变量没有类型约束，保持动态；any 类型变量也不受限。
+
+let a = 1
+let b = 1.5
+let c = "hi"
+let d = true
+let arr = [1]
+let dict1 = {"k": 1}
+let any e = 1
+let int f = 1
+let array g = [1]
+make int h
+try { a = "x" } catch (e) { print("a err:", e, a) }
+a = "42"
+print("a conv:", a, type(a))
+b = 2
+print("b conv:", b, type(b))
+a = 3.9
+print("a trunc:", a, type(a))
+try { c = 5 } catch (e) { print("c err:", e, c) }
+try { d = 1 } catch (e) { print("d err:", e, d) }
+arr = 5
+print("arr dyn:", arr)
+dict1 = "ok"
+print("dict dyn:", dict1)
+e = "changed"
+print("any:", e)
+try { f = "bad" } catch (e) { print("f err:", e, f) }
+f = "7"
+print("f conv:", f, type(f))
+try { g = 5 } catch (e) { print("g err:", e, g) }
+try { h = "nope" } catch (e) { print("h err:", e, h) }
+
+let i = 1
+let fl = 1.5
+let s = "a"
+i += 0.9
+print("i", i, type(i))
+fl += 2
+print("fl", fl, type(fl))
+try { s += 1 } catch (e) { print("s err:", e, s) }
+let z = 1 + 2
+print("z", z, type(z))
+try { z = "bad" } catch (e) { print("z err:", e, z) }
+let q = nil
+q = 5
+print("q", q, type(q))
+
+fn typed(int p) {
+    try { p = "x" } catch (e) { print("p err:", e, p) }
+    p = "9"
+    return p
+}
+print("typed:", typed(3), type(typed(3)))
+fn untyped(p) {
+    p = "x"
+    return p
+}
+print("untyped:", untyped(3))
+let cl = fn(string s) {
+    try { s = 2 } catch (e) { print("s err:", e, s) }
+    return s
+}
+print("cl:", cl("ok"))
+class Box {
+    v = 1
+    fn m(int n) {
+        try { n = "q" } catch (e) { print("m err:", e, n) }
+        return n
+    }
+}
+print("box:", Box().m(5))
+
+let gl = 1
+fn setgl() {
+    try { gl = "no" } catch (e) { print("gl err:", e, gl) }
+    gl = "12"
+}
+setgl()
+print("gl:", gl, type(gl))
+let t = 1
+try { transaction { t = 2; throw "z" } } catch (e) { print("tx:", e, t) }
+print("done")

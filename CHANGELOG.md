@@ -1,5 +1,22 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 26 轮：类型化变量赋值检查
+
+- C 运行时：`RtCell` 增加 `vtype`（类型约束，`rt_cell_new` 初始化为 NULL）；新增
+  `rt_infer_var_type`、`rt_cell_declare`、`rt_cell_declare_infer`、`rt_cell_set_vtype`、`rt_cell_assign`：
+  赋值时按解释器 `evalAssignTarget` 先 `rt_coerce_type` 再 `rt_type_ok`，失败报
+  `type mismatch: declared T, got U`（可被 try/catch 捕获且不改变原值），返回转换后的值
+- C 后端：LetStmt 按变量元数据生成 `rt_cell_declare`（显式类型/静态标量初值）、`rt_cell_declare_infer`
+  （未标注表达式初值，运行时推断 int/float/string/bool）、const 保持 raw；`*ir.Assign` 与 `*ir.CompoundAssign`
+  改用 `rt_cell_assign`；顶层函数/闭包参数 cell 创建后按 `TypeHint` 设置 vtype（方法/匿名函数同样适用）；
+  循环变量、catch 变量、this/super、模块绑定、事务回滚、inputs >> 保持 raw 写入
+- 对齐解释器：显式类型 let/make、无标注标量初值推断类型（含 `1 + 2` 这类运行时推断）、带类型标注的函数/闭包/方法参数
+  在后续 `=`/复合赋值时都做转换/检查；未标注数组/字典/nil 初值与 `any` 变量不受约束；全局/闭包捕获变量共享 cell 约束
+- 示例/测试：新增 `examples/cbe/typed_assign.chpp`、`TestCBackendTypedAssignExample`；
+  探针覆盖全部类型转换/错误、复合赋值、表达式初值推断、全局/闭包/函数/方法/匿名函数参数、事务回滚，
+  解释器与 CBE 输出逐字节一致
+- 文档：`docs/BACKEND.md` 第 26 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 25 轮：make 无初始值声明
 
 - IR：`lowerLet` 在 `value == nil` 时按解释器 `zeroValueOfType` 生成零值表达式：
