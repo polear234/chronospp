@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-22（第七十轮）自研后端第 24 轮：transaction 事务块
+
+**做了什么**
+
+- `ir/`：新增 `TransactionStmt{Body, Snap, LineNo}`；`lowerTransaction` 在 body 之前按 ID 顺序收集当前运行时环境
+  （`EnvID == l.envID`）当前作用域链上可见的非 const 变量（含方法 `this`/`super`，不含外层函数/全局变量），
+  body 用 `lowerBlockSameScope` 在同一 scope/env lower（体内 `let` 之后仍可见、回滚后保留）；
+  `captures.go` 的 `walkStmtRefs` 遍历 transaction body；
+- `cbackend/cbackend.go`：`emitTransactionStmt` 在本地 `RtTryFrame` 下执行 body，入口保存每个快照变量的
+  `rt_cell_get` 旧值；setjmp 捕获运行时错误/throw 后恢复全部快照 cell 并调用
+  `rt_rethrow_value(rt_exc_string(), rt_exc_line)` 重抛（保留原错误与原行号）；return/break/continue 复用
+  try 的 flow 变量与 doneLabel，不触发回滚且先恢复 `rt_try_top`；无快照变量时直接执行 body；嵌套逐层回滚；
+- 语义对照解释器 `evalTransactionStatement` + `SnapshotMark`/`RestoreMark`：浅快照（数组 push/对象属性变更不撤销）、
+  const 不恢复、外层环境变量不回滚、体内新声明保留、成功/控制流不回滚；
+- 示例/测试：新增 `examples/cbe/transaction.chpp`、`TestCBackendTransactionExample`、`TestLowerTransactionStmt`；
+  验证 `examples/aot_typed_transaction_demo.chpp` 与边缘探针（throw/运行时错误/嵌套/return/break/continue/闭包捕获/
+  函数内外层/数组浅快照/空快照/方法 this 属性/未捕获错误行号与退出码）在解释器与 CBE 产物输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- C 后端静态 cell 模型：`if`/`while` 分支内声明但未执行的变量仍可见并会列入事务快照，解释器此时环境中尚无该变量
+  （分支执行过时一致；这是既有静态作用域差异在事务回滚上的表现）；
+- 快照是浅的：只恢复变量绑定，不撤销数组/字典/实例属性的内部变更；不恢复变量历史栈/类型约束；
+- traveller/time-travel（`mark`/`restore`/`diff`/`withSnapshot`）仍未实现。
+
+**下轮建议**
+
+- 实现 `requests` 或 `server` 的网络常用子集（先 HTTP 客户端），或 process/ffi/ui；
+- 或继续补齐语言语义（条件分支声明的存在性追踪、traveller API）。
+
+---
+
 ## 2026-12-22（第六十九轮）自研后端第 23 轮：test 模块与 assert 内置
 
 **做了什么**

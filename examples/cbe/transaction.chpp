@@ -1,0 +1,96 @@
+// transaction 事务块演示：出错回滚当前环境的非 const 变量（throw 与运行时错误都回滚），
+// 嵌套事务、return/break/continue 不回滚；快照是浅的（数组内容变更不撤销），
+// 外层环境（全局/外层函数）变量不在当前环境快照内，不会回滚。
+
+let tx = 1
+transaction {
+    tx = 2
+    let inner = 10
+    print("in tx", tx)
+}
+print("after tx", tx, inner)
+try {
+    transaction {
+        tx = 99
+        throw "oops"
+    }
+} catch (e) { print("tx caught:", e, tx) }
+let y = 1
+try {
+    transaction {
+        y = 5
+        let z = y + nil
+    }
+} catch (e) { print("tx runtime:", y) }
+let x = 1
+try {
+    transaction {
+        x = 2
+        transaction {
+            x = 3
+            throw "in"
+        }
+    }
+} catch (e) { print("nested:", e, x) }
+try { transaction { x = 4; transaction { x = 5 } } } catch (e) { print("nested2err") }
+print("x2", x)
+
+let g = 1
+fn f() {
+    let l = 1
+    try {
+        transaction {
+            l = 2
+            g = 2
+            throw "boom"
+        }
+    } catch (e) { print("fn caught:", e, l, g) }
+}
+f()
+print("after fn:", g)
+
+fn closureCase() {
+    let l = 1
+    let set = fn(v) { l = v }
+    try { transaction { set(9); throw "boom" } } catch (e) { print("closure:", l) }
+    try { transaction { l = 7; set(8) } } catch (e) { print("noerr") }
+    print("closure2:", l)
+}
+closureCase()
+fn outer() {
+    let z = 1
+    let c = fn() {
+        try { transaction { z = 2; throw "e" } } catch (e) { print("cap:", e, z) }
+    }
+    c()
+    print("outer z:", z)
+}
+outer()
+
+let a = [1]
+try { transaction { push(a, 2); throw "e" } } catch (e) { print("arr:", a) }
+fn emptyCase() {
+    try {
+        transaction {
+            let a = 10
+            a = 11
+            throw "ee"
+        }
+    } catch (e) { print("empty:", e, a) }
+}
+emptyCase()
+
+fn txreturn() {
+    transaction { tx = 55; return "returned" }
+}
+print("return:", txreturn(), tx)
+let total = 0
+for i in [1, 2, 3, 4] {
+    transaction {
+        if i == 2 { continue }
+        if i == 4 { break }
+        total = total + i
+    }
+}
+print("total:", total)
+print("done")

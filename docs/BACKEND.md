@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 23 轮）
+## 当前状态（第 24 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 23 轮）
+## 当前支持的子集（第 24 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -74,6 +74,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 接口 | `interface Name { fn method(params)... }` 声明（顶层或函数/闭包内局部）；`class C implements I, J` 在类声明时按名称校验：接口对象存在、类型为接口、类（含继承链）具备接口要求的全部方法名；接口对象 `type`/`str` 为 `INTERFACE`/`<interface Name>`；错误文案对齐解释器（接口不存在/不是接口/缺少方法，均可被 try/catch 捕获）；与解释器一致不校验方法参数签名 |
 | 泛型类 | `class Box<T, U>` 声明；`new Box<int, string>(...)` 特化（每次 new 创建特化类，名称如 `GB<int>`）；类型实参个数/非泛型带类型参数错误文案与解释器一致；`new GB(...)` 缺少类型参数报错；方法参数/返回类型中的类型参数替换为实参类型；按解释器规则从自身 `init` 参数名与类型替换推断字段类型约束，并在字段赋值时转换/检查；泛型类继承/`super`、实例 `str`/`type`；直接 `G(...)` 调用不特化（与解释器一致） |
 | 异常 | `throw`（字符串按原文、其它值按 Inspect 文本作为消息）；`try/catch/finally`；`catch (e)` 绑定错误消息字符串，catch 有独立环境（闭包可捕获 catch 变量/局部变量，每次 catch 执行独立 cell）；运行时错误（除零、下标、函数值调用错误等）可被捕获；`finally` 总是执行（含 `return`/`break`/`continue` 与异常路径），finally 自身的 `return`/`break`/`continue` 结果按解释器语义忽略；未捕获异常输出 `ERROR` 并以退出码 1 结束 |
+| 事务 | `transaction { ... }` 语句：入口快照当前运行时环境可见的非 const 变量值（浅快照：仅变量绑定，数组内容/实例属性等对象内部变更不撤销）；体内 `throw` 或运行时错误时恢复这些变量并把原错误（含原行号）重新抛出；成功不回滚；`return`/`break`/`continue` 不回滚，并按外层 try/循环语义传播；嵌套 transaction 逐层回滚（内层回滚后重新抛给外层，外层再回滚并继续抛）；体内新声明的变量不在入口快照内，回滚后仍保留；外层环境（全局/外层函数/闭包捕获的变量）不属于当前环境快照，不回滚；const 变量不恢复（对齐 `SnapshotMark`/`RestoreMark`） |
 | 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop`/`assert`/`assertEq`/`assertThrows` |
 | 运行时 | 动态类型、字符串 UTF-8 `len`/索引、数组 Inspect/值语义、除零等运行时错误（`ERROR: msg (line N)` + exit 1） |
 
@@ -84,7 +85,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 全局形式 `map(arr, fn)`、函数 `else` 分支、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
-当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、`transaction`、traveller/时间旅行、
+当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、traveller/时间旅行、
 `start()`/`close()` 并发、无初始值的类型化声明（`make int x`）、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
@@ -108,6 +109,9 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   `newError` 语义不带行号（函数调用栈 `at f() line N` 尚未实现）
 - test 模块仅对齐独立运行语义：`chpp cbe` 产物不接入 `chpp test` 的用例收集/报告；`test.run` 只校验参数并跳过，
   `assert` 失败直接抛运行时错误（不会记录失败用例后继续）
+- transaction 快照按静态可见的当前环境变量生成：C 后端把 `if`/`while` 分支内声明的变量也视为函数/主环境的 cell，
+  因此若变量只在未执行的分支中声明、随后在 transaction 内被赋值并出错，C 后端会把它恢复为 nil，
+  而解释器此时环境里尚无该变量、回滚不会移除它（该分支执行过时两者一致）；未执行分支中的声明本身也是 C 后端静态作用域的既有差异
 - match 分支使用外层环境（与解释器一致不新建 env）：分支内声明的变量会被后续分支/匹配之后的静态解析看到，
   同一作用域重复声明仍按 C 后端现有规则编译期拒绝（解释器会在运行期覆盖）；分支内直接 `return`/`break`/`continue`
   会编译期拒绝（解释器语义是返回对应值对象），分支内部循环自己的 `break`/`continue` 正常支持；

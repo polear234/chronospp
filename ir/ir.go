@@ -129,6 +129,19 @@ type TryStmt struct {
 func (*TryStmt) stmtNode()   {}
 func (s *TryStmt) Line() int { return s.LineNo }
 
+// TransactionStmt is a transaction block: snapshot the current environment's
+// variable values before running the body; if the body raises an error, restore
+// those values and rethrow. Snap lists the visible non-const variables of the
+// current runtime environment at the transaction entry.
+type TransactionStmt struct {
+	Body   []Stmt
+	Snap   []*Var
+	LineNo int
+}
+
+func (*TransactionStmt) stmtNode()   {}
+func (s *TransactionStmt) Line() int { return s.LineNo }
+
 type IfStmt struct {
 	Cond   Expr
 	Then   []Stmt

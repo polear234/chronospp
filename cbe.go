@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 23 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 24 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -50,6 +50,8 @@ assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格
 字典 keys/values/has/remove/get/length 方法、
 顶层函数引用、匿名函数 fn(...) {...}、闭包捕获（按引用捕获外层局部变量）、函数作为参数/返回值/数组或字典元素、
 try/catch/finally/throw（catch 绑定错误消息字符串，运行时错误可捕获；catch 环境独立、finally 总是执行）、
+transaction { ... } 事务块（入口快照当前环境非 const 变量，throw/运行时错误时回滚并原样重抛；成功/return/
+break/continue 不回滚；浅快照；嵌套逐层回滚；外层环境变量不回滚）、
 class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成员访问、局部类及闭包捕获 this）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
 interface 声明与 implements 校验（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
@@ -68,6 +70,8 @@ print/println/str/string/int/float/bool/type/len/abs/min/max/assert/assertEq/ass
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；
 命名函数只能出现在语句位置（不能作为表达式值），同一作用域重复声明局部命名函数会编译期拒绝；
 异常输出无调用栈帧（运行时错误带行号，显式 throw 不带行号，未捕获退出码 1）；
+transaction 回滚只恢复当前环境可见变量的绑定（浅快照，不撤销数组/对象内容变更），外层环境不回滚；
+变量声明在未执行 if/while 分支中时，C 后端静态 cell 仍会把该变量列入快照（解释器此时环境中没有该变量）；
 match 分支使用外层环境：分支声明的变量对后续分支/匹配之后可见（同 if 的静态解析限制），重复声明编译期拒绝；
 break/continue 只能作用于 match 分支内部的循环，直接跳出/继续外层循环会编译期拒绝；
 本地模块优先于内置模块（相对路径基于导入文件目录；绝对路径、省略扩展名、index 文件按解释器规则解析）；

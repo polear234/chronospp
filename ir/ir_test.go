@@ -399,6 +399,53 @@ print(t, type(t.run))
 	}
 }
 
+func TestLowerTransactionStmt(t *testing.T) {
+	src := `let g = 1
+const c = 2
+fn f(a) {
+    let l = 1
+    transaction {
+        a = 2
+        l = 3
+        g = 4
+        let m = c
+        let n = 6
+    }
+}
+transaction { g = 7 }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	// Top-level transaction snapshots g only (not const c).
+	top, ok := prog.Stmts[2].(*TransactionStmt)
+	if !ok {
+		t.Fatalf("top stmt = %T, want *TransactionStmt", prog.Stmts[2])
+	}
+	if len(top.Snap) != 1 || top.Snap[0].Name != "g" {
+		t.Fatalf("top snap = %v, want [g]", top.Snap)
+	}
+	// Function transaction snapshots parameter a and local l, excluding global g,
+	// const c, and the variable n declared inside the transaction body.
+	var bodyTx *TransactionStmt
+	for _, st := range prog.Funcs[0].Body {
+		if tx, ok := st.(*TransactionStmt); ok {
+			bodyTx = tx
+		}
+	}
+	if bodyTx == nil {
+		t.Fatalf("function body has no TransactionStmt")
+	}
+	names := make([]string, 0, len(bodyTx.Snap))
+	for _, v := range bodyTx.Snap {
+		names = append(names, v.Name)
+	}
+	if len(names) != 2 || names[0] != "a" || names[1] != "l" {
+		t.Fatalf("function snap = %v, want [a l]", names)
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0

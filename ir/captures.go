@@ -40,6 +40,10 @@ func walkStmtRefs(st Stmt, refs map[*Var]bool) {
 		for _, c := range s.Finally {
 			walkStmtRefs(c, refs)
 		}
+	case *TransactionStmt:
+		for _, c := range s.Body {
+			walkStmtRefs(c, refs)
+		}
 	case *IfStmt:
 		walkExprRefs(s.Cond, refs)
 		for _, c := range s.Then {

@@ -313,6 +313,8 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		return nil, lowerErr(line, "C 后端首版暂不支持独立块语句")
 	case *ast.TryStatement:
 		return l.lowerTry(s)
+	case *ast.TransactionStatement:
+		return l.lowerTransaction(s)
 	case *ast.ThrowStatement:
 		val, err := l.lowerExpr(s.Value)
 		if err != nil {
@@ -639,6 +641,44 @@ func (l *lowerer) lowerBlockSameScope(block *ast.BlockStatement) ([]Stmt, error)
 		}
 	}
 	return out, nil
+}
+
+// currentEnvVars returns the visible non-const variables of the current runtime
+// environment, in declaration order. Variables in enclosing runtime environments
+// (outer functions/globals) are deliberately excluded: the interpreter's
+// transaction snapshot only covers the current environment.
+func (l *lowerer) currentEnvVars() []*Var {
+	seen := map[int]bool{}
+	var out []*Var
+	add := func(v *Var) {
+		if v == nil || v.EnvID != l.envID || v.Const || seen[v.ID] {
+			return
+		}
+		seen[v.ID] = true
+		out = append(out, v)
+	}
+	for sc := l.scope; sc != nil; sc = sc.parent {
+		for _, v := range sc.vars {
+			add(v)
+		}
+	}
+	add(l.thisVar)
+	add(l.superVar)
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (l *lowerer) lowerTransaction(ts *ast.TransactionStatement) (Stmt, error) {
+	line := lineOfStmt(ts)
+	if ts.Body == nil {
+		return nil, lowerErr(line, "transaction 需要代码块")
+	}
+	snap := l.currentEnvVars()
+	body, err := l.lowerBlockSameScope(ts.Body)
+	if err != nil {
+		return nil, err
+	}
+	return &TransactionStmt{Body: body, Snap: snap, LineNo: line}, nil
 }
 
 func (l *lowerer) lowerStreamExpr(x *ast.InfixExpression, line int) (Expr, error) {

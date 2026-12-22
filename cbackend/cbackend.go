@@ -405,6 +405,8 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 		g.w("rt_throw_value(%s);", g.expr(s.Value))
 	case *ir.TryStmt:
 		g.emitTryStmt(s)
+	case *ir.TransactionStmt:
+		g.emitTransactionStmt(s)
 	}
 }
 
@@ -553,6 +555,55 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 	g.w("rt_rethrow_value(%s, %s);", exc, excLine)
 	g.indent--
 	g.w("}")
+	g.w("if (%s != 0) {", flow)
+	g.indent++
+	g.emitFlowDisposition(flow, ret)
+	g.indent--
+	g.w("}")
+}
+
+// emitTransactionStmt snapshots the current environment's visible variables
+// before running the body. On a thrown error/runtime error it restores those
+// values and rethrows to the outer handler; return/break/continue do not roll
+// back and are propagated through the same flow mechanism as try/finally.
+func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
+	if len(s.Snap) == 0 {
+		g.emitStmts(s.Body)
+		return
+	}
+	frame := g.newTmp("txf")
+	flow := g.newTmp("txflow")
+	ret := g.newTmp("txret")
+	done := g.newTmp("txdone")
+	snaps := make([]string, len(s.Snap))
+	g.w("RtTryFrame %s;", frame)
+	g.w("%s.prev = rt_try_top;", frame)
+	g.w("int %s = 0;", flow)
+	g.w("RtValue %s = rt_nil();", ret)
+	for i, v := range s.Snap {
+		snaps[i] = g.newTmp("txsnap")
+		g.w("RtValue %s = rt_cell_get(%s);", snaps[i], cVar(v))
+	}
+	g.w("rt_try_top = &%s;", frame)
+	g.w("if (setjmp(%s.jb) == 0) {", frame)
+	g.indent++
+	g.w("_res = rt_nil();")
+	g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: done, frameVar: frame})
+	g.emitStmts(s.Body)
+	g.tryStack = g.tryStack[:len(g.tryStack)-1]
+	g.w("rt_try_top = %s.prev;", frame)
+	g.indent--
+	g.w("} else {")
+	g.indent++
+	for i, v := range s.Snap {
+		g.w("rt_cell_set(%s, %s);", cVar(v), snaps[i])
+	}
+	g.w("rt_try_top = %s.prev;", frame)
+	g.w("rt_rethrow_value(rt_exc_string(), rt_exc_line);")
+	g.indent--
+	g.w("}")
+	g.w("%s: ;", done)
+	g.w("rt_try_top = %s.prev;", frame)
 	g.w("if (%s != 0) {", flow)
 	g.indent++
 	g.emitFlowDisposition(flow, ret)
