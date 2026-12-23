@@ -1164,6 +1164,33 @@ func aotIndexGet(obj any, idx any) any {
 	return nil
 }
 
+// aotIndexGetAssign 对齐解释器 evalAssignTarget 的旧值读取（复合赋值的下标目标）：
+// 数组负下标/越界直接报错、要求整数；哈希键错误不带类型后缀；非数组/哈希报 index assignment not supported。
+func aotIndexGetAssign(obj any, idx any) any {
+	switch o := obj.(type) {
+	case *aotArray:
+		i, ok := idx.(int64)
+		if !ok {
+			aotFail("array index must be integer")
+		}
+		if i < 0 || i >= int64(len(o.elems)) {
+			aotFail("index out of bounds")
+		}
+		return o.elems[i]
+	case *aotHash:
+		k, ok := aotHashKeyOf(idx)
+		if !ok {
+			aotFail("unusable as hash key")
+		}
+		if p, ok := o.m[k]; ok {
+			return p.Value
+		}
+		return nil
+	}
+	aotFail("index assignment not supported on " + aotTypeName(obj))
+	return nil
+}
+
 func aotIndexSet(obj any, idx any, val any) {
 	switch o := obj.(type) {
 	case *aotArray:
@@ -1179,7 +1206,7 @@ func aotIndexSet(obj any, idx any, val any) {
 	case *aotHash:
 		k, ok := aotHashKeyOf(idx)
 		if !ok {
-			aotFail("unusable as hash key: " + aotTypeName(idx))
+			aotFail("unusable as hash key")
 		}
 		o.m[k] = aotHashPair{Key: idx, Value: val}
 		return

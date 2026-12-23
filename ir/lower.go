@@ -1190,19 +1190,20 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			return &Assign{Var: v, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.IndexExpression:
-			if target.IsSlice {
-				return nil, lowerErr(line, "chpp cbe does not support slice assignment")
-			}
-			if target.Index == nil {
-				return nil, lowerErr(line, "chpp cbe does not support index assignment without an index")
-			}
+			// 对齐解释器 evalAssignTarget：切片赋值按 Index（下界）当普通下标赋值，
+			// Upper 不求值也不使用（a[:] = x 的下标为 nil，运行时按下标类型报错）。
 			base, err := l.lowerExpr(target.Left)
 			if err != nil {
 				return nil, err
 			}
-			idx, err := l.lowerExpr(target.Index)
-			if err != nil {
-				return nil, err
+			var idx Expr
+			if target.Index != nil {
+				idx, err = l.lowerExpr(target.Index)
+				if err != nil {
+					return nil, err
+				}
+			} else {
+				idx = &NilLit{LineNo: line}
 			}
 			val, err := l.lowerExpr(x.Value)
 			if err != nil {

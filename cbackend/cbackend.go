@@ -1015,7 +1015,7 @@ func (g *cgen) expr(e ir.Expr) string {
 		tIdx := g.newTmp("idx")
 		tOld := g.newTmp("old")
 		tNew := g.newTmp("new")
-		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_index_get(%s, %s); RtValue %s = %s(%s, %s); rt_index_set(%s, %s, %s); })",
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_index_get_assign(%s, %s); RtValue %s = %s(%s, %s); rt_index_set(%s, %s, %s); })",
 			tRhs, g.expr(x.Value), tObj, g.expr(x.Left), tIdx, g.expr(x.Index),
 			tOld, tObj, tIdx, tNew, fn, tOld, tRhs, tObj, tIdx, tNew)
 	case *ir.MethodCall:

@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-12-24（第八十一轮 / 自研后端第 34 轮）切片赋值与赋值目标下标语义（CBE + AOT）
+
+**做了什么**
+
+- **先检查未竟项**：本轮开始时工作区干净，HEAD `c09bed3`（远程 `2e90ca5`，tag `v2.5.1-preview83`）；
+  按规则先跑基线 `go build` / `go vet` / wasm / 全量测试（均绿），无半成品。
+- `ir/lower.go`：赋值目标为下标表达式时取消切片/无索引的编译期拒绝；`a[low:upper] = v` 按解释器语义只 lower
+  `low` 作普通下标、`upper` 不求值；`a[:]` 生成 `NilLit` 下标；普通/切片共用 `IndexAssign` / `IndexCompoundAssign`。
+- `cbackend/runtime_c.txt` + `cbackend/cbackend.go`：新增 `rt_index_get_assign`（对齐解释器 `evalAssignTarget`
+  读旧值：数组非整数无 got 后缀、负下标/越界 `index out of bounds`、哈希键错误无类型后缀、字符串/非数组
+  `index assignment not supported on T`）；`IndexCompoundAssign` 改用该 helper；`rt_index_set` 的哈希键错误同步。
+- `aot_runtime.txt` + `aot.go`：新增 `aotIndexGetAssign` 并让下标复合赋值旧值读取使用它；`aotIndexSet` 哈希键错误去后缀；
+  修正探针发现的 AOT 现有差异（`a[:] += 5` 原报 `array index must be integer, got NIL`，解释器为 `array index must be integer`）。
+- 测试/示例：新增 `examples/cbe/slice_assign.chpp`（下界赋值、上界不调用、哈希切片、`a[:]`、复合赋值、负数/越界、
+  非整数键、字符串、非数组、哈希坏键/缺键）、`TestCBackendSliceAssignExample`、`TestAOTParitySliceAssignSemantics`、
+  `TestLowerSliceAssignment`；`TestCBackendRejectsUnsupported` 改用命名函数表达式拒绝样例。
+- 文档：`docs/BACKEND.md` 第 34 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 切片/下标复合赋值行及
+  完成记录、本日志与 `CHANGELOG.md` 同步。
+
+**验证**
+
+- 基线：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`go test ./...` 全绿。
+- 本轮：`go build -o chpp.exe .`；`go test ./ir -run TestLowerSlice -v`；
+  `go test -run 'TestCBackendSliceAssignExample|TestAOTParitySliceAssignSemantics|TestCBackendRejectsUnsupported' -v .`
+  全部 PASS；最终全量测试与 wasm 构建在提交前复跑（结果见下）。
+
+**下轮建议**
+
+- 继续自研后端小缺口：命名函数表达式、运算符重载、`super` 属性赋值、traveller/时间旅行、start/close 并发、
+  其余内置模块（requests/server/process/ffi/ui）等；新增特性继续三端（解释器/AOT/CBE）同步测试与文档。
+- 本轮记录的既有差异：赋值操作数求值顺序未改（仅对齐值与错误）；CBE 字段/下标赋值中带副作用的表达式顺序后续可审计。
+
+---
+
 ## 2026-12-23（第八十轮）chmm 包管理器、chm.json、--target、默认英文与在线文档
 
 **做了什么**

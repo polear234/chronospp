@@ -1,0 +1,37 @@
+// 切片赋值：对齐解释器 evalAssignTarget 语义——按“下界”当普通下标赋值，上界忽略且不求值；
+// 无下界（a[:]）等价 nil 下标。复合赋值（+= 等）的旧值读取也按赋值目标语义检查。
+let a = [1, 2, 3, 4]
+a[0:2] = [9]
+print("a:", a)
+let b = [1, 2, 3, 4]
+b[1:3] = 99
+print("b:", b)
+let d = [1, 2, 3]
+d[0:2] += 5
+print("d:", d)
+
+let calls = 0
+fn bump() { calls = calls + 1; return 2 }
+let u = [10, 20, 30]
+u[1:bump()] = 7
+print("u:", u, "calls:", calls)
+
+let h = {"a": 1, "b": 2}
+h["a":2] = 9
+h["k"] = 1
+h["k":5] += 3
+print("h:", h["a"], h["b"], h["k"])
+
+try { let c1 = [1, 2]; c1[:] = [7, 8]; print(c1) } catch (e) { print("c err:", e) }
+try { let c2 = [1, 2]; c2[:] += 5; print(c2) } catch (e) { print("c2 err:", e) }
+try { let s1 = "abc"; s1[0:1] = "Z"; print(s1) } catch (e) { print("s err:", e) }
+try { let s2 = "abc"; s2[0] += "Z"; print(s2) } catch (e) { print("s2 err:", e) }
+try { let x1 = [1]; x1[5:2] = 3; print(x1) } catch (e) { print("oob err:", e) }
+try { let x2 = [1, 2]; x2[-1:0] += 5; print(x2) } catch (e) { print("neg err:", e) }
+try { let x3 = 5; x3[0:1] = 1 } catch (e) { print("nonarr err:", e) }
+try { let hh1 = {"x": 1}; hh1[[1]] = 2 } catch (e) { print("hkey err:", e) }
+try { let hh2 = {"x": 1}; hh2[[1]] += 2 } catch (e) { print("hkey2 err:", e) }
+try { let hh3 = {"x": 1}; hh3["y"] += 2 } catch (e) { print("hmiss err:", e) }
+try { let arr1 = [1]; arr1["x":2] = 3 } catch (e) { print("akey err:", e) }
+try { let arr2 = [1]; arr2["x":2] += 3 } catch (e) { print("akey2 err:", e) }
+print("done")

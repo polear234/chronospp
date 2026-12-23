@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 33 轮）
+## 当前状态（第 34 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 33 轮）
+## 当前支持的子集（第 34 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -67,7 +67,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 模块（stream） | 内置 `import "stream"`；模块 type/str、导出 `__stream_loaded__ = true`；`prints <<` / `cout <<` 链式输出（左结合，逐值 `Inspect()` 不换行不加分隔）、右侧 `endl` 输出换行、`flush` 刷新 stdout（不把它们当变量求值）；`inputs >> 变量` 按行从 stdin 读取（ReadInput 语义：去掉行尾 `\r\n`，字符串保留其它空白/空格）：显式 `int/float/bool/string/any/array/dict` 或未标注 let 按初值推断 int/float/string/bool；int/float 按 TrimSpace 后解析，失败报 `inputs >> NAME：期望整数，收到 "原始行"` / `期望小数，收到 "原始行"`（先消费该行）；bool 仅 `true/1/yes` 为真，其它为假；default/any 直接按原行字符串存入；未导入（错误提示先给出 import 写法）、右侧非变量、未声明变量、无类型变量（数组/哈希/函数/参数或无类型元数据）分别对齐解释器错误文案；运行时仅把名为 `stream` 的 MODULE 视为已导入（别名不算） |
 | 模块（test） | 内置 `import "test"` / `as 别名`；导出 `run`/`skip`（`type` 为 BUILTIN、`str` 为 `builtin function`，模块 type/str 与 `math` 等一致）；独立运行（`chpp cbe` 产物）不在 `chpp test` 运行器上下文里：`test.run(name, fn)` 校验 2 个参数、名称必须是字符串、第二参数必须是普通函数（非绑定方法/内置函数）后直接返回 nil，不执行测试函数；`test.skip(...)` 任意参数返回 nil；参数错误文案对齐解释器（`test.run 需要 2 个参数（名称, 测试函数）` / `第一个参数必须是测试名称（字符串）` / `第二个参数必须是函数`）。另提供内置 `assert(cond[, msg])`、`assertEq(actual, expected[, msg])`、`assertThrows(fn)`：失败时以运行时错误抛出，可被 `try/catch` 捕获；`assert` 用逻辑真值（0/0.0 为假）、自定义提示仅接受字符串、默认提示 `期望为真，实际 <Inspect>`；`assertEq` 用严格类型比较（与解释器 `objectsEqual` 一致，int 1 与 float 1.0 不相等）、提示格式 `期望 <期望>，实际 <实际>`、第三参数字符串时加 `提示：` 前缀；`assertThrows` 捕获函数内任何 throw/运行时错误，要求参数为普通函数，未抛错报 `期望抛出错误，但没有`；三者参数个数错误为运行时可捕获错误（对齐解释器，不做编译期 arity 拒绝） |
 | 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获） |
-| 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查；**类型化变量赋值**（显式 `let int/float/bool/string/array/dict/any`、`make`、标量初值推断类型的无标注 let、带类型标注的函数/闭包/方法参数）先按解释器 `coerceToType` 隐式转换再做 `checkVarType`，失败报 `type mismatch: declared T, got U`（可被 `try/catch` 捕获，失败时不改原值；数值字符串→int/float、float→int、int→float 等转换一致）；数组/字典/nil 初值的无标注变量与 `any` 变量不受约束；全局变量、闭包捕获变量按 cell 共享同一类型约束；`inputs >>` 按已声明类型解析后直接写入；事务回滚恢复旧值不重新检查 |
+| 赋值 | `=`、复合赋值 `+= -= *= /=`（变量、数组/哈希下标、切片赋值）、`const` 只读检查；**类型化变量赋值**（显式 `let int/float/bool/string/array/dict/any`、`make`、标量初值推断类型的无标注 let、带类型标注的函数/闭包/方法参数）先按解释器 `coerceToType` 隐式转换再做 `checkVarType`，失败报 `type mismatch: declared T, got U`（可被 `try/catch` 捕获，失败时不改原值；数值字符串→int/float、float→int、int→float 等转换一致）；数组/字典/nil 初值的无标注变量与 `any` 变量不受约束；全局变量、闭包捕获变量按 cell 共享同一类型约束；`inputs >>` 按已声明类型解析后直接写入；事务回滚恢复旧值不重新检查；**切片赋值** `a[low:upper] = v` / `a[low:upper] += v` 按解释器 `evalAssignTarget` 语义取 `low` 作普通下标，`upper` 忽略且不求值，无下界为 nil 下标并报 `array index must be integer`；赋值目标下标要求数组整数、负下标/越界 `index out of bounds`，哈希键错误 `unusable as hash key`，字符串/非数组 `index assignment not supported on T`；复合赋值旧值读取走 `rt_index_get_assign` 对齐这些错误 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析；**函数 `else` 分支**（`fn f(...) { ... } else { ... }`：函数体执行完后运行——正常结束、提前 `return`、函数体抛错都会运行；与函数共享环境，可读参数/体内局部变量/`this`；else 的返回值、`return`/`break`/`continue` 与错误均被忽略；函数返回值仍是函数体结果或提前 `return` 值；顶层函数、闭包、局部命名函数、方法、`init` 均支持） |
 | 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致）；**带初始值的 `let int/float/bool/string/any/array/dict` 变量类型标注**：初值按 Go 规则转换（字符串数字→int/float、float→int、int→float），不匹配报 `type mismatch: declared T, got U`；无标注 let 的字面量初值推断类型元数据（供 `inputs >>`），其他初值运行时按值推断；未标注变量其余行为仍动态 |
 | 类 | `class Name { field = expr; fn method(...) {...} }` 声明（顶层或函数/闭包内局部类）；属性默认值在类声明时求值、实例构造时浅拷贝（与解释器一致，数组/字典默认值跨实例共享）；`new C(args)` 与 `C(args)` 构造（调用/继承 `init`，参数按解释器语义缺省 nil/多余忽略）；`this` 字段读写、属性访问/动态新增字段、属性复合赋值；实例方法与字段函数调用；方法绑定 `let f = obj.method`（`type` 为 `METHOD`、打印 `<method name>`、调用允许缺省/多余参数）；类成员访问 `C.method`（未绑定 `FUNCTION`）；`type`/`str` 输出 `CLASS`/`INSTANCE` 与 `<class Name>`/`<instance of Name>`；方法体内闭包按引用捕获 `this` |
@@ -81,7 +81,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 
 ### 首版暂不支持（编译期报错并带行号）
 
-切片赋值、struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
+struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
 命名函数作为表达式值（如 `let f = fn named() {...}`）、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
@@ -173,6 +173,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
 - 字典遍历顺序：解释器的 Go map 顺序本身不确定；C 后端按插入顺序遍历/打印。依赖顺序的脚本两边都不可移植
   （`==` 对字典/数组按对象身份比较，与解释器 objectsEqual 一致）
 - 顶层 `const` 重赋值在编译期拒绝（不是运行时错误）
+- 下标/字段赋值与复合赋值的操作数求值顺序维持既有实现（本轮未改）；本轮只对齐切片赋值语义与赋值目标错误文案
 - 自增/自减、带类型注解的变量/函数、隐式返回值在循环/复杂分支末尾的精确语义后续补齐
 - Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
   Linux/macOS 使用系统 gcc/clang/tcc；MSVC 直接编译暂不支持。已知：内置 TinyCC 回退路径在
@@ -191,7 +192,7 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module 解释器 vs C 后端输出对比；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign 解释器 vs C 后端输出对比（`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案）；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
   未捕获 throw（finally 后终止、退出码非零）；match 表达式（惰性条件、严格类型比较、嵌套、捕获、分支内循环/异常、

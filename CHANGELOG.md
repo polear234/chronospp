@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 34 轮：切片赋值与赋值目标下标语义
+
+- **切片赋值**：CBE 允许 `a[low:upper] = v` 与 `a[low:upper] += v` 等；按解释器 `evalAssignTarget` 语义取 `low`
+  作普通下标，`upper` 忽略且不求值；`a[:]` 等价 nil 下标并报 `array index must be integer`；哈希/数组下标与复合赋值对齐
+  `TestCBackend*`（新增 `examples/cbe/slice_assign.chpp`、`TestCBackendSliceAssignExample`）；
+  IR 新增 `TestLowerSliceAssignment`；`TestCBackendRejectsUnsupported` 改用命名函数表达式作为拒绝样例
+- **赋值目标错误文案对齐（CBE + AOT）**：新增 `rt_index_get_assign` / `aotIndexGetAssign` 供下标复合赋值读取旧值：
+  数组非整数 `array index must be integer`（无 got 后缀）、负下标/越界 `index out of bounds`、哈希键错误
+  `unusable as hash key`（无类型后缀）、字符串/非数组 `index assignment not supported on T`；`rt_index_set` /
+  `aotIndexSet` 的哈希键错误同步对齐；CBE 普通下标赋值读取 `rt_index_get_assign`，AOT 用 `aotIndexGetAssign`
+- **测试/文档**：新增 `examples/cbe/slice_assign.chpp`、`TestAOTParitySliceAssignSemantics`、`TestCBackendSliceAssignExample`、
+  `TestLowerSliceAssignment`；更新 `docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AUTONOMOUS_LOG.md`
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（含 `ir`、AOT 与 CBE 端到端对比）、
+`GOOS=js GOARCH=wasm go build` 全绿；修正前 AOT 切片复合赋值 `a[:] +=` 的 `got NIL` 文案差异。
+
 ## 未发布 —— chmm 包管理器、--target、chm.json 包格式、默认英文与在线文档
 
 - **chmm 包管理器**（`cmd/chmm`）：pip 风格的 `--install/--remove/--update/--list/--search/--info/--version/--help`；

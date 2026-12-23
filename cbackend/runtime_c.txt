@@ -1110,8 +1110,27 @@ static RtValue rt_index_get(RtValue obj, RtValue idx) {
     return rt_nil();
 }
 
+// rt_index_get_assign 对齐解释器 evalAssignTarget 的旧值读取（复合赋值左目标）：
+// 数组要求整数且负下标/越界都直接报错，哈希键错误不带类型后缀，非数组/哈希报 index assignment not supported。
+static RtValue rt_index_get_assign(RtValue obj, RtValue idx) {
+    if (obj.tag == RT_HASH) {
+        uint64_t dummy = 0;
+        if (!rt_hash_key_of(idx, &dummy)) rt_errorf("unusable as hash key");
+        return rt_hash_get(obj, idx);
+    }
+    if (obj.tag == RT_ARRAY) {
+        if (idx.tag != RT_INT) rt_errorf("array index must be integer");
+        if (idx.i < 0 || idx.i >= obj.arr->len) rt_errorf("index out of bounds");
+        return obj.arr->items[idx.i];
+    }
+    rt_errorf("index assignment not supported on %s", rt_typename(obj));
+    return rt_nil();
+}
+
 static RtValue rt_index_set(RtValue obj, RtValue idx, RtValue val) {
     if (obj.tag == RT_HASH) {
+        uint64_t dummy = 0;
+        if (!rt_hash_key_of(idx, &dummy)) rt_errorf("unusable as hash key");
         return rt_hash_set(obj, idx, val);
     }
     if (obj.tag != RT_ARRAY) rt_errorf("index assignment not supported on %s", rt_typename(obj));

@@ -3811,7 +3811,7 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
 		}
 		valVar := g.newName("__nv")
-		g.line("%s := %s(aotIndexGet(%s, %s), %s)", valVar, op, objVar, idxVar, tmp)
+		g.line("%s := %s(aotIndexGetAssign(%s, %s), %s)", valVar, op, objVar, idxVar, tmp)
 		g.line("aotIndexSet(%s, %s, %s)", objVar, idxVar, valVar)
 		g.line("_res = %s", valVar)
 		return nil

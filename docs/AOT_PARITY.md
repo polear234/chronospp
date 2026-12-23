@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-21（AOT 第 42 轮：局部声明运行时绑定时机 + 给顶层函数名直接赋值）
+最后更新：2026-12-24（自研后端第 34 轮：切片赋值与赋值目标下标语义，同步对齐 AOT 辅助函数）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -71,8 +71,8 @@
 | 本地模块文件（`import` 相对/绝对 `.chpp`/`.px`、省略扩展名、目录 `index.chpp`、`as` 别名、嵌套 import 按模块目录解析；模块独立 env 与 init 工厂：每次 import 调用工厂创建独立 env、顶层绑定与函数闭包，二次/函数内重复 import 状态独立；成员读取/调用走 env 活绑定；`Module.Name = filepath.Base(import 字符串)`、type MODULE、Inspect `<module 名>`；缺失成员 `module NAME has no member: X`；函数值导出、模块顶层代码每次 import 执行；本地文件优先于内置模块；编译期循环 import 报 circular import detected） | ✅ | `TestAOTParityLocalModules`（examples/aot_local_modules/main.chpp）、`TestAOTParityLocalModuleReimport`（examples/aot_module_reimport/main.chpp，顶层重复/函数内重复/嵌套模块 import 状态独立 + 模块递归函数） |
 | 第三方包 import（`~/.chronos/packages`：`<modPath>` 原路径、目录 `index.chpp`/`index.px`、`manifest.json` 的 `main`、子路径 `mypkg/sub`（`+.chpp`）；导入优先级 本地文件 → 内置模块 → 第三方包；`as` 别名；包模块对象语义同本地模块） | ✅ | `TestAOTParityPackageModules`（示例 `examples/aot_package_cases/`，测试把 `packages/` 复制到临时 HOME 下） |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
-| 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛）。切片赋值按解释器语义：`a[low:upper] = v` 按低界当普通下标赋值（上界忽略）、`a[:] = v` 报 `array index must be integer` |
-| 下标复合赋值（`a[0] += 5` / `-=` / `*=` / `/=`、`h["k"] += 4`；对象与下标各求值一次，读取旧值→运算→写回；字符串/越界/缺失键错误文案对齐） | ✅ | `TestAOTParityLooseTypesAndIndexAssign` |
+| 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛）。切片赋值按解释器语义：`a[low:upper] = v` 按低界当普通下标赋值（上界忽略且不求值）、`a[:] = v` / `a[:] += v` 报 `array index must be integer`；`TestAOTParitySliceAssignSemantics` |
+| 下标复合赋值（`a[0] += 5` / `-=` / `*=` / `/=`、`h["k"] += 4`、切片下界复合赋值；对象与下标各求值一次，读取旧值→运算→写回；旧值读取改用 `aotIndexGetAssign` 对齐 `evalAssignTarget`：数组要求整数、负下标/越界 `index out of bounds`、哈希键错误 `unusable as hash key`（无类型后缀）、字符串/非数组 `index assignment not supported on T`；`aotIndexSet` 哈希键错误同步去掉类型后缀） | ✅ | `TestAOTParityLooseTypesAndIndexAssign`、`TestAOTParitySliceAssignSemantics` |
 | 局部变量/参数/循环变量/catch 变量/嵌套函数声明与用户顶层函数同名（遮蔽函数名；标识符解析优先当前作用域变量，调用走 `aotCall`；函数内 let 局部、参数、for 变量、catch 变量、嵌套函数同名、闭包内局部均对齐） | ✅ | `TestAOTParityFuncNameShadow` |
 | 顶层 `let`/`const` 变量与用户顶层函数同名（含带类型标注的重载）：普通绑定与重载表分离，共用全局变量槽与顶层 env 活绑定；带类型标注的顶层函数语句注册进 `env.overloads` 且仅在无普通绑定时绑定函数值（`aotEnvDefOverload`），无类型定义无条件覆盖普通绑定为该次定义的闭包；顶层重载调用走运行时 `env.overloads` 分派（精确 > 可隐式转换 > any > 普通绑定，`aotEnvOverCall`），值读取/未命中调用走当前普通绑定（`aotEnvReadDual`/`aotEnvCallDual`）；函数/闭包/循环内部环境只看普通绑定；声明顺序任意（let 先/后、多类型重载 + 变量、let + 重载 + 无类型定义、const 同名均对齐） | ✅ | `TestAOTParityTopLetFnShadow`、`TestAOTParityTopFunctionBindings`（examples/aot_top_binding_demo.chpp） |
 | 顶层函数普通绑定按执行顺序生效 / 重复定义中间调用 / 值读取当前定义（无类型定义覆盖普通绑定；类型重载表保留并优先；`fn f(int x)` 后 `fn f(z)` 混合顺序下值与调用均对齐） | ✅ | `TestAOTParityTopFunctionBindings`（demo 第 5、6 节） |
@@ -160,6 +160,6 @@
 1. `start()` 任务内其它阻塞内建让出 GIL（requests/fs/process 等，见 start 行说明）
 2. 错误值直接作为二元算术操作数等非常规路径（任务错误对象主要传播路径已支持）
 
-> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）、process 模块 Windows 实现（第 34 轮）、process 模块 Linux 实现（第 35 轮）、ffi 模块 Windows 实现（第 36 轮）、ffi 模块 Unix（purego）实现（第 37 轮）、start() 任务错误对象值传播（第 38 轮）、发布前审计补齐：宽松类型标注 / 切片赋值 / 下标复合赋值 / server 500 正文（第 39 轮）、顶层函数绑定运行时语义：重载+变量同名 / 重复定义 / 前向引用 / 顶层变量声明前读取（第 40 轮）、未声明直接赋值隐式创建变量 + 未定义标识符运行时错误（第 41 轮）、局部声明运行时绑定时机 + 给顶层函数名直接赋值（第 42 轮）、本地模块二次 import 状态独立（第 44 轮）
+> 已完成：闭包/函数值/高阶方法/函数 else（第 5 轮）、时间旅行与 const 只读（第 6 轮）、模块 json/crypto/math/fs/os（第 7 轮）、类/接口/实例/方法/new/this/super/泛型类（第 8 轮）、函数参数类型标注/泛型函数/transaction/参数个数运行时错误（第 9 轮）、stream 输出运算符/test 模块/assert 内置（第 10 轮）、requests 模块（第 11 轮）、server 模块（第 12 轮）、C 风格函数返回类型标注（第 13 轮）、类运算符重载（第 14 轮）、顶层函数重载（第 15 轮）、变量/参数遮蔽内置名（第 16 轮）、stream 的 `inputs >>`（第 17 轮）、表达式位置的命名函数（第 18 轮）、函数隐式返回值（第 19 轮）、局部作用域遮蔽用户函数名（第 20 轮）、start() 任务 / prints(...) / startTime()（第 21 轮）、close() 取消与 GIL 协作让出（第 22 轮）、嵌套函数重载（第 23 轮）、ui 模块（第 24 轮）、match 表达式分支内 let/const（第 25 轮）、export 语句（第 26 轮）、嵌套函数重载补齐 for 体/表达式位置（第 27 轮）、match 表达式分支逃逸控制流（第 28 轮）、数组二元运算/拼接（第 29 轮）、未捕获错误的行号与调用栈（第 30 轮）、顶层 let 与顶层函数同名 / 赋值类型约束（第 31 轮）、本地模块文件（第 32 轮）、第三方包 import（第 33 轮）、process 模块 Windows 实现（第 34 轮）、process 模块 Linux 实现（第 35 轮）、ffi 模块 Windows 实现（第 36 轮）、ffi 模块 Unix（purego）实现（第 37 轮）、start() 任务错误对象值传播（第 38 轮）、发布前审计补齐：宽松类型标注 / 切片赋值 / 下标复合赋值 / server 500 正文（第 39 轮）、顶层函数绑定运行时语义：重载+变量同名 / 重复定义 / 前向引用 / 顶层变量声明前读取（第 40 轮）、未声明直接赋值隐式创建变量 + 未定义标识符运行时错误（第 41 轮）、局部声明运行时绑定时机 + 给顶层函数名直接赋值（第 42 轮）、本地模块二次 import 状态独立（第 44 轮）；自研后端第 34 轮同步修复 AOT 的复合赋值旧值读取与哈希键赋值错误文案（`TestAOTParitySliceAssignSemantics`）
 
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。

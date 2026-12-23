@@ -322,6 +322,13 @@ func TestAOTParityLooseTypesAndIndexAssign(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_loose_slice_demo.chpp"))
 }
 
+// TestAOTParitySliceAssignSemantics 对比切片赋值/复合赋值的赋值目标读取语义：
+// a[low:upper] 按下界作普通下标、上界不求值、a[:] 报 array index must be integer、
+// 数组负数/越界、非整数键、字符串、非数组以及哈希键错误不带类型后缀（aotIndexGetAssign/aotIndexSet）。
+func TestAOTParitySliceAssignSemantics(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "slice_assign.chpp"))
+}
+
 // TestAOTParityTaskErrorValues 对比 start() 任务错误对象的值传播语义：结果数组错误值在下标取出 / let /
 // type/print/str/len / 传参时继续传播（保留任务出错行号与调用栈），str(r) 数组 Inspect 含完整 Error.Inspect，
 // 迭代变量使用于 print 时传播、未使用不传播；另含未捕获传播（stderr 合并）与退出码对比。

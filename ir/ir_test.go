@@ -59,7 +59,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"slice-assign", "let a = [1, 2]\na[0:1] = [3]\n", "slice assignment"},
 		{"implicit-var", "x = 1\n", "identifier not found"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
@@ -925,6 +924,65 @@ func TestLowerSliceExpression(t *testing.T) {
 	ix, ok := put.Value.(*Index)
 	if !ok || !ix.IsSlice || ix.Index == nil || ix.Upper == nil {
 		t.Fatalf("expected slice Index, got %#v", put.Value)
+	}
+}
+
+func TestLowerSliceAssignment(t *testing.T) {
+	src := "let a = [1, 2, 3]\na[0:2] = 9\na[1:3] += 4\na[:] = 7\na[0:missing] = 8\nlet h = {\"k\": 1}\nh[\"k\":2] = 3\nlet d = [1]\nd[0:1] = [5]\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	exprAt := func(i int) Expr {
+		t.Helper()
+		st, ok := prog.Stmts[i].(*ExprStmt)
+		if !ok {
+			t.Fatalf("stmt %d not ExprStmt: %T", i, prog.Stmts[i])
+		}
+		return st.X
+	}
+	ia, ok := exprAt(1).(*IndexAssign)
+	if !ok {
+		t.Fatalf("stmt 1 not IndexAssign: %T", exprAt(1))
+	}
+	if _, ok := ia.Index.(*IntLit); !ok {
+		t.Fatalf("slice assignment index should be lower bound IntLit, got %T", ia.Index)
+	}
+	ica, ok := exprAt(2).(*IndexCompoundAssign)
+	if !ok || ica.Op != "+" {
+		t.Fatalf("stmt 2 not IndexCompoundAssign +: %T", exprAt(2))
+	}
+	if _, ok := ica.Index.(*IntLit); !ok {
+		t.Fatalf("slice compound index should be lower bound IntLit, got %T", ica.Index)
+	}
+	iaNil, ok := exprAt(3).(*IndexAssign)
+	if !ok {
+		t.Fatalf("stmt 3 not IndexAssign: %T", exprAt(3))
+	}
+	if _, ok := iaNil.Index.(*NilLit); !ok {
+		t.Fatalf("a[:] assignment index should be NilLit, got %T", iaNil.Index)
+	}
+	// 上界表达式（缺失变量）不求值也不参与 lower，切片赋值仍可编译。
+	iaUpper, ok := exprAt(4).(*IndexAssign)
+	if !ok {
+		t.Fatalf("stmt 4 not IndexAssign: %T", exprAt(4))
+	}
+	if _, ok := iaUpper.Index.(*IntLit); !ok {
+		t.Fatalf("stmt 4 index should be IntLit, got %T", iaUpper.Index)
+	}
+	ih, ok := exprAt(6).(*IndexAssign)
+	if !ok {
+		t.Fatalf("stmt 6 not IndexAssign: %T", exprAt(6))
+	}
+	if _, ok := ih.Index.(*StringLit); !ok {
+		t.Fatalf("hash slice assignment index should be StringLit, got %T", ih.Index)
+	}
+	id, ok := exprAt(8).(*IndexAssign)
+	if !ok {
+		t.Fatalf("stmt 8 not IndexAssign: %T", exprAt(8))
+	}
+	if _, ok := id.Value.(*ArrayLit); !ok {
+		t.Fatalf("array value should lower as ArrayLit, got %T", id.Value)
 	}
 }
 

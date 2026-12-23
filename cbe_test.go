@@ -244,6 +244,13 @@ func TestCBackendFunctionElseExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "function_else.chpp"))
 }
 
+// TestCBackendSliceAssignExample 对比切片赋值/赋值目标下标语义：
+// 下界作普通下标（上界忽略且不求值）、a[:] 无下界错误、负数/越界/非整数键/字符串/非数组/哈希键错误、
+// 以及 += 旧值读取按解释器 evalAssignTarget 的文案（与 AOT 同步修复）。
+func TestCBackendSliceAssignExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "slice_assign.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")
@@ -450,7 +457,7 @@ func TestCBackendEmitCOnly(t *testing.T) {
 func TestCBackendRejectsUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let a = [1, 2]\na[0:1] = [3]\nprint(a)\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let a = 1\nlet f = fn g() { return a }\nprint(f())\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad_out")
