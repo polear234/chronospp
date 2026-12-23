@@ -598,6 +598,9 @@ type Assign struct {
 	Value  Expr
 	LineNo int
 	Typ    Type
+	// Define 为 true 时对齐解释器 Environment.Define：覆盖当前绑定并清除类型约束
+	// （用于表达式位置命名函数把函数名绑定到当前环境）。普通赋值仍走 Set 语义。
+	Define bool
 }
 
 func (*Assign) exprNode()        {}

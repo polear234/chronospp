@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 34 轮：切片赋值与赋值目标下标语义，同步对齐 AOT 辅助函数）
+最后更新：2026-12-24（自研后端第 35 轮：CBE 表达式位置命名函数，与既有 AOT 能力三端对齐）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -44,7 +44,7 @@
 | `break` / `continue` | ✅ | |
 | 顶层命名 `fn` 声明与递归 | ✅ | |
 | 匿名函数 / 嵌套命名函数 / 闭包（含闭包捕获、变量递归） | ✅ | `TestAOTParityClosures`（examples/aot_closures_demo.chpp）；按 Go 词法捕获，循环体内的闭包每轮独立 |
-| 表达式位置的命名函数（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参）：求值时生成闭包、把 g 绑定到当前 env（`aotEnvDefine`）并返回闭包；支持递归（闭包捕获 Go 变量 g，调用时取最新绑定，对齐解释器动态查找）、后续按 g 引用、参数类型标注与错误文案、函数内局部定义、共享外层变量；单签名 typed 命名函数表达式行为与解释器一致（多同名嵌套重载仍见顶层重载行说明） | ✅ | `TestAOTParityNamedFuncExpr` |
+| 表达式位置的命名函数（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参）：求值时生成闭包、把 g 绑定到当前 env（`aotEnvDefine`）并返回闭包；支持递归（闭包捕获 Go 变量 g，调用时取最新绑定，对齐解释器动态查找）、后续按 g 引用、参数类型标注与错误文案、函数内局部定义、共享外层变量；单签名 typed 命名函数表达式行为与解释器一致（多同名嵌套重载仍见顶层重载行说明） | ✅ | `TestAOTParityNamedFuncExpr`；CBE 第 35 轮已支持（`examples/cbe/named_func_expr.chpp`、`TestCBackendNamedFuncExprExample`、`TestCBackendAOTNamedFuncExprExample`） |
 | 函数隐式返回值（最后一条为表达式语句 / if / try / match / transaction / 赋值时返回其值；while/for 结束一律 `_res = nil`，自然结束且有 else 时返回 else 分支最后值；break 也返回 nil；顶层与函数内一致） | ✅ | `TestAOTParityImplicitReturns` |
 | 函数 `else` 分支（`fn f() {...} else {...}`） | ✅ | `TestAOTParityClosures`（函数体执行完后运行，含提前 return；返回值不受影响） |
 | 类方法的参数类型提示（`fn m(int a)` / `fn init(T v)`，隐式转换；实例方法调用不检查个数/类型、`C.m` 调用检查，对齐解释器） | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp） |

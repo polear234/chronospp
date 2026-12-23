@@ -285,6 +285,16 @@ static RtValue rt_cell_set(RtCell *c, RtValue v) {
     return v;
 }
 
+// rt_cell_redefine 对齐解释器 Environment.Define：覆盖绑定并清除类型约束
+// （表达式位置的命名函数把函数名绑定到当前环境，与普通赋值 Set 不同）。
+static RtValue rt_cell_redefine(RtCell *c, RtValue v) {
+    if (c) {
+        c->value = v;
+        c->vtype = NULL;
+    }
+    return v;
+}
+
 static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *argv), int arity,
                               int cap_count, RtCell **caps, const char *name, const char *display,
                               const char **param_types, const char **param_names, const char *return_type) {

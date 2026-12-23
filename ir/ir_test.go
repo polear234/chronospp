@@ -65,7 +65,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"type-annotation", "let big int x = 1\n", "type annotations"},
 		{"typed-big-param", "fn f(big int a) { return a }\n", "big number type annotation"},
 		{"class-redeclare", "class A {}\nclass A {}\n", "duplicate declaration"},
-		{"named-fn-expression", "let f = fn named(x) { return x }\n", "statement position"},
 		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "return inside a match branch"},
 		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "break inside a match branch"},
 		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "continue inside a match branch"},
@@ -149,6 +148,83 @@ func TestLowerLocalNamedFunctionCapturesSelf(t *testing.T) {
 	}
 	if !names["fact"] || !names["n"] {
 		t.Fatalf("expected self capture fact and outer capture n, got %+v", lit.Captures)
+	}
+}
+
+func TestLowerNamedFuncExpr(t *testing.T) {
+	src := `let gv = 1
+let a = fn gv() { return gv }
+let m = fn m() { return 1 }
+let f = fn g(n) { if n <= 0 { return 1 }; return n * g(n - 1) }
+fn outer() { let h = fn rec(n) { if n <= 0 { return 0 }; return n + rec(n - 1) }; return h }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	let := func(i int) *LetStmt {
+		t.Helper()
+		st, ok := prog.Stmts[i].(*LetStmt)
+		if !ok {
+			t.Fatalf("stmt %d not LetStmt: %T", i, prog.Stmts[i])
+		}
+		return st
+	}
+	gvLet := let(0)
+	aLet := let(1)
+	aDef, ok := aLet.Value.(*Assign)
+	if !ok || !aDef.Define {
+		t.Fatalf("a value should be Define Assign, got %#v", aLet.Value)
+	}
+	if aDef.Var != gvLet.Var || aDef.Var.Name != "gv" {
+		t.Fatalf("named expression should reuse current gv binding, got %+v want %+v", aDef.Var, gvLet.Var)
+	}
+	if aLit, ok := aDef.Value.(*FunctionLit); !ok || aLit.ClosureName != "gv" {
+		t.Fatalf("a define value should be named function literal gv, got %#v", aDef.Value)
+	}
+	mLet := let(2)
+	mDef, ok := mLet.Value.(*Assign)
+	if !ok || !mDef.Define || mDef.Var != mLet.Var {
+		t.Fatalf("m = fn m() should define/reuse the let binding, got %#v", mLet.Value)
+	}
+	fLet := let(3)
+	fDef, ok := fLet.Value.(*Assign)
+	if !ok || !fDef.Define || fDef.Var.Name != "g" {
+		t.Fatalf("f value should define g, got %#v", fLet.Value)
+	}
+	if fLit, ok := fDef.Value.(*FunctionLit); !ok || fLit.ClosureName != "g" {
+		t.Fatalf("f define value should be named function literal g, got %#v", fDef.Value)
+	}
+	// 顶层全局变量不进入 Captures（C 后端直接访问 global cell）；局部递归自绑定必须被捕获。
+	var outerFn *Function
+	for _, fn := range prog.Funcs {
+		if fn.Name == "outer" {
+			outerFn = fn
+		}
+	}
+	if outerFn == nil || len(outerFn.Body) == 0 {
+		t.Fatalf("missing outer function or body")
+	}
+	hLet, ok := outerFn.Body[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("outer stmt 0 not LetStmt: %T", outerFn.Body[0])
+	}
+	hDef, ok := hLet.Value.(*Assign)
+	if !ok || !hDef.Define || hDef.Var.Name != "rec" {
+		t.Fatalf("outer h value should define rec, got %#v", hLet.Value)
+	}
+	hLit, ok := hDef.Value.(*FunctionLit)
+	if !ok || hLit.ClosureName != "rec" {
+		t.Fatalf("outer h define value should be named function literal rec, got %#v", hDef.Value)
+	}
+	selfCapture := false
+	for _, c := range hLit.Captures {
+		if c == hDef.Var {
+			selfCapture = true
+		}
+	}
+	if !selfCapture {
+		t.Fatalf("local recursive named expression should capture its own binding rec, got %+v", hLit.Captures)
 	}
 }
 

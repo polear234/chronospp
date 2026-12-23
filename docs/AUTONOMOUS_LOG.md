@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-12-24（第八十二轮 / 自研后端第 35 轮）表达式位置命名函数（CBE）
+
+**做了什么**
+
+- **未竟项检查**：本轮开始时工作区干净，HEAD `1ddf5dc`（远程 `91da636`，tag `v2.5.1-preview84`），
+  `git status` 无未提交改动；直接推进下一缺口。
+- `ir/ir.go`：`Assign` 增加 `Define` 标志，表示覆盖绑定并清除类型约束（对齐 `Environment.Define`），普通赋值仍为 Set 语义。
+- `ir/lower.go`：新增 `lowerNamedFuncExpr`；表达式位置命名函数在当前作用域复用已有绑定（覆盖 `let m = fn m()`），
+  否则在当前作用域新建变量（可遮蔽外层）；先登记名字再 lower 函数体以支持自递归；lowerer 不再拒绝命名函数表达式。
+- `cbackend/runtime_c.txt` + `cbackend/cbackend.go`：新增 `rt_cell_redefine`（写值并清除 `vtype`），`ir.Assign{Define:true}`
+  生成该调用；支持 `let f = fn g(...)`、参数/返回值/调用/print 值中的命名函数表达式，类型标注、局部遮蔽、闭包捕获和
+  覆盖已绑定变量（如先 `let gv = 1` 再 `fn gv`）均与解释器一致。
+- 测试/示例：新增 `examples/cbe/named_func_expr.chpp`、`TestCBackendNamedFuncExprExample`、
+  `TestCBackendAOTNamedFuncExprExample`（复用 AOT 既有命名函数表达式示例）、`TestLowerNamedFuncExpr`；
+  `TestCBackendRejectsUnsupported` 改用 traveller 声明拒绝样例；`TestLowerRejectsUnsupportedWithLine` 移除命名函数表达式用例。
+- 文档：`docs/BACKEND.md` 第 35 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、
+  `CHANGELOG.md` 与本日志同步。
+
+**验证**
+
+- `go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`go test ./...` 全绿
+  （root 298.615s；之前全量基线/前轮验证亦全绿）。
+- 新示例 `examples/cbe/named_func_expr.chpp` 三端实测解释器、AOT 产物、CBE 产物 stdout 全部一致
+  （包括 `let m = fn m()`、覆盖 `gv` 后清除类型约束再赋字符串、局部遮蔽、类型标注参数与错误文案）。
+- 定向：`TestLowerNamedFuncExpr`、`TestLowerRejectsUnsupportedWithLine`、`TestCBackendNamedFuncExprExample`、
+  `TestCBackendAOTNamedFuncExprExample`、`TestCBackendRejectsUnsupported` 全部 PASS。
+
+**下轮建议**
+
+- 继续自研后端小缺口：CBE 运算符重载、`super` 属性赋值、traveller/时间旅行、start/close 并发、其余内置模块
+  （requests/server/process/ffi/ui）等；保持解释器/AOT/CBE 三端对比测试与文档同步。
+- 已知限制：类型标注命名函数表达式在 CBE 只按普通函数绑定（不支持多个同名重载）；语句位置局部命名函数重复声明仍编译期拒绝。
+
+---
+
 ## 2026-12-24（第八十一轮 / 自研后端第 34 轮）切片赋值与赋值目标下标语义（CBE + AOT）
 
 **做了什么**

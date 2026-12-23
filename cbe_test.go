@@ -251,6 +251,18 @@ func TestCBackendSliceAssignExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "slice_assign.chpp"))
 }
 
+// TestCBackendNamedFuncExprExample 对比表达式位置命名函数：递归、后续名字引用、
+// 覆盖当前已绑定的标量变量（清除原类型约束）、局部遮蔽、函数内定义、调用实参、类型标注与共享外层变量。
+func TestCBackendNamedFuncExprExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "named_func_expr.chpp"))
+}
+
+// TestCBackendAOTNamedFuncExprExample 用 AOT 既有命名函数表达式示例验证 CBE 三端语义一致
+// （含 let m = fn m() 自绑定、print 参数中的命名函数、类型标注函数与 try/catch）。
+func TestCBackendAOTNamedFuncExprExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_named_func_expr_demo.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")
@@ -457,7 +469,7 @@ func TestCBackendEmitCOnly(t *testing.T) {
 func TestCBackendRejectsUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let a = 1\nlet f = fn g() { return a }\nprint(f())\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let a = 1\nlet traveller int x = 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad_out")

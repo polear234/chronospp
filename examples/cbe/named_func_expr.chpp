@@ -1,0 +1,42 @@
+// 表达式位置的命名函数：求值时在当前环境绑定函数名并返回函数值（对齐解释器 evalFunctionLiteral）。
+let f = fn g(n) { if n <= 1 { return 1 }; return n * g(n - 1) }
+print(f(5), g(4), type(g))
+
+let m = fn m() { return "M" }
+print(m(), m)
+
+// 当前环境已有标量绑定：命名函数表达式覆盖它（清除原类型约束，对齐 Environment.Define）。
+let gv = 1
+let a = fn gv() { return "A" }
+print(a(), gv(), type(gv))
+gv = "now string"
+print(gv, type(gv))
+let b = fn gv() { return "B" }
+print(a(), b(), gv())
+
+// 局部命名函数表达式遮蔽外层全局；函数内绑定不清除全局。
+let shadow = "outer"
+fn runShadow() {
+    let shadow = 1
+    let h = fn shadow(n) { if n <= 0 { return 0 }; return n + shadow(n - 1) }
+    return h(3)
+}
+print(runShadow(), shadow)
+
+fn outer() {
+    let base = 10
+    let inner = fn rec(n) { if n <= 0 { return base }; return n + rec(n - 1) }
+    return inner(4)
+}
+print("outer:", outer())
+
+fn useArg(v) { return v() }
+print(useArg(fn exprPos() { return 42 }), exprPos())
+
+let typed = fn add(int a, int b) { return a + b }
+print(typed(2, 3), typed(2.5, 3.5))
+try { print(typed("x", 1)) } catch (e) { print("typed err:", e) }
+
+let counter = 0
+let step = fn work() { counter = counter + 1; return counter }
+print(step(), step(), counter)

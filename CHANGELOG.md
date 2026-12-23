@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 35 轮：表达式位置命名函数（CBE）
+
+- **CBE 表达式位置命名函数**：支持 `let f = fn g(...) {...}` 以及命名函数表达式出现在参数、返回值、调用、print 值等位置；
+  求值时在当前环境定义/覆盖函数名绑定并返回函数值，支持自递归、后续按名引用、局部遮蔽外层、函数/闭包内定义、
+  类型标注与共享外层变量；覆盖已有绑定时清除其类型约束（新增 `rt_cell_redefine`，对齐解释器 `Environment.Define`）
+- **IR**：`Assign` 增加 `Define` 标志；lowerer 新增 `lowerNamedFuncExpr`，复用当前作用域已有绑定
+  （覆盖 `let m = fn m()` 自绑定）或新建当前作用域变量（遮蔽外层）；不再拒绝命名函数表达式
+- **测试/示例**：新增 `examples/cbe/named_func_expr.chpp`、`TestCBackendNamedFuncExprExample`、
+  `TestCBackendAOTNamedFuncExprExample`（复用 AOT 既有命名函数表达式示例验证三端一致）、`TestLowerNamedFuncExpr`；
+  `TestCBackendRejectsUnsupported` 改用 traveller 声明作为拒绝样例，`TestLowerRejectsUnsupportedWithLine` 移除命名函数表达式用例
+- **文档**：`docs/BACKEND.md` 第 35 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、
+  `docs/AUTONOMOUS_LOG.md` 同步
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`、`GOOS=js GOARCH=wasm go build` 全绿；
+新增示例解释器、AOT、CBE 三端输出逐字节一致。
+
 ## 未发布 —— 自研后端第 34 轮：切片赋值与赋值目标下标语义
 
 - **切片赋值**：CBE 允许 `a[low:upper] = v` 与 `a[low:upper] += v` 等；按解释器 `evalAssignTarget` 语义取 `low`

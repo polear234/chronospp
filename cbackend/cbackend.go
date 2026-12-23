@@ -955,6 +955,9 @@ func (g *cgen) expr(e ir.Expr) string {
 		t2 := g.newTmp("r")
 		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s(%s, %s); })", t1, l, t2, r, fn, t1, t2)
 	case *ir.Assign:
+		if x.Define {
+			return fmt.Sprintf("rt_cell_redefine(%s, %s)", cVar(x.Var), g.expr(x.Value))
+		}
 		return fmt.Sprintf("rt_cell_assign(%s, %s)", cVar(x.Var), g.expr(x.Value))
 	case *ir.ArrayLit:
 		elems := make([]string, 0, len(x.Elems))

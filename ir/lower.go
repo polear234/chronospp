@@ -655,6 +655,31 @@ func (l *lowerer) lowerLocalNamedFunc(fl *ast.FunctionLiteral, line int) (Stmt, 
 	return &ExprStmt{X: &Assign{Var: v, Value: x, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
 }
 
+// lowerNamedFuncExpr lowers a named function literal in expression position.
+// The interpreter's evalFunctionLiteral defines the name in the current
+// environment (overwriting an existing local binding and clearing its type
+// restriction) and returns the function value. Reusing the existing current-
+// scope variable matches "let m = fn m()" and "fn f = fn m()" self bindings;
+// a fresh variable shadows an outer name in a child scope.
+func (l *lowerer) lowerNamedFuncExpr(fl *ast.FunctionLiteral, line int) (Expr, error) {
+	name := fl.Name
+	v := l.scope.vars[name]
+	if v == nil {
+		global := l.curFn == nil && l.scope == l.global
+		owner := ""
+		if l.curFn != nil {
+			owner = l.curFn.Name
+		}
+		v = l.newVar(name, false, global, owner, TypeDyn)
+		l.scope.vars[name] = v
+	}
+	lit, err := l.lowerFunctionLit(fl)
+	if err != nil {
+		return nil, err
+	}
+	return &Assign{Var: v, Value: lit, LineNo: line, Typ: TypeDyn, Define: true}, nil
+}
+
 func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst bool, line int, trav bool, varType string) (Stmt, error) {
 	if name == nil || name.Value == "" {
 		return nil, lowerErr(line, "chpp cbe does not support unnamed declarations")
@@ -1234,7 +1259,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 	case *ast.FunctionLiteral:
 		if x.Name != "" {
-			return nil, lowerErr(line, "chpp cbe supports named functions only in statement position (named function expressions are not supported): %s", x.Name)
+			return l.lowerNamedFuncExpr(x, line)
 		}
 		return l.lowerFunctionLit(x)
 	case *ast.IfExpression, *ast.WhileExpression, *ast.ForExpression:
