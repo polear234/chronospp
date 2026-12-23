@@ -87,6 +87,7 @@ type cgen struct {
 
 type tryCtx struct {
 	isFinally    bool
+	noBreak      bool // function-else boundary: intercept return only, let break/continue target their loops
 	flowVar      string
 	retVar       string
 	finallyLabel string // body ctx: finally start; finally ctx: finally end
@@ -208,10 +209,87 @@ func (g *cgen) emitFunction(fn *ir.Function) {
 			g.w("RtCell *%s = NULL;", cVar(v))
 		}
 	}
-	g.emitStmts(fn.Body)
-	g.w("return _res;")
+	g.emitFunctionBody(fn.Body, fn.Alternative)
 	g.indent--
 	g.w("}")
+}
+
+// emitFunctionBody emits the function body and optional else branch. The else
+// branch runs after the body on every path (normal return, early return, or
+// error); its result, control flow and errors are ignored, matching the
+// interpreter's deferred Eval(fn.Alternative). The body's result is captured
+// before else runs.
+func (g *cgen) emitFunctionBody(body, alt []ir.Stmt) {
+	if len(alt) == 0 {
+		g.emitStmts(body)
+		g.w("return _res;")
+		return
+	}
+	frame := g.newTmp("fef")
+	flow := g.newTmp("feflow")
+	ret := g.newTmp("feret")
+	hadErr := g.newTmp("feerr")
+	savedMsg := g.newTmp("femsg")
+	savedLine := g.newTmp("feline")
+	bodyDone := g.newTmp("febody")
+	bodyRes := g.newTmp("feber")
+	elseFrame := g.newTmp("elf")
+	elseFlow := g.newTmp("elflow")
+	elseRet := g.newTmp("elret")
+	elseDone := g.newTmp("eldone")
+	g.w("RtTryFrame %s;", frame)
+	g.w("%s.prev = rt_try_top;", frame)
+	g.w("int %s = 0;", flow)
+	g.w("RtValue %s = rt_nil();", ret)
+	g.w("int %s = 0;", hadErr)
+	g.w("RtValue %s = rt_nil();", savedMsg)
+	g.w("int %s = 0;", savedLine)
+	g.w("rt_try_top = &%s;", frame)
+	g.w("if (setjmp(%s.jb) == 0) {", frame)
+	g.indent++
+	g.w("_res = rt_nil();")
+	g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: bodyDone, frameVar: frame, noBreak: true})
+	g.emitStmts(body)
+	g.tryStack = g.tryStack[:len(g.tryStack)-1]
+	g.w("rt_try_top = %s.prev;", frame)
+	g.indent--
+	g.w("} else {")
+	g.indent++
+	g.w("%s = 1;", hadErr)
+	g.w("%s = rt_exc_string();", savedMsg)
+	g.w("%s = rt_exc_line;", savedLine)
+	g.w("rt_try_top = %s.prev;", frame)
+	g.indent--
+	g.w("}")
+	g.w("%s: ;", bodyDone)
+	g.w("rt_try_top = %s.prev;", frame)
+	g.w("RtValue %s = (%s == 1) ? %s : _res;", bodyRes, flow, ret)
+	g.w("{")
+	g.indent++
+	g.w("RtTryFrame %s;", elseFrame)
+	g.w("%s.prev = rt_try_top;", elseFrame)
+	g.w("int %s = 0;", elseFlow)
+	g.w("RtValue %s = rt_nil();", elseRet)
+	g.w("rt_try_top = &%s;", elseFrame)
+	g.w("if (setjmp(%s.jb) == 0) {", elseFrame)
+	g.indent++
+	g.tryStack = append(g.tryStack, tryCtx{flowVar: elseFlow, retVar: elseRet, finallyLabel: elseDone, frameVar: elseFrame, noBreak: true})
+	g.emitStmts(alt)
+	g.tryStack = g.tryStack[:len(g.tryStack)-1]
+	g.w("rt_try_top = %s.prev;", elseFrame)
+	g.indent--
+	g.w("} else {")
+	g.indent++
+	g.w("rt_try_top = %s.prev;", elseFrame)
+	g.indent--
+	g.w("}")
+	g.w("%s: ;", elseDone)
+	g.w("rt_try_top = %s.prev;", elseFrame)
+	g.w("(void)%s; (void)%s;", elseFlow, elseRet)
+	g.indent--
+	g.w("}")
+	g.w("if (%s) rt_rethrow_value(%s, %s);", hadErr, savedMsg, savedLine)
+	g.w("return %s;", bodyRes)
 }
 
 func (g *cgen) emitWrap(fn *ir.Function) {
@@ -265,8 +343,7 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 	if lit.SuperVar != nil {
 		g.w("rt_cell_set(%s, rt_class_value(self->def_class));", cVar(lit.SuperVar))
 	}
-	g.emitStmts(lit.Body)
-	g.w("return _res;")
+	g.emitFunctionBody(lit.Body, lit.Alternative)
 	g.indent--
 	g.w("}")
 }
@@ -454,7 +531,7 @@ func (g *cgen) emitRawBreak() {
 }
 
 func (g *cgen) emitBreakStmt() {
-	if len(g.tryStack) > 0 {
+	if len(g.tryStack) > 0 && !g.tryStack[len(g.tryStack)-1].noBreak {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		g.w("%s = 2;", ctx.flowVar)
 		if !ctx.isFinally {
@@ -467,7 +544,7 @@ func (g *cgen) emitBreakStmt() {
 }
 
 func (g *cgen) emitContinueStmt() {
-	if len(g.tryStack) > 0 {
+	if len(g.tryStack) > 0 && !g.tryStack[len(g.tryStack)-1].noBreak {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		g.w("%s = 3;", ctx.flowVar)
 		if !ctx.isFinally {
@@ -632,6 +709,28 @@ func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
 func (g *cgen) emitFlowDisposition(flow, ret string) {
 	if len(g.tryStack) > 0 {
 		ctx := &g.tryStack[len(g.tryStack)-1]
+		if ctx.noBreak {
+			g.w("if (%s == 1) {", flow)
+			g.indent++
+			g.w("%s = 1;", ctx.flowVar)
+			g.w("%s = %s;", ctx.retVar, ret)
+			g.w("goto %s;", ctx.finallyLabel)
+			g.indent--
+			g.w("}")
+			if len(g.loopElse) > 0 {
+				g.w("if (%s == 2) {", flow)
+				g.indent++
+				g.emitRawBreak()
+				g.indent--
+				g.w("}")
+				g.w("if (%s == 3) {", flow)
+				g.indent++
+				g.w("continue;")
+				g.indent--
+				g.w("}")
+			}
+			return
+		}
 		g.w("%s = %s;", ctx.retVar, ret)
 		g.w("%s = %s;", ctx.flowVar, flow)
 		if !ctx.isFinally {

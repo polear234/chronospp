@@ -31,6 +31,7 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		prog:         &Program{},
 		funcs:        map[string]*Function{},
 		fnAST:        map[*Function]*ast.BlockStatement{},
+		fnAltAST:     map[*Function]*ast.BlockStatement{},
 		definedFuncs: map[string]bool{},
 		baseDir:      baseDir,
 		moduleCache:  map[string]*FunctionLit{},
@@ -95,6 +96,17 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 				fn.Body = append(fn.Body, stmt)
 			}
 		}
+		if alt := l.fnAltAST[fn]; alt != nil {
+			for _, st := range alt.Statements {
+				stmt, err := l.lowerStmt(st)
+				if err != nil {
+					return nil, err
+				}
+				if stmt != nil {
+					fn.Alternative = append(fn.Alternative, stmt)
+				}
+			}
+		}
 		l.envID = oldEnv
 	}
 	l.curFn = nil
@@ -140,6 +152,7 @@ type lowerer struct {
 	prog         *Program
 	funcs        map[string]*Function
 	fnAST        map[*Function]*ast.BlockStatement
+	fnAltAST     map[*Function]*ast.BlockStatement
 	fnOrder      []*Function
 	definedFuncs map[string]bool
 	scope        *scope
@@ -232,9 +245,6 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 	if err := validateTypeHint(fl.ReturnType, line); err != nil {
 		return err
 	}
-	if fl.Alternative != nil {
-		return lowerErr(line, "C 后端首版暂不支持函数 else 分支: %s", fl.Name)
-	}
 	fn := &Function{Name: fl.Name, Line: line, ReturnType: fl.ReturnType}
 	fn.EnvID = l.newEnvID()
 	seen := map[string]bool{}
@@ -256,6 +266,7 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 	}
 	l.funcs[fl.Name] = fn
 	l.fnAST[fn] = fl.Body
+	l.fnAltAST[fn] = fl.Alternative
 	l.fnOrder = append(l.fnOrder, fn)
 	l.prog.Funcs = append(l.prog.Funcs, fn)
 	return nil
@@ -1323,9 +1334,6 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	if err := validateTypeHint(x.ReturnType, line); err != nil {
 		return nil, err
 	}
-	if x.Alternative != nil {
-		return nil, lowerErr(line, "C 后端首版暂不支持函数 else 分支")
-	}
 	l.anonSeq++
 	name := fmt.Sprintf("$anon%d", l.anonSeq)
 	lit := &FunctionLit{Name: name, ClosureName: x.Name, LineNo: line}
@@ -1384,6 +1392,17 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 			}
 			if s != nil {
 				lit.Body = append(lit.Body, s)
+			}
+		}
+	}
+	if x.Alternative != nil {
+		for _, st := range x.Alternative.Statements {
+			s, err := l.lowerStmt(st)
+			if err != nil {
+				return nil, err
+			}
+			if s != nil {
+				lit.Alternative = append(lit.Alternative, s)
 			}
 		}
 	}
@@ -1556,9 +1575,6 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	if err := validateTypeHint(x.ReturnType, line); err != nil {
 		return nil, err
 	}
-	if x.Alternative != nil {
-		return nil, lowerErr(line, "C 后端暂不支持方法 else 分支: %s", methodName)
-	}
 	l.anonSeq++
 	name := fmt.Sprintf("$method%d", l.anonSeq)
 	lit := &FunctionLit{Name: name, LineNo: line}
@@ -1628,6 +1644,17 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 			}
 			if s != nil {
 				lit.Body = append(lit.Body, s)
+			}
+		}
+	}
+	if x.Alternative != nil {
+		for _, st := range x.Alternative.Statements {
+			s, err := l.lowerStmt(st)
+			if err != nil {
+				return nil, err
+			}
+			if s != nil {
+				lit.Alternative = append(lit.Alternative, s)
 			}
 		}
 	}

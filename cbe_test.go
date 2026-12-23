@@ -240,6 +240,10 @@ func TestCBackendRangeValueExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "range_value.chpp"))
 }
 
+func TestCBackendFunctionElseExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "function_else.chpp"))
+}
+
 func TestCBackendRangeShadowing(t *testing.T) {
 	src := `let range = fn(x) {
     return [7, 8]

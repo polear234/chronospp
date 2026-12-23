@@ -14,7 +14,7 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 32 轮）
+const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 33 轮）
 把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
@@ -75,7 +75,9 @@ range([start,] end[, step]) 返回惰性 RANGE 对象（type RANGE、len/for/str
 全局形式数组高阶函数 map/filter/forEach/find/reduce(arr, fn...) 与 sort(arr[, fn])（稳定排序返回新数组；
 无同名用户函数/绑定时生效；参数/回调/比较器错误可捕获且文案对齐解释器）；min/max 支持数字字符串比较。
 now 在 Windows 上为整秒精度（Linux/macOS 亚秒）；sleep 在 Windows 上以 clock() 忙等模拟；random 序列与解释器不同。
-暂不支持：切片赋值/方法 else/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
+函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
+else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
+暂不支持：切片赋值/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件已支持；第三方包解析暂不支持）/
 时间旅行/并发/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
@@ -109,7 +111,7 @@ int/float 解析失败会先消费该行再报错；函数体顶层作用域导�
 test 模块只实现独立运行语义（test.run 校验参数但不执行、test.skip 直接返回 nil），不接入 chpp test 用例收集/
 报告；assert/assertEq/assertThrows 失败时抛运行时错误（可 catch），参数个数错误也为运行时错误；
 assertEq 用严格类型比较（int 1 与 float 1.0 不相等）；assertThrows 只接受普通函数（非绑定方法/内置）；
-类暂不支持方法 else/struct；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
+类暂不支持 struct；类名同作用域不可重复声明；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明编译期拒绝；
 父类字段默认值不复制到子类实例，super.property 只读直接父类默认属性（与解释器一致）。

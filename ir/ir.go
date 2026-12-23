@@ -71,12 +71,13 @@ type Program struct {
 // Function is a top-level function definition (function values/closures are not
 // represented yet; they will extend the IR in later milestones).
 type Function struct {
-	Name       string
-	Params     []*Var
-	Body       []Stmt
-	Line       int
-	EnvID      int
-	ReturnType string
+	Name        string
+	Params      []*Var
+	Body        []Stmt
+	Alternative []Stmt
+	Line        int
+	EnvID       int
+	ReturnType  string
 }
 
 type Stmt interface {
@@ -308,6 +309,7 @@ type FunctionLit struct {
 	ClosureName string // declared name for local named functions; empty for anonymous closures
 	Params      []*Var
 	Body        []Stmt
+	Alternative []Stmt
 	Captures    []*Var
 	LineNo      int
 	EnvID       int

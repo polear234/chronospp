@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 33 轮：函数/方法 else 分支
+
+- IR：`Function` 与 `FunctionLit` 新增 `Alternative []Stmt`；lowerer 不再拒绝函数/方法/init 的 else 分支；
+  顶层函数 else 在函数体 lowering 后以同一 scope/env 降级（可访问体内声明的局部变量）；匿名/局部命名函数/方法/init
+  同理；`collectLitCaptures` 遍历 Alternative，闭包 else 可捕获外层变量
+- C 后端：`emitFunctionBody` 为带 else 的函数生成统一控制流：函数体在本地 RtTryFrame 下执行，body 返回/错误都
+  先运行 else（else 自身在独立 try 帧中，错误被吞掉；return/break/continue 被忽略），再返回 body 保存的结果或
+  重抛原错误（保留原消息/行号）；`tryCtx` 新增 `noBreak`：函数/else 边界只拦截 return，`break`/`continue`
+  仍作用于体内/else 内循环；`emitFlowDisposition` 对 noBreak 边界传播 return、对 break/continue 直接发原始跳转；
+  顶层函数、闭包、局部命名函数、方法、init 全部走同一实现
+- 语义对齐解释器 `defer Eval(fn.Alternative)`：正常结束/提前 return/函数体抛错都运行 else；else 与函数共享环境
+  （可读/改参数、局部变量、this）；else 的返回值、控制流与错误均忽略；函数返回值保持函数体结果；无 else 的函数
+  代码路径不变
+- 示例/测试：新增 `examples/cbe/function_else.chpp`、`TestCBackendFunctionElseExample`、`TestLowerFunctionElse`；
+  覆盖提前/正常 return、体内局部变量读取、else 修改外层变量、else return/throw 忽略、函数体抛错后 else 运行再重抛、
+  方法/init/闭包/局部命名函数 else、闭包捕获 else 引用、体内/else 内循环 break/continue、try/finally 中 return
+  与 else 的组合；解释器与 CBE 输出逐字节一致
+- 文档：`docs/BACKEND.md` 第 33 轮、`cbe.go` 帮助、CHANGELOG、AUTONOMOUS_LOG 更新
+
 ## 未发布 —— 自研后端第 32 轮：range(...) 函数值与 Range 对象
 
 - C 运行时：`RtTag` 新增 `RT_RANGE`（值 13），`RtValue` 增加 `RtRange *rng`，新增 `RtRange{start,end,step}`；

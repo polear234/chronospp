@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-23（第七十九轮）自研后端第 33 轮：函数/方法 else 分支
+
+**做了什么**
+
+- `ir/ir.go`：Function/FunctionLit 增加 Alternative []Stmt；
+- `ir/lower.go`：移除函数/方法 else 拒绝；顶层函数在 Lower 函数体 lowering 后用同一 scope/env lower else，
+  匿名/局部命名函数/方法/init 同样处理；`fnAltAST` 保存顶层函数 else AST；`captures.go` 的 collectLitCaptures
+  遍历 Alternative（闭包 else 可捕获外层变量）；
+- `cbackend/cbackend.go`：新增 `emitFunctionBody(body, alt)`；带 else 的函数体在 RtTryFrame 下执行，body 的
+  return 通过 noBreak tryCtx 跳转到 bodyDone 后运行 else；body 运行时错误被捕获、保存异常消息/行号，先运行 else
+  再 rt_rethrow_value；else 在独立 try 帧内运行，其错误被吞掉，return 由 noBreak 边界跳到 elseDone 后忽略，
+  break/continue 仍直接作用于循环；保存 body 结果（显式 return 值或 _res）在 else 之后返回；
+  tryCtx 新增 noBreak 字段，emitBreakStmt/emitContinueStmt 遇到 noBreak 直接原始跳转，emitFlowDisposition
+  对 noBreak 只传播 return、break/continue 原始跳转；emitFunction/emitClosure 统一调用 emitFunctionBody；
+- 示例/测试：新增 `examples/cbe/function_else.chpp`、`TestCBackendFunctionElseExample`、`TestLowerFunctionElse`；
+  覆盖提前/正常 return、体内局部变量、else 修改外层变量、else return/throw 忽略、函数体抛错后 else 运行再重抛、
+  方法/init/闭包/局部命名函数、闭包捕获 else、循环 break/continue、try/finally return + else；解释器与 CBE
+  输出逐字节一致；
+- 文档：`docs/BACKEND.md`、`cbe.go` 帮助、`CHANGELOG.md` 更新。
+
+**已知限制**
+
+- else 中声明的新变量/重复声明语义按 C 后端静态作用域处理；else 的返回值/控制流/错误按解释器语义忽略；
+- 仍缺 struct、接口继承、切片赋值、隐式创建变量、super 属性赋值、match 分支控制流等语言特性；
+- 其他模块（requests/server/process/ffi/ui）、traveller、并发仍未实现。
+
+**下轮建议**
+
+- 实现 `requests` 或 `server` 的网络常用子集（先 HTTP 客户端/服务端）；
+- 或实现隐式创建变量、切片赋值、struct/接口继承、match 分支控制流等语言语义。
+
+---
+
 ## 2026-12-23（第七十八轮）自研后端第 32 轮：range(...) 函数值与 Range 对象
 
 **做了什么**

@@ -1,0 +1,122 @@
+// 函数/方法/init/闭包/局部命名函数的 else 分支演示：
+// else 在函数体执行完后运行（正常结束、提前 return、甚至函数体抛错时都会运行），
+// 共享同一环境（可读参数与体内局部变量、this），但 else 的返回值、控制流与错误都被忽略；
+// 函数返回值仍是函数体的结果/提前 return 的值。break/continue 在体内/else 内的循环照常工作。
+
+fn f(x) {
+    print("body", x)
+    if x > 0 { return "early" }
+    return "normal"
+} else {
+    print("else", x)
+}
+print(f(1), f(0))
+fn g() {
+    let a = 1
+    return a
+} else {
+    print("g else a", a)
+}
+print("g", g())
+let out = 0
+fn h() {
+    return 5
+} else {
+    out = out + 1
+    return 99
+}
+print(h(), out)
+fn bad() {
+    return "ok"
+} else {
+    throw "ignored"
+    print("no")
+}
+print("bad", bad())
+fn err() {
+    throw "bodyerr"
+} else {
+    print("err else ran")
+}
+try { err() } catch (e) { print("caught", e) }
+
+class Box {
+    v = 1
+    fn m(x) {
+        this.v = this.v + x
+        return this.v
+    } else {
+        print("m else", this.v)
+    }
+}
+let b = Box()
+print("m", b.m(2), b.v)
+class C {
+    v = 0
+    init(x) {
+        this.v = x
+    } else {
+        print("init else", this.v)
+    }
+}
+let c = C(5)
+print("c", c.v)
+let cl = fn(x) {
+    return x * 2
+} else {
+    print("cl else", x)
+}
+print("cl", cl(3))
+fn outer() {
+    fn inner() {
+        return 1
+    } else {
+        print("inner else")
+    }
+    return inner()
+}
+print(outer())
+fn cap() {
+    let z = 7
+    let cl = fn() {
+        return 1
+    } else {
+        print("cap else", z)
+    }
+    return cl()
+}
+print("cap", cap())
+
+fn loops() {
+    let s = 0
+    for i in [1, 2, 3, 4] {
+        if i == 2 { continue }
+        if i == 4 { break }
+        s = s + i
+    }
+    return s
+} else {
+    print("loops else", s)
+}
+print("loops", loops())
+fn tf() {
+    try {
+        return "tryret"
+    } finally {
+        print("finally")
+    }
+} else {
+    print("tf else")
+}
+print(tf())
+fn el() {
+    return "el"
+} else {
+    for i in [1, 2, 3] {
+        if i == 2 { break }
+        print("el else loop", i)
+    }
+    return "ignored"
+}
+print(el())
+print("done")

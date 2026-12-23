@@ -11,6 +11,9 @@ func collectLitCaptures(lit *FunctionLit) []*Var {
 	for _, st := range lit.Body {
 		walkStmtRefs(st, refs)
 	}
+	for _, st := range lit.Alternative {
+		walkStmtRefs(st, refs)
+	}
 	out := make([]*Var, 0, len(refs))
 	for v := range refs {
 		if v == nil || v.Global || v.Owner == lit.Name {

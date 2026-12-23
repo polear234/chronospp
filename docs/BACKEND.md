@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 32 轮）
+## 当前状态（第 33 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 32 轮）
+## 当前支持的子集（第 33 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -54,7 +54,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 变量 | `let` / `const` / `make`（无初始值声明，按 `zeroValueOfType` 取零值：int→0、float→0、string→""、bool→false、array→[]、dict→{}、any/无类型→nil）；顶层变量与函数作用域；`for` 循环变量 |
 | 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
 | 字典 | 字面量 `{key: value, ...}`（键支持整数/浮点/字符串/布尔）；`let dict d = {}` 造空字典（无标注的 `{}` 仍为空列表，这是解析器既有语义）；下标读缺失返回 nil、下标写新增/更新；复合赋值支持字典下标；`len`/`type`/`for k in 字典`（遍历键）；方法 `length/keys/values/has/remove/get`（`get(key, default)` 支持缺省值） |
-| 方法 | 字符串：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`；数组：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`；数组高阶方法 `map/filter/forEach/find/reduce`（回调为函数值，`reduce` 支持初值）；类型分派与参数个数在运行期检查（用户类方法同样在运行期查找） |
+| 方法 | 字符串：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`；数组：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`；数组高阶方法 `map/filter/forEach/find/reduce`（回调为函数值，`reduce` 支持初值）；类型分派与参数个数在运行期检查（用户类方法同样在运行期查找）；**方法/`init` 支持 `else` 分支**（语义同函数 `else`，共享环境并可访问 `this`/`super` 与体内局部变量） |
 | 全局数组高阶函数 / sort | 调用点形式 `map(arr, fn)` / `filter(arr, fn)` / `forEach(arr, fn)` / `find(arr, fn)` / `reduce(arr, fn[, init])` 与 `sort(arr)` / `sort(arr, fn)`（仅在无同名用户函数/绑定时生效，用户同名声明优先）；高阶函数参数个数/首参数类型/回调非函数错误为可捕获运行时错误，文案对齐解释器（如 `map expects at least 2 arguments (array, function), got 1`、`map: first argument must be array, got INTEGER`）；`filter`/`find` 真值按解释器 `isTruthy`（nil/false 为假，其余为真，经 `bool()` 返回的布尔已修复为规范 TRUE/FALSE）；`sort` 返回新数组不改原数组、稳定排序，默认数字升序（含数字字符串，按解释器 `toFloat`）否则按 `Inspect()` 字符串比较，比较器必须返回数字（错误可捕获），参数个数/首参数/比较器类型错误文案对齐解释器 |
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
 | 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`for x in 数组/字符串`、`break`、`continue`、`while/for ... else`（自然结束执行、break 跳过） |
@@ -68,7 +68,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 模块（test） | 内置 `import "test"` / `as 别名`；导出 `run`/`skip`（`type` 为 BUILTIN、`str` 为 `builtin function`，模块 type/str 与 `math` 等一致）；独立运行（`chpp cbe` 产物）不在 `chpp test` 运行器上下文里：`test.run(name, fn)` 校验 2 个参数、名称必须是字符串、第二参数必须是普通函数（非绑定方法/内置函数）后直接返回 nil，不执行测试函数；`test.skip(...)` 任意参数返回 nil；参数错误文案对齐解释器（`test.run 需要 2 个参数（名称, 测试函数）` / `第一个参数必须是测试名称（字符串）` / `第二个参数必须是函数`）。另提供内置 `assert(cond[, msg])`、`assertEq(actual, expected[, msg])`、`assertThrows(fn)`：失败时以运行时错误抛出，可被 `try/catch` 捕获；`assert` 用逻辑真值（0/0.0 为假）、自定义提示仅接受字符串、默认提示 `期望为真，实际 <Inspect>`；`assertEq` 用严格类型比较（与解释器 `objectsEqual` 一致，int 1 与 float 1.0 不相等）、提示格式 `期望 <期望>，实际 <实际>`、第三参数字符串时加 `提示：` 前缀；`assertThrows` 捕获函数内任何 throw/运行时错误，要求参数为普通函数，未抛错报 `期望抛出错误，但没有`；三者参数个数错误为运行时可捕获错误（对齐解释器，不做编译期 arity 拒绝） |
 | 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获） |
 | 赋值 | `=`、复合赋值 `+= -= *= /=`（变量与数组下标）、`const` 只读检查；**类型化变量赋值**（显式 `let int/float/bool/string/array/dict/any`、`make`、标量初值推断类型的无标注 let、带类型标注的函数/闭包/方法参数）先按解释器 `coerceToType` 隐式转换再做 `checkVarType`，失败报 `type mismatch: declared T, got U`（可被 `try/catch` 捕获，失败时不改原值；数值字符串→int/float、float→int、int→float 等转换一致）；数组/字典/nil 初值的无标注变量与 `any` 变量不受约束；全局变量、闭包捕获变量按 cell 共享同一类型约束；`inputs >>` 按已声明类型解析后直接写入；事务回滚恢复旧值不重新检查 |
-| 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析 |
+| 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析；**函数 `else` 分支**（`fn f(...) { ... } else { ... }`：函数体执行完后运行——正常结束、提前 `return`、函数体抛错都会运行；与函数共享环境，可读参数/体内局部变量/`this`；else 的返回值、`return`/`break`/`continue` 与错误均被忽略；函数返回值仍是函数体结果或提前 `return` 值；顶层函数、闭包、局部命名函数、方法、`init` 均支持） |
 | 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致）；**带初始值的 `let int/float/bool/string/any/array/dict` 变量类型标注**：初值按 Go 规则转换（字符串数字→int/float、float→int、int→float），不匹配报 `type mismatch: declared T, got U`；无标注 let 的字面量初值推断类型元数据（供 `inputs >>`），其他初值运行时按值推断；未标注变量其余行为仍动态 |
 | 类 | `class Name { field = expr; fn method(...) {...} }` 声明（顶层或函数/闭包内局部类）；属性默认值在类声明时求值、实例构造时浅拷贝（与解释器一致，数组/字典默认值跨实例共享）；`new C(args)` 与 `C(args)` 构造（调用/继承 `init`，参数按解释器语义缺省 nil/多余忽略）；`this` 字段读写、属性访问/动态新增字段、属性复合赋值；实例方法与字段函数调用；方法绑定 `let f = obj.method`（`type` 为 `METHOD`、打印 `<method name>`、调用允许缺省/多余参数）；类成员访问 `C.method`（未绑定 `FUNCTION`）；`type`/`str` 输出 `CLASS`/`INSTANCE` 与 `<class Name>`/`<instance of Name>`；方法体内闭包按引用捕获 `this` |
 | 继承 | `class B extends A`；方法/`init` 沿父类链查找；`super.method(...)` 与 `super.method` 绑定到当前实例（从当前方法所属类的父类开始查找）；`super.property` 读取直接父类声明的默认属性；多级继承与嵌套闭包中的 `super`；父子类字段默认值语义、继承方法绑定、`super` 错误文案对齐解释器（父类字段默认值不自动复制到子类实例、类成员访问只查自身） |
@@ -81,9 +81,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 
 ### 首版暂不支持（编译期报错并带行号）
 
-切片赋值、方法 `else`/struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
+切片赋值、struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
 命名函数作为表达式值（如 `let f = fn named() {...}`）、
-函数 `else` 分支、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、traveller/时间旅行、
@@ -159,7 +158,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   已知限制：函数/模块内 `stream` 变量在流表达式之后才导入的极少数前向可见性依赖 CBE 静态解析；`const` 变量的
   `inputs >>` 只消费输入不更新（与解释器忽略 env.Set 错误一致）；读入为阻塞式 stdin，无输入时 EOF 得到空行；
   流表达式中的嵌套错误依赖运行时抛出/捕获
-- 类暂不支持方法 `else`、`struct`；类名在同一作用域重复声明会编译期拒绝；
+- 类暂不支持 `struct`；类名在同一作用域重复声明会编译期拒绝；
   `this`/`super` 在方法外是运行期可捕获错误；类只能出现在声明语句位置；`super` 属性赋值编译期拒绝；
   父类字段默认值不复制到子类实例；`super.property` 只读直接父类声明的默认属性；`C.member` 只查自身成员（与解释器一致）
 - 接口目前仅在类声明时按名称校验（与解释器一致）：不检查方法参数个数/类型，不支持接口继承、运行时接口类型标注或鸭子类型；

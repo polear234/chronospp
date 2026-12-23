@@ -690,6 +690,54 @@ for x in range(3) { print(x) }
 	}
 }
 
+func TestLowerFunctionElse(t *testing.T) {
+	src := `fn f(x) {
+    return x
+} else {
+    print("alt", x)
+}
+let cl = fn() {
+    return 1
+} else {
+    print("cl alt")
+}
+class C {
+    fn m() {
+        return 2
+    } else {
+        print("m alt")
+    }
+}
+print(f(1), cl())
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Funcs) != 1 || len(prog.Funcs[0].Alternative) == 0 {
+		t.Fatalf("top-level function alternative not lowered: %#v", prog.Funcs)
+	}
+	var closure, method *FunctionLit
+	for _, lit := range prog.Lits {
+		if lit.ClosureName == "" && lit.ThisVar == nil && lit.Name != "" && lit.Name[0] == '$' {
+			if lit.ThisVar == nil && len(lit.Params) == 0 && len(lit.Alternative) > 0 {
+				if closure == nil {
+					closure = lit
+				}
+			}
+		}
+		if lit.ThisVar != nil && len(lit.Alternative) > 0 {
+			method = lit
+		}
+	}
+	if closure == nil {
+		t.Fatalf("closure alternative not lowered: %#v", prog.Lits)
+	}
+	if method == nil {
+		t.Fatalf("method alternative not lowered: %#v", prog.Lits)
+	}
+}
+
 func TestLowerStreamImportAndTypedLets(t *testing.T) {
 	src := `import "stream"
 let int a = 0
