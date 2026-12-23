@@ -33,13 +33,13 @@ func FindCompiler(override string) (string, error) {
 		return p, nil
 	}
 	if override != "" {
-		return "", fmt.Errorf("指定的 C 编译器不可用: %s", override)
+		return "", fmt.Errorf("the specified C compiler is not usable: %s", override)
 	}
 	if env := os.Getenv("CHPP_CC"); env != "" {
 		if p, ok := check(env); ok {
 			return p, nil
 		}
-		return "", fmt.Errorf("CHPP_CC 指定的 C 编译器不可用: %s", env)
+		return "", fmt.Errorf("the C compiler specified by CHPP_CC is not usable: %s", env)
 	}
 	for _, name := range []string{"gcc", "clang", "cc"} {
 		if p, ok := check(name); ok {
@@ -70,9 +70,9 @@ func FindCompiler(override string) (string, error) {
 		return p, nil
 	}
 	if tccErr != nil {
-		return "", fmt.Errorf("内置 TinyCC 不可用: %v；也可以安装 gcc/clang 或设置 CHPP_CC", tccErr)
+		return "", fmt.Errorf("the bundled TinyCC is not usable: %v; install gcc/clang or set CHPP_CC", tccErr)
 	}
-	return "", fmt.Errorf("找不到 C 编译器（需要 gcc/clang/cc）。安装 GCC/Clang 并加入 PATH，或设置 CHPP_CC 指向编译器可执行文件")
+	return "", fmt.Errorf("no C compiler found (gcc/clang/cc). Install GCC/Clang on PATH or set CHPP_CC to a compiler executable")
 }
 
 func isTCCCompiler(cc string) bool {
@@ -89,12 +89,12 @@ func Compile(cSource, outPath, cc string) error {
 	}
 	tmpDir, err := os.MkdirTemp("", "chpp-cbe-*")
 	if err != nil {
-		return fmt.Errorf("创建 C 后端临时目录失败: %v", err)
+		return fmt.Errorf("failed to create a temporary compile directory: %v", err)
 	}
 	defer os.RemoveAll(tmpDir)
 	cPath := filepath.Join(tmpDir, "program.c")
 	if err := os.WriteFile(cPath, []byte(cSource), 0o644); err != nil {
-		return fmt.Errorf("写出 C 源码失败: %v", err)
+		return fmt.Errorf("failed to write generated source: %v", err)
 	}
 	var cmd *exec.Cmd
 	if isTCCCompiler(cc) {
@@ -141,7 +141,7 @@ func Compile(cSource, outPath, cc string) error {
 	}
 	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("C 编译器失败: %v\n%s", err, string(out))
+		return fmt.Errorf("C compiler failed: %v\n%s", err, string(out))
 	}
 	return nil
 }

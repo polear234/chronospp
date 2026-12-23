@@ -19,11 +19,12 @@ import (
 // chmManifest .chm 包里的清单文件
 type chmManifest struct {
 	Name        string            `json:"name"`
+	Import      string            `json:"import"` // 导入模块名（安装目录名）；缺省回退到 name
 	Version     string            `json:"version"`
 	Description string            `json:"description"`
 	Author      string            `json:"author"`
-	Main        string            `json:"main"`   // 入口文件，默认 index.chpp
-	Files       []string          `json:"files"`  // 包含的文件列表
+	Main        string            `json:"main"`     // 入口文件，默认 index.chpp
+	Files       []string          `json:"files"`    // 包含的文件列表
 	Requires    map[string]string `json:"requires"` // 依赖的其它包
 }
 
@@ -34,6 +35,54 @@ func packagesDir() string {
 		home = "."
 	}
 	return filepath.Join(home, ".chronos", "packages")
+}
+
+func packageRepos() []string {
+	return []string{"chronospp-packages", "chronos-packages"}
+}
+
+// readPackageManifest reads chm.json (new format), falling back to legacy
+// manifest.json for packages installed by older chpp versions.
+func readPackageManifest(dir string) (*chmManifest, error) {
+	if dir == "" {
+		return nil, os.ErrNotExist
+	}
+	if mf, err := readManifest(filepath.Join(dir, "chm.json")); err == nil {
+		if mf.Import == "" {
+			mf.Import = mf.Name
+		}
+		return mf, nil
+	}
+	mf, err := readManifest(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return nil, err
+	}
+	if mf.Import == "" {
+		mf.Import = mf.Name
+	}
+	return mf, nil
+}
+
+// findInstalledPackageDir finds an installed package by package name (or
+// directory name), scanning chm.json/manifest.json so import names and package
+// names may differ.
+func findInstalledPackageDir(name string) string {
+	dir := packagesDir()
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			p := filepath.Join(dir, e.Name())
+			if e.Name() == name {
+				return p
+			}
+			if mf, err := readPackageManifest(p); err == nil && (mf.Name == name || mf.Import == name) {
+				return p
+			}
+		}
+	}
+	return ""
 }
 
 // cmdInstall 实现 chpp --install xxx.chm / chpp install <包名>
@@ -90,14 +139,22 @@ func installFromFile(path string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	manifestPath := filepath.Join(tmpDir, "manifest.json")
+	manifestPath := filepath.Join(tmpDir, "chm.json")
 	mf, err := readManifest(manifestPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: 包里缺少有效的 manifest.json: %v\n", err)
+		fmt.Fprintf(stderr, "error: 包里缺少有效的 chm.json: %v\n", err)
 		return 1
 	}
 	if mf.Name == "" {
-		fmt.Fprintln(stderr, "error: manifest.json 缺少 name 字段")
+		fmt.Fprintln(stderr, "error: chm.json 缺少 name 字段")
+		return 1
+	}
+	if mf.Import == "" {
+		fmt.Fprintln(stderr, "error: chm.json 缺少 import 字段（导入模块名）")
+		return 1
+	}
+	if strings.ContainsAny(mf.Import, `/\`) || strings.Contains(mf.Import, "..") || mf.Import == "." {
+		fmt.Fprintf(stderr, "error: chm.json 的 import 非法: %q\n", mf.Import)
 		return 1
 	}
 
@@ -105,9 +162,12 @@ func installFromFile(path string, stdout, stderr io.Writer) int {
 	if len(mf.Requires) > 0 {
 		missing := []string{}
 		for depName, depVer := range mf.Requires {
-			depDir := filepath.Join(packagesDir(), depName)
-			depManifest := filepath.Join(depDir, "manifest.json")
-			depMF, err := readManifest(depManifest)
+			depDir := findInstalledPackageDir(depName)
+			if depDir == "" {
+				missing = append(missing, fmt.Sprintf("%s %s（未安装）", depName, depVer))
+				continue
+			}
+			depMF, err := readPackageManifest(depDir)
 			if err != nil {
 				missing = append(missing, fmt.Sprintf("%s %s（未安装）", depName, depVer))
 				continue
@@ -144,7 +204,7 @@ func installFromFile(path string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	dest := filepath.Join(packagesDir(), mf.Name)
+	dest := filepath.Join(packagesDir(), mf.Import)
 	fmt.Fprintf(stdout, "正在安装 %s %s…\n", mf.Name, mf.Version)
 
 	// 已存在则先删（覆盖安装）
@@ -168,7 +228,7 @@ func installFromFile(path string, stdout, stderr io.Writer) int {
 	if mf.Description != "" {
 		fmt.Fprintf(stdout, "  %s\n", mf.Description)
 	}
-	fmt.Fprintf(stdout, "  用法: import \"%s\"\n", mf.Name)
+	fmt.Fprintf(stdout, "  用法: import \"%s\"\n", mf.Import)
 	return 0
 }
 
@@ -184,24 +244,34 @@ func installFromGitHub(name string, stdout, stderr io.Writer) int {
 		defer body.Close()
 	}
 	if err != nil || status != 200 {
-		// 回退到 raw 域名
-		rawURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/chronos-packages/main/packages/%s/%s.chm",
-			repoOwner, name, name)
-		resp, rerr := client.Get(rawURL)
-		if rerr != nil {
-			fmt.Fprintf(stderr, "error: 下载失败: %v\n", rerr)
+		// 回退到 raw 域名（优先 chronospp-packages，再兼容旧 chronos-packages）
+		var rawResp *http.Response
+		var rawErr error
+		for _, repo := range packageRepos() {
+			rawURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/main/packages/%s/%s.chm",
+				repoOwner, repo, name, name)
+			rawResp, rawErr = client.Get(rawURL)
+			if rawErr == nil && rawResp.StatusCode == 200 {
+				break
+			}
+			if rawResp != nil {
+				rawResp.Body.Close()
+			}
+		}
+		if rawErr != nil {
+			fmt.Fprintf(stderr, "error: 下载失败: %v\n", rawErr)
 			return 1
 		}
-		if resp.StatusCode == 404 {
+		if rawResp == nil || rawResp.StatusCode == 404 {
 			fmt.Fprintf(stderr, "error: 找不到包 %q\n", name)
-			fmt.Fprintf(stderr, "提示: 检查包名，或到 https://github.com/%s/chronos-packages 看看有哪些\n", repoOwner)
+			fmt.Fprintf(stderr, "提示: 检查包名，或到 https://github.com/%s/chronospp-packages 看看有哪些\n", repoOwner)
 			return 1
 		}
-		if resp.StatusCode != 200 {
-			fmt.Fprintf(stderr, "error: HTTP %d\n", resp.StatusCode)
+		if rawResp.StatusCode != 200 {
+			fmt.Fprintf(stderr, "error: HTTP %d\n", rawResp.StatusCode)
 			return 1
 		}
-		body = resp.Body
+		body = rawResp.Body
 		defer body.Close()
 	}
 
@@ -225,20 +295,66 @@ func installFromGitHub(name string, stdout, stderr io.Writer) int {
 
 // fetchPackageViaAPI 用 GitHub Contents API 拿包内容（走 api.github.com）
 func fetchPackageViaAPI(client *http.Client, name string) (io.ReadCloser, int, error) {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/chronos-packages/contents/packages/%s/%s.chm",
-		repoOwner, name, name)
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return nil, 0, err
+	var lastErr error
+	lastStatus := 404
+	for _, repo := range packageRepos() {
+		url := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/packages/%s/%s.chm",
+			repoOwner, repo, name, name)
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Accept", "application/vnd.github.raw")
+		req.Header.Set("User-Agent", "chpp-installer")
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode == 200 {
+			return resp.Body, 200, nil
+		}
+		lastStatus = resp.StatusCode
+		resp.Body.Close()
 	}
-	req.Header.Set("Accept", "application/vnd.github.raw")
-	req.Header.Set("User-Agent", "chpp-installer")
+	return nil, lastStatus, lastErr
+}
 
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, err
+// fetchRepoManifest reads a package's chm.json (falling back to legacy
+// manifest.json) from the package repositories without downloading the .chm.
+func fetchRepoManifest(name string) (*chmManifest, string, error) {
+	client := &http.Client{Timeout: 20 * time.Second}
+	for _, repo := range packageRepos() {
+		for _, file := range []string{"chm.json", "manifest.json"} {
+			url := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/packages/%s/%s",
+				repoOwner, repo, name, file)
+			req, err := http.NewRequest("GET", url, nil)
+			if err != nil {
+				continue
+			}
+			req.Header.Set("Accept", "application/vnd.github.raw")
+			req.Header.Set("User-Agent", "chpp")
+			resp, err := client.Do(req)
+			if err != nil {
+				continue
+			}
+			if resp.StatusCode == 200 {
+				var mf chmManifest
+				decErr := json.NewDecoder(resp.Body).Decode(&mf)
+				resp.Body.Close()
+				if decErr == nil {
+					if mf.Import == "" {
+						mf.Import = mf.Name
+					}
+					return &mf, repo, nil
+				}
+				continue
+			}
+			resp.Body.Close()
+		}
 	}
-	return resp.Body, resp.StatusCode, nil
+	return nil, "", fmt.Errorf("找不到包 %q", name)
 }
 
 // cmdUninstall 卸载第三方包
@@ -248,9 +364,8 @@ func cmdUninstall(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	name := args[0]
-	dest := filepath.Join(packagesDir(), name)
-
-	if _, err := os.Stat(dest); os.IsNotExist(err) {
+	dest := findInstalledPackageDir(name)
+	if dest == "" {
 		fmt.Fprintf(stderr, "error: 没有安装 %q\n", name)
 		return 1
 	}
@@ -278,7 +393,7 @@ func cmdPackages(args []string, stdout, stderr io.Writer) int {
 		if !e.IsDir() {
 			continue
 		}
-		mf, err := readManifest(filepath.Join(dir, e.Name(), "manifest.json"))
+		mf, err := readPackageManifest(filepath.Join(dir, e.Name()))
 		if err != nil {
 			fmt.Fprintf(stdout, "  %-20s (清单损坏)\n", e.Name())
 			continue
@@ -287,7 +402,7 @@ func cmdPackages(args []string, stdout, stderr io.Writer) int {
 		if ver == "" {
 			ver = "?"
 		}
-		fmt.Fprintf(stdout, "  %-20s %-10s %s\n", mf.Name, ver, mf.Description)
+		fmt.Fprintf(stdout, "  %-20s %-10s import=%-16s %s\n", mf.Name, ver, mf.Import, mf.Description)
 	}
 	return 0
 }
@@ -299,22 +414,39 @@ func cmdSearch(args []string, stdout, stderr io.Writer) int {
 		keyword = strings.ToLower(args[0])
 	}
 
-	fmt.Fprintf(stdout, "正在查询 chronos-packages 仓库…\n")
+	fmt.Fprintf(stdout, "正在查询包仓库…\n")
 
-	// 用 GitHub API 列出 packages 目录
+	// 用 GitHub API 列出 packages 目录（优先 chronospp-packages）
 	client := &http.Client{Timeout: 20 * time.Second}
-	url := fmt.Sprintf("https://api.github.com/repos/%s/chronos-packages/contents/packages", repoOwner)
-	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "chpp")
-
-	resp, err := client.Do(req)
+	var resp *http.Response
+	var err error
+	for _, repo := range packageRepos() {
+		url := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/packages", repoOwner, repo)
+		req, rerr := http.NewRequest("GET", url, nil)
+		if rerr != nil {
+			err = rerr
+			continue
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "chpp")
+		resp, err = client.Do(req)
+		if err == nil && resp.StatusCode == 200 {
+			break
+		}
+		if resp != nil {
+			resp.Body.Close()
+			resp = nil
+		}
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: 无法连接 GitHub: %v\n", err)
 		return 1
 	}
+	if resp == nil {
+		fmt.Fprintln(stderr, "error: 包仓库不可用")
+		return 1
+	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != 200 {
 		fmt.Fprintf(stderr, "error: HTTP %d\n", resp.StatusCode)
 		return 1
@@ -369,8 +501,8 @@ func cmdInfo(args []string, stdout, stderr io.Writer) int {
 	name := args[0]
 
 	// 先看本地
-	localManifest := filepath.Join(packagesDir(), name, "manifest.json")
-	if mf, err := readManifest(localManifest); err == nil {
+	localDir := findInstalledPackageDir(name)
+	if mf, err := readPackageManifest(localDir); err == nil {
 		fmt.Fprintf(stdout, "已安装: %s %s\n", mf.Name, mf.Version)
 		if mf.Description != "" {
 			fmt.Fprintf(stdout, "  %s\n", mf.Description)
@@ -384,34 +516,17 @@ func cmdInfo(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stdout, "    %s %s\n", k, v)
 			}
 		}
-		fmt.Fprintf(stdout, "  位置: %s\n", filepath.Dir(localManifest))
+		fmt.Fprintf(stdout, "  import: %s\n  位置: %s\n", mf.Import, localDir)
 		return 0
 	}
 
 	// 从 GitHub 查
-	url := fmt.Sprintf("https://api.github.com/repos/%s/chronos-packages/contents/packages/%s/manifest.json", repoOwner, name)
-	client := &http.Client{Timeout: 20 * time.Second}
-	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("Accept", "application/vnd.github.raw")
-	req.Header.Set("User-Agent", "chpp")
-
-	resp, err := client.Do(req)
+	mf, repo, err := fetchRepoManifest(name)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == 404 {
-		fmt.Fprintf(stderr, "error: 找不到包 %q\n", name)
-		return 1
-	}
-
-	var mf chmManifest
-	if err := json.NewDecoder(resp.Body).Decode(&mf); err != nil {
-		fmt.Fprintf(stderr, "error: 解析失败: %v\n", err)
-		return 1
-	}
+	fmt.Fprintf(stdout, "仓库: %s\n", repo)
 
 	fmt.Fprintf(stdout, "%s %s（未安装）\n", mf.Name, mf.Version)
 	if mf.Description != "" {
@@ -426,6 +541,7 @@ func cmdInfo(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "    %s %s\n", k, v)
 		}
 	}
+	fmt.Fprintf(stdout, "  import: %s\n  main: %s\n", mf.Import, mf.Main)
 	fmt.Fprintf(stdout, "\n安装: chpp install %s\n", name)
 	return 0
 }
@@ -444,7 +560,7 @@ func cmdFreeze(args []string, stdout, stderr io.Writer) int {
 		if !e.IsDir() {
 			continue
 		}
-		mf, err := readManifest(filepath.Join(dir, e.Name(), "manifest.json"))
+		mf, err := readPackageManifest(filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}
@@ -458,11 +574,12 @@ func cmdFreeze(args []string, stdout, stderr io.Writer) int {
 }
 
 // cmdPack 把源码目录打包成 .chm（类似 pip 的 build）
-//   chpp pack <目录> [-o 输出.chm]
+//
+//	chpp pack <目录> [-o 输出.chm]
 func cmdPack(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "用法: chpp pack <目录> [-o 输出.chm]")
-		fmt.Fprintln(stderr, "\n目录里必须有 manifest.json")
+		fmt.Fprintln(stderr, "\n目录里必须有 chm.json（含 name、import、main 等字段）")
 		return 2
 	}
 
@@ -485,14 +602,18 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// 读 manifest
-	mfPath := filepath.Join(srcDir, "manifest.json")
+	mfPath := filepath.Join(srcDir, "chm.json")
 	mf, err := readManifest(mfPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: 缺少或无效的 manifest.json: %v\n", err)
+		fmt.Fprintf(stderr, "error: 缺少或无效的 chm.json: %v\n", err)
 		return 1
 	}
 	if mf.Name == "" {
-		fmt.Fprintln(stderr, "error: manifest.json 缺少 name")
+		fmt.Fprintln(stderr, "error: chm.json 缺少 name")
+		return 1
+	}
+	if mf.Import == "" {
+		fmt.Fprintln(stderr, "error: chm.json 缺少 import（导入模块名）")
 		return 1
 	}
 
@@ -581,6 +702,7 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "✓ 已打包: %s (%d 字节)\n", outPath, size)
 	fmt.Fprintf(stdout, "  包名: %s\n", mf.Name)
+	fmt.Fprintf(stdout, "  import: %s\n", mf.Import)
 	fmt.Fprintf(stdout, "  版本: %s\n", mf.Version)
 	fmt.Fprintf(stdout, "\n安装测试: chpp install %s\n", outPath)
 	return 0
@@ -681,7 +803,7 @@ func detectConflicts(mf *chmManifest) []string {
 		if !e.IsDir() || e.Name() == mf.Name {
 			continue
 		}
-		other, err := readManifest(filepath.Join(dir, e.Name(), "manifest.json"))
+		other, err := readPackageManifest(filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}
@@ -694,7 +816,11 @@ func detectConflicts(mf *chmManifest) []string {
 	for depName, c := range mf.Requires {
 		// 候选版本：已安装的版本 + 本包要求的版本
 		// 只用已安装版本和本包约束做交叉检查
-		depMF, err := readManifest(filepath.Join(dir, depName, "manifest.json"))
+		depDir := findInstalledPackageDir(depName)
+		if depDir == "" {
+			continue
+		}
+		depMF, err := readPackageManifest(depDir)
 		if err != nil {
 			continue // 没装就不是冲突，是缺失，前面已经报过
 		}
@@ -724,8 +850,9 @@ func detectConflicts(mf *chmManifest) []string {
 //
 // 支持单个约束：">=1.0.0"、"^1.0.0"、"~1.0.0"、">1.0"、"<2.0"、"1.0.0"
 // 也支持组合（空格分隔，全部满足才算通过）：
-//     ">=1.0.0 <2.0.0"     区间
-//     ">=1.0.0 <2.0.0 || >=3.0.0"  或（|| 分隔，任一满足）
+//
+//	">=1.0.0 <2.0.0"     区间
+//	">=1.0.0 <2.0.0 || >=3.0.0"  或（|| 分隔，任一满足）
 func versionSatisfies(version, constraint string) bool {
 	constraint = strings.TrimSpace(constraint)
 	if constraint == "" || constraint == "*" {

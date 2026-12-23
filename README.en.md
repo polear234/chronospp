@@ -28,6 +28,9 @@
 
 ---
 
+> 📚 **Online documentation**: [https://polear234.github.io/doc/](https://polear234.github.io/doc/)
+> `chpp` and `chmm` default to English; set `CHPP_LANG=zh` for the Chinese `chpp` interface.
+
 ## 🕐 Core feature: variable time travel
 
 This is what sets Chronospp apart from other scripting languages — **every assignment is recorded, and you can go back to any point**.
@@ -123,6 +126,7 @@ See `chronos-ide-2.4.0.apk` on the releases page.
 git clone https://github.com/polear234/chronospp
 cd chronospp
 go build -o chpp .
+go build -o chmm ./cmd/chmm
 go test ./...
 ```
 
@@ -151,6 +155,39 @@ chpp run hello.chpp
 
 ---
 
+## 📦 Packages &amp; chmm
+
+`chmm` is a pip-style package manager for Chronospp (English CLI by default). The legacy `chpp install/uninstall/packages/search/info/freeze/pack` commands remain available as aliases.
+
+```bash
+chmm --install string                    # install from the official repository
+chmm --install ./mypkg.chm               # install a local archive
+chmm --install https://example.com/a.chm # install from a URL
+chmm --list                              # list installed packages
+chmm --search json                       # search the repository
+chmm --info string                       # package details
+chmm --update string                     # update one package
+chmm --update                            # update all packages
+chmm --remove string                     # remove a package
+chpp pack ./mypkg -o out.chm             # build a .chm from a directory
+```
+
+A `.chm` file is a gzipped tar archive whose **root must contain `chm.json`**:
+
+```json
+{
+  "name": "mypkg",
+  "import": "mypkg",
+  "version": "1.0.0",
+  "main": "index.chpp",
+  "requires": { "json": ">=1.0.0" }
+}
+```
+
+`name` is the package id; `import` is the module name used by `import "..."` and the install directory name; `main` is the entry file. Packages install to `~/.chronos/packages/<import>`. The default repository is [chronospp-packages](https://github.com/polear234/chronospp-packages); override it with `CHMM_REPO` or the install directory with `CHMM_PACKAGES_DIR`. See the [packages guide](https://polear234.github.io/doc/packages/) and [docs/MODULES.md](docs/MODULES.md).
+
+---
+
 ## 🌟 Feature list
 
 | Area | What you get |
@@ -162,9 +199,9 @@ chpp run hello.chpp
 | Control flow | `if`/`elif`/`else`, `while`/`for`, loop `else`, pattern matching |
 | Errors | `try`/`catch`/`throw`, precise error messages with line and column |
 | Concurrency | Real parallelism with `parallel` |
-| AOT | `chpp aot` transpiles a script to Go and builds a native executable (no interpreter runtime; near-complete parity with the interpreter) |
-| Self-developed C backend (experimental) | `chpp cbe` lowers through a typed IR to C; Windows builds bundle TinyCC so no C compiler install is needed (no Go toolchain; core subset only, see [docs/BACKEND.md](docs/BACKEND.md)) |
-| Modules | `import`/`export`, package manager with `.chm` bundles |
+| AOT | `chpp aot` transpiles a script to Go and builds a native executable (no interpreter runtime; near-complete parity with the interpreter; `--target` cross-compilation) |
+| Self-developed C backend | `chpp cbe` lowers through a typed IR to C; Windows builds bundle TinyCC so no C compiler install is needed (no Go toolchain; `--target` for the host target only; see [docs/BACKEND.md](docs/BACKEND.md)) |
+| Modules &amp; packages | `import`/`export`, built-in modules, and `chmm` package manager for `.chm` packages with `chm.json` |
 | Tooling | test, lint, fmt, doc, bench, impact, record/replay, profile, migrate, deps, explain, diff, watch, stats |
 | Editors | Chronospp Studio (Win32 + GTK3), Android IDE, VSCode extension |
 | FFI | Call native dynamic libraries |
@@ -180,6 +217,8 @@ chpp run hello.chpp
 chpp aot app.chpp                  # writes app (app.exe on Windows)
 chpp aot app.chpp -o app.exe       # choose the output file
 chpp aot app.chpp --emit-go out.go # keep the generated Go source
+chpp aot app.chpp --target linux/amd64 -o app-linux  # cross-compile (Go toolchain)
+chpp aot app.chpp --target windows arm64 -o app.exe  # "windows arm64" form also accepted
 ```
 
 - **No manual Go install required**: if no Go toolchain is found, the first run downloads the official Go 1.23.5 into `~/.chronos/toolchains/` (~80 MB, SHA-256 verified) and reuses it afterwards. You can also point `CHPP_GO` at an existing `go`, use a system `go` from `PATH`/`GOROOT`, or pass `--no-download` to disable downloads; `CHPP_TOOLCHAINS_DIR` overrides the managed cache directory
@@ -187,7 +226,7 @@ chpp aot app.chpp --emit-go out.go # keep the generated Go source
 - Runtime error messages, line numbers and call stacks match the interpreter and are catchable with `try/catch`
 - Known gaps (local-module re-import state independence, yielding to other blocking builtins in `start()` tasks, error values as binary arithmetic operands, etc.) and the full checklist are in [docs/AOT.md](docs/AOT.md) and [docs/AOT_PARITY.md](docs/AOT_PARITY.md)
 - `chpp build` remains the "interpreter + embedded script" bundle (encrypted by default); use `chpp aot` when you want a real native binary
-- **Self-developed C backend (experimental)**: `chpp cbe app.chpp` uses a separate typed IR → C runtime path (no Go toolchain); Windows builds bundle TinyCC and extract it on first use, while Linux/macOS use a system tcc/gcc/clang; see [docs/BACKEND.md](docs/BACKEND.md) for the supported subset and limits
+- **Self-developed C backend**: `chpp cbe app.chpp` uses a separate typed IR → C runtime path (no Go toolchain); Windows builds bundle TinyCC and extract it on first use, while Linux/macOS use a system tcc/gcc/clang; `chpp cbe --target <os> [arch]` accepts only the current host target (use `chpp aot` for cross-target builds); see [docs/BACKEND.md](docs/BACKEND.md) for the supported subset and limits
 
 ---
 
@@ -302,8 +341,22 @@ chpp aot <file.chpp> [-o <out>]   AOT-transpile to Go and build a native binary 
 chpp aot <file.chpp> --emit-go <file.go>  Keep the generated Go source
 chpp cbe <file.chpp> [-o <out>]   Experimental self-developed C backend (typed IR -> C; bundled TinyCC on Windows)
 chpp cbe <file.chpp> --emit-c <file.c>  Keep the generated C source
+chpp aot <file.chpp> --target <os> [arch]  Cross-compile a native binary
+chpp cbe <file.chpp> --target <os> [arch]  Select a target (host target only)
 chpp serve [dir] [-p port]        Serve a directory over HTTP
 chpp upgrade [--check]            Update to the latest release
+```
+
+Package manager:
+
+```
+chmm --install <name|URL|.chm>    Install a package
+chmm --remove <name>              Remove a package
+chmm --update [name]              Update all or one package
+chmm --list                       List installed packages
+chmm --search [keyword]           Search the repository
+chmm --info <name>                Show package details
+chpp pack <dir> -o out.chm        Build a .chm package
 ```
 
 Engineering tools:
@@ -334,11 +387,11 @@ chpp pack-standalone <f> [-o]     Bundle script + deps into one file
 chpp unpack <binary> [-o]         Restore source from a build output
 ```
 
-The CLI text follows your system language. Override it with `CHPP_LANG`:
+`chpp` and `chmm` default to English. Set `CHPP_LANG=zh` for the Chinese `chpp` interface:
 
 ```bash
 CHPP_LANG=zh chpp help     # Chinese
-CHPP_LANG=en chpp help     # English
+chpp help                  # English (default)
 ```
 
 ---

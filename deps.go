@@ -14,34 +14,34 @@ import (
 
 // DepInfo 单个依赖信息
 type DepInfo struct {
-	Name        string
-	Version     string
-	Path        string
-	Requires    map[string]string
-	LastCommit  string // 最后更新（无法获取时为空）
-	SizeBytes   int64
-	FileCount   int
-	IsBuiltin   bool
-	Health      int // 0-100
-	Issues      []DepIssue
+	Name       string
+	Version    string
+	Path       string
+	Requires   map[string]string
+	LastCommit string // 最后更新（无法获取时为空）
+	SizeBytes  int64
+	FileCount  int
+	IsBuiltin  bool
+	Health     int // 0-100
+	Issues     []DepIssue
 }
 
 // DepIssue 依赖问题
 type DepIssue struct {
-	Level    string // "high" / "medium" / "low"
-	Kind     string
-	Detail   string
-	Advice   string
+	Level  string // "high" / "medium" / "low"
+	Kind   string
+	Detail string
+	Advice string
 }
 
 // DepReport 依赖健康报告
 type DepReport struct {
-	Deps        []*DepInfo
-	Score       int
-	TotalSize   int64
-	TotalFiles  int
-	Cycles      [][]string
-	Unused      []string
+	Deps       []*DepInfo
+	Score      int
+	TotalSize  int64
+	TotalFiles int
+	Cycles     [][]string
+	Unused     []string
 }
 
 // cmdDeps 依赖健康度检查
@@ -136,17 +136,13 @@ func readPackageInfo(pkgDir, name string) *DepInfo {
 		Requires: make(map[string]string),
 	}
 
-	// 读 manifest.json
-	mfPath := filepath.Join(pkgDir, "manifest.json")
-	if data, err := os.ReadFile(mfPath); err == nil {
-		var mf chmManifest
-		if json.Unmarshal(data, &mf) == nil {
-			if mf.Name != "" {
-				info.Name = mf.Name
-			}
-			info.Version = mf.Version
-			info.Requires = mf.Requires
+	// 读 chm.json（兼容旧 manifest.json）
+	if mf, err := readPackageManifest(pkgDir); err == nil {
+		if mf.Name != "" {
+			info.Name = mf.Name
 		}
+		info.Version = mf.Version
+		info.Requires = mf.Requires
 	}
 
 	// 统计文件数和大小
@@ -167,15 +163,14 @@ func checkDepHealth(dep *DepInfo, all map[string]*DepInfo) {
 	score := 100
 	var issues []DepIssue
 
-	// 1. 无 manifest → 结构不规范
-	mfPath := filepath.Join(dep.Path, "manifest.json")
-	if _, err := os.Stat(mfPath); err != nil {
+	// 1. 无 chm.json/manifest.json → 结构不规范
+	if _, err := readPackageManifest(dep.Path); err != nil {
 		score -= 30
 		issues = append(issues, DepIssue{
 			Level:  "high",
 			Kind:   "结构不规范",
-			Detail: "缺少 manifest.json，无法识别版本和依赖",
-			Advice: "重新安装或补齐 manifest.json",
+			Detail: "缺少 chm.json/manifest.json，无法识别版本和依赖",
+			Advice: "重新安装或补齐 chm.json",
 		})
 	}
 
@@ -185,7 +180,7 @@ func checkDepHealth(dep *DepInfo, all map[string]*DepInfo) {
 		issues = append(issues, DepIssue{
 			Level:  "medium",
 			Kind:   "版本不明",
-			Detail: "manifest.json 没有 version 字段",
+			Detail: "chm.json 没有 version 字段",
 			Advice: "补上版本号，方便日后升级和排查",
 		})
 	}

@@ -203,60 +203,70 @@ math.inf              // +Inf
 模块解析顺序：
 
 1. **当前目录**的文件（本地优先）
-2. **已安装的第三方包**（`~/.chronos/packages/`）
-3. **内置模块**（`os`、`math`）
+2. **内置模块**（`math`、`json`、`fs`、`os`、`crypto`、`stream`、`test` 等）
+3. **已安装的第三方包**（`~/.chronos/packages/`）
 
-所以你自己写一个 `math.chpp` 放在同目录，会覆盖内置的 `math`。
+所以你自己写一个 `math.chpp` 放在同目录，会覆盖内置的 `math`；但第三方包不能覆盖内置模块（老 `json` 包不会让内置 `json` 失效）。
 
 ---
 
 ## 打包成 .chm
 
-`.chm` 是 Chronospp 的第三方包格式，本质是 **tar.gz**，里面必须有 `manifest.json`。
+`.chm` 是 Chronospp 的第三方包格式，本质是 **tar.gz**。压缩包**根目录必须有 `chm.json`**，否则安装会失败（旧包里的 `manifest.json` 只为已安装包保留兼容读取）。
 
 ### 1. 准备目录
 
 ```
 mypkg/
-├── manifest.json
+├── chm.json
 ├── index.chpp
 └── extra.chpp
 ```
 
-### 2. 写 manifest.json
+### 2. 写 chm.json
 
 ```json
 {
   "name": "mypkg",
+  "import": "mypkg",
   "version": "1.0.0",
   "description": "一句话说明这个包做什么",
   "author": "你的名字",
-  "main": "index.chpp"
+  "main": "index.chpp",
+  "requires": { "string": ">=1.0.0" }
 }
 ```
 
 | 字段 | 必填 | 说明 |
 |------|------|------|
-| `name` | ✅ | 包名，`import "包名"` 就用它 |
-| `version` | 建议 | 版本号，`chpp packages` 会显示 |
+| `name` | ✅ | 包 id（仓库索引、`--remove`/`--update` 使用） |
+| `import` | ✅ | 模块导入名，也是安装目录名：`import "<import>"`，装在 `~/.chronos/packages/<import>/` |
+| `version` | 建议 | 版本号，缺省按 `0.0.0` |
 | `description` | 建议 | 一句话描述 |
 | `author` | 可选 | 作者 |
-| `main` | 可选 | 入口文件，默认 `index.chpp` |
+| `main` | 建议 | 入口文件，默认 `index.chpp`；缺失时按 `index.chpp` / `index.chr` / `index.px` 查找 |
+| `requires` | 可选 | 依赖表：包名 → 版本约束（`>=` `<` `^` `~` `*`） |
 
 ### 3. 打包
+
+```bash
+chpp pack ./mypkg -o mypkg.chm
+```
+
+也可以手动打包：
 
 ```bash
 tar czf mypkg.chm -C mypkg .
 ```
 
-> 注意 `-C mypkg .`：让包内是 `./manifest.json` 而不是 `mypkg/manifest.json`。
+> 注意 `-C mypkg .`：让包内是 `./chm.json` 而不是 `mypkg/chm.json`。
 
 检查一下内容：
 
 ```bash
 tar tzf mypkg.chm
 # ./
-# ./manifest.json
+# ./chm.json
 # ./index.chpp
 # ./extra.chpp
 ```
@@ -264,8 +274,8 @@ tar tzf mypkg.chm
 ### 4. 安装测试
 
 ```bash
-chpp install mypkg.chm
-chpp packages
+chmm --install mypkg.chm
+chmm --list
 ```
 
 然后写个脚本试：
@@ -278,29 +288,45 @@ print(mypkg.something())
 ### 5. 卸载
 
 ```bash
-chpp uninstall mypkg
+chmm --remove mypkg
 ```
+
+### 校验与安全
+
+- 缺少或无法解析 `chm.json`、缺少 `name`/`import`、入口文件不存在、重复路径、符号链接、越出压缩包根目录的路径，都会在安装时被拒绝
+- `requires` 中的依赖按仓库逐个安装；循环依赖会报错
+- 同一个 `import` 名已被另一个包占用时拒绝安装
+- 安装目录默认 `~/.chronos/packages/<import>/`，注册表在 `~/.chronos/packages/.chmm-registry.json`
+- `CHMM_PACKAGES_DIR` 可覆盖安装目录；`CHMM_REPO` 可覆盖包仓库（`owner/repo`）；`CHMM_GITHUB_API` 可覆盖 GitHub API 地址
 
 ---
 
 ## 发布到 GitHub
 
-Chronospp 会自动从 `polear234/chronos-packages` 仓库拉包。目录结构：
+`chmm` 默认从 [polear234/chronospp-packages](https://github.com/polear234/chronospp-packages) 仓库拉包（旧的 `polear234/chronos-packages` 作为回退）。目录结构：
 
 ```
-chronos-packages/
+chronospp-packages/
+├── index.json
 └── packages/
     ├── mypkg/
-    │   └── mypkg.chm
+    │   ├── mypkg.chm
+    │   └── src/
+    │       ├── chm.json
+    │       └── index.chpp
     └── otherpkg/
-        └── otherpkg.chm
+        ├── otherpkg.chm
+        └── src/
+            └── ...
 ```
 
 发布后别人就能直接：
 
 ```bash
-chpp install mypkg
+chmm --install mypkg
 ```
+
+包在解释器、AOT 和自研 C 后端中都可以 `import "<import>"`；三者都会先读 `~/.chronos/packages/` 下的 `chm.json`，再回退读取旧包的 `manifest.json`。内置模块名优先于同名第三方包。
 
 ---
 

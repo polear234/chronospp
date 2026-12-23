@@ -59,18 +59,18 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"slice-assign", "let a = [1, 2]\na[0:1] = [3]\n", "切片赋值"},
+		{"slice-assign", "let a = [1, 2]\na[0:1] = [3]\n", "slice assignment"},
 		{"implicit-var", "x = 1\n", "identifier not found"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
-		{"type-annotation", "let big int x = 1\n", "类型标注"},
-		{"typed-big-param", "fn f(big int a) { return a }\n", "大数类型"},
-		{"class-redeclare", "class A {}\nclass A {}\n", "重复声明"},
-		{"named-fn-expression", "let f = fn named(x) { return x }\n", "语句位置"},
-		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "match 分支内使用 return"},
-		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "match 分支内使用 break"},
-		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "match 分支内使用 continue"},
-		{"import-unsupported-module", "import \"server\"\n", "暂不支持模块 import"},
+		{"type-annotation", "let big int x = 1\n", "type annotations"},
+		{"typed-big-param", "fn f(big int a) { return a }\n", "big number type annotation"},
+		{"class-redeclare", "class A {}\nclass A {}\n", "duplicate declaration"},
+		{"named-fn-expression", "let f = fn named(x) { return x }\n", "statement position"},
+		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "return inside a match branch"},
+		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "break inside a match branch"},
+		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "continue inside a match branch"},
+		{"import-unsupported-module", "import \"server\"\n", "does not support module import"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -885,7 +885,7 @@ func TestLowerModuleTopLevelReturnRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := LowerWithBase(parseForIR(t, "import \"mod\"\n"), dir)
-	if err == nil || !strings.Contains(err.Error(), "模块顶层 return") {
+	if err == nil || !strings.Contains(err.Error(), "top-level return in a module") {
 		t.Fatalf("expected module top-level return rejection, got %v", err)
 	}
 }

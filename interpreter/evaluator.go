@@ -29,8 +29,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"time"
 	"strings"
+	"time"
 
 	"chronospp/ast"
 	"chronospp/lexer"
@@ -113,8 +113,8 @@ func isStatementNode(node ast.Node) bool {
 		*ast.ForExpression, *ast.AssignExpression,
 		*ast.ImportStatement, *ast.BreakStatement, *ast.ContinueStatement:
 		return true
-	// 注意：BlockStatement 不算——它和内部第一条语句同行，
-	// 算进去会导致同一行触发两次断点。
+		// 注意：BlockStatement 不算——它和内部第一条语句同行，
+		// 算进去会导致同一行触发两次断点。
 	}
 	return false
 }
@@ -926,7 +926,7 @@ func evalCallExpression(ce *ast.CallExpression, env *object.Environment) object.
 					if isError(elseResult) {
 						return elseResult
 					}
-					return result   // 返回值仍是结果数组
+					return result // 返回值仍是结果数组
 				}
 				return result
 			}
@@ -1324,8 +1324,10 @@ func evalPrefixExpression(operator string, right object.Object) object.Object {
 }
 
 // evalStreamExpression 处理 C++ 风格数据流：
-//   prints << expr       把值输出到标准输出
-//   inputs >> name       从标准输入读一行，写进已声明的变量
+//
+//	prints << expr       把值输出到标准输出
+//	inputs >> name       从标准输入读一行，写进已声明的变量
+//
 // inputs 右侧必须是已定义类型的变量名，否则报错。
 // envWriter 返回该环境生效的输出目标：
 // start() 的任务内走任务缓冲，否则用全局 outputWriter。
@@ -1473,8 +1475,12 @@ func evalInfixExpression(operator string, left, right object.Object) object.Obje
 	// 布尔 + 布尔：true=1 false=0
 	case left.Type() == object.BOOLEAN_OBJ && right.Type() == object.BOOLEAN_OBJ && (operator == "+" || operator == "*"):
 		lv, rv := 0, 0
-		if left.(*object.Boolean).Value { lv = 1 }
-		if right.(*object.Boolean).Value { rv = 1 }
+		if left.(*object.Boolean).Value {
+			lv = 1
+		}
+		if right.(*object.Boolean).Value {
+			rv = 1
+		}
 		if operator == "+" {
 			return &object.Integer{Value: int64(lv + rv)}
 		}
@@ -3050,9 +3056,13 @@ func resolveModulePathPackage(modPath string) string {
 				return indexPath
 			}
 		}
-		// 包有 manifest 时按 manifest.main 找
-		mfPath := filepath.Join(pkgDir, "manifest.json")
-		if data, err := os.ReadFile(mfPath); err == nil {
+		// 包有 chm.json（新格式）或旧 manifest.json 时按 main 找
+		for _, mfName := range []string{"chm.json", "manifest.json"} {
+			mfPath := filepath.Join(pkgDir, mfName)
+			data, err := os.ReadFile(mfPath)
+			if err != nil {
+				continue
+			}
 			var mf struct {
 				Main string `json:"main"`
 			}
@@ -3168,4 +3178,3 @@ func nativeBoolToBooleanObject(b bool) *object.Boolean {
 func init() {
 	SetTestApplyFunc(applyFunction)
 }
-

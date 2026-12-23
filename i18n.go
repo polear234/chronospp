@@ -15,34 +15,32 @@ package main
 
 import (
 	"os"
-	"runtime"
 	"strings"
 )
 
 // Lang 当前语言代码："zh" 或 "en"
 var Lang = detectLang()
 
-// detectLang 按优先级探测语言。
+// detectLang defaults to English. Chinese is used only when CHPP_LANG (or
+// CHPP_LANGUAGE) explicitly selects zh; system locale variables are ignored so
+// chpp defaults to English on every machine.
 func detectLang() string {
-	// 1. 显式指定
-	for _, k := range []string{"CHPP_LANG", "LANG", "LC_ALL", "LC_MESSAGES"} {
+	for _, k := range []string{"CHPP_LANG", "CHPP_LANGUAGE"} {
 		if v := os.Getenv(k); v != "" {
 			if l := normLang(v); l != "" {
 				return l
 			}
 		}
 	}
-	// 2. Windows 上 LANG 常常没有，看系统区域
-	if runtime.GOOS == "windows" {
-		if l := normLang(os.Getenv("USERLANGUAGE")); l != "" {
-			return l
-		}
-		// GetUserDefaultUILanguage 的值形如 "zh-CN"
-		if l := normLang(os.Getenv("ChronosppLang")); l != "" {
-			return l
-		}
-	}
 	return "en"
+}
+
+// text picks zh when the interface language is Chinese (CHPP_LANG=zh), else en.
+func text(zh, en string) string {
+	if Lang == "zh" {
+		return zh
+	}
+	return en
 }
 
 // normLang 把 "zh_CN.UTF-8" / "zh-CN" / "en_US" 之类规整成 "zh" / "en"。
@@ -98,20 +96,20 @@ var translations = map[string]map[string]string{
 		"usage.buildp":  "编译到指定路径（文件或目录）",
 		"usage.buildo":  "编译并指定输出名",
 		"usage.aot":     "AOT 转译为 Go 并编译成原生程序（子集，实验性）",
-		"usage.cbe":     "实验性自研 C 后端：typed IR → C → 原生程序（Windows 内置 TinyCC；不需要 Go 工具链）",
+		"usage.cbe":     "编译为原生可执行文件（Windows 内置编译器；不需要 Go 工具链）",
 		"usage.serve":   "把目录作为静态网站提供 HTTP 服务",
 		"usage.upgrade": "升级到最新版本",
 
-		"usage.impact":   "分析改动影响（调用方 + 测试）",
-		"usage.record":   "录制一次运行（可确定性回放）",
-		"usage.replay":   "回放已录制的运行",
-		"usage.profile":  "按函数统计耗时",
-		"usage.migrate":  "检查 SQL 迁移风险",
-		"usage.deps":     "依赖健康度报告",
-		"usage.explain":  "把脚本讲成人话",
-		"usage.diff":     "两个版本的语义差异",
-		"usage.watch":    "文件变化时自动重跑",
-		"usage.stats":    "代码统计与复杂度",
+		"usage.impact":  "分析改动影响（调用方 + 测试）",
+		"usage.record":  "录制一次运行（可确定性回放）",
+		"usage.replay":  "回放已录制的运行",
+		"usage.profile": "按函数统计耗时",
+		"usage.migrate": "检查 SQL 迁移风险",
+		"usage.deps":    "依赖健康度报告",
+		"usage.explain": "把脚本讲成人话",
+		"usage.diff":    "两个版本的语义差异",
+		"usage.watch":   "文件变化时自动重跑",
+		"usage.stats":   "代码统计与复杂度",
 
 		"usage.test":      "运行测试（import \"test\"）",
 		"usage.lint":      "静态检查",
@@ -133,34 +131,34 @@ var translations = map[string]map[string]string{
 		"usage.version": "打印版本号",
 		"usage.help":    "显示本帮助",
 
-		"usage.example.build":    "# 产出 ./hello 可执行文件",
-		"usage.example.buildp":   "# 编译到指定路径",
-		"usage.example.buildpd":  "# 编译到指定目录",
-		"usage.example.serve":    "# 静态网站服务器",
-		"usage.example.install":  "# 装第三方包",
-		"usage.example.search":   "# 看看有哪些包",
-		"usage.example.impact":   "# 改动会影响哪些地方",
-		"usage.example.profile":  "# 性能剖析",
-		"usage.example.record":   "# 录制运行以便复现 bug",
-		"usage.example.migrate":  "# 数据库迁移风险检查",
-		"usage.example.deps":     "# 依赖健康度",
-		"usage.example.explain":  "# 把代码翻译成人话",
-		"usage.example.diff":     "# 两个版本语义对比",
-		"usage.example.watch":    "# 保存即执行",
-		"usage.example.stats":    "# 代码统计",
-		"usage.example.test":     "# 跑测试",
-		"usage.example.lint":     "# 静态检查",
-		"usage.example.fmt":      "# 格式化",
-		"usage.example.doc":      "# 生成文档",
-		"usage.example.bench":    "# 性能对比",
-		"usage.example.pack":     "# 打包单文件",
+		"usage.example.build":   "# 产出 ./hello 可执行文件",
+		"usage.example.buildp":  "# 编译到指定路径",
+		"usage.example.buildpd": "# 编译到指定目录",
+		"usage.example.serve":   "# 静态网站服务器",
+		"usage.example.install": "# 装第三方包",
+		"usage.example.search":  "# 看看有哪些包",
+		"usage.example.impact":  "# 改动会影响哪些地方",
+		"usage.example.profile": "# 性能剖析",
+		"usage.example.record":  "# 录制运行以便复现 bug",
+		"usage.example.migrate": "# 数据库迁移风险检查",
+		"usage.example.deps":    "# 依赖健康度",
+		"usage.example.explain": "# 把代码翻译成人话",
+		"usage.example.diff":    "# 两个版本语义对比",
+		"usage.example.watch":   "# 保存即执行",
+		"usage.example.stats":   "# 代码统计",
+		"usage.example.test":    "# 跑测试",
+		"usage.example.lint":    "# 静态检查",
+		"usage.example.fmt":     "# 格式化",
+		"usage.example.doc":     "# 生成文档",
+		"usage.example.bench":   "# 性能对比",
+		"usage.example.pack":    "# 打包单文件",
 
-		"run.usage":       "用法: chpp run [选项] <文件.chpp>",
-		"run.options":     "\n选项:",
-		"run.debug.hint":  "\n调试: chpp run --debug script.chpp",
+		"run.usage":        "用法: chpp run [选项] <文件.chpp>",
+		"run.options":      "\n选项:",
+		"run.debug.hint":   "\n调试: chpp run --debug script.chpp",
 		"run.profile.hint": "剖析: chpp run --profile script.chpp",
-		"run.break.hint":  "      chpp run --debug --break 5,12 script.chpp",
-		"run.noinput":     "错误: 没有输入文件（用 'chpp run 文件.chpp'，或 '-' 从标准输入读）",
+		"run.break.hint":   "      chpp run --debug --break 5,12 script.chpp",
+		"run.noinput":      "错误: 没有输入文件（用 'chpp run 文件.chpp'，或 '-' 从标准输入读）",
 
 		"repl.usage": "用法: chpp repl [--save 文件.chpp]",
 		"repl.help":  "  --save <文件>   退出时把会话保存成脚本\n  --no-save       不保存",
@@ -188,20 +186,20 @@ var translations = map[string]map[string]string{
 		"usage.buildp":  "Compile to a given path (file or dir)",
 		"usage.buildo":  "Compile with a custom output name",
 		"usage.aot":     "AOT-transpile to Go and build a native binary (subset, experimental)",
-		"usage.cbe":     "Experimental self-developed C backend: typed IR -> C -> native (bundled TinyCC on Windows; no Go toolchain)",
+		"usage.cbe":     "Compile to a native executable (bundled compiler on Windows; no Go toolchain)",
 		"usage.serve":   "Serve a directory over HTTP",
 		"usage.upgrade": "Update to the latest release",
 
-		"usage.impact":   "Analyze change impact (callers + tests)",
-		"usage.record":   "Record a run (deterministic replay)",
-		"usage.replay":   "Replay a recorded run",
-		"usage.profile":  "Profile function timings",
-		"usage.migrate":  "Check SQL migration risks",
-		"usage.deps":     "Dependency health report",
-		"usage.explain":  "Explain what the script does",
-		"usage.diff":     "Semantic diff between two versions",
-		"usage.watch":    "Re-run on file changes",
-		"usage.stats":    "Code statistics & complexity",
+		"usage.impact":  "Analyze change impact (callers + tests)",
+		"usage.record":  "Record a run (deterministic replay)",
+		"usage.replay":  "Replay a recorded run",
+		"usage.profile": "Profile function timings",
+		"usage.migrate": "Check SQL migration risks",
+		"usage.deps":    "Dependency health report",
+		"usage.explain": "Explain what the script does",
+		"usage.diff":    "Semantic diff between two versions",
+		"usage.watch":   "Re-run on file changes",
+		"usage.stats":   "Code statistics & complexity",
 
 		"usage.test":      "Run tests (import \"test\")",
 		"usage.lint":      "Static checks",

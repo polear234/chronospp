@@ -11,6 +11,7 @@ chpp aot script.chpp              # 生成 script.exe（Windows）/ script
 chpp aot script.chpp -o app.exe   # 指定输出
 chpp aot script.chpp --emit-go out.go   # 同时保留生成的 Go 源码
 chpp aot script.chpp --no-download      # 禁用自动下载 Go 工具链，只用已有 Go
+chpp aot script.chpp --target linux/amd64 -o app-linux  # 交叉编译（GOOS/GOARCH）
 chpp aot --help
 ```
 

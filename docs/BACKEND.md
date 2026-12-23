@@ -85,7 +85,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 命名函数作为表达式值（如 `let f = fn named() {...}`）、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
-当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件已支持；`~/.chronos/packages` 第三方包解析未支持）、traveller/时间旅行、
+当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、traveller/时间旅行、
 `start()`/`close()` 并发、运算符重载、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
@@ -123,13 +123,13 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   同一作用域重复声明仍按 C 后端现有规则编译期拒绝（解释器会在运行期覆盖）；分支内直接 `return`/`break`/`continue`
   会编译期拒绝（解释器语义是返回对应值对象），分支内部循环自己的 `break`/`continue` 正常支持；
   match 的条件按源码顺序只在前面未匹配时才求值，value 只求值一次
-- 模块支持内置 `math`/`json` 与本地模块文件：相对路径基于导入文件所在目录解析，绝对路径/省略扩展名/`index` 文件
+- 模块支持内置 `math`/`json`、本地模块文件与 `~/.chronos/packages` 第三方包：相对路径基于导入文件所在目录解析，绝对路径/省略扩展名/`index` 文件
   按解释器规则处理；本地文件与内置 math 同名时本地优先。每次 `import` 执行创建独立模块实例（独立 env/闭包/状态），
   编译期只缓存模块入口；嵌套导入也各自独立。模块根环境的绑定用活 cell 导出，函数修改模块变量后成员读取同步；
   `export` 关键字不影响导出集合（根环境全部绑定可访问）；模块对象名称是 `filepath.Base(import 写法)`；
   循环 import 在编译期检测并报 `circular import detected`（解释器是运行期检测，因此不可达分支中的环也会被拒绝）；
   模块顶层函数按语句顺序 lower 为局部闭包，自递归/闭包捕获可用，但函数与变量之间的前向引用、互递归不支持
-  （与局部命名函数限制一致）；模块顶层 `return` 编译期拒绝；其他内置模块与 `~/.chronos/packages` 包解析尚未支持；
+  （与局部命名函数限制一致）；模块顶层 `return` 编译期拒绝；其他内置模块暂不支持；
   命名导入 `import { ... } from "..."` 按解释器现有语义忽略名字列表；`math.random`/`randInt` 使用 C `rand()`
   实现（按时间种子），与 Go `math/rand` 的具体随机序列不同，仅保证范围/类型；`math.randInt` 的极端跨度分布
   与 Go `Int63n` 并非逐位一致

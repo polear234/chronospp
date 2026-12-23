@@ -244,6 +244,29 @@ func TestCBackendFunctionElseExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "function_else.chpp"))
 }
 
+func TestCBackendPackageImportChmJSON(t *testing.T) {
+	home := t.TempDir()
+	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"demo","import":"demo_mod","version":"1.0.0","main":"main.chr"}`
+	if err := os.WriteFile(filepath.Join(pkgDir, "chm.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "main.chr"), []byte("fn hello() {\n    return \"hi\"\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	script := filepath.Join(t.TempDir(), "use_pkg.chpp")
+	src := "import \"demo_mod\"\nprint(demo_mod.hello())\n"
+	if err := os.WriteFile(script, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbeCompareScript(t, script)
+}
+
 func TestCBackendRangeShadowing(t *testing.T) {
 	src := `let range = fn(x) {
     return [7, 8]
@@ -435,8 +458,8 @@ func TestCBackendRejectsUnsupported(t *testing.T) {
 	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code == 0 {
 		t.Fatal("unsupported script should fail")
 	}
-	if !strings.Contains(stderr.String(), "C 后端") || !strings.Contains(stderr.String(), "line 2") {
-		t.Errorf("stderr should mention C backend and line 2, got: %s", stderr.String())
+	if !strings.Contains(stderr.String(), "chpp cbe") || !strings.Contains(stderr.String(), "line 2") {
+		t.Errorf("stderr should mention chpp cbe and line 2, got: %s", stderr.String())
 	}
 	if _, err := os.Stat(outPath); err == nil {
 		t.Fatal("output should not be produced on lowering failure")

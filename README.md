@@ -29,7 +29,8 @@
 ---
 
 > 完整的英文文档见 [README.en.md](README.en.md)。
-> `chpp` 命令行的界面文字会自动跟随系统语言，也可以用 `CHPP_LANG=zh` 或 `CHPP_LANG=en` 强制指定。
+> 📚 **在线文档**：[https://polear234.github.io/doc/](https://polear234.github.io/doc/)（快速开始、包管理、AOT、原生编译器、CLI）
+> `chpp` 与 `chmm` 命令行默认英文；设置 `CHPP_LANG=zh` 可使用中文界面（`CHPP_LANG=en` 显式指定英文）。
 
 ## 🕐 核心：变量时间旅行
 
@@ -204,14 +205,16 @@ chpp run hello.chpp
 | 🏛️ **面向对象** | 类 · 单继承 · **接口** `interface`/`implements` · 多态 · `this`/`super` |
 | 🔧 **C++ 风格** | **指针** `&x`/`*p` · 强类型函数 `int add(int a, int b)` · 数据流 `prints << x << endl` |
 | ⚡ **并发** | `start(fn1, fn2)` 真并行执行，实测快 3 倍 |
-| 🚀 **AOT 编译** | `chpp aot` 转译成 Go 并编译为原生可执行文件（不依赖解释器运行时；语言特性与解释器基本对齐） |
-| 🧪 **自研 C 后端（实验）** | `chpp cbe` 通过 typed IR 生成 C；Windows 内置 TinyCC，无需安装 C 编译器（不依赖 Go 工具链；首版支持核心子集，见 [docs/BACKEND.md](docs/BACKEND.md)） |
+| 🚀 **AOT 编译** | `chpp aot` 转译成 Go 并编译为原生可执行文件（不依赖解释器运行时；语言特性与解释器基本对齐；支持 `--target` 交叉编译） |
+| 🧪 **自研 C 后端** | `chpp cbe` 通过 typed IR 生成 C；Windows 内置 TinyCC，无需安装 C 编译器（不依赖 Go 工具链；支持范围与限制见 [docs/BACKEND.md](docs/BACKEND.md)） |
 | ⛓️ **语法糖** | 管道 `\|>` · 方法链 · 类型标注 · 复合赋值 `+= -= *= /=` |
 | 🎯 **控制流** | `if`/`elif`/`else` · `while` · `for-in` · `break`/`continue` · 循环 `else` |
 | 🧩 **模式匹配** | `match` / `case` / `default` |
 | 🛡️ **错误处理** | `try` / `catch` / `finally` / `throw` |
-| 📦 **模块系统** | `import` / `as` · 循环引用检测 · 内置 `os`/`math`/`requests` |\n| 🔗 **FFI** | 调用 `.so`/`.dll`/`.dylib` · `ffi.load`/`lib.call` · 纯 Go 零 cgo |\n| 📱 **交互 UI** | `ui.button`/`input`/`slider`/`checkbox` · 生成 HTML · 手机 APK 内置渲染 |
-| 📚 **包管理** | `.chm` 包 · `chpp install/search/info/list/freeze/pack` · 依赖与版本约束 |
+| 📦 **模块系统** | `import` / `as` · 循环引用检测 · 内置 `os`/`math`/`requests` |
+| 🔗 **FFI** | 调用 `.so`/`.dll`/`.dylib` · `ffi.load`/`lib.call` · 纯 Go 零 cgo |
+| 📱 **交互 UI** | `ui.button`/`input`/`slider`/`checkbox` · 生成 HTML · 手机 APK 内置渲染 |
+| 📚 **包管理** | `chmm`（pip 风格）：`install/remove/update/list/search/info` · `.chm` 包根目录 `chm.json`（`name`/`import`/`version`/`main`/`requires`）· 依赖与版本约束 |
 | 🌏 **国际化** | Unicode 标识符：中文 / 日文 / 俄文均可命名 |
 | 🖥️ **工具链** | `chpp serve` 静态服务器 · `chpp upgrade` 自更新 · **Chronospp Studio** 编辑器 |
 | 📱 **分发** | 编译为 APK · 编译为自包含 SH 脚本 |
@@ -226,6 +229,8 @@ chpp run hello.chpp
 chpp aot app.chpp                  # 生成 app（Windows 下为 app.exe）
 chpp aot app.chpp -o app.exe       # 指定输出文件
 chpp aot app.chpp --emit-go out.go # 同时保留生成的 Go 源码
+chpp aot app.chpp --target linux/amd64 -o app-linux   # 交叉编译（Go 工具链）
+chpp aot app.chpp --target windows arm64 -o app.exe   # 也支持 "windows arm64" 写法
 ```
 
 - **无需预装 Go**：首次使用若找不到 Go 工具链，会自动下载官方 Go 1.23.5 到 `~/.chronos/toolchains/`（约 80 MB，SHA-256 校验），之后直接复用；也可设置 `CHPP_GO` 指定已有 `go`、使用系统 `PATH`/`GOROOT` 中的 Go，或用 `--no-download` 禁用自动下载；`CHPP_TOOLCHAINS_DIR` 可覆盖受管工具链目录
@@ -233,7 +238,7 @@ chpp aot app.chpp --emit-go out.go # 同时保留生成的 Go 源码
 - 运行时错误文案、错误行号与调用栈和解释器一致（可被 `try/catch` 捕获）
 - 已知限制（本地模块二次 import 状态独立、`start()` 任务内其它阻塞内建让出 GIL、错误值作为二元算术操作数等非常规路径）和完整对齐清单见 [docs/AOT.md](docs/AOT.md)、[docs/AOT_PARITY.md](docs/AOT_PARITY.md)
 - `chpp build` 仍是「解释器 + 内嵌脚本」打包（默认加密）；需要原生执行时用 `chpp aot`
-- **自研 C 后端（实验）**：`chpp cbe app.chpp` 走独立的 typed IR → C 运行时路线，不需要 Go 工具链；Windows 版 chpp 内置 TinyCC（首次使用自动解压），Linux/macOS 使用系统 tcc/gcc/clang；首版支持子集与限制见 [docs/BACKEND.md](docs/BACKEND.md)
+- **自研 C 后端**：`chpp cbe app.chpp` 走独立的 typed IR → C 运行时路线，不需要 Go 工具链；Windows 版 chpp 内置 TinyCC（首次使用自动解压），Linux/macOS 使用系统 tcc/gcc/clang；支持 `--target <os> [arch]`，但仅支持当前宿主机目标（跨平台请用 `chpp aot`）；支持范围与限制见 [docs/BACKEND.md](docs/BACKEND.md)
 
 ---
 
@@ -751,28 +756,36 @@ start(compute(2000000), timer(1.5))
 
 ### 包管理
 
+推荐使用 **chmm**（pip 风格包管理器，默认英文界面）；原来的 `chpp install/uninstall/packages/search/info/freeze/pack` 仍保留兼容：
+
 ```bash
-chpp install json              # 从 GitHub 装
-chpp install ./mypkg.chm       # 装本地文件
-chpp search                    # 看看有哪些包
-chpp info json                 # 查看详情
-chpp list                      # 已安装
-chpp freeze                    # 输出精确版本
-chpp pack ./mypkg -o out.chm   # 打包
-chpp uninstall json            # 卸载
+chmm --install string                   # 从官方仓库装
+chmm --install ./mypkg.chm              # 装本地 .chm
+chmm --install https://example.com/a.chm # 从 URL 装
+chmm --list                             # 已安装
+chmm --search json                      # 搜索包
+chmm --info string                      # 包详情
+chmm --update string                    # 更新单个包
+chmm --update                           # 更新全部
+chmm --remove string                    # 卸载
+chpp pack ./mypkg -o out.chm            # 把目录打成 .chm
 ```
 
-依赖写在 `manifest.json`：
+包内的 `chm.json`（位于 `.chm` 压缩包根目录）声明包信息，`name` 是包 id，`import` 是 `import "..."` 使用的模块名和安装目录名，`main` 是入口文件；依赖写在 `requires`：
 
 ```json
 {
   "name": "mypkg",
+  "import": "mypkg",
   "version": "1.0.0",
+  "main": "index.chpp",
   "requires": { "json": ">=1.0.0", "string": "^1.2.0" }
 }
 ```
 
 版本约束支持 `>=` `<` `^` `~` `*`。
+
+默认仓库是 [polear234/chronospp-packages](https://github.com/polear234/chronospp-packages)；可用 `CHMM_REPO` 覆盖，`CHMM_PACKAGES_DIR` 覆盖安装目录（默认 `~/.chronos/packages/`）。包格式、依赖和发布流程见 [docs/MODULES.md](docs/MODULES.md)。
 
 ### 类型转换
 
@@ -1133,14 +1146,16 @@ print(lib.greet("world"))    # 不是 greet("world")
 ### 包管理
 
 ```bash
-chpp install <pkg.chm | name>  # 安装包（本地 .chm 或仓库名）
-chpp uninstall <name>          # 卸载
-chpp list                      # 列出已安装
-chpp search [keyword]          # 搜索可用包
-chpp info <name>               # 包详情
-chpp freeze                    # 列出版本，便于锁定
-chpp pack <dir> -o out.chm     # 把目录打成 .chm
+chmm --install <name|URL|.chm> # 安装包（仓库名、URL 或本地 .chm）
+chmm --remove <name>           # 卸载
+chmm --list                    # 列出已安装
+chmm --search [keyword]        # 搜索可用包
+chmm --info <name>             # 包详情
+chmm --update [name]           # 更新单个或全部
+chpp pack <dir> -o out.chm     # 把目录打成 .chm（根目录需有 chm.json）
 ```
+
+`chpp install/uninstall/packages/search/info/freeze/pack` 仍作为兼容别名可用。
 
 ### 测试与 REPL
 
@@ -1258,11 +1273,13 @@ make test          # 同上
 
 ## 📚 模块与扩展
 
-- **[模块开发指南](docs/MODULES.md)** —— 写可复用的 `.chpp` 模块，打包成 `.chm` 发布
+- **📖 [在线文档](https://polear234.github.io/doc/)** —— 快速开始、包管理、AOT、原生编译器、CLI 参考
+- **[模块开发指南](docs/MODULES.md)** —— 写可复用的 `.chpp` 模块，用 `chm.json` 打包成 `.chm` 发布
 - **[AOT 编译指南](docs/AOT.md)** / **[AOT 功能对齐清单](docs/AOT_PARITY.md)** —— `chpp aot` 支持范围、限制与测试覆盖
+- **[自研 C 后端文档](docs/BACKEND.md)** —— `chpp cbe` 支持范围、限制与测试覆盖
 - 内置模块：`import "os"`（文件/命令）、`import "math"`（数学）
-- 安装第三方包：`chpp install 包名` / `chpp install 包.chm`
-- 查看已安装：`chpp packages`
+- 安装第三方包：`chmm --install 包名` / `chmm --install 包.chm`；查看已安装：`chmm --list`
+- 官方包仓库：[polear234/chronospp-packages](https://github.com/polear234/chronospp-packages)
 
 ## 📄 许可证
 

@@ -1,5 +1,30 @@
 # 更新日志
 
+## 未发布 —— chmm 包管理器、--target、chm.json 包格式、默认英文与在线文档
+
+- **chmm 包管理器**（`cmd/chmm`）：pip 风格的 `--install/--remove/--update/--list/--search/--info/--version/--help`；
+  支持仓库名（默认 `polear234/chronospp-packages`，回退旧仓库）、本地 `.chm`、URL；依赖按 `requires` 安装并检测循环依赖；
+  记录安装来源/版本到 `~/.chronos/packages/.chmm-registry.json`；支持 `CHMM_REPO`、`CHMM_GITHUB_API`、`CHMM_PACKAGES_DIR`；
+  `cmd/chmm` 测试覆盖安装、更新、依赖、旧格式兼容、包校验与版本约束
+- **chm.json 包格式**：`.chm` 根目录必须包含 `chm.json`（`name` 包 id、`import` 模块与安装目录名、`version`、`main`、`requires`）；
+  解释器、AOT 与自研 CBE 的模块解析先读 `chm.json`、再回退旧 `manifest.json`；`chpp pack` 产出并校验 `chm.json`；
+  安装时拒绝无效清单、缺少入口、重复路径、符号链接与越界路径；新增 `package_format_test.go` 覆盖打包/安装/导入
+- **`--target` 目标选择**：`chpp build`/`chpp aot`/`chpp cbe` 均支持 `--target <os> [arch]`（也支持 `os/arch`、`os-arch` 写法）；
+  AOT 经 `GOOS/GOARCH` 交叉编译（linux/windows/darwin/android × amd64/arm64/386，386 仅 linux/windows）；
+  CBE 仅支持当前宿主机目标，跨目标明确报错并提示改用 `chpp aot`；目标解析/校验辅助函数移动到 `target.go`，修复 wasm 构建
+- **默认英文界面**：`chpp` 与 `chmm` 默认英文，仅 `CHPP_LANG`/`CHPP_LANGUAGE=zh` 时使用中文 `chpp` 界面；CLI 帮助中的 CBE 说明改为
+  “编译为原生可执行文件（Windows 内置编译器；不需要 Go 工具链）”，不提及 C 后端；CBE 帮助、lowerer 拒绝信息与编译器错误改为英文；
+  成功文案统一为 `Compilation complete`
+- **在线文档与可发现性**：发布静态文档站 <https://polear234.github.io/doc/>（快速开始、包管理、AOT、原生编译器、CLI、更新日志，
+  带客户端搜索）；根落地页、README、下载页加入文档入口；补充 robots.txt、sitemap.xml、canonical/meta/JSON-LD 并提交 IndexNow；
+  GitHub 仓库描述/主题/主页与 profile README 更新
+- **发布流程**：release workflow 同时构建 `chmm`、把 `chmm.exe` 放入 Windows 便携包、生成资产列表与下载说明；
+  Release notes 自动附上 `CHANGELOG.md` 的“未发布”章节（CI 构建 16+ 资产）
+- **官方包修复**：`chronospp-packages` 的 `string` 包升级 1.0.1，把 `_joinWith` 提前到 `title` 之前，使解释器、AOT 与 CBE 均可导入；
+  实测三端输出一致（`Chronos Hello World 007`）
+- **验证**：`go build -o chpp.exe .`、`go build -o chmm.exe ./cmd/chmm`、`go vet ./...`、`go test ./...` 全绿；
+  `GOOS=js GOARCH=wasm go build` 通过；本机实测 `chmm --install string`、`chpp run`、`chpp aot`、`chpp cbe` 三端一致
+
 ## 未发布 —— 自研后端第 33 轮：函数/方法 else 分支
 
 - IR：`Function` 与 `FunctionLit` 新增 `Alternative []Stmt`；lowerer 不再拒绝函数/方法/init 的 else 分支；

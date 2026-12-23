@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-12-23（第八十轮）chmm 包管理器、chm.json、--target、默认英文与在线文档
+
+**做了什么**
+
+- 新增 `cmd/chmm`（pip 风格包管理器）：仓库/URL/本地 `.chm` 安装、更新、卸载、搜索、详情、依赖与循环检测、注册表；
+  默认仓库 `polear234/chronospp-packages`；`CHMM_REPO`/`CHMM_GITHUB_API`/`CHMM_PACKAGES_DIR` 可覆盖。
+- `.chm` 包根目录改为必须包含 `chm.json`（`name`/`import`/`version`/`main`/`requires`）；
+  `install.go`、`deps.go`、解释器、AOT 与 IR lower 都先读 `chm.json`，旧 `manifest.json` 仅作已安装包兼容回退；
+  `chpp pack` 产出并校验新格式；新增 `package_format_test.go`。
+- 新增 `target.go` 与 `target_test.go`：`chpp build`/`aot`/`cbe` 统一支持 `--target <os> [arch]`（`os/arch`、`os-arch` 也可）；
+  AOT 交叉编译，CBE 仅宿主机目标并给出明确错误；把目标辅助函数从 `embed.go` 移到 `target.go`，修复 wasm 构建。
+- 默认英文：`chpp`/`chmm` 默认英文，`CHPP_LANG=zh` 选择中文；CBE 帮助不再使用“C 后端”表述；
+  lowerer/编译器拒绝信息改为英文并保留行号；更新 `aot_test.go` 与 `ir/ir_test.go` 的断言。
+- 文档与可发现性：新增 `https://polear234.github.io/doc/`（静态文档站，快速开始/包管理/AOT/原生编译器/CLI/更新日志 + 搜索）；
+  更新 README/README.en、docs/MODULES、docs/README、docs/index.html/en.html、docs/BACKEND；
+  发布根落地页、robots.txt、sitemap.xml、IndexNow，更新仓库描述/主题/主页与 profile README。
+- 发布流程：release.yml 构建 `chmm`、Windows 便携包带 `chmm.exe`，Release notes 自动附上 CHANGELOG。
+- 官方包：`chronospp-packages` 的 `string` 包升级 1.0.1（`_joinWith` 提前到 `title` 之前），修正 CBE 的模块前向引用拒绝。
+
+**验证**
+
+- `go build -o chpp.exe .`、`go build -o chmm.exe ./cmd/chmm`、`go vet ./...`、`go test ./...`（含 wasm 构建测试）全绿；
+  `GOOS=js GOARCH=wasm go build` 成功。
+- 本机隔离 HOME 实测：`chmm --install string` 后，`chpp run`、`chpp aot`、`chpp cbe` 三端输出均为 `Chronos Hello World 007`；
+  `chpp cbe --target linux/amd64` 返回 2 并提示使用 `chpp aot`；`chpp aot --target` AOT 产物可运行。
+- 文档站各页面/资源/robots/sitemap 返回 200，IndexNow 提交 202/200。
+
+**下轮建议**
+
+- 自动唤醒先收尾未竟任务；新特性强制同时适配解释器、AOT 与 CBE，并同步文档与在线文档站。
+- 继续自研后端缺口：traveller/时间旅行、并发、slice assignment、struct、其余模块等。
+
+---
+
 ## 2026-12-23（第七十九轮）自研后端第 33 轮：函数/方法 else 分支
 
 **做了什么**

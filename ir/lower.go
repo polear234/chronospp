@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ func Lower(p *ast.Program) (*Program, error) {
 // local math.chpp shadows it in the interpreter.
 func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	if p == nil {
-		return nil, &LowerError{Msg: "C 后端首版暂不支持空程序"}
+		return nil, &LowerError{Msg: "chpp cbe does not support an empty program"}
 	}
 	l := &lowerer{
 		prog:         &Program{},
@@ -240,7 +241,7 @@ func (l *lowerer) newVar(name string, isConst, global bool, owner string, typ Ty
 func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 	line := lineOfExpr(fl)
 	if _, dup := l.funcs[fl.Name]; dup {
-		return lowerErr(line, "C 后端首版暂不支持函数重载/重定义: %s", fl.Name)
+		return lowerErr(line, "chpp cbe does not support function overloading/redefinition: %s", fl.Name)
 	}
 	if err := validateTypeHint(fl.ReturnType, line); err != nil {
 		return err
@@ -250,13 +251,13 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 	seen := map[string]bool{}
 	for _, p := range fl.Parameters {
 		if p == nil || p.Value == "" {
-			return lowerErr(line, "C 后端首版暂不支持空参数名")
+			return lowerErr(line, "chpp cbe does not support an empty parameter name")
 		}
 		if err := validateTypeHint(p.TypeHint, lineOfExpr(p)); err != nil {
 			return err
 		}
 		if seen[p.Value] {
-			return lowerErr(lineOfExpr(p), "C 后端首版暂不支持同名参数: %s", p.Value)
+			return lowerErr(lineOfExpr(p), "chpp cbe does not support duplicate parameter name: %s", p.Value)
 		}
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, fl.Name, TypeDyn)
@@ -284,7 +285,7 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 			if e.Name != "" {
 				return l.lowerLocalNamedFunc(e, line)
 			}
-			return nil, lowerErr(line, "C 后端首版暂不支持匿名函数")
+			return nil, lowerErr(line, "chpp cbe does not support anonymous functions")
 		case *ast.IfExpression:
 			return l.lowerIf(e)
 		case *ast.WhileExpression:
@@ -308,13 +309,13 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		return l.lowerLet(s.Name, s.Value, true, line, false, "")
 	case *ast.ReturnStatement:
 		if l.moduleTop {
-			return nil, lowerErr(line, "C 后端暂不支持模块顶层 return")
+			return nil, lowerErr(line, "chpp cbe does not support top-level return in a module")
 		}
 		if l.matchDepth > 0 {
-			return nil, lowerErr(line, "C 后端暂不支持在 match 分支内使用 return（解释器会返回 ReturnValue 对象）")
+			return nil, lowerErr(line, "chpp cbe does not support return inside a match branch (the interpreter returns a ReturnValue object)")
 		}
 		if l.curFn == nil {
-			return nil, lowerErr(line, "C 后端首版不支持顶层 return")
+			return nil, lowerErr(line, "chpp cbe does not support top-level return")
 		}
 		var val Expr
 		var err error
@@ -329,22 +330,22 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		return &ReturnStmt{Value: val, LineNo: line}, nil
 	case *ast.BreakStatement:
 		if len(l.matchLoopBases) > 0 && l.loopDepth <= l.matchLoopBases[len(l.matchLoopBases)-1] {
-			return nil, lowerErr(line, "C 后端暂不支持在 match 分支内使用 break（解释器会返回 Break 对象）")
+			return nil, lowerErr(line, "chpp cbe does not support break inside a match branch (the interpreter returns a Break object)")
 		}
 		if l.loopDepth == 0 {
-			return nil, lowerErr(line, "C 后端首版不支持循环外的 break")
+			return nil, lowerErr(line, "chpp cbe does not support break outside a loop")
 		}
 		return &BreakStmt{LineNo: line}, nil
 	case *ast.ContinueStatement:
 		if len(l.matchLoopBases) > 0 && l.loopDepth <= l.matchLoopBases[len(l.matchLoopBases)-1] {
-			return nil, lowerErr(line, "C 后端暂不支持在 match 分支内使用 continue（解释器会返回 Continue 对象）")
+			return nil, lowerErr(line, "chpp cbe does not support continue inside a match branch (the interpreter returns a Continue object)")
 		}
 		if l.loopDepth == 0 {
-			return nil, lowerErr(line, "C 后端首版不支持循环外的 continue")
+			return nil, lowerErr(line, "chpp cbe does not support continue outside a loop")
 		}
 		return &ContinueStmt{LineNo: line}, nil
 	case *ast.BlockStatement:
-		return nil, lowerErr(line, "C 后端首版暂不支持独立块语句")
+		return nil, lowerErr(line, "chpp cbe does not support standalone block statements")
 	case *ast.TryStatement:
 		return l.lowerTry(s)
 	case *ast.TransactionStatement:
@@ -370,7 +371,7 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 	case *ast.ImportStatement:
 		return l.lowerImport(s, line)
 	default:
-		return nil, lowerErr(line, "C 后端首版暂不支持该语句: %T", st)
+		return nil, lowerErr(line, "chpp cbe does not support this statement: %T", st)
 	}
 }
 
@@ -393,6 +394,12 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	fullPath, foundLocal := "", false
 	if l.baseDir != "" {
 		fullPath, foundLocal = resolveLocalModule(l.baseDir, modPath)
+	}
+	isBuiltin := baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test"
+	if !foundLocal && !isBuiltin {
+		if pkgPath, ok := resolvePackageModule(modPath); ok {
+			fullPath, foundLocal = pkgPath, true
+		}
 	}
 	if foundLocal {
 		absPath, aerr := filepath.Abs(fullPath)
@@ -424,10 +431,10 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 			l.moduleCache[cacheKey] = entry
 		}
 		moduleValue = &ModuleLit{Entry: entry, LineNo: line, Typ: TypeDyn}
-	} else if baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test" {
+	} else if isBuiltin {
 		moduleValue = &BuiltinModuleExpr{Name: baseName, LineNo: line, Typ: TypeDyn}
 	} else {
-		return nil, lowerErr(line, "C 后端暂不支持模块 import: %s（当前仅支持本地模块文件与内置模块 math/json/fs/os/crypto/stream/test）", modPath)
+		return nil, lowerErr(line, "chpp cbe does not support module import: %s (currently supported: local module files, packages in ~/.chronos/packages, and built-in modules math/json/fs/os/crypto/stream/test)", modPath)
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {
@@ -479,6 +486,50 @@ func resolveLocalModule(baseDir, modPath string) (string, bool) {
 		}
 		if p, ok := exists(filepath.Join(dir, modPath, "index"+ext)); ok {
 			return p, true
+		}
+	}
+	return "", false
+}
+
+// resolvePackageModule mirrors interpreter.resolveModulePathPackage:
+// ~/.chronos/packages/<modPath> file / +.chpp / +.px / index.* /
+// chm.json (new format) or manifest.json (legacy) main.
+func resolvePackageModule(modPath string) (string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false
+	}
+	exists := func(p string) (string, bool) {
+		st, e := os.Stat(p)
+		if e == nil && !st.IsDir() {
+			return filepath.Clean(p), true
+		}
+		return "", false
+	}
+	pkgDir := filepath.Join(home, ".chronos", "packages", modPath)
+	if p, ok := exists(pkgDir); ok {
+		return p, true
+	}
+	for _, ext := range []string{".chpp", ".px"} {
+		if p, ok := exists(pkgDir + ext); ok {
+			return p, true
+		}
+		if p, ok := exists(filepath.Join(pkgDir, "index"+ext)); ok {
+			return p, true
+		}
+	}
+	for _, mfName := range []string{"chm.json", "manifest.json"} {
+		data, rerr := os.ReadFile(filepath.Join(pkgDir, mfName))
+		if rerr != nil {
+			continue
+		}
+		var mf struct {
+			Main string `json:"main"`
+		}
+		if json.Unmarshal(data, &mf) == nil && mf.Main != "" {
+			if p, ok := exists(filepath.Join(pkgDir, filepath.FromSlash(mf.Main))); ok {
+				return p, true
+			}
 		}
 	}
 	return "", false
@@ -578,10 +629,10 @@ func (l *lowerer) lowerModuleEntry(p *ast.Program, absPath, displayName string, 
 func (l *lowerer) lowerLocalNamedFunc(fl *ast.FunctionLiteral, line int) (Stmt, error) {
 	name := fl.Name
 	if name == "" {
-		return nil, lowerErr(line, "C 后端首版暂不支持未命名函数")
+		return nil, lowerErr(line, "chpp cbe does not support unnamed functions")
 	}
 	if _, exists := l.scope.vars[name]; exists {
-		return nil, lowerErr(line, "C 后端首版暂不支持重复声明: %s", name)
+		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration: %s", name)
 	}
 	global := l.curFn == nil && l.scope == l.global
 	owner := ""
@@ -602,15 +653,15 @@ func (l *lowerer) lowerLocalNamedFunc(fl *ast.FunctionLiteral, line int) (Stmt, 
 
 func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst bool, line int, trav bool, varType string) (Stmt, error) {
 	if name == nil || name.Value == "" {
-		return nil, lowerErr(line, "C 后端首版暂不支持未命名声明")
+		return nil, lowerErr(line, "chpp cbe does not support unnamed declarations")
 	}
 	if trav {
-		return nil, lowerErr(line, "C 后端首版暂不支持 traveller 变量: %s", name.Value)
+		return nil, lowerErr(line, "chpp cbe does not support traveller variables: %s", name.Value)
 	}
 	switch varType {
 	case "", "int", "float", "bool", "string", "any", "array", "dict":
 	default:
-		return nil, lowerErr(line, "C 后端首版暂不支持类型标注: %s %s", varType, name.Value)
+		return nil, lowerErr(line, "chpp cbe does not support type annotations: %s %s", varType, name.Value)
 	}
 	if value == nil {
 		// `make T x`（以及无初始值的 let）按解释器 zeroValueOfType 语义取 T 的零值。
@@ -633,7 +684,7 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 		}
 	}
 	if _, exists := l.scope.vars[name.Value]; exists {
-		return nil, lowerErr(line, "C 后端首版暂不支持重复声明: %s", name.Value)
+		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration: %s", name.Value)
 	}
 	global := l.curFn == nil && l.scope == l.global
 	owner := ""
@@ -722,7 +773,7 @@ func (l *lowerer) currentEnvVars() []*Var {
 func (l *lowerer) lowerTransaction(ts *ast.TransactionStatement) (Stmt, error) {
 	line := lineOfStmt(ts)
 	if ts.Body == nil {
-		return nil, lowerErr(line, "transaction 需要代码块")
+		return nil, lowerErr(line, "transaction requires a block")
 	}
 	snap := l.currentEnvVars()
 	body, err := l.lowerBlockSameScope(ts.Body)
@@ -840,7 +891,7 @@ func (l *lowerer) lowerWhile(we *ast.WhileExpression) (Stmt, error) {
 func (l *lowerer) lowerTry(ts *ast.TryStatement) (Stmt, error) {
 	line := ts.Token.Line
 	if ts.Body == nil {
-		return nil, lowerErr(line, "try 需要代码块")
+		return nil, lowerErr(line, "try requires a block")
 	}
 	tryBody, err := l.lowerBlockSameScope(ts.Body)
 	if err != nil {
@@ -862,7 +913,7 @@ func (l *lowerer) lowerTry(ts *ast.TryStatement) (Stmt, error) {
 			if name == "" {
 				l.scope = oldScope
 				l.envID = oldEnv
-				return nil, lowerErr(line, "catch 变量名不能为空")
+				return nil, lowerErr(line, "catch variable name cannot be empty")
 			}
 			v := l.newVar(name, false, false, owner, TypeDyn)
 			l.scope.vars[name] = v
@@ -890,7 +941,7 @@ func (l *lowerer) lowerTry(ts *ast.TryStatement) (Stmt, error) {
 func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	line := lineOfExpr(fe)
 	if fe.Variable == nil || fe.Variable.Value == "" {
-		return nil, lowerErr(line, "C 后端首版不支持缺少循环变量的 for")
+		return nil, lowerErr(line, "chpp cbe requires a loop variable in for")
 	}
 	call, isRange := fe.Iterable.(*ast.CallExpression)
 	if isRange {
@@ -934,7 +985,7 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 		return &ForEachStmt{Var: loopVar, Iterable: iter, Body: body, Else: elseStmts, LineNo: line}, nil
 	}
 	if len(call.Arguments) < 1 || len(call.Arguments) > 3 {
-		return nil, lowerErr(line, "range 需要 1-3 个参数")
+		return nil, lowerErr(line, "range requires 1-3 arguments")
 	}
 	args := make([]Expr, 0, len(call.Arguments))
 	for _, a := range call.Arguments {
@@ -943,7 +994,7 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 			return nil, err
 		}
 		if x.ExprType() != TypeDyn && x.ExprType() != TypeInt {
-			return nil, lowerErr(lineOfExpr(a), "range 的参数必须是整数（C 后端首版）")
+			return nil, lowerErr(lineOfExpr(a), "range arguments must be integers")
 		}
 		args = append(args, x)
 	}
@@ -997,13 +1048,13 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	case *ast.NilLiteral:
 		return &NilLit{LineNo: line}, nil
 	case *ast.BigIntLiteral:
-		return nil, lowerErr(line, "C 后端首版暂不支持大整数字面量")
+		return nil, lowerErr(line, "chpp cbe does not support big integer literals")
 	case *ast.Identifier:
 		v := l.scope.lookup(x.Value)
 		if v == nil {
 			if fn, ok := l.funcs[x.Value]; ok {
 				if l.inTop && !l.definedFuncs[x.Value] {
-					return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前引用: %s", x.Value)
+					return nil, lowerErr(line, "chpp cbe does not support referencing a function before its definition: %s", x.Value)
 				}
 				return &FuncRef{Func: fn, LineNo: line}, nil
 			}
@@ -1016,7 +1067,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		return &Ident{Var: v, LineNo: line, Typ: typ}, nil
 	case *ast.PrefixExpression:
 		if x.Operator != "-" && x.Operator != "!" && x.Operator != "not" {
-			return nil, lowerErr(line, "C 后端首版暂不支持前缀运算符: %s", x.Operator)
+			return nil, lowerErr(line, "chpp cbe does not support prefix operator: %s", x.Operator)
 		}
 		right, err := l.lowerExpr(x.Right)
 		if err != nil {
@@ -1039,7 +1090,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		switch x.Operator {
 		case "+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "&&", "||", "and", "or":
 		default:
-			return nil, lowerErr(line, "C 后端首版暂不支持运算符: %s", x.Operator)
+			return nil, lowerErr(line, "chpp cbe does not support operator: %s", x.Operator)
 		}
 		left, err := l.lowerExpr(x.Left)
 		if err != nil {
@@ -1052,7 +1103,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		return &Binary{Op: x.Operator, L: left, R: right, LineNo: line, Typ: binaryType(x.Operator, left.ExprType(), right.ExprType())}, nil
 	case *ast.CallExpression:
 		if x.Alternative != nil {
-			return nil, lowerErr(line, "C 后端首版暂不支持调用后的 else 分支")
+			return nil, lowerErr(line, "chpp cbe does not support an else branch after a call")
 		}
 		args := make([]Expr, 0, len(x.Arguments))
 		for _, a := range x.Arguments {
@@ -1072,19 +1123,19 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			if fn, ok := l.funcs[name]; ok {
 				if l.inTop && !l.definedFuncs[name] {
-					return nil, lowerErr(line, "C 后端首版暂不支持在函数定义前调用: %s", name)
+					return nil, lowerErr(line, "chpp cbe does not support calling a function before its definition: %s", name)
 				}
 				return &Call{Name: name, Fn: fn, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			if sig, ok := cBuiltins[name]; ok {
 				if len(args) < sig.min || (sig.max >= 0 && len(args) > sig.max) {
 					if sig.max < 0 {
-						return nil, lowerErr(line, "%s 至少需要 %d 个参数", name, sig.min)
+						return nil, lowerErr(line, "%s requires at least %d arguments", name, sig.min)
 					}
 					if sig.min == sig.max {
-						return nil, lowerErr(line, "%s 需要 %d 个参数", name, sig.min)
+						return nil, lowerErr(line, "%s requires %d arguments", name, sig.min)
 					}
-					return nil, lowerErr(line, "%s 需要 %d-%d 个参数", name, sig.min, sig.max)
+					return nil, lowerErr(line, "%s requires %d-%d arguments", name, sig.min, sig.max)
 				}
 				return &Call{Name: name, Args: args, LineNo: line, Typ: sig.ret}, nil
 			}
@@ -1115,13 +1166,13 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		case "%=":
 			compound = "%"
 		default:
-			return nil, lowerErr(line, "C 后端首版暂不支持复合赋值: %s", x.Token.Literal)
+			return nil, lowerErr(line, "chpp cbe does not support compound assignment: %s", x.Token.Literal)
 		}
 		switch target := x.Left.(type) {
 		case *ast.Identifier:
 			v := l.scope.lookup(target.Value)
 			if v == nil {
-				return nil, lowerErr(line, "identifier not found: %s（C 后端首版不支持隐式创建变量）", target.Value)
+				return nil, lowerErr(line, "identifier not found: %s (chpp cbe does not support implicit variable creation)", target.Value)
 			}
 			if v.Const {
 				return nil, lowerErr(line, "cannot reassign to constant: %s", target.Value)
@@ -1136,10 +1187,10 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return &Assign{Var: v, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.IndexExpression:
 			if target.IsSlice {
-				return nil, lowerErr(line, "C 后端首版暂不支持切片赋值")
+				return nil, lowerErr(line, "chpp cbe does not support slice assignment")
 			}
 			if target.Index == nil {
-				return nil, lowerErr(line, "C 后端首版不支持缺少下标的索引赋值")
+				return nil, lowerErr(line, "chpp cbe does not support index assignment without an index")
 			}
 			base, err := l.lowerExpr(target.Left)
 			if err != nil {
@@ -1159,7 +1210,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return &IndexAssign{Left: base, Index: idx, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.PropertyExpression:
 			if _, isSuper := target.Object.(*ast.SuperExpression); isSuper {
-				return nil, lowerErr(line, "C 后端暂不支持 super 属性赋值")
+				return nil, lowerErr(line, "chpp cbe does not support super property assignment")
 			}
 			obj, err := l.lowerExpr(target.Object)
 			if err != nil {
@@ -1174,15 +1225,15 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			return &PropertyAssign{Obj: obj, Name: target.Property, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		default:
-			return nil, lowerErr(line, "C 后端首版仅支持变量/数组下标/属性赋值的左侧")
+			return nil, lowerErr(line, "chpp cbe supports assignment only to variables, array indices, and properties")
 		}
 	case *ast.FunctionLiteral:
 		if x.Name != "" {
-			return nil, lowerErr(line, "C 后端仅支持语句位置的命名函数（暂不支持把命名函数当表达式）: %s", x.Name)
+			return nil, lowerErr(line, "chpp cbe supports named functions only in statement position (named function expressions are not supported): %s", x.Name)
 		}
 		return l.lowerFunctionLit(x)
 	case *ast.IfExpression, *ast.WhileExpression, *ast.ForExpression:
-		return nil, lowerErr(line, "C 后端首版暂不支持把控制流当表达式")
+		return nil, lowerErr(line, "chpp cbe does not support control flow as expressions")
 	case *ast.ArrayLiteral:
 		elems := make([]Expr, 0, len(x.Elements))
 		for _, el := range x.Elements {
@@ -1244,7 +1295,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return &Index{Left: base, Index: low, Upper: high, IsSlice: true, LineNo: line, Typ: TypeDyn}, nil
 		}
 		if x.Index == nil {
-			return nil, lowerErr(line, "C 后端首版不支持缺少下标的索引")
+			return nil, lowerErr(line, "chpp cbe does not support indexing without an index")
 		}
 		base, err := l.lowerExpr(x.Left)
 		if err != nil {
@@ -1297,9 +1348,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Property{Obj: obj, Name: x.Property, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.ClassLiteral:
-		return nil, lowerErr(line, "C 后端暂不支持在表达式中使用 class，仅支持 class 声明语句")
+		return nil, lowerErr(line, "chpp cbe does not support class in expressions; only class declarations are supported")
 	case *ast.InterfaceLiteral:
-		return nil, lowerErr(line, "C 后端暂不支持在表达式中使用 interface，仅支持 interface 声明语句")
+		return nil, lowerErr(line, "chpp cbe does not support interface in expressions; only interface declarations are supported")
 	case *ast.NewExpression:
 		cls, err := l.lowerExpr(x.Class)
 		if err != nil {
@@ -1325,7 +1376,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	case *ast.MatchExpression:
 		return l.lowerMatch(x)
 	default:
-		return nil, lowerErr(line, "C 后端首版暂不支持该表达式: %T", e)
+		return nil, lowerErr(line, "chpp cbe does not support this expression: %T", e)
 	}
 }
 
@@ -1370,13 +1421,13 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	seen := map[string]bool{}
 	for _, p := range x.Parameters {
 		if p == nil || p.Value == "" {
-			return nil, lowerErr(line, "C 后端首版暂不支持空参数名")
+			return nil, lowerErr(line, "chpp cbe does not support an empty parameter name")
 		}
 		if err := validateTypeHint(p.TypeHint, lineOfExpr(p)); err != nil {
 			return nil, err
 		}
 		if seen[p.Value] {
-			return nil, lowerErr(lineOfExpr(p), "C 后端首版暂不支持同名参数: %s", p.Value)
+			return nil, lowerErr(lineOfExpr(p), "chpp cbe does not support duplicate parameter name: %s", p.Value)
 		}
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, name, TypeDyn)
@@ -1424,7 +1475,7 @@ func (l *lowerer) lowerMatch(x *ast.MatchExpression) (Expr, error) {
 	cases := make([]*ast.MatchCase, 0, len(x.Cases))
 	for _, c := range x.Cases {
 		if c == nil || c.Condition == nil || c.Body == nil {
-			return nil, lowerErr(line, "match case 缺少条件或代码块")
+			return nil, lowerErr(line, "match case requires a condition or block")
 		}
 		cond, cerr := l.lowerExpr(c.Condition)
 		if cerr != nil {
@@ -1460,10 +1511,10 @@ func (l *lowerer) lowerMatch(x *ast.MatchExpression) (Expr, error) {
 func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	line := lineOfExpr(cl)
 	if cl.Name == nil || cl.Name.Value == "" {
-		return nil, lowerErr(line, "class 缺少名字")
+		return nil, lowerErr(line, "class requires a name")
 	}
 	if cl.IsStruct {
-		return nil, lowerErr(line, "C 后端暂不支持 struct: %s", cl.Name.Value)
+		return nil, lowerErr(line, "chpp cbe does not support struct: %s", cl.Name.Value)
 	}
 	name := cl.Name.Value
 	var superExpr Expr
@@ -1475,7 +1526,7 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		superExpr = s
 	}
 	if _, exists := l.scope.vars[name]; exists {
-		return nil, lowerErr(line, "C 后端暂不支持重复声明类/变量: %s", name)
+		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration of a class/variable: %s", name)
 	}
 	global := l.curFn == nil && l.scope == l.global
 	owner := ""
@@ -1487,10 +1538,10 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	seenTypeParam := map[string]bool{}
 	for _, tp := range typeParams {
 		if tp == "" {
-			return nil, lowerErr(line, "泛型类类型参数名不能为空: %s", name)
+			return nil, lowerErr(line, "generic class type parameter name cannot be empty: %s", name)
 		}
 		if seenTypeParam[tp] {
-			return nil, lowerErr(line, "泛型类类型参数重复: %s %s", name, tp)
+			return nil, lowerErr(line, "duplicate generic class type parameter: %s %s", name, tp)
 		}
 		seenTypeParam[tp] = true
 	}
@@ -1512,7 +1563,7 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	ifaces := make([]InterfaceRef, 0, len(cl.Interfaces))
 	for _, id := range cl.Interfaces {
 		if id == nil || id.Value == "" {
-			return nil, lowerErr(line, "implements 缺少接口名: %s", name)
+			return nil, lowerErr(line, "implements requires an interface name: %s", name)
 		}
 		ref := InterfaceRef{Name: id.Value}
 		if v := l.scope.lookup(id.Value); v != nil {
@@ -1533,7 +1584,7 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	for _, mn := range methodNames {
 		fnAST := cl.Methods[mn]
 		if fnAST == nil {
-			return nil, lowerErr(line, "方法 %s 解析失败", mn)
+			return nil, lowerErr(line, "failed to parse method %s", mn)
 		}
 		lit, err := l.lowerMethodLit(mn, fnAST)
 		if err != nil {
@@ -1547,11 +1598,11 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 func (l *lowerer) lowerInterfaceDecl(il *ast.InterfaceLiteral) (Stmt, error) {
 	line := il.Token.Line
 	if il.Name == nil || il.Name.Value == "" {
-		return nil, lowerErr(line, "interface 缺少名字")
+		return nil, lowerErr(line, "interface requires a name")
 	}
 	name := il.Name.Value
 	if _, exists := l.scope.vars[name]; exists {
-		return nil, lowerErr(line, "C 后端暂不支持重复声明接口/变量: %s", name)
+		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration of an interface/variable: %s", name)
 	}
 	global := l.curFn == nil && l.scope == l.global
 	owner := ""
@@ -1563,7 +1614,7 @@ func (l *lowerer) lowerInterfaceDecl(il *ast.InterfaceLiteral) (Stmt, error) {
 	methods := make([]string, 0, len(il.Methods))
 	for _, m := range il.Methods {
 		if m == nil || m.Name == "" {
-			return nil, lowerErr(line, "interface 方法缺少名字: %s", name)
+			return nil, lowerErr(line, "interface method requires a name: %s", name)
 		}
 		methods = append(methods, m.Name)
 	}
@@ -1622,13 +1673,13 @@ func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*Fu
 	seen := map[string]bool{}
 	for _, p := range x.Parameters {
 		if p == nil || p.Value == "" {
-			return nil, lowerErr(line, "C 后端暂不支持空参数名")
+			return nil, lowerErr(line, "chpp cbe does not support an empty parameter name")
 		}
 		if err := validateTypeHint(p.TypeHint, lineOfExpr(p)); err != nil {
 			return nil, err
 		}
 		if seen[p.Value] {
-			return nil, lowerErr(lineOfExpr(p), "C 后端暂不支持同名参数: %s", p.Value)
+			return nil, lowerErr(lineOfExpr(p), "chpp cbe does not support duplicate parameter name: %s", p.Value)
 		}
 		seen[p.Value] = true
 		pv := l.newVar(p.Value, false, false, name, TypeDyn)
@@ -1772,10 +1823,10 @@ func validateTypeHint(hint string, line int) error {
 	}
 	switch hint {
 	case "big int", "big big int", "long", "long long", "big float", "long double":
-		return lowerErr(line, "C 后端暂不支持大数类型标注: %s", hint)
+		return lowerErr(line, "chpp cbe does not support big number type annotation: %s", hint)
 	}
 	if strings.Contains(hint, "*") {
-		return lowerErr(line, "C 后端暂不支持指针类型标注: %s", hint)
+		return lowerErr(line, "chpp cbe does not support pointer type annotation: %s", hint)
 	}
 	return nil
 }

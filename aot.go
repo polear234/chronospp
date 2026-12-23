@@ -113,7 +113,7 @@ var aotSupportedTypes = map[string]bool{
 
 // aotUnsupportedMethods 有些方法名依赖函数值/实例/时间旅行/UI/FFI，编译期直接拒绝。
 
-const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输出.go>]
+const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输出.go>] [--target <os> [架构]]
 
 把 Chronospp 的一个子集 AOT 转译成 Go 源码，再用 go build 编译成原生可执行文件。
 产物运行时不需要 chpp 解释器。
@@ -155,6 +155,8 @@ const aotUsage = `用法: chpp aot <file.chpp> [-o 输出文件] [--emit-go <输
 选项：
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
   --emit-go <文件>      同时把生成的 Go 源码写出来（调试用）
+  --target, -t <os> [架构]  交叉编译目标，如 linux/amd64、windows arm64、darwin/arm64
+                         （默认当前宿主平台；支持 linux/windows/darwin/android，架构 amd64/arm64/386）
   --no-download         禁用自动下载 Go 工具链（只使用已有 Go）
   -h, --help            显示这段帮助
 
@@ -177,15 +179,29 @@ func (e *aotError) Error() string {
 }
 
 // cmdAOT 实现 chpp aot：把 .chpp 的一个子集编译成 Go 源码，再 go build 成原生可执行文件。
+const aotUsageEn = `Usage: chpp aot <file.chpp> [-o output] [--emit-go file.go] [--target <os> [arch]] [--no-download]
+
+AOT-transpile a Chronospp script to Go and build a native executable.
+
+Options:
+  -o, --output <file>       Output executable path (default: script name)
+  --emit-go <file>          Also write the generated Go source
+  --target, -t <os> [arch]  Cross-compile target, e.g. linux/amd64, windows arm64, darwin/arm64
+                            Supported OS: linux/windows/darwin/android; arch: amd64/arm64/386
+  --no-download             Do not download the managed Go toolchain automatically
+  -h, --help                Show this help
+`
+
 func cmdAOT(args []string, stdout, stderr io.Writer) int {
 	var srcPath, outPath, emitGoPath string
+	var targetOS, targetArch string
 	noDownload := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "-o" || a == "--output":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "error: -o 需要跟输出文件名")
+				fmt.Fprintln(stderr, "error: -o requires an output file name")
 				return 2
 			}
 			i++
@@ -196,7 +212,7 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 			outPath = strings.TrimPrefix(a, "--output=")
 		case a == "--emit-go":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "error: --emit-go 需要跟文件路径")
+				fmt.Fprintln(stderr, "error: --emit-go requires a file path")
 				return 2
 			}
 			i++
@@ -205,28 +221,55 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 			emitGoPath = strings.TrimPrefix(a, "--emit-go=")
 		case a == "--no-download" || a == "--no-auto-download":
 			noDownload = true
+		case a == "--target" || a == "-t":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --target requires a platform (e.g. linux / windows / darwin)")
+				return 2
+			}
+			i++
+			osName, arch, next, ok := targetFromFlagValue(args[i], args, i, stderr)
+			if !ok {
+				return 2
+			}
+			targetOS, targetArch, i = osName, arch, next
+		case strings.HasPrefix(a, "--target=") || strings.HasPrefix(a, "-t="):
+			val := a[strings.Index(a, "=")+1:]
+			osName, arch, next, ok := targetFromFlagValue(val, args, i, stderr)
+			if !ok {
+				return 2
+			}
+			targetOS, targetArch, i = osName, arch, next
 		case a == "-h" || a == "--help":
-			fmt.Fprint(stdout, aotUsage)
+			if Lang == "zh" {
+				fmt.Fprint(stdout, aotUsage)
+			} else {
+				fmt.Fprint(stdout, aotUsageEn)
+			}
 			return 0
 		case strings.HasPrefix(a, "-"):
-			fmt.Fprintf(stderr, "error: 未知选项 %s\n", a)
+			fmt.Fprintf(stderr, "error: unknown option %s\n", a)
 			return 2
 		default:
 			if srcPath != "" {
-				fmt.Fprintln(stderr, "error: 一次只能编译一个文件")
+				fmt.Fprintln(stderr, "error: only one input file is allowed")
 				return 2
 			}
 			srcPath = a
 		}
 	}
 	if srcPath == "" {
-		fmt.Fprintln(stderr, "error: 缺少输入文件（用法: chpp aot <file.chpp> [-o 输出] [--emit-go 输出.go]）")
+		fmt.Fprintln(stderr, "error: missing input file (usage: chpp aot <file.chpp> [-o output] [--emit-go file.go])")
+		return 2
+	}
+	targetOS, targetArch, terr := resolveBuildTarget(targetOS, targetArch)
+	if terr != nil {
+		fmt.Fprintf(stderr, "error: %v\n", terr)
 		return 2
 	}
 
 	src, err := os.ReadFile(srcPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: 读取 %s 失败: %v\n", srcPath, err)
+		fmt.Fprintf(stderr, "error: failed to read %s: %v\n", srcPath, err)
 		return 1
 	}
 	l := lexer.New(string(src))
@@ -234,21 +277,21 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 	prog := p.ParseProgram()
 	if errs := p.Errors(); len(errs) > 0 {
 		for _, e := range errs {
-			fmt.Fprintf(stderr, "语法错误: %s\n", e)
+			fmt.Fprintf(stderr, "Syntax error: %s\n", e)
 		}
-		fmt.Fprintf(stderr, "error: %s 存在 %d 处语法错误，已中止\n", srcPath, len(errs))
+		fmt.Fprintf(stderr, "error: %s has %d syntax error(s); aborting\n", srcPath, len(errs))
 		return 1
 	}
 
 	goSrc, err := aotCompileDir(prog, filepath.Dir(srcPath))
 	if err != nil {
-		fmt.Fprintf(stderr, "AOT 编译失败: %v\n", err)
+		fmt.Fprintf(stderr, "AOT compilation failed: %v\n", err)
 		return 1
 	}
 
 	if emitGoPath != "" {
 		if err := os.WriteFile(emitGoPath, []byte(goSrc), 0o644); err != nil {
-			fmt.Fprintf(stderr, "error: 写出 Go 源码失败: %v\n", err)
+			fmt.Fprintf(stderr, "error: failed to write generated Go source: %v\n", err)
 			return 1
 		}
 	}
@@ -265,7 +308,7 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 		if base == "" {
 			base = "a.out"
 		}
-		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
+		if targetOS == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
 			base += ".exe"
 		}
 		outPath = base
@@ -278,58 +321,62 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 
 	tmpDir, err := os.MkdirTemp("", "chpp-aot-*")
 	if err != nil {
-		fmt.Fprintf(stderr, "error: 创建临时目录失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to create temp directory: %v\n", err)
 		return 1
 	}
 	defer os.RemoveAll(tmpDir)
 	if err := os.WriteFile(filepath.Join(tmpDir, "main.go"), []byte(goSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出临时源失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write temporary source: %v\n", err)
 		return 1
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "aot_ffi_windows.go"), []byte(aotFfiWindowsSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出 aot_ffi_windows.go 失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write aot_ffi_windows.go: %v\n", err)
 		return 1
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "aot_ffi_unix.go"), []byte(aotFfiUnixSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出 aot_ffi_unix.go 失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write aot_ffi_unix.go: %v\n", err)
 		return 1
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "aot_ffi_other.go"), []byte(aotFfiOtherSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出 aot_ffi_other.go 失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write aot_ffi_other.go: %v\n", err)
 		return 1
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_windows.go"), []byte(aotProcessWindowsSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出 aot_process_windows.go 失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write aot_process_windows.go: %v\n", err)
 		return 1
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_linux.go"), []byte(aotProcessLinuxSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出 aot_process_linux.go 失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write aot_process_linux.go: %v\n", err)
 		return 1
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "aot_process_other.go"), []byte(aotProcessOtherSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出 aot_process_other.go 失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write aot_process_other.go: %v\n", err)
 		return 1
 	}
 	goModSrc := "module chpp_aot_main\n\ngo 1.21\n"
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+	if targetOS == "linux" || targetOS == "darwin" {
 		goModSrc = "module chpp_aot_main\n\ngo 1.21\n\nrequire github.com/ebitengine/purego v0.8.3\n"
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte(goModSrc), 0o644); err != nil {
-		fmt.Fprintf(stderr, "error: 写出 go.mod 失败: %v\n", err)
+		fmt.Fprintf(stderr, "error: failed to write go.mod: %v\n", err)
 		return 1
 	}
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+	if targetOS == "linux" || targetOS == "darwin" {
 		goSumSrc := "github.com/ebitengine/purego v0.8.3 h1:K+0AjQp63JEZTEMZiwsI9g0+hAMNohwUOtY0RPGexmc=\ngithub.com/ebitengine/purego v0.8.3/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=\n"
 		if err := os.WriteFile(filepath.Join(tmpDir, "go.sum"), []byte(goSumSrc), 0o644); err != nil {
-			fmt.Fprintf(stderr, "error: 写出 go.sum 失败: %v\n", err)
+			fmt.Fprintf(stderr, "error: failed to write go.sum: %v\n", err)
 			return 1
 		}
 	}
 
 	cmd := exec.Command(goBin, "build", "-trimpath", "-o", absOut, ".")
 	cmd.Dir = tmpDir
+	cmd.Env = append(os.Environ(), "GOOS="+targetOS, "GOARCH="+targetArch)
+	if targetOS != runtime.GOOS || targetArch != runtime.GOARCH {
+		cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		fmt.Fprintf(stderr, "error: go build 失败: %v\n%s\n", err, string(out))
+		fmt.Fprintf(stderr, "error: go build failed: %v\n%s\n", err, string(out))
 		return 1
 	}
 
@@ -337,8 +384,8 @@ func cmdAOT(args []string, stdout, stderr io.Writer) int {
 	if st, err := os.Stat(absOut); err == nil {
 		size = st.Size()
 	}
-	fmt.Fprintf(stdout, "✓ AOT 编译完成: %s (%d 字节)\n", outPath, size)
-	fmt.Fprintln(stdout, "  产物是原生可执行文件，运行时不依赖 chpp 解释器。")
+	fmt.Fprintf(stdout, "✓ Compilation complete: %s (%d bytes, target %s/%s)\n", outPath, size, targetOS, targetArch)
+	fmt.Fprintln(stdout, "  Native executable; no chpp interpreter required at runtime.")
 	return 0
 }
 
@@ -1371,8 +1418,12 @@ func aotResolvePackageModule(modPath string) (string, bool) {
 			return indexPath, true
 		}
 	}
-	mfPath := filepath.Join(pkgDir, "manifest.json")
-	if data, rerr := os.ReadFile(mfPath); rerr == nil {
+	for _, mfName := range []string{"chm.json", "manifest.json"} {
+		mfPath := filepath.Join(pkgDir, mfName)
+		data, rerr := os.ReadFile(mfPath)
+		if rerr != nil {
+			continue
+		}
 		var mf struct {
 			Main string `json:"main"`
 		}

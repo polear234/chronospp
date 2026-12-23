@@ -14,8 +14,8 @@ import (
 	"chronospp/parser"
 )
 
-const cbeUsage = `chpp cbe —— 实验性自研 C 后端（第 33 轮）
-把 Chronospp 脚本通过 typed IR 转译成 C，再编译成原生可执行文件。
+const cbeUsage = `chpp cbe —— 编译为原生可执行文件
+把 Chronospp 脚本直接编译为原生可执行文件。
 优先使用已安装的 gcc/clang/cc（Windows 也会查找常见 MinGW 路径）；
 找不到时 Windows 回退到内置 TinyCC（首次使用自动解压到 ~/.chronos/toolchains/）。
 都不需要 Go 工具链。
@@ -116,17 +116,41 @@ assertEq 用严格类型比较（int 1 与 float 1.0 不相等）；assertThrows
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明编译期拒绝；
 父类字段默认值不复制到子类实例，super.property 只读直接父类默认属性（与解释器一致）。
 不支持的构造会在编译期报错并带行号，不会静默降级。
+
+选项:
+  -o, --output <文件>   输出可执行文件名（默认取脚本名）
+  --emit-c <文件>       同时写出生成的 C 源码
+  --emit-c-only <文件>  只生成 C 源码，不编译
+  --cc <路径>           指定 C 编译器（默认内置 TinyCC / 系统编译器）
+  --target, -t <os> [架构]  目标平台；CBE 仅支持当前宿主目标（如 windows/amd64），
+                        跨目标请使用 chpp aot（内置 TinyCC 不能交叉编译）
+  -h, --help            显示这段帮助
+`
+
+const cbeUsageEn = `Usage: chpp cbe <file.chpp> [-o output] [--emit-c file] [--emit-c-only file] [--cc path] [--target <os> [arch]]
+
+Compile a Chronospp script into a native executable.
+
+Options:
+  -o, --output <file>       Output executable path (default: script name)
+  --emit-c <file>           Also write the generated source
+  --emit-c-only <file>      Only generate source, do not compile
+  --cc <path>               Use a specific C compiler
+  --target, -t <os> [arch]  Target platform; only the current host target is supported
+                            (e.g. windows/amd64). For cross-target builds use: chpp aot
+  -h, --help                Show this help
 `
 
 func cmdCBE(args []string, stdout, stderr io.Writer) int {
 	var srcPath, outPath, emitCPath, ccFlag string
+	var targetOS, targetArch string
 	emitOnly := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "-o" || a == "--output":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "error: -o 需要跟输出文件名")
+				fmt.Fprintln(stderr, "error: -o requires an output file name")
 				return 2
 			}
 			i++
@@ -137,7 +161,7 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 			outPath = strings.TrimPrefix(a, "--output=")
 		case a == "--emit-c":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "error: --emit-c 需要跟文件路径")
+				fmt.Fprintln(stderr, "error: --emit-c requires a file path")
 				return 2
 			}
 			i++
@@ -146,7 +170,7 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 			emitCPath = strings.TrimPrefix(a, "--emit-c=")
 		case a == "--emit-c-only":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "error: --emit-c-only 需要跟文件路径")
+				fmt.Fprintln(stderr, "error: --emit-c-only requires a file path")
 				return 2
 			}
 			i++
@@ -157,35 +181,67 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 			emitOnly = true
 		case a == "--cc":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "error: --cc 需要跟 C 编译器路径")
+				fmt.Fprintln(stderr, "error: --cc requires a C compiler path")
 				return 2
 			}
 			i++
 			ccFlag = args[i]
 		case strings.HasPrefix(a, "--cc="):
 			ccFlag = strings.TrimPrefix(a, "--cc=")
+		case a == "--target" || a == "-t":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --target requires a platform (e.g. linux / windows / darwin)")
+				return 2
+			}
+			i++
+			osName, arch, next, ok := targetFromFlagValue(args[i], args, i, stderr)
+			if !ok {
+				return 2
+			}
+			targetOS, targetArch, i = osName, arch, next
+		case strings.HasPrefix(a, "--target=") || strings.HasPrefix(a, "-t="):
+			val := a[strings.Index(a, "=")+1:]
+			osName, arch, next, ok := targetFromFlagValue(val, args, i, stderr)
+			if !ok {
+				return 2
+			}
+			targetOS, targetArch, i = osName, arch, next
 		case a == "-h" || a == "--help":
-			fmt.Fprint(stdout, cbeUsage)
+			if Lang == "zh" {
+				fmt.Fprint(stdout, cbeUsage)
+			} else {
+				fmt.Fprint(stdout, cbeUsageEn)
+			}
 			return 0
 		case strings.HasPrefix(a, "-"):
-			fmt.Fprintf(stderr, "error: 未知选项 %s\n", a)
+			fmt.Fprintf(stderr, "error: unknown option %s\n", a)
 			return 2
 		default:
 			if srcPath != "" {
-				fmt.Fprintln(stderr, "error: 一次只能编译一个文件")
+				fmt.Fprintln(stderr, "error: only one input file is allowed")
 				return 2
 			}
 			srcPath = a
 		}
 	}
 	if srcPath == "" {
-		fmt.Fprintln(stderr, "error: 缺少输入文件（用法: chpp cbe <file.chpp> [-o 输出] [--emit-c 输出.c]）")
+		fmt.Fprintln(stderr, "error: missing input file (usage: chpp cbe <file.chpp> [-o output] [--emit-c file])")
+		return 2
+	}
+	targetOS, targetArch, terr := resolveBuildTarget(targetOS, targetArch)
+	if terr != nil {
+		fmt.Fprintf(stderr, "error: invalid target: %v\n", terr)
+		return 2
+	}
+	if targetOS != runtime.GOOS || targetArch != runtime.GOARCH {
+		fmt.Fprintf(stderr, "error: this compiler only supports the current host target %s/%s; --target %s/%s is not supported (use 'chpp aot' for cross-target builds)\n",
+			runtime.GOOS, runtime.GOARCH, targetOS, targetArch)
 		return 2
 	}
 
 	src, err := os.ReadFile(srcPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: 读取 %s 失败: %v\n", srcPath, err)
+		fmt.Fprintf(stderr, "error: failed to read %s: %v\n", srcPath, err)
 		return 1
 	}
 	l := lexer.New(string(src))
@@ -193,9 +249,9 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 	prog := p.ParseProgram()
 	if errs := p.Errors(); len(errs) > 0 {
 		for _, e := range errs {
-			fmt.Fprintf(stderr, "语法错误: %s\n", e)
+			fmt.Fprintf(stderr, "Syntax error: %s\n", e)
 		}
-		fmt.Fprintf(stderr, "error: %s 存在 %d 处语法错误，已中止\n", srcPath, len(errs))
+		fmt.Fprintf(stderr, "error: %s has %d syntax error(s); aborting\n", srcPath, len(errs))
 		return 1
 	}
 	baseDir := ""
@@ -204,22 +260,22 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 	}
 	irProg, err := ir.LowerWithBase(prog, baseDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "C 后端编译失败: %v\n", err)
+		fmt.Fprintf(stderr, "Compilation failed: %v\n", err)
 		return 1
 	}
 	cSrc, err := cbackend.Generate(irProg)
 	if err != nil {
-		fmt.Fprintf(stderr, "C 后端生成失败: %v\n", err)
+		fmt.Fprintf(stderr, "Code generation failed: %v\n", err)
 		return 1
 	}
 	if emitCPath != "" {
 		if err := os.WriteFile(emitCPath, []byte(cSrc), 0o644); err != nil {
-			fmt.Fprintf(stderr, "error: 写出 C 源码失败: %v\n", err)
+			fmt.Fprintf(stderr, "error: failed to write generated source: %v\n", err)
 			return 1
 		}
 	}
 	if emitOnly {
-		fmt.Fprintf(stdout, "✓ C 后端源码已生成: %s\n", emitCPath)
+		fmt.Fprintf(stdout, "✓ Code generated: %s\n", emitCPath)
 		return 0
 	}
 
@@ -229,7 +285,7 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 		if base == "" {
 			base = "a.out"
 		}
-		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
+		if targetOS == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
 			base += ".exe"
 		}
 		outPath = base
@@ -247,7 +303,7 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 	if st, err := os.Stat(outPath); err == nil {
 		size = st.Size()
 	}
-	fmt.Fprintf(stdout, "✓ C 后端编译完成: %s (%d 字节)\n", outPath, size)
-	fmt.Fprintln(stdout, "  产物是原生可执行文件，运行时不需要 chpp 解释器或 Go 工具链。")
+	fmt.Fprintf(stdout, "✓ Compilation complete: %s (%d bytes, target %s/%s)\n", outPath, size, targetOS, targetArch)
+	fmt.Fprintln(stdout, "  Native executable; no chpp runtime or Go toolchain required.")
 	return 0
 }

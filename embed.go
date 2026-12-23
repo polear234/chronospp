@@ -438,7 +438,7 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 					i++
 					targetArch = strings.ToLower(next)
 				} else if looksLikeArch(next) {
-					fmt.Fprintf(stderr, "error: 不支持的架构 %q（可选：amd64 / arm64）\n", next)
+					fmt.Fprintf(stderr, "error: unsupported architecture %q (supported: amd64 / arm64)\n", next)
 					return 2
 				}
 			}
@@ -820,53 +820,6 @@ func cmdUnpack(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// isArchName 判断参数是否是架构名（用于 --target windows arm64 的可选第二参数）
-func isArchName(s string) bool {
-	switch strings.ToLower(s) {
-	case "amd64", "x86", "x86_64", "x64", "64",
-		"arm64", "aarch64", "arm", "386", "x86_32", "32":
-		return true
-	}
-	return false
-}
-
-// normalizedArch 把用户写的架构名规整成 Go 的 GOARCH。
-// 省略时沿用本机架构。
-func normalizedArch(arch string) string {
-	if arch == "" {
-		return runtime.GOARCH
-	}
-	switch strings.ToLower(arch) {
-	case "x86", "x86_64", "x64", "64":
-		return "amd64"
-	case "aarch64", "arm":
-		return "arm64"
-	case "x86_32", "32":
-		return "386"
-	default:
-		return strings.ToLower(arch)
-	}
-}
-
-// supportedTarget 校验平台是否受支持
-func supportedTarget(osName, arch string) error {
-	switch osName {
-	case "linux", "windows", "darwin", "android":
-	default:
-		return fmt.Errorf("不支持的平台 %q（可选：linux / windows / darwin / android）", osName)
-	}
-	switch arch {
-	case "amd64", "arm64":
-	case "386":
-		if osName != "windows" && osName != "linux" {
-			return fmt.Errorf("%s 不支持 386 架构", osName)
-		}
-	default:
-		return fmt.Errorf("不支持的架构 %q（可选：amd64 / arm64）", arch)
-	}
-	return nil
-}
-
 // resolveBaseBinary 返回用于拼接的 base 二进制。
 //
 // 同平台：直接读自身可执行文件（快，无需编译）。
@@ -1040,21 +993,6 @@ func isChronosppSource(dir string) bool {
 		return false
 	}
 	return strings.Contains(string(data), "module chronospp")
-}
-
-// looksLikeArch 判断一个短参数是否「看起来想写架构」。
-// 用于 --target windows mips 这类误用时给出明确错误，
-// 而不是把它静默当成密钥。文件名（含 . 或 /）不算。
-func looksLikeArch(s string) bool {
-	if len(s) > 12 || strings.ContainsAny(s, "./\\-_") {
-		return false
-	}
-	switch strings.ToLower(s) {
-	case "mips", "mips64", "riscv", "riscv64", "ppc", "ppc64", "s390x",
-		"wasm", "armv7", "armeabi", "i386", "loong64":
-		return true
-	}
-	return false
 }
 
 // generateRestoreKey 生成人类可读的还原密钥（分组 Base32，避免混淆字符）。

@@ -4,6 +4,9 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 
 这份索引帮你找到想看的内容。
 
+> 📖 **在线文档站（Docusaurus 风格）**：[https://polear234.github.io/doc/](https://polear234.github.io/doc/)
+> 新手推荐从[快速开始](https://polear234.github.io/doc/guide/)和[包管理 chmm](https://polear234.github.io/doc/packages/)读起。
+
 ---
 
 ## 按问题找
@@ -11,6 +14,9 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 | 我想知道… | 看这个 |
 |---|---|
 | 怎么装、怎么跑第一个脚本 | [主 README](../README.md) |
+| 快速开始 / 语言基础 / 包管理 / CLI | [在线文档](https://polear234.github.io/doc/) |
+| `chpp aot` 编译原生程序 / 交叉编译 | [AOT.md](AOT.md) · [AOT_PARITY.md](AOT_PARITY.md) |
+| `chmm` 包管理器、`chm.json` 包格式 | [MODULES.md](MODULES.md) · [在线文档](https://polear234.github.io/doc/packages/) |
 | 能写 Web 后端吗？性能到什么程度？ | [FULLSTACK.md](FULLSTACK.md) |
 | 怎么突破性能上限？多进程行不行？ | [MULTIPROCESS.md](MULTIPROCESS.md) |
 | `server` / `fs` / `json` / `ffi` 怎么用 | [MODULES.md](MODULES.md) |
@@ -44,9 +50,9 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 - **诚实的部分**：多进程线性扩展本机没能验证（只有 1 物理核）
 - 意外发现：瓶颈不在并发，在「大结果集逐行过 FFI」
 
-### [MODULES.md](MODULES.md) — 模块系统
+### [MODULES.md](MODULES.md) — 模块系统与包格式
 
-内置模块的 API 参考。
+内置模块的 API 参考、`chmm` 包管理器用法、`.chm` / `chm.json` 格式与发布流程。
 
 ### [TOOLING.md](TOOLING.md) — 工具链
 
@@ -86,7 +92,7 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 | 限制 | 影响 |
 |---|---|
 | GIL（全局解释器锁） | 脚本执行串行，多核用不上 |
-| 无 JIT / AOT | 纯计算比编译型语言慢约 100 倍 |
+| 解释器无 JIT | 纯计算比编译型语言慢约 100 倍；需要原生执行时用 `chpp aot` 或 `chpp cbe` |
 | `{}` 解析成空列表 | 无法用字面量建空字典，需 `json.parse("{}")` |
 | 无数据库驱动 | 只能用 SQLite（通过 FFI）或 JSON 文件 |
 | `server` 无中间件 | 鉴权/日志/限流都得手写 |
@@ -96,4 +102,4 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 
 ---
 
-*最后更新：2026-12-13*
+*最后更新：2026-12-23*

@@ -130,8 +130,8 @@ func TestAOTCommandUnsupported(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("不支持的脚本应该失败")
 	}
-	if !strings.Contains(stderr.String(), "AOT 编译失败") {
-		t.Errorf("stderr 应包含 AOT 编译失败，实际: %s", stderr.String())
+	if !strings.Contains(stderr.String(), "AOT compilation failed") {
+		t.Errorf("stderr 应包含 AOT compilation failed，实际: %s", stderr.String())
 	}
 	if _, err := os.Stat(outPath); err == nil {
 		t.Errorf("失败时不应产出可执行文件")

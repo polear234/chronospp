@@ -59,6 +59,8 @@ jobs:
           mkdir -p dist
           go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
             -o "dist/chpp-${GOOS}-${GOARCH}${EXT}" .
+          go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
+            -o "dist/chmm-${GOOS}-${GOARCH}${EXT}" ./cmd/chmm
           ls -lh dist/*
 
       - uses: actions/upload-artifact@v4
@@ -135,6 +137,9 @@ jobs:
           $tmp = "portable"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           Copy-Item "dist/chpp-windows-${{ matrix.arch }}.exe" "$tmp/chpp.exe"
+          if (Test-Path "dist/chmm-windows-${{ matrix.arch }}.exe") {
+            Copy-Item "dist/chmm-windows-${{ matrix.arch }}.exe" "$tmp/chmm.exe"
+          }
           Copy-Item README.md, LICENSE "$tmp/"
           if (Test-Path examples) { Copy-Item examples "$tmp/examples" -Recurse }
           Compress-Archive -Path "$tmp/*" `
@@ -443,9 +448,16 @@ jobs:
           {
             printf 'Chronospp %s\n\n' "$GITHUB_REF_NAME"
             printf '用 Go 手写的轻量脚本语言：变量时间旅行 `rollback()`、`withSnapshot`、管道 `|>`、类继承、模式匹配、import 模块。\n\n'
+            printf '### 更新日志 / Changelog\n\n'
+            if awk '/^## 未发布/{p=1} /^## / && !/^## 未发布/ && p==1 {p=0} p' CHANGELOG.md > CHANGELOG_SECTION.md && [ -s CHANGELOG_SECTION.md ]; then
+              cat CHANGELOG_SECTION.md
+            else
+              head -n 60 CHANGELOG.md
+            fi
+            printf '\n'
             printf '### 下载\n\n'
             printf '| 平台 | 文件 |\n|---|---|\n'
-            for f in dist/chpp-* dist/*.deb dist/chronos-ide-*.apk dist/chpp-android-*.tar.gz; do
+            for f in dist/chpp-* dist/chmm-* dist/*.deb dist/chronos-ide-*.apk dist/chpp-android-*.tar.gz; do
               case "$f" in *SHA256*) continue;; esac
               [ -f "$f" ] || continue
               printf '| %s | `%s` |\n' "$(basename "$f")" "$(basename "$f")"
@@ -456,6 +468,7 @@ jobs:
             printf 'chmod +x chpp-linux-arm64\n'
             printf './chpp-linux-arm64 run examples/hello.chpp\n'
             printf './chpp-linux-arm64          # 进入 REPL\n'
+            printf './chmm-linux-amd64 --install string   # 安装包\n'
             printf '```\n\n'
             printf '单文件静态二进制，无运行时依赖。校验和见 `SHA256SUMS.txt`。\n'
           } > NOTES.md
