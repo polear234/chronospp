@@ -1397,15 +1397,19 @@ func aotResolveLocalModule(modPath, baseDir string) (string, bool) {
 // aotResolvePackageModule 对齐 interpreter.resolveModulePathPackage：
 // <HOME>/.chronos/packages/<modPath>：原路径文件 / +.chpp / +.px / 目录 index.chpp(index.px) / manifest.json 的 main。
 func aotResolvePackageModule(modPath string) (string, bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", false
+	pkgBase := os.Getenv("CHMM_PACKAGES_DIR")
+	if pkgBase == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
+		}
+		pkgBase = filepath.Join(home, ".chronos", "packages")
 	}
 	exists := func(p string) bool {
 		st, e := os.Stat(p)
 		return e == nil && !st.IsDir()
 	}
-	pkgDir := filepath.Join(home, ".chronos", "packages", modPath)
+	pkgDir := filepath.Join(pkgBase, modPath)
 	if exists(pkgDir) {
 		return pkgDir, true
 	}

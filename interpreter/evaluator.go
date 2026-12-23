@@ -3042,8 +3042,14 @@ func resolveModulePathLocal(modPath, baseDir string) string {
 // 支持 import "mypkg" 和 import "mypkg/sub"。
 // 单独拆出来是为了让导入顺序可控制（内置优先于第三方包）。
 func resolveModulePathPackage(modPath string) string {
-	if home, err := os.UserHomeDir(); err == nil {
-		pkgDir := filepath.Join(home, ".chronos", "packages", modPath)
+	pkgBase := os.Getenv("CHMM_PACKAGES_DIR")
+	if pkgBase == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			pkgBase = filepath.Join(home, ".chronos", "packages")
+		}
+	}
+	if pkgBase != "" {
+		pkgDir := filepath.Join(pkgBase, modPath)
 		if moduleFileExists(pkgDir) {
 			return pkgDir
 		}

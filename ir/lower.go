@@ -495,9 +495,13 @@ func resolveLocalModule(baseDir, modPath string) (string, bool) {
 // ~/.chronos/packages/<modPath> file / +.chpp / +.px / index.* /
 // chm.json (new format) or manifest.json (legacy) main.
 func resolvePackageModule(modPath string) (string, bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", false
+	pkgBase := os.Getenv("CHMM_PACKAGES_DIR")
+	if pkgBase == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
+		}
+		pkgBase = filepath.Join(home, ".chronos", "packages")
 	}
 	exists := func(p string) (string, bool) {
 		st, e := os.Stat(p)
@@ -506,7 +510,7 @@ func resolvePackageModule(modPath string) (string, bool) {
 		}
 		return "", false
 	}
-	pkgDir := filepath.Join(home, ".chronos", "packages", modPath)
+	pkgDir := filepath.Join(pkgBase, modPath)
 	if p, ok := exists(pkgDir); ok {
 		return p, true
 	}

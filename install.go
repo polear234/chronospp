@@ -28,8 +28,11 @@ type chmManifest struct {
 	Requires    map[string]string `json:"requires"` // 依赖的其它包
 }
 
-// packagesDir 返回第三方包安装目录：~/.chronos/packages
+// packagesDir 返回第三方包安装目录（CHMM_PACKAGES_DIR 可覆盖，默认 ~/.chronos/packages）
 func packagesDir() string {
+	if dir := os.Getenv("CHMM_PACKAGES_DIR"); dir != "" {
+		return dir
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = "."

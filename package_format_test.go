@@ -110,3 +110,25 @@ func TestAOTResolvePackageChmJSON(t *testing.T) {
 		t.Fatalf("aotResolvePackageModule = %q, %v", got, ok)
 	}
 }
+
+func TestPackagesDirOverrideForImports(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHMM_PACKAGES_DIR", dir)
+	if got := packagesDir(); filepath.Clean(got) != filepath.Clean(dir) {
+		t.Fatalf("packagesDir() = %q, want %q", got, dir)
+	}
+	pkgDir := filepath.Join(dir, "envpkg")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "chm.json"), []byte(`{"name":"envpkg","import":"envpkg","version":"1.0.0","main":"entry.chr"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "entry.chr"), []byte("fn x() { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := aotResolvePackageModule("envpkg")
+	if !ok || filepath.Clean(got) != filepath.Join(pkgDir, "entry.chr") {
+		t.Fatalf("aotResolvePackageModule with CHMM_PACKAGES_DIR = %q, %v", got, ok)
+	}
+}

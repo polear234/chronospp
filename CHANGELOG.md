@@ -5,6 +5,7 @@
 - **chmm 包管理器**（`cmd/chmm`）：pip 风格的 `--install/--remove/--update/--list/--search/--info/--version/--help`；
   支持仓库名（默认 `polear234/chronospp-packages`，回退旧仓库）、本地 `.chm`、URL；依赖按 `requires` 安装并检测循环依赖；
   记录安装来源/版本到 `~/.chronos/packages/.chmm-registry.json`；支持 `CHMM_REPO`、`CHMM_GITHUB_API`、`CHMM_PACKAGES_DIR`；
+  `CHMM_PACKAGES_DIR` 同时被 `chpp`、解释器、AOT 与 IR/CBE 的包解析采用（安装到自定义目录后三端仍可 import）；
   `cmd/chmm` 测试覆盖安装、更新、依赖、旧格式兼容、包校验与版本约束
 - **chm.json 包格式**：`.chm` 根目录必须包含 `chm.json`（`name` 包 id、`import` 模块与安装目录名、`version`、`main`、`requires`）；
   解释器、AOT 与自研 CBE 的模块解析先读 `chm.json`、再回退旧 `manifest.json`；`chpp pack` 产出并校验 `chm.json`；

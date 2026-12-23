@@ -12,6 +12,7 @@
 
 - 新增 `cmd/chmm`（pip 风格包管理器）：仓库/URL/本地 `.chm` 安装、更新、卸载、搜索、详情、依赖与循环检测、注册表；
   默认仓库 `polear234/chronospp-packages`；`CHMM_REPO`/`CHMM_GITHUB_API`/`CHMM_PACKAGES_DIR` 可覆盖。
+  `CHMM_PACKAGES_DIR` 同步用于 `chpp`/解释器/AOT/IR 的包解析，安装到自定义目录后三端均可 import。
 - `.chm` 包根目录改为必须包含 `chm.json`（`name`/`import`/`version`/`main`/`requires`）；
   `install.go`、`deps.go`、解释器、AOT 与 IR lower 都先读 `chm.json`，旧 `manifest.json` 仅作已安装包兼容回退；
   `chpp pack` 产出并校验新格式；新增 `package_format_test.go`。
