@@ -64,7 +64,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let big int x = 1\n", "type annotations"},
 		{"typed-big-param", "fn f(big int a) { return a }\n", "big number type annotation"},
-		{"class-redeclare", "class A {}\nclass A {}\n", "duplicate declaration"},
 		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "return inside a match branch"},
 		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "break inside a match branch"},
 		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "continue inside a match branch"},

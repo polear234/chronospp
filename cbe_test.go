@@ -315,6 +315,12 @@ func TestCBackendTimeWinExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "time_win.chpp"))
 }
 
+// TestCBackendRedeclareExample 验证同一作用域重复声明（类/接口/局部命名函数/let/const）复用绑定，
+// 旧闭包/实例保留原语义，重声明清空历史，const 粘性保留。
+func TestCBackendRedeclareExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "redeclare.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

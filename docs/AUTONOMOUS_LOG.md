@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-24（第九十轮 / 自研后端第 43 轮）同一作用域重复声明（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `fe10722`（远程 `a42b5bf7`、tag `v2.5.1-preview92`，CI 成功 22 资产），`git status` 干净；从 `docs/BACKEND.md` 已知限制选「同一作用域类/接口/局部命名函数/let 重复声明编译期拒绝」，解释器与 AOT 均已支持复用绑定。
+- **探针**：解释器/AOT 对比确认语义——类重声明覆盖绑定（旧实例保留旧类、旧类字段不再在新实例上）、重声明清空赋值历史（`C.rollback()`/`f.rollback()`/`x.rollback()` 报 no previous value）、旧函数值保留旧行为（`g()`=1, 新 `f()`=2）、`let`/`fn` 互相重声明允许、`const` 标记粘性保留（`const c=1; let c=2; c=3` 仍报只读）、重声明后的类型约束按新声明生效（`let q=1; let q="hi"; q=3` 报 `type mismatch: declared string, got INTEGER`）、接口重声明覆盖绑定。
+- **IR/lowerer**：`Var` 复用同一 cell；`LetStmt` 增加声明点元数据（`DeclConst`/`DeclTraveller`/`DeclInputType`/`DeclInferInput`）避免共享 `Var` 标志被后续重声明改写而影响早期声明代码生成；`StreamInputExpr` 增加 `ConstVar` 在 lowering 时捕获常量状态；`lowerLet` 对当前作用域同名变量复用并更新 `const`（粘性）/`traveller`（粘性）/输入类型元数据；`lowerLocalNamedFunc` 复用绑定并生成 `Define:true`（`rt_cell_redefine`）；`lowerClassDecl`/`lowerInterfaceDecl` 复用已有绑定（属性/接口解析顺序保持）；删除四处重复声明拒绝；`ir_test.go` 的 `class-redeclare` 拒绝样例移除。
+- **C 后端**：`emitStmt` 的 `LetStmt` 声明处理改读 `s.Decl*` 元数据；`streamInputExpr` 改读 `x.ConstVar`；运行时 helper 无需新增。
+- **示例/测试**：新增 `examples/cbe/redeclare.chpp`、`TestCBackendRedeclareExample`、`TestAOTParityRedeclareCBEExample`；探针 4 份（`redecl_probe`~`redecl_probe4`）解释器/CBE stdout 逐字节一致；额外探针（类型化重声明、函数重声明、接口重声明）语义一致；官方示例输出 `class: 1 nil nil 2 CLASS ...`、`iface: 4`、`fns: 1 2`、`mix: FUNCTION 7 9`、`const: 2` 等，定向测试均 PASS。
+- **文档**：`docs/BACKEND.md`（顶部第 43 轮、已知限制类/接口/局部命名函数条目、第 43 轮说明）、`docs/AOT_PARITY.md` 完成说明、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`go test ./ir` 通过；`TestCBackendRedeclareExample`、`TestAOTParityRedeclareCBEExample` 均 PASS；三端示例 stdout 逐字节一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 371.733s，全量命令 412.8s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、隐式创建变量、剩余内置模块 `requests/server/process/ffi/ui`、`match` 分支逃逸控制流、`struct` 等。
+
+---
+
 ## 2026-12-24（第八十九轮 / 自研后端第 42 轮）AOT 对齐 traveller 特殊方法实参求值顺序
 
 **做了什么**

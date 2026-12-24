@@ -98,6 +98,14 @@ type LetStmt struct {
 	Var    *Var
 	Value  Expr
 	LineNo int
+
+	// Declaration-site metadata. A variable may be redeclared in the same
+	// scope (the interpreter's env.Set reuses the existing binding), so
+	// codegen must not read the latest Var flags for earlier declarations.
+	DeclConst      bool
+	DeclTraveller  bool
+	DeclInputType  string
+	DeclInferInput bool
 }
 
 func (*LetStmt) stmtNode()   {}
@@ -647,6 +655,7 @@ type StreamInputExpr struct {
 	Name      string
 	TypeName  string
 	Infer     bool
+	ConstVar  bool
 	Mode      int
 	StreamVar *Var
 	LineNo    int

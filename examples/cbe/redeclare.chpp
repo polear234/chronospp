@@ -1,0 +1,49 @@
+// CBE 专项：同一作用域重复声明（解释器 env.Set/env.Define 复用同一绑定）。
+// 覆盖类、接口、局部命名函数、let/const/fn 混合重声明、历史清空与 const 粘性。
+class C { x = 1 }
+let c1 = new C()
+class C { y = 2 }
+let c2 = new C()
+print("class:", c1.x, c1.y, c2.x, c2.y, type(C), str(c1), str(c2))
+try { C.rollback() } catch (e) { print("class rb:", e) }
+
+interface I { fn a() }
+interface I { fn b() }
+class D implements I { fn b() { return 4 } }
+print("iface:", new D().b())
+
+fn local() {
+    fn f() { return 1 }
+    let old = f
+    fn f() { return 2 }
+    print("fns:", old(), f())
+    try { f.rollback() } catch (e) { print("f rb:", e) }
+
+    let h = 5
+    fn h() { return 7 }
+    let k = 6
+    fn k() { return 8 }
+    let k = 9
+    print("mix:", type(h), h(), k)
+
+    let x = 1
+    x = x + 1
+    let x = 5
+    try { x.rollback() } catch (e) { print("x rb:", e) }
+
+    const c = 1
+    let c = 2
+    print("c:", c)
+    try { c = 3 } catch (e) { print("c err:", e) }
+
+    let q = 1
+    let q = "hi"
+    print("q:", type(q), q)
+    try { q = 3 } catch (e) { print("q err:", e) }
+}
+local()
+
+const B = 1
+const B = 2
+print("const:", B)
+try { B = 3 } catch (e) { print("B err:", e) }

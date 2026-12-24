@@ -438,20 +438,20 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 	}
 	switch s := st.(type) {
 	case *ir.LetStmt:
-		if s.Var.Const {
+		if s.DeclConst {
 			g.w("rt_cell_set(%s, %s);", cVar(s.Var), g.expr(s.Value))
-		} else if s.Var.InferInput {
+		} else if s.DeclInferInput {
 			// 未标注初值按运行时值推断类型约束（解释器 inferVarType）
 			g.w("rt_cell_declare_infer(%s, %s);", cVar(s.Var), g.expr(s.Value))
-		} else if s.Var.InputType != "" {
-			g.w("rt_cell_declare(%s, %s, %s);", cVar(s.Var), g.expr(s.Value), cQuoteBytes(s.Var.InputType))
+		} else if s.DeclInputType != "" {
+			g.w("rt_cell_declare(%s, %s, %s);", cVar(s.Var), g.expr(s.Value), cQuoteBytes(s.DeclInputType))
 		} else {
 			g.w("rt_cell_set(%s, %s);", cVar(s.Var), g.expr(s.Value))
 		}
-		if s.Var.Traveller {
+		if s.DeclTraveller {
 			g.w("rt_cell_mark_trav(%s);", cVar(s.Var))
 		}
-		if s.Var.Const {
+		if s.DeclConst {
 			g.w("rt_cell_mark_const(%s, %s);", cVar(s.Var), cQuoteBytes(s.Var.Name))
 		}
 	case *ir.ExprStmt:
@@ -1352,7 +1352,7 @@ func (g *cgen) streamInputExpr(x *ir.StreamInputExpr) string {
 			typeArg = cQuoteBytes(x.TypeName)
 		}
 		assign := 1
-		if x.Var != nil && x.Var.Const {
+		if x.ConstVar {
 			assign = 0
 		}
 		cell := cVar(x.Var)

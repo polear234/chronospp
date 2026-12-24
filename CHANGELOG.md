@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 43 轮：同一作用域重复声明（CBE）
+
+- **CBE 不再拒绝同作用域重声明**：类、接口、局部命名函数、`let`/`const`/`make` 在同一词法作用域重复声明时复用同一变量绑定；旧闭包与旧实例保留原语义（`let g = f` 在 `fn f` 重声明后仍返回旧结果、旧实例仍按旧类字段 Inspect、新实例使用新类）
+- **声明点元数据**：`ir.LetStmt` 增加 `DeclConst`/`DeclTraveller`/`DeclInputType`/`DeclInferInput`，C 代码生成不再读取共享 `Var` 的最新标志，避免早期声明被后续重声明改变语义；`StreamInputExpr` 在 lowering 时捕获 `ConstVar`
+- **历史与 const 语义**：局部命名函数重声明走 `rt_cell_redefine`（覆盖值、清类型约束与历史）；类/接口/`let` 重声明走 `rt_cell_set`/`declare`（清历史、类型约束按新声明）；`const` 标记粘性保留（`const c = 1; let c = 2; c = 3` 仍报 `cannot reassign to constant: c`）；重声明后的类型推断/类型检查、`q` 从数字重声明为字符串后赋整数报 `type mismatch: declared string, got INTEGER` 等均对齐解释器
+- **示例/测试**：新增 `examples/cbe/redeclare.chpp`、`TestCBackendRedeclareExample`、`TestAOTParityRedeclareCBEExample`；覆盖顶层/局部类重声明与旧实例、接口重声明、重复局部命名函数（旧函数值保留）、变量与函数互相重声明、`let` 重声明、`const` 粘性、局部类与顶层常量；解释器/AOT/CBE 三端 stdout 逐字节一致
+- **文档**：`docs/BACKEND.md`（顶部第 43 轮、已知限制类/接口/局部命名函数条目、第 43 轮说明）、`docs/AOT_PARITY.md` 完成说明、`cbe.go` 帮助、本日志与 `docs/AUTONOMOUS_LOG.md`
+
+验证：定向测试通过；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 371.733s，全量命令 412.8s）、`GOOS=js GOARCH=wasm go build` 全绿。
+
 ## 未发布 —— 自研后端第 42 轮：AOT 对齐 traveller 特殊方法实参求值顺序
 
 - **AOT 修复**：`*ast.MethodCallExpression` 的 traveller/普通变量特殊方法不再提前生成全部实参表达式；`rollback` 有参时传占位 nil（不求值用户实参）由运行时先报 `rollback takes no arguments`；`at` 参数个数≠1 时传占位 nil（先报 `at() 需要一个索引`），仅恰好 1 个参数时求值该实参；traveller 的 `history/changes/step/reset` 忽略且不求值实参；普通变量 `x.rollback(note())` 同样先报 `rollback takes no arguments`；其余方法调用与 `super.method(...)` 保持原求值顺序

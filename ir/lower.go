@@ -642,16 +642,16 @@ func (l *lowerer) lowerLocalNamedFunc(fl *ast.FunctionLiteral, line int) (Stmt, 
 	if name == "" {
 		return nil, lowerErr(line, "chpp cbe does not support unnamed functions")
 	}
-	if _, exists := l.scope.vars[name]; exists {
-		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration: %s", name)
+	v := l.scope.vars[name]
+	if v == nil {
+		global := l.curFn == nil && l.scope == l.global
+		owner := ""
+		if l.curFn != nil {
+			owner = l.curFn.Name
+		}
+		v = l.newVar(name, false, global, owner, TypeDyn)
+		l.scope.vars[name] = v
 	}
-	global := l.curFn == nil && l.scope == l.global
-	owner := ""
-	if l.curFn != nil {
-		owner = l.curFn.Name
-	}
-	v := l.newVar(name, false, global, owner, TypeDyn)
-	l.scope.vars[name] = v
 	x, err := l.lowerFunctionLit(fl)
 	if err != nil {
 		return nil, err
@@ -659,7 +659,9 @@ func (l *lowerer) lowerLocalNamedFunc(fl *ast.FunctionLiteral, line int) (Stmt, 
 	// A named function declaration is an expression statement in the
 	// interpreter: its result is the function value. Assign through ExprStmt
 	// so implicit returns and block result values stay aligned.
-	return &ExprStmt{X: &Assign{Var: v, Value: x, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
+	// Define=true mirrors env.Define: redeclaring the name overwrites the same
+	// binding, clears type constraints and clears assignment history.
+	return &ExprStmt{X: &Assign{Var: v, Value: x, LineNo: line, Typ: TypeDyn, Define: true}, LineNo: line}, nil
 }
 
 // lowerNamedFuncExpr lowers a named function literal in expression position.
@@ -716,22 +718,37 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 			value = &ast.NilLiteral{}
 		}
 	}
-	if _, exists := l.scope.vars[name.Value]; exists {
-		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration: %s", name.Value)
+	v := l.scope.vars[name.Value]
+	if v == nil {
+		global := l.curFn == nil && l.scope == l.global
+		owner := ""
+		if l.curFn != nil {
+			owner = l.curFn.Name
+		}
+		v = l.newVar(name.Value, isConst, global, owner, TypeDyn)
+		l.scope.vars[name.Value] = v
 	}
-	global := l.curFn == nil && l.scope == l.global
-	owner := ""
-	if l.curFn != nil {
-		owner = l.curFn.Name
+	// const is sticky across same-scope redeclarations (interpreter keeps the
+	// existing Variable's const flag); a later plain let never clears it.
+	if isConst {
+		v.Const = true
 	}
-	v := l.newVar(name.Value, isConst, global, owner, TypeDyn)
-	v.Traveller = trav
-	l.scope.vars[name.Value] = v
+	if trav {
+		v.Traveller = true
+	}
+	declInput := ""
+	declInfer := false
 	if varType != "" {
+		declInput = varType
 		v.InputType = varType
+		v.InferInput = false
 	} else if inferred := inferStaticType(value); inferred != "" {
+		declInput = inferred
 		v.InputType = inferred
+		v.InferInput = false
 	} else {
+		declInfer = true
+		v.InputType = ""
 		v.InferInput = true
 	}
 	l.declaring = append(l.declaring, v)
@@ -743,7 +760,8 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 	if varType != "" && varType != "any" {
 		x = &TypeCoerceExpr{Value: x, TypeName: varType, LineNo: line, Typ: TypeDyn}
 	}
-	return &LetStmt{Var: v, Value: x, LineNo: line}, nil
+	return &LetStmt{Var: v, Value: x, LineNo: line, DeclConst: isConst, DeclTraveller: trav,
+		DeclInputType: declInput, DeclInferInput: declInfer}, nil
 }
 
 func inferStaticType(e ast.Expression) string {
@@ -862,6 +880,7 @@ func (l *lowerer) lowerStreamExpr(x *ast.InfixExpression, line int) (Expr, error
 			return in, nil
 		}
 		in.Var = v
+		in.ConstVar = v.Const
 		if v.InputType != "" {
 			in.TypeName = v.InputType
 			in.Mode = StreamInputNormal
@@ -1633,15 +1652,15 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		}
 		superExpr = s
 	}
-	if _, exists := l.scope.vars[name]; exists {
-		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration of a class/variable: %s", name)
+	classVar := l.scope.vars[name]
+	if classVar == nil {
+		global := l.curFn == nil && l.scope == l.global
+		owner := ""
+		if l.curFn != nil {
+			owner = l.curFn.Name
+		}
+		classVar = l.newVar(name, false, global, owner, TypeDyn)
 	}
-	global := l.curFn == nil && l.scope == l.global
-	owner := ""
-	if l.curFn != nil {
-		owner = l.curFn.Name
-	}
-	classVar := l.newVar(name, false, global, owner, TypeDyn)
 	typeParams := append([]string(nil), cl.TypeParams...)
 	seenTypeParam := map[string]bool{}
 	for _, tp := range typeParams {
@@ -1709,16 +1728,16 @@ func (l *lowerer) lowerInterfaceDecl(il *ast.InterfaceLiteral) (Stmt, error) {
 		return nil, lowerErr(line, "interface requires a name")
 	}
 	name := il.Name.Value
-	if _, exists := l.scope.vars[name]; exists {
-		return nil, lowerErr(line, "chpp cbe does not support duplicate declaration of an interface/variable: %s", name)
+	v := l.scope.vars[name]
+	if v == nil {
+		global := l.curFn == nil && l.scope == l.global
+		owner := ""
+		if l.curFn != nil {
+			owner = l.curFn.Name
+		}
+		v = l.newVar(name, false, global, owner, TypeDyn)
+		l.scope.vars[name] = v
 	}
-	global := l.curFn == nil && l.scope == l.global
-	owner := ""
-	if l.curFn != nil {
-		owner = l.curFn.Name
-	}
-	v := l.newVar(name, false, global, owner, TypeDyn)
-	l.scope.vars[name] = v
 	methods := make([]string, 0, len(il.Methods))
 	for _, m := range il.Methods {
 		if m == nil || m.Name == "" {
