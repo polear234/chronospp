@@ -4073,7 +4073,7 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 					case "at":
 						return "aotTravAt(&" + goVar + argSuffix + ")", nil
 					case "changes":
-						return "aotTravChangesArr(&" + goVar + ")", nil
+						return "aotTravChangesHashArr(&" + goVar + ")", nil
 					case "step":
 						return "aotTravStep(&" + goVar + ")", nil
 					case "reset":

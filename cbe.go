@@ -55,6 +55,9 @@ assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格
 try/catch/finally/throw（catch 绑定错误消息字符串，运行时错误可捕获；catch 环境独立、finally 总是执行）、
 transaction { ... } 事务块（入口快照当前环境非 const 变量，throw/运行时错误时回滚并原样重抛；成功/return/
 break/continue 不回滚；浅快照；嵌套逐层回滚；外层环境变量不回滚）、
+变量历史与 traveller（每次成功赋值在当前 cell 记录旧值，上限 100 步，声明清空历史；普通变量 x.rollback()；
+let/make traveller 声明后提供 current/value/history/changes/step 属性与 history()/at(n)/changes()/step()/reset() 方法，
+rollback 空历史报 Traveller history is empty；.changes() 方法返回哈希数组、.changes 属性返回 [old,new] 数组；闭包共享 cell 历史）、
 class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成员访问、局部类及闭包捕获 this）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
 interface 声明与 implements 校验（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
@@ -77,13 +80,14 @@ range([start,] end[, step]) 返回惰性 RANGE 对象（type RANGE、len/for/str
 now 在 Windows 上为整秒精度（Linux/macOS 亚秒）；sleep 在 Windows 上以 clock() 忙等模拟；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
-暂不支持：切片赋值/struct/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
-其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件已支持；第三方包解析暂不支持）/
-时间旅行/并发/大数或指针类型标注等；
+暂不支持：struct/类重定义/表达式位置 class 或 interface/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
+其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
+mark/restore/diff/withSnapshot/Timeline 等其他时间旅行 API/start() 并发/隐式创建变量/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；
-命名函数只能出现在语句位置（不能作为表达式值），同一作用域重复声明局部命名函数会编译期拒绝；
+表达式位置命名函数（let f = fn g... / 调用实参）求值时定义并返回闭包，覆盖已有变量时清除类型约束；
+同一作用域重复声明局部命名函数仍编译期拒绝；
 异常输出无调用栈帧（运行时错误带行号，显式 throw 不带行号，未捕获退出码 1）；
 transaction 回滚只恢复当前环境可见变量的绑定（浅快照，不撤销数组/对象内容变更），外层环境不回滚；
 变量声明在未执行 if/while 分支中时，C 后端静态 cell 仍会把该变量列入快照（解释器此时环境中没有该变量）；
@@ -92,7 +96,7 @@ break/continue 只能作用于 match 分支内部的循环，直接跳出/继续
 本地模块优先于内置模块（相对路径基于导入文件目录；绝对路径、省略扩展名、index 文件按解释器规则解析）；
 每次 import 执行创建独立模块实例（独立 env/闭包/状态）；循环 import 编译期拒绝；
 模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获支持，前向引用/互递归局部函数暂不支持）；模块顶层 return 编译期拒绝；
-export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析与其他内置模块暂不支持；
+export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析已支持；其他内置模块暂不支持；
 math.random/randInt 用 C rand 实现（与 Go 随机序列不同，只保证取值范围）；数学函数错误文案与解释器一致；
 json 基于 Go encoding/json 语义：数字先按 float64 解析再转整数值、stringify/pretty 键按字节排序、HTML 字符与
 U+2028/U+2029 转义、非 JSON 值序列化为 null、NaN/Inf 报错文案对齐；极端深层嵌套/非法 UTF-8 与部分畸形 JSON

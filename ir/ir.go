@@ -57,6 +57,7 @@ type Var struct {
 	TypeHint   string // declared parameter type (empty = untyped)
 	InputType  string // explicit or statically inferred variable type for `inputs >>`
 	InferInput bool   // infer variable type from its runtime value for `inputs >>`
+	Traveller  bool   // declared with the `traveller` modifier (exposes history/at/... APIs)
 	Typ        Type
 }
 
@@ -299,6 +300,36 @@ type Call struct {
 func (*Call) exprNode()        {}
 func (e *Call) Line() int      { return e.LineNo }
 func (e *Call) ExprType() Type { return e.Typ }
+
+// CellMethodCall handles the history/time-travel methods that the interpreter
+// intercepts on a variable reference before any generic method dispatch:
+// `x.rollback()` for ordinary variables, plus `history()/at(n)/changes()/step()/reset()`
+// on traveller variables. Var is the cell; arguments are evaluated before the
+// runtime helper validates them, matching the interpreter.
+type CellMethodCall struct {
+	Var    *Var
+	Method string
+	Args   []Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*CellMethodCall) exprNode()        {}
+func (e *CellMethodCall) Line() int      { return e.LineNo }
+func (e *CellMethodCall) ExprType() Type { return e.Typ }
+
+// CellProperty reads a traveller introspection property (current/value/history/
+// changes/step) directly from the variable's history cell.
+type CellProperty struct {
+	Var    *Var
+	Name   string
+	LineNo int
+	Typ    Type
+}
+
+func (*CellProperty) exprNode()        {}
+func (e *CellProperty) Line() int      { return e.LineNo }
+func (e *CellProperty) ExprType() Type { return e.Typ }
 
 // FunctionLit is an anonymous function expression. Name is an internal unique
 // identifier used to associate its locals; Captures are outer local variables

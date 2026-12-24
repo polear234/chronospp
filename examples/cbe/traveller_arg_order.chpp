@@ -1,0 +1,12 @@
+// CBE 专项：traveller/rollback 特殊方法的参数求值顺序对齐解释器。
+// 解释器在校验参数个数失败时不求值任何实参；history/changes/step/reset 忽略实参且不求值；
+// at 仅在恰好一个参数时求值该参数。
+make traveller int hp = 0
+hp = 1
+fn note() { print("note called"); return 0 }
+try { hp.at(0, note()) } catch (e) { print("at2:", e) }
+try { hp.rollback(note()) } catch (e) { print("rbarg:", e) }
+print("ignored:", hp.history(note()), hp.step(note()))
+print("after:", hp, hp.step)
+try { hp.at(note()) } catch (e) { print("atone:", e) }
+print("after2:", hp, hp.step)

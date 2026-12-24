@@ -270,6 +270,18 @@ func TestCBackendOperatorOverloadExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "operator_overload.chpp"))
 }
 
+// TestCBackendTravellerHistoryExample 对比变量历史 rollback 与 traveller 内省 API：
+// 普通变量/常量/未赋值变量回滚错误、step/history/current/value/at/changes/reset、
+// changes 方法与属性的形态差异、闭包共享 cell 历史、traveller 字典代理、100 步历史上限。
+func TestCBackendTravellerHistoryExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "traveller.chpp"))
+}
+
+// TestCBackendTravellerArgOrderExample 对比 traveller/rollback 特殊方法的实参求值顺序。
+func TestCBackendTravellerArgOrderExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "traveller_arg_order.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")
@@ -476,7 +488,7 @@ func TestCBackendEmitCOnly(t *testing.T) {
 func TestCBackendRejectsUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let a = 1\nlet traveller int x = 2\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let a = 1\nlet big int x = 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad_out")

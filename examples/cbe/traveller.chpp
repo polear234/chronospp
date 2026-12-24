@@ -1,0 +1,72 @@
+// CBE 第 37 轮示例：变量历史 rollback 与 traveller 变量
+// 普通变量：x.rollback() 依赖每次赋值的旧值历史（上限 100 步）
+let x = 1
+x = 2
+x = 3
+print("x:", x, x.rollback(), x, x.rollback(), x)
+try { print(x.rollback()) } catch (e) { print("rb:", e) }
+
+const K = 1
+try { print(K.rollback()) } catch (e) { print("constrb:", e) }
+
+let untouched = 5
+try { print(untouched.rollback()) } catch (e) { print("untouched:", e) }
+
+// traveller：显式暴露历史/索引/变化/步数/重置
+make traveller int hp = 100
+hp = 80
+hp = 30
+print("hp:", hp, hp.step, hp.history, hp.current, hp.value)
+print("at:", hp.at(0), hp.at(1))
+let hchg = hp.changes()
+print("changes method:", hchg[0]["from"], hchg[0]["to"], hchg[1]["from"], hchg[1]["to"])
+print("changes prop:", hp.changes[0][0], hp.changes[0][1], hp.changes[1][0], hp.changes[1][1])
+print("history/step methods:", hp.history(), hp.step())
+print("rollback1:", hp.rollback(), hp, hp.history, hp.step)
+print("rollback2:", hp.rollback(), hp, hp.history, hp.step)
+try { hp.at(0) } catch (e) { print("at0:", e) }
+
+hp = 5
+hp = 6
+print("before reset:", hp, hp.history)
+hp.reset()
+print("after reset:", hp, hp.step, hp.history)
+try { hp.rollback() } catch (e) { print("trav rb:", e) }
+hp = 7
+hp = 8
+let h3 = hp.changes(3)
+print("ignored args:", hp.history(1, 2), h3[0]["from"], h3[0]["to"], hp.step(4))
+try { hp.at("x") } catch (e) { print("at-str:", e) }
+try { hp.at(5) } catch (e) { print("at-oor:", e) }
+try { hp.at(-1) } catch (e) { print("at-neg:", e) }
+hp.reset(1, 2)
+print("reset args:", hp.step)
+
+// 闭包捕获 traveller 变量并按 cell 共享历史
+make traveller int t = 10
+fn bump() { t = t + 5 }
+bump()
+bump()
+print("closure:", t, t.step, t.history)
+print("closure rb:", t.rollback(), t, t.step)
+
+// traveller 字典：读取/方法透明落到当前值，属性读取优先识别内省名
+make traveller dict d = {"a": 5}
+d = {"a": 7}
+print("dict:", d.a, d.rollback().a, d.a)
+d = {"a": 9}
+d = {"a": 11}
+print("dict prop:", d.a, d, d.history[0].a)
+print("dict history:", d.history)
+
+// 历史上限 100 步：丢弃最旧记录
+make traveller int lim = 0
+for i in range(121) { lim = lim + 1 }
+print("cap:", lim, lim.step, lim.history[0], lim.history[99])
+print("cap rb:", lim.rollback(), lim, lim.step)
+
+// 普通变量历史也按 100 步截断
+let n = 0
+for i in range(105) { n = n + 1 }
+print("normal cap:", n, n.rollback(), n)
+print("done")

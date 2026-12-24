@@ -834,6 +834,12 @@ func TestAOTParityOperatorOverloadCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "operator_overload.chpp"))
 }
 
+// TestAOTParityTravellerCBEExample 锁定变量历史 rollback / traveller API 三端一致
+// （含 .changes() 方法返回哈希数组、.changes 属性返回 [旧,新] 数组、历史上限与闭包捕获）。
+func TestAOTParityTravellerCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "traveller.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

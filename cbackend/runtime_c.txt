@@ -84,6 +84,10 @@ struct RtModule {
 struct RtCell {
     RtValue value;
     const char *vtype; /* 类型化变量约束（interpreter varTypes）；NULL/空串表示无约束 */
+    int is_trav;       /* traveller modifier: introspection APIs available */
+    RtValue *hist;     /* previous values (oldest -> newest), capped at 100 */
+    int nhist;
+    int hist_cap;
 };
 
 struct RtClosure {
@@ -272,6 +276,10 @@ static RtCell *rt_cell_new(RtValue v) {
     }
     c->value = v;
     c->vtype = NULL;
+    c->is_trav = 0;
+    c->hist = NULL;
+    c->nhist = 0;
+    c->hist_cap = 0;
     return c;
 }
 
@@ -281,7 +289,10 @@ static RtValue rt_cell_get(RtCell *c) {
 }
 
 static RtValue rt_cell_set(RtCell *c, RtValue v) {
-    if (c) c->value = v;
+    if (c) {
+        c->value = v;
+        c->nhist = 0;
+    }
     return v;
 }
 
@@ -291,6 +302,7 @@ static RtValue rt_cell_redefine(RtCell *c, RtValue v) {
     if (c) {
         c->value = v;
         c->vtype = NULL;
+        c->nhist = 0;
     }
     return v;
 }
@@ -2663,6 +2675,7 @@ static RtValue rt_cell_declare(RtCell *c, RtValue v, const char *vtype) {
     if (c) {
         c->value = v;
         c->vtype = vtype;
+        c->nhist = 0;
     }
     return v;
 }
@@ -2671,6 +2684,7 @@ static RtValue rt_cell_declare_infer(RtCell *c, RtValue v) {
     if (c) {
         c->value = v;
         c->vtype = rt_infer_var_type(v);
+        c->nhist = 0;
     }
     return v;
 }
@@ -2680,6 +2694,46 @@ static RtValue rt_cell_set_vtype(RtCell *c, const char *vtype) {
     return rt_nil();
 }
 
+/* History/time-travel primitives. Every successful user assignment to an
+ * existing cell records the old value (capped at 100 entries), matching
+ * Environment.Set for ordinary variables and Traveller.Set for traveller
+ * variables. Declarations (rt_cell_set/declare/redefine) clear the history. */
+#define RT_CELL_HIST_MAX 100
+
+static void rt_cell_hist_push(RtCell *c, RtValue old) {
+    if (!c) return;
+    if (c->nhist >= RT_CELL_HIST_MAX) {
+        memmove(c->hist, c->hist + 1, (size_t)(RT_CELL_HIST_MAX - 1) * sizeof(RtValue));
+        c->nhist = RT_CELL_HIST_MAX - 1;
+    }
+    if (c->nhist >= c->hist_cap) {
+        int nc = c->hist_cap < 4 ? 4 : c->hist_cap * 2;
+        if (nc > RT_CELL_HIST_MAX) nc = RT_CELL_HIST_MAX;
+        RtValue *nh = (RtValue *)realloc(c->hist, (size_t)nc * sizeof(RtValue));
+        if (!nh) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        c->hist = nh;
+        c->hist_cap = nc;
+    }
+    c->hist[c->nhist++] = old;
+}
+
+static RtValue rt_cell_mark_trav(RtCell *c) {
+    if (c) {
+        c->is_trav = 1;
+        c->nhist = 0;
+    }
+    return rt_nil();
+}
+
+static RtValue rt_cell_restore(RtCell *c, RtValue v) {
+    /* Internal snapshot restore: keep the assignment history untouched. */
+    if (c) c->value = v;
+    return v;
+}
+
 static RtValue rt_cell_assign(RtCell *c, RtValue v) {
     if (c && c->vtype && c->vtype[0]) {
         v = rt_coerce_type(v, c->vtype);
@@ -2687,8 +2741,94 @@ static RtValue rt_cell_assign(RtCell *c, RtValue v) {
             rt_errorf("type mismatch: declared %s, got %s", c->vtype, rt_typename(v));
         }
     }
-    if (c) c->value = v;
+    if (c) {
+        rt_cell_hist_push(c, c->value);
+        c->value = v;
+    }
     return v;
+}
+
+static RtValue rt_cell_rollback(RtCell *c, const char *name, int argc, RtValue *argv) {
+    (void)argv;
+    if (argc != 0) rt_errorf("rollback takes no arguments");
+    if (!c || c->nhist <= 0) {
+        if (c && c->is_trav) rt_errorf("Traveller history is empty");
+        rt_errorf("cannot rollback %s: no previous value", name ? name : "");
+    }
+    RtValue old = c->hist[--c->nhist];
+    c->value = old;
+    return old;
+}
+
+static RtValue rt_cell_trav_current(RtCell *c) {
+    return c ? c->value : rt_nil();
+}
+
+static RtValue rt_cell_trav_history(RtCell *c, int argc, RtValue *argv) {
+    (void)argc; (void)argv;
+    int n = c ? c->nhist : 0;
+    return rt_array_new(n, n > 0 ? c->hist : NULL);
+}
+
+static RtValue rt_cell_trav_at(RtCell *c, int argc, RtValue *argv) {
+    if (argc != 1 || !argv) rt_errorf("at() 需要一个索引");
+    if (argv[0].tag != RT_INT) rt_errorf("at() 的索引要是整数");
+    int64_t idx = argv[0].i;
+    int n = c ? c->nhist : 0;
+    if (idx < 0 || idx >= (int64_t)n) {
+        rt_errorf("历史索引 %lld 超出范围（共 %d 步）", (long long)idx, n);
+    }
+    return c->hist[(int)idx];
+}
+
+static RtValue rt_cell_trav_changes(RtCell *c, int argc, RtValue *argv) {
+    (void)argc; (void)argv;
+    int n = c ? c->nhist : 0;
+    if (n <= 0) return rt_array_new(0, NULL);
+    RtValue *items = (RtValue *)malloc((size_t)n * sizeof(RtValue));
+    if (!items) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int i = 0; i < n; i++) {
+        RtValue h = rt_hash_new();
+        rt_hash_set(h, rt_cstr("from"), c->hist[i]);
+        rt_hash_set(h, rt_cstr("to"), (i + 1 < n) ? c->hist[i + 1] : c->value);
+        items[i] = h;
+    }
+    RtValue out = rt_array_new(n, items);
+    free(items);
+    return out;
+}
+
+static RtValue rt_cell_trav_changes_prop(RtCell *c) {
+    int n = c ? c->nhist : 0;
+    if (n <= 0) return rt_array_new(0, NULL);
+    RtValue *items = (RtValue *)malloc((size_t)n * sizeof(RtValue));
+    if (!items) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int i = 0; i < n; i++) {
+        RtValue pairv[2];
+        pairv[0] = c->hist[i];
+        pairv[1] = (i + 1 < n) ? c->hist[i + 1] : c->value;
+        items[i] = rt_array_new(2, pairv);
+    }
+    RtValue out = rt_array_new(n, items);
+    free(items);
+    return out;
+}
+
+static RtValue rt_cell_trav_step(RtCell *c, int argc, RtValue *argv) {
+    (void)argc; (void)argv;
+    return rt_int(c ? (int64_t)c->nhist : 0);
+}
+
+static RtValue rt_cell_trav_reset(RtCell *c, int argc, RtValue *argv) {
+    (void)argc; (void)argv;
+    if (c) c->nhist = 0;
+    return rt_nil();
 }
 
 static RtValue rt_str_reverse(RtValue s) {

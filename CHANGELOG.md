@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 37 轮：变量历史 rollback 与 traveller API（CBE）
+
+- **CBE 变量历史**：每个变量 cell 成功赋值时记录旧值（上限 100 步，超过丢弃最旧记录；声明/`make`/表达式位置命名函数重定义清空历史；类型转换/检查失败不记录），普通变量 `x.rollback()` 生效；新增 `let`/`make traveller` 声明（沿用已有类型标注支持），提供 `.current`/`.value`/`.history`/`.changes`/`.step` 属性和 `history()`/`at(n)`/`changes()`/`step()`/`reset()` 方法；错误文案、traveller 字典属性/方法代理、闭包共享 cell 历史、100 步上限截断均对齐解释器
+- **特殊方法实参求值顺序**：`rollback(...)` 有参、`at` 参数个数错误时不求值实参；`history/changes/step/reset` 忽略且不求值实参；`at` 仅在恰好一个参数时求值该实参（对齐解释器）
+- **AOT 修正**：traveller `.changes()` 方法改为返回 `{from, to}` 哈希数组（与解释器一致）；`.changes` 属性仍返回 `[old, new]` 二维数组。新增 `aotTravChangesHashArr`
+- **运行时**：`rt_cell_assign` 在成功赋值后压入旧值（按需分配，最多 100 条）；`rt_cell_set/declare/declare_infer/redefine` 清空历史；transaction 快照恢复改用 `rt_cell_restore` 不触碰历史；新增 `rt_cell_mark_trav`、`rt_cell_rollback`、`rt_cell_trav_current/history/at/changes/changes_prop/step/reset`
+- **示例/测试**：新增 `examples/cbe/traveller.chpp`、`examples/cbe/traveller_arg_order.chpp`、`TestCBackendTravellerHistoryExample`、`TestCBackendTravellerArgOrderExample`、`TestAOTParityTravellerCBEExample`；`TestCBackendRejectsUnsupported` 的拒绝样例改用仍不支持的 `let big int x = 2`
+- **文档**：`docs/BACKEND.md` 第 37 轮（支持表/不支持清单/已知限制/测试清单）、`docs/AOT_PARITY.md` 时间旅行行、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 同步
+
+验证：定向测试全部通过（含 `TestAOTParityTimeTravel`）；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 330.609s，全量命令 367.8s）、`GOOS=js GOARCH=wasm go build` 全绿；
+`examples/cbe/traveller.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 36 轮：类运算符重载（CBE）
 
 - **CBE 类运算符重载**：支持类方法 `operator+ - * / % < <= > >=`；二元运算在原生类型分支未命中后，若左操作数为实例且

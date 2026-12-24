@@ -109,6 +109,17 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 			refs[x.Var] = true
 		}
 		walkExprRefs(x.Value, refs)
+	case *CellMethodCall:
+		if x.Var != nil {
+			refs[x.Var] = true
+		}
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *CellProperty:
+		if x.Var != nil {
+			refs[x.Var] = true
+		}
 	case *CompoundAssign:
 		if x.Var != nil {
 			refs[x.Var] = true

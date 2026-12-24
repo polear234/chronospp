@@ -2900,6 +2900,30 @@ func aotTravChangesArr(p *any) any {
 	return &aotArray{elems: out}
 }
 
+// aotTravChangesHashArr implements the traveller `.changes()` method. The
+// interpreter returns [{from: old, to: next}, ...] from the method, while the
+// `.changes` property returns [[old, next], ...] (aotTravChangesArr).
+func aotTravChangesHashArr(p *any) any {
+	t := aotTravMap[p]
+	out := []any{}
+	if t == nil {
+		return &aotArray{elems: out}
+	}
+	for i, old := range t.hist {
+		var next any
+		if i+1 < len(t.hist) {
+			next = t.hist[i+1]
+		} else {
+			next = *p
+		}
+		out = append(out, aotNewHash(
+			aotHashPair{Key: "from", Value: old},
+			aotHashPair{Key: "to", Value: next},
+		))
+	}
+	return &aotArray{elems: out}
+}
+
 func aotTravStep(p *any) any {
 	t := aotTravMap[p]
 	if t == nil {

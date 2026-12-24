@@ -684,9 +684,6 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 	if name == nil || name.Value == "" {
 		return nil, lowerErr(line, "chpp cbe does not support unnamed declarations")
 	}
-	if trav {
-		return nil, lowerErr(line, "chpp cbe does not support traveller variables: %s", name.Value)
-	}
 	switch varType {
 	case "", "int", "float", "bool", "string", "any", "array", "dict":
 	default:
@@ -721,6 +718,7 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 		owner = l.curFn.Name
 	}
 	v := l.newVar(name.Value, isConst, global, owner, TypeDyn)
+	v.Traveller = trav
 	l.scope.vars[name.Value] = v
 	if varType != "" {
 		v.InputType = varType
@@ -1352,6 +1350,32 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			callee := &SuperGet{ThisVar: l.thisVar, SuperVar: l.superVar, Name: x.Method, LineNo: line, Typ: TypeDyn}
 			return &Call{Name: "super." + x.Method, Callee: callee, Args: args, LineNo: line, Typ: TypeDyn}, nil
 		}
+		// Interpreter special forms on variable references: x.rollback() works
+		// for every variable, and traveller variables additionally expose
+		// history()/at(n)/changes()/step()/reset(). Arguments are evaluated
+		// even for methods that ignore them.
+		if id, ok := x.Object.(*ast.Identifier); ok {
+			if v := l.scope.lookup(id.Value); v != nil {
+				special := x.Method == "rollback"
+				if v.Traveller {
+					switch x.Method {
+					case "history", "at", "changes", "step", "reset":
+						special = true
+					}
+				}
+				if special {
+					args := make([]Expr, 0, len(x.Arguments))
+					for _, a := range x.Arguments {
+						av, err := l.lowerExpr(a)
+						if err != nil {
+							return nil, err
+						}
+						args = append(args, av)
+					}
+					return &CellMethodCall{Var: v, Method: x.Method, Args: args, LineNo: line, Typ: TypeDyn}, nil
+				}
+			}
+		}
 		obj, err := l.lowerExpr(x.Object)
 		if err != nil {
 			return nil, err
@@ -1371,6 +1395,14 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				return &ErrorExpr{Message: "'super' used outside of method", LineNo: line, Typ: TypeDyn}, nil
 			}
 			return &SuperGet{ThisVar: l.thisVar, SuperVar: l.superVar, Name: x.Property, LineNo: line, Typ: TypeDyn}, nil
+		}
+		if id, ok := x.Object.(*ast.Identifier); ok {
+			if v := l.scope.lookup(id.Value); v != nil && v.Traveller {
+				switch x.Property {
+				case "current", "value", "history", "changes", "step":
+					return &CellProperty{Var: v, Name: x.Property, LineNo: line, Typ: TypeDyn}, nil
+				}
+			}
 		}
 		obj, err := l.lowerExpr(x.Object)
 		if err != nil {

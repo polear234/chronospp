@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 36 轮：CBE 类运算符重载，与既有 AOT 能力三端对齐）
+最后更新：2026-12-24（自研后端第 37 轮：CBE 变量历史 rollback 与 traveller API；同时修正 AOT `.changes()` 方法返回哈希数组与解释器一致）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -87,7 +87,7 @@
 | 环境作用域：块与函数同一 env、for 循环每轮 loopEnv | ✅ | 循环体 let 在 Go 每轮重新声明 |
 | 变量历史栈 / `hp.rollback()`（环境级 `x.rollback()`，普通变量每次赋值记历史，上限 100 步） | ✅ | `TestAOTParityTimeTravel`（错误文案 `cannot rollback x: no previous value`） |
 | `withSnapshot(fn)` | ✅ | `TestAOTParityTimeTravel`（回调成功/抛错都恢复；数组按解释器语义只截断长度，字典全量恢复；回调返回值保留） |
-| `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ✅ | `TestAOTParityTimeTravel`（属性 `.current/.value/.history/.changes/.step` 与字典属性代理也支持） |
+| `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ✅ | `TestAOTParityTimeTravel`（属性 `.current/.value/.history/.changes/.step` 与字典属性代理也支持）；CBE 第 37 轮已支持（`examples/cbe/traveller.chpp`、`TestCBackendTravellerHistoryExample`、`TestCBackendTravellerArgOrderExample`、`TestAOTParityTravellerCBEExample`）；注意 `.changes()` 方法返回 `{from,to}` 哈希数组，而 `.changes` 属性返回 `[old,new]` 二维数组（AOT 已修正）；已知差异：AOT 对特殊方法多参/有参调用仍会先求值实参（`hp.at(0, note())`、`hp.rollback(note())` 会触发 `note()`），CBE 已按解释器不求值；CBE 暂不支持 `mark/restore/diff/withSnapshot/Timeline` 与 `start()` 任务 |
 | `timeline.commit()` / `undo()` | ✅ | `TestAOTParityTimeTravel`（`Timeline(target)` 构造） |
 | `mark()` / `mark(name)` / `restore(mark)` / `diff(mark)`（当前 env 变量快照，含函数绑定） | ✅ | `TestAOTParityTimeTravel`（`MARK` 类型、`<mark name>` Inspect） |
 | `start()` 任务（函数参数、调用表达式参数延迟求值、结果数组按传入顺序、任务独立输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、参数错误/嵌套 start 文案；任务用共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文） | ✅ | `TestAOTParityStartTasks`；其它阻塞内建（requests/fs/process 等）暂不让出 GIL，wall-clock 并行度小于解释器；任务内抛错以 ERROR 值放进结果数组（Inspect 含任务出错行号与调用栈；错误值传播语义见下一行） |

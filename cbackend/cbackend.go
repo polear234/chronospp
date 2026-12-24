@@ -448,6 +448,9 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 		} else {
 			g.w("rt_cell_set(%s, %s);", cVar(s.Var), g.expr(s.Value))
 		}
+		if s.Var.Traveller {
+			g.w("rt_cell_mark_trav(%s);", cVar(s.Var))
+		}
 	case *ir.ExprStmt:
 		g.w("_res = %s;", g.expr(s.X))
 	case *ir.IfStmt:
@@ -688,7 +691,7 @@ func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
 	g.w("} else {")
 	g.indent++
 	for i, v := range s.Snap {
-		g.w("rt_cell_set(%s, %s);", cVar(v), snaps[i])
+		g.w("rt_cell_restore(%s, %s);", cVar(v), snaps[i])
 	}
 	g.w("rt_try_top = %s.prev;", frame)
 	g.w("rt_rethrow_value(rt_exc_string(), rt_exc_line);")
@@ -1021,6 +1024,21 @@ func (g *cgen) expr(e ir.Expr) string {
 		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_index_get_assign(%s, %s); RtValue %s = %s(%s, %s); rt_index_set(%s, %s, %s); })",
 			tRhs, g.expr(x.Value), tObj, g.expr(x.Left), tIdx, g.expr(x.Index),
 			tOld, tObj, tIdx, tNew, fn, tOld, tRhs, tObj, tIdx, tNew)
+	case *ir.CellProperty:
+		cell := cVar(x.Var)
+		switch x.Name {
+		case "current", "value":
+			return fmt.Sprintf("rt_cell_trav_current(%s)", cell)
+		case "history":
+			return fmt.Sprintf("rt_cell_trav_history(%s, 0, NULL)", cell)
+		case "changes":
+			return fmt.Sprintf("rt_cell_trav_changes_prop(%s)", cell)
+		case "step":
+			return fmt.Sprintf("rt_cell_trav_step(%s, 0, NULL)", cell)
+		}
+		return "rt_nil()"
+	case *ir.CellMethodCall:
+		return g.cellMethodExpr(x)
 	case *ir.MethodCall:
 		return g.methodExpr(x)
 	case *ir.Call:
@@ -1028,6 +1046,60 @@ func (g *cgen) expr(e ir.Expr) string {
 	default:
 		return "rt_nil()"
 	}
+}
+
+func (g *cgen) cellMethodExpr(x *ir.CellMethodCall) string {
+	cell := cVar(x.Var)
+	call := func(argc int, argv string) string {
+		switch x.Method {
+		case "rollback":
+			return fmt.Sprintf("rt_cell_rollback(%s, %s, %d, %s)", cell, cQuoteBytes(x.Var.Name), argc, argv)
+		case "history":
+			return fmt.Sprintf("rt_cell_trav_history(%s, %d, %s)", cell, argc, argv)
+		case "at":
+			return fmt.Sprintf("rt_cell_trav_at(%s, %d, %s)", cell, argc, argv)
+		case "changes":
+			return fmt.Sprintf("rt_cell_trav_changes(%s, %d, %s)", cell, argc, argv)
+		case "step":
+			return fmt.Sprintf("rt_cell_trav_step(%s, %d, %s)", cell, argc, argv)
+		case "reset":
+			return fmt.Sprintf("rt_cell_trav_reset(%s, %d, %s)", cell, argc, argv)
+		}
+		return "rt_nil()"
+	}
+	// Interpreter special-form evaluation order: rollback checks the argument
+	// count (and fails) before evaluating anything; history/changes/step/reset
+	// ignore arguments without evaluating them; at evaluates its single
+	// argument only when the count is exactly one.
+	if x.Method != "at" && x.Method != "rollback" {
+		return call(0, "NULL")
+	}
+	if x.Method == "rollback" {
+		// A nonzero argc only selects the runtime argument-count error; the
+		// argument expressions are deliberately not emitted/evaluated.
+		return call(len(x.Args), "NULL")
+	}
+	if x.Method == "at" && len(x.Args) != 1 {
+		return call(len(x.Args), "NULL")
+	}
+	args := make([]string, 0, len(x.Args))
+	for _, a := range x.Args {
+		args = append(args, g.expr(a))
+	}
+	if len(args) == 0 {
+		return call(0, "NULL")
+	}
+	var b strings.Builder
+	b.WriteString("({ ")
+	tmps := make([]string, len(args))
+	for i, a := range args {
+		t := g.newTmp("harg")
+		tmps[i] = t
+		fmt.Fprintf(&b, "RtValue %s = %s; ", t, a)
+	}
+	arr := g.newTmp("hargv")
+	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; %s; })", arr, len(args), strings.Join(tmps, ", "), call(len(args), arr))
+	return b.String()
 }
 
 func (g *cgen) methodExpr(x *ir.MethodCall) string {

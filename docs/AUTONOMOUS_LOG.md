@@ -6,6 +6,52 @@
 
 ---
 
+## 2026-12-24（第八十四轮 / 自研后端第 37 轮）变量历史 rollback 与 traveller API（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `e08193f`（远程 `7b14b92`、tag `v2.5.1-preview86`，CI 成功 22 资产），
+  `git status` 干净；直接推进下一缺口（traveller/时间旅行在 CBE 中尚未支持）。
+- **变量历史**：`RtCell` 保存 `is_trav` 与历史栈（上限 100 条）；`rt_cell_assign` 在类型检查/转换成功后压入旧值；
+  `rt_cell_set` / `rt_cell_declare` / `rt_cell_declare_infer` / `rt_cell_redefine` 清空历史；transaction 恢复改用
+  `rt_cell_restore`（不改变历史栈）。traveller 变量由 `Var.Traveller` 标记，`LetStmt` 代码生成追加
+  `rt_cell_mark_trav`。
+- **traveller API**：新增 IR `CellMethodCall`/`CellProperty`（captures 跟踪 Var 与实参引用）。普通变量支持
+  `x.rollback()`；traveller 支持 `.current/.value/.history/.changes/.step` 属性和
+  `rollback()/history()/at(n)/changes()/step()/reset()` 方法。运行时 helper 处理错误文案、`at` 参数类型/越界、
+  `.changes()` 方法返回 `{from,to}` 哈希数组而 `.changes` 属性返回 `[old,new]` 二维数组（解释器两种访问的差异）、
+  字典属性/方法透明代理、闭包共享同一 cell 历史、100 步上限截断。
+- **实参求值顺序**：解释器 traveller/rollback 特殊方法在参数个数错误或忽略实参时不求值实参；CBE 特殊 lowering
+  按方法分别处理：`rollback` 仅传 argc（不生成实参表达式）、`history/changes/step/reset` 不生成实参、
+  `at` 仅在恰好 1 个参数时生成该实参，否则只传 argc 让运行时先报个数错误。
+- **AOT 修正**：验证三端时发现 AOT 的 traveller `.changes()` 方法与 `.changes` 属性都返回二维数组，而解释器
+  `.changes()` 方法返回哈希数组；新增 `aotTravChangesHashArr`，`aot.go` 方法分派改用之，属性仍用
+  `aotTravChangesArr`。同时确认 AOT 特殊方法（`at(0, note())`、`rollback(note())`）仍会先求值实参，
+  与解释器不一致（CBE 已对齐；AOT 留待后续）。
+- **示例/测试**：`examples/cbe/traveller.chpp`（普通/常量/未赋值回滚错误、traveller 全 API、`.changes()` 与
+  `.changes` 差异、闭包捕获、字典代理、traveller 与普通变量 100 步上限）、`examples/cbe/traveller_arg_order.chpp`
+  （实参求值顺序）；`TestCBackendTravellerHistoryExample`、`TestCBackendTravellerArgOrderExample`、
+  `TestAOTParityTravellerCBEExample`。`TestCBackendRejectsUnsupported` 的样本改为 `let big int x = 2`（仍拒绝）。
+- **文档**：`docs/BACKEND.md` 第 37 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 时间旅行行、
+  `cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`TestCBackendTravellerHistoryExample`、`TestCBackendTravellerArgOrderExample`、
+  `TestAOTParityTravellerCBEExample`、`TestAOTParityTimeTravel`、`TestCBackendRejectsUnsupported` 全部通过；
+  `examples/cbe/traveller.chpp` 三端 stdout 一致；`examples/cbe/traveller_arg_order.chpp` 解释器/CBE 一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 330.609s，全量命令 367.8s）、
+  `GOOS=js GOARCH=wasm go build` 全绿。
+
+**下轮建议**
+
+- 继续 CBE 剩余能力：`mark/restore/diff`、`withSnapshot`、`Timeline` 等时间旅行 API、`start()/close()` 任务、
+  implicit variable creation、其他内置模块（requests/server/process/ffi/ui）、match 分支逃逸控制流等。
+- 顺手对齐 AOT traveller 特殊方法的实参求值顺序（`hp.at(0, note())`、`hp.rollback(note())` 不应求值 `note()`），
+  并补 AOT 对比测试。
+
+---
+
 ## 2026-12-24（第八十三轮 / 自研后端第 36 轮）类运算符重载（CBE）
 
 **做了什么**
