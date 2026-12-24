@@ -1,0 +1,43 @@
+// 未声明直接赋值遮蔽普通内置函数：赋值前读取/调用回退内置函数值，赋值后使用变量值；
+// 闭包/函数捕获同一隐式 cell，普通内置仍可在子作用域中显式 let 遮蔽。
+
+print("pre len:", len([1, 2, 3]), type(len))
+let original = len
+print("saved type:", type(original))
+len = len([1, 2, 3])
+print("shadow len:", len, type(len))
+try { print(len([1, 2, 3])) } catch (e) { print("len call:", e) }
+
+abs = abs(-2) + abs(3)
+print("abs:", abs, type(abs))
+
+fn beforeAfter() {
+    print("min before:", min([5, 2]), type(max))
+    min = fn(arr) { return -1 }
+    print("min after:", min([5, 2]), type(min))
+    return min
+}
+let savedMin = beforeAfter()
+print("saved fn:", type(savedMin), savedMin([9]))
+
+fn usesGlobal() { return max([4, 7]) }
+print("global before:", usesGlobal())
+max = fn(arr) { return 0 }
+print("global after:", usesGlobal())
+
+fn closureMaker() {
+    str = fn(x) { return "custom" }
+    return fn() { return str(1) }
+}
+let cm = closureMaker()
+print("closure:", cm())
+print("type str after:", type(str))
+
+fn shadowPrintFn() {
+    let show = print
+    print = 5
+    show("print value:", print)
+    try { print("x") } catch (e) { show("print err:", e) }
+}
+shadowPrintFn()
+print("after function print still builtin:", type(print))

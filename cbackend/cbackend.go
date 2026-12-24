@@ -955,6 +955,8 @@ func (g *cgen) expr(e ir.Expr) string {
 			return fmt.Sprintf("({ rt_this_unknown_hint(rt_cell_get(%s), %s); rt_nil(); })", cVar(x.ThisVar), cQuoteBytes(x.Name))
 		}
 		return fmt.Sprintf("({ rt_errorf(\"identifier not found: %%s\", %s); rt_nil(); })", cQuoteBytes(x.Name))
+	case *ir.ShadowedIdent:
+		return fmt.Sprintf("rt_cell_get_or_builtin(%s, %s)", cVar(x.Var), cQuoteBytes(x.Name))
 	case *ir.FunctionLit:
 		return g.closureExpr(x)
 	case *ir.FuncRef:

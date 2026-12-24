@@ -105,6 +105,17 @@ var aotSpecialBuiltins = map[string]bool{
 	"prints": true,
 }
 
+// aotRegularBuiltin reports whether name is a normal builtin (has a direct
+// helper and a first-class builtin value) rather than an evaluator special
+// form. Regular builtins can be shadowed by implicit assignments; reads and
+// calls fall back to the builtin value until the implicit binding exists.
+func aotRegularBuiltin(name string) bool {
+	if _, ok := aotBuiltinHelpers[name]; !ok {
+		return false
+	}
+	return !aotSpecialBuiltins[name]
+}
+
 // aotSupportedTypes 支持类型标注（let/make）的类型名。
 var aotSupportedTypes = map[string]bool{
 	"int": true, "float": true, "string": true, "bool": true, "array": true, "dict": true,
@@ -3920,10 +3931,16 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 			if g.isTopGlobalVar(x.Value, goVar) {
 				// 顶层变量读值走顶层 env 活绑定：let/const/import 声明语句执行前读取会报
 				// identifier not found（对齐解释器），执行后读取当前值；赋值仍直接写同一个 Go 变量槽。
+				if aotRegularBuiltin(x.Value) {
+					return "aotEnvReadOr(" + g.mainEnv + ", " + strconv.Quote(x.Value) + ", aotBuiltinValue(" + strconv.Quote(x.Value) + "))", nil
+				}
 				return "aotEnvReadDual(" + g.mainEnv + ", " + strconv.Quote(x.Value) + ")", nil
 			}
 			if g.implicitGo[goVar] {
 				// 未声明直接赋值隐式创建的局部变量：环境里尚无绑定时读值报 identifier not found
+				if aotRegularBuiltin(x.Value) {
+					return "aotEnvReadOr(" + g.envOwner(x.Value) + ", " + strconv.Quote(x.Value) + ", aotBuiltinValue(" + strconv.Quote(x.Value) + "))", nil
+				}
 				return "aotEnvReadDual(" + g.envOwner(x.Value) + ", " + strconv.Quote(x.Value) + ")", nil
 			}
 			if flag, hasFlag := g.localDefFlags[goVar]; hasFlag {
@@ -4347,6 +4364,13 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			owner := g.mainEnv
 			if g.implicitGo[goVar] && !g.isTopGlobalVar(name, goVar) {
 				owner = g.envOwner(name)
+			}
+			if aotRegularBuiltin(name) {
+				call := "aotCall(aotEnvReadOr(" + owner + ", " + strconv.Quote(name) + ", aotBuiltinValue(" + strconv.Quote(name) + "))"
+				if args != "" {
+					call += ", " + args
+				}
+				return call + ")", nil
 			}
 			if args == "" {
 				return "aotEnvCallDual(" + owner + ", " + strconv.Quote(name) + ")", nil

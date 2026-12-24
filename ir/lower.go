@@ -266,9 +266,6 @@ func (l *lowerer) newImplicitVar(name string) *Var {
 // builtins and interpreter special call forms. Explicit `let`/`const` still
 // shadow them as before; only assignment-to-undeclared is rejected.
 func implicitShadowReserved(name string) bool {
-	if _, ok := cBuiltins[name]; ok {
-		return true
-	}
 	switch name {
 	case "map", "filter", "forEach", "reduce", "find", "sort",
 		"mark", "restore", "diff", "withSnapshot", "Timeline",
@@ -276,6 +273,15 @@ func implicitShadowReserved(name string) bool {
 		return true
 	}
 	return false
+}
+
+// isCBuiltinName reports whether name is a regular global builtin (not a
+// special form intercepted by the evaluator). Regular builtins can be shadowed
+// by an implicit assignment; reads/calls fall back to the builtin until the
+// implicit variable receives its first value.
+func isCBuiltinName(name string) bool {
+	_, ok := cBuiltins[name]
+	return ok
 }
 
 // predeclareImplicits scans a same-environment block (and nested if/while/try/
@@ -1314,6 +1320,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return &UnknownIdent{Name: x.Value, ThisVar: l.thisVar, LineNo: line, Typ: TypeDyn}, nil
 		}
 		typ := v.Typ
+		if v.Implicit && isCBuiltinName(x.Value) {
+			return &ShadowedIdent{Name: x.Value, Var: v, LineNo: line, Typ: typ}, nil
+		}
 		return &Ident{Var: v, LineNo: line, Typ: typ}, nil
 	case *ast.PrefixExpression:
 		if x.Operator != "-" && x.Operator != "!" && x.Operator != "not" {
@@ -1386,6 +1395,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			// function declarations, matching the interpreter's environment
 			// lookup order.
 			if v := l.scope.lookup(name); v != nil {
+				if v.Implicit && isCBuiltinName(name) {
+					return &Call{Name: "", Callee: &ShadowedIdent{Name: name, Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
+				}
 				return &Call{Name: name, Callee: &Ident{Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			if fn, ok := l.funcs[name]; ok {
@@ -1445,7 +1457,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 					return nil, lowerErr(line, "chpp cbe does not support assigning to a function: %s", target.Value)
 				}
 				if implicitShadowReserved(target.Value) {
-					return nil, lowerErr(line, "chpp cbe does not support implicitly shadowing a built-in: %s", target.Value)
+					return nil, lowerErr(line, "chpp cbe does not support implicitly shadowing a special global: %s", target.Value)
 				}
 				// 解释器先求值右侧再查找/创建目标；先降低 RHS，使 `len = len([1])`
 				// 里的 len 仍解析为内置函数，然后才登记隐式变量。

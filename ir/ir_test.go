@@ -59,7 +59,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"assign-builtin", "print = 1\n", "implicitly shadowing"},
+		{"assign-special", "start = 1\n", "implicitly shadowing"},
 		{"assign-function", "fn foo() { return 1 }\nfoo = 2\n", "assigning to a function"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
@@ -1648,5 +1648,75 @@ func TestLowerUnknownIdentThisHint(t *testing.T) {
 	methodUnknown, ok := argCall.Callee.(*UnknownIdent)
 	if !ok || methodUnknown.ThisVar != mLit.ThisVar {
 		t.Fatalf("unknown method call should carry method this, got %#v", argCall.Callee)
+	}
+}
+
+func TestLowerImplicitBuiltinShadow(t *testing.T) {
+	src := `len = len([1, 2])
+print(len)
+fn f() {
+    min = min([3, 1]) + 1
+    return min
+}`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) < 2 {
+		t.Fatalf("expected len assignment and print stmt, got %d stmts", len(prog.Stmts))
+	}
+	printStmt, ok := prog.Stmts[1].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not ExprStmt: %T", prog.Stmts[1])
+	}
+	printCall, ok := printStmt.X.(*Call)
+	if !ok || len(printCall.Args) != 1 {
+		t.Fatalf("stmt 1 should be print(len), got %#v", printStmt.X)
+	}
+	shadowed, ok := printCall.Args[0].(*ShadowedIdent)
+	if !ok {
+		t.Fatalf("print arg should be ShadowedIdent, got %T", printCall.Args[0])
+	}
+	if shadowed.Name != "len" || shadowed.Var == nil || !shadowed.Var.Implicit {
+		t.Fatalf("ShadowedIdent len should reference implicit var, got %#v", shadowed)
+	}
+	var fFn *Function
+	for _, fn := range prog.Funcs {
+		if fn.Name == "f" {
+			fFn = fn
+		}
+	}
+	if fFn == nil {
+		t.Fatal("function f not found")
+	}
+	// 函数体里 min = min([3, 1]) + 1：RHS 里的 min 调用应使用 ShadowedIdent 回退内置。
+	exprStmt, ok := fFn.Body[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("function body stmt 0 not ExprStmt: %T", fFn.Body[0])
+	}
+	assign, ok := exprStmt.X.(*Assign)
+	if !ok {
+		t.Fatalf("function body stmt 0 not Assign: %T", exprStmt.X)
+	}
+	add, ok := assign.Value.(*Binary)
+	if !ok {
+		t.Fatalf("assign value not Binary: %T", assign.Value)
+	}
+	minCall, ok := add.L.(*Call)
+	if !ok || len(minCall.Args) != 1 {
+		t.Fatalf("Binary left not min call: %T", add.L)
+	}
+	minCallee, ok := minCall.Callee.(*ShadowedIdent)
+	if !ok || minCallee.Name != "min" || minCallee.Var == nil || !minCallee.Var.Implicit {
+		t.Fatalf("min callee should be ShadowedIdent implicit var, got %#v", minCall.Callee)
+	}
+	// return min 里的 min 应为 ShadowedIdent 且捕获同一隐式 Var。
+	retStmt, ok := fFn.Body[1].(*ReturnStmt)
+	if !ok {
+		t.Fatalf("function body stmt 1 not ReturnStmt: %T", fFn.Body[1])
+	}
+	retShadow, ok := retStmt.Value.(*ShadowedIdent)
+	if !ok || retShadow.Name != "min" || retShadow.Var == nil || !retShadow.Var.Implicit {
+		t.Fatalf("return min should be ShadowedIdent implicit var, got %#v", retStmt.Value)
 	}
 }

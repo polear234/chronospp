@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-24（第九十九轮 / 自研后端第 52 轮）普通内置函数名的隐式遮蔽三端对齐
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `2d108b1`（远程 `f87fb5e1`、tag `v2.5.1-preview101`，CI 成功 22 资产），`git status` 干净；第 51 轮未知调用实参顺序已发布，无未竟项。从 `docs/BACKEND.md` 不支持清单中的“隐式给内置/特殊全局名赋值编译期拒绝”推进，选择**普通内置函数名**（`cBuiltins`，不含求值器特殊全局名）作为本轮里程碑。
+- **IR/lowerer**：`ir.go` 新增 `ShadowedIdent{Name, Var, LineNo, Typ}`；`captures.go` 的 `walkExprRefs` 采集 `ShadowedIdent.Var`；`implicitShadowReserved` 只保留求值器特殊全局名（`map/filter/forEach/reduce/find/sort`、`mark/restore/diff/withSnapshot/Timeline`、`start/close/startTime`、`prints/inputs`）；普通 `cBuiltins` 名允许隐式预声明。lowerer 的标识符读取与 `CallExpression` 在绑定为隐式变量且名为普通内置时分别生成 `ShadowedIdent` / `Call{Callee: ShadowedIdent}`（动态 callee 路径先取 callee 再求值实参）；给特殊全局名隐式赋值时改为 `chpp cbe does not support implicitly shadowing a special global: X`。
+- **CBE 运行时**：`rt_cell_get_or_builtin(cell, name)` 在 cell 未定义时回退 `rt_builtin_value(name)`，已定义取 cell 值（对齐解释器 env 查找先于 builtins）。赋值前 `len([1,2,3])` 调用内置函数值；赋值后 `len = 3` 再调用先求值实参、报 `not a function: INTEGER`；保存 `let original = len` 得到 BUILTIN；闭包和函数共享隐式 cell；函数内 `print = 5` 遮蔽局部内置、保存的 show 仍可打印。
+- **AOT**：实现三端一致时发现 AOT 也未回退隐式遮蔽普通内置名——顶层/隐式局部绑定名为普通内置时读取改用 `aotEnvReadOr(owner, name, aotBuiltinValue(name))`，带参调用改用 `aotCall(aotEnvReadOr(...), args...)`；`aotBuiltinValues` 补充 `assert/assertEq/assertThrows`；新增 `aotRegularBuiltin` 判定（排除特殊名）；显式顶层 `let` 声明前读取内置名也获得回退。
+- **测试/文档**：新增 `examples/cbe/implicit_builtin_shadow.chpp`、`TestCBackendImplicitBuiltinShadowExample`、`TestAOTParityImplicitBuiltinShadow`、`ir` 的 `TestLowerImplicitBuiltinShadow`；`TestCBackendRejectsImplicitShadowing`/`TestLowerRejectsUnsupportedWithLine` 的拒绝样例改为 `start = 1`；更新 `docs/BACKEND.md`（当前说明/赋值行/不支持清单/第 52 轮说明与测试清单）、`docs/AOT_PARITY.md`（第 46 轮行、普通内置隐式遮蔽新行、第 52 轮补充）、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证过程**
+
+- 手动探针：解释器输出与 `examples/cbe/implicit_builtin_shadow.chpp` 一致（`pre len: 3 BUILTIN`、`saved type: BUILTIN`、`shadow len: 3 INTEGER`、`len call: not a function: INTEGER`、`abs: 5 INTEGER`、`min before: 2 BUILTIN`、`min after: -1 FUNCTION`、`saved fn: FUNCTION -1`、`global before: 7`、`global after: 0`、`closure: custom`、`type str after: BUILTIN`、`print value: 5`、`print err: not a function: INTEGER`、`after function print still builtin: BUILTIN`）。
+- 定向：`go test -run 'TestCBackendImplicitBuiltinShadowExample|TestAOTParityImplicitBuiltinShadow|TestCBackendRejectsImplicitShadowing' .` 通过（ok chronospp 4.879s）；`go test -run 'TestLowerImplicitBuiltinShadow|TestLowerRejectsUnsupportedWithLine' ./ir` 通过；扩展 print 遮蔽后三端测试再次通过（ok chronospp 5.327s）。
+- 全量验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 426.710s，全量命令 474.6s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续缺口：求值器特殊全局名的隐式遮蔽（`start`/`mark`/`map` 等，需统一特殊形式的运行时回退）、顶层函数名赋值、UI 模块（先解决属性 map 顺序不稳定：既有 `TestAOTParityUIModule -count=3` 失败记录）、表达式位置 match 逃逸、`start()/close()` 并发。
+
+---
+
 ## 2026-12-24（第九十八轮 / 自研后端第 51 轮）未知/未解析函数调用实参求值顺序三端对齐（AOT 补齐）
 
 **做了什么**

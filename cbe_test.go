@@ -370,7 +370,7 @@ func TestCBackendRejectsImplicitShadowing(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"builtin", "print = 1\n", "implicitly shadowing a built-in: print (line 1)"},
+		{"special", "start = 1\n", "implicitly shadowing a special global: start (line 1)"},
 		{"function", "fn foo() { return 1 }\nfoo = 2\n", "assigning to a function: foo (line 2)"},
 	}
 	for _, tc := range cases {
@@ -758,4 +758,10 @@ func TestCBackendThisMemberHintExample(t *testing.T) {
 // 非函数变量调用的参数先求值，与解释器/AOT 一致。
 func TestCBackendUnknownCallEvalOrderExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_unknown_call_order_demo.chpp"))
+}
+
+// TestCBackendImplicitBuiltinShadowExample 未声明直接赋值遮蔽普通内置函数（赋值前回退内置值，
+// 赋值后使用变量值；函数/闭包共享隐式 cell），与解释器/AOT 输出一致。
+func TestCBackendImplicitBuiltinShadowExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_builtin_shadow.chpp"))
 }

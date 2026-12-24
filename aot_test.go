@@ -925,6 +925,11 @@ func TestAOTParityUnknownCallEvalOrder(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_unknown_call_order_demo.chpp"))
 }
 
+// TestAOTParityImplicitBuiltinShadow 对比隐式赋值遮蔽普通内置函数名的三端语义。
+func TestAOTParityImplicitBuiltinShadow(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "implicit_builtin_shadow.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

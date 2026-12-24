@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 52 轮：普通内置函数名的隐式遮蔽三端对齐
+
+- **IR**：新增 `ShadowedIdent{Name, Var, LineNo, Typ}` 表达式节点（被隐式变量遮蔽的普通内置名读取/调用）；`walkExprRefs` 采集 `ShadowedIdent.Var`，闭包共享同一隐式 cell
+- **CBE lowerer**：`implicitShadowReserved` 只保留求值器特殊全局名（`map/filter/forEach/reduce/find/sort`、`mark/restore/diff/withSnapshot/Timeline`、`start/close/startTime`、`prints/inputs`）；普通 `cBuiltins` 名允许被未声明直接赋值隐式预声明为未定义 cell；标识符读取与调用改用 `ShadowedIdent`（调用走动态 callee，保持先 callee 后实参顺序）；特殊全局名隐式赋值仍带行号报 `implicitly shadowing a special global: X`
+- **CBE 运行时**：新增 `rt_cell_get_or_builtin(cell, name)`——cell 未定义时回退 `rt_builtin_value(name)`（内置函数值），已定义则取 cell 值；赋值后非函数调用先求值实参再报 `not a function: T`；直接内置调用的编译期 arity 检查在被隐式遮蔽的作用域里改走运行时分派
+- **AOT**：普通内置名被顶层变量或隐式局部变量遮蔽时，读取改用 `aotEnvReadOr(owner/name, aotBuiltinValue(name))`，带参调用用 `aotCall(aotEnvReadOr(...), args...)`（同时修复显式顶层 `let` 遮蔽内置声明前读取的回退）；`aotBuiltinValues` 补齐 `assert/assertEq/assertThrows` 内置值；新增 `aotRegularBuiltin` 判定（排除求值器特殊名）
+- **示例/测试**：新增 `examples/cbe/implicit_builtin_shadow.chpp`（`len`/`abs`/`min`/`max`/`str`/`print` 赋值前回退内置、赋值后变量、函数/闭包共享 cell、非函数调用错误、保存内置函数值）、`TestCBackendImplicitBuiltinShadowExample`、`TestAOTParityImplicitBuiltinShadow`、`ir` 的 `TestLowerImplicitBuiltinShadow`；`TestCBackendRejectsImplicitShadowing` 与 `ir` 的拒绝样例改为特殊全局名 `start = 1`
+- **文档**：`docs/BACKEND.md`（第 52 轮说明、标识符解析/赋值/不支持清单/测试清单）、`docs/AOT_PARITY.md`（新增普通内置隐式遮蔽三端对齐行、第 52 轮补充）、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：`examples/cbe/implicit_builtin_shadow.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 426.710s，全量命令 474.6s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 51 轮：未知/未解析函数调用实参求值顺序三端对齐（AOT 补齐）
 
 - **语义**：解释器/CBE 对未知函数名、未解析 callee 已是先报 `identifier not found`（类方法漏写 `this.` 时带 `thisMemberHint` 提示）再求值实参；AOT 此前未知调用会把实参先求值。本轮补齐 AOT：

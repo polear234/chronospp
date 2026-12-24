@@ -2598,6 +2598,7 @@ var aotBuiltinValues = map[string]func(args ...any) any{
 	"enumerate": aotBEnumerate, "sum": aotBSum, "product": aotBProduct, "random": aotBRandom,
 	"sleep": aotBSleep, "now": aotBNow, "elapsed": aotBElapsed, "input": aotBInput,
 	"inputInt": aotBInputInt, "inputFloat": aotBInputFloat,
+	"assert": aotBAssert, "assertEq": aotBAssertEq, "assertThrows": aotBAssertThrows,
 }
 
 func aotBuiltinValue(name string) any {

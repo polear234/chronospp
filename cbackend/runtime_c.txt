@@ -2789,6 +2789,13 @@ static RtValue rt_builtin_value(const char *name) {
     return v;
 }
 
+/* 被隐式变量遮蔽的内置名：cell 尚未赋值（隐式变量未定义）时回退到内置函数值，
+ * 已赋值后使用变量值（对齐解释器 env 查找先于 builtins）。 */
+static RtValue rt_cell_get_or_builtin(RtCell *c, const char *name) {
+    if (c != NULL && c->defined) return c->value;
+    return rt_builtin_value(name);
+}
+
 static int64_t rt_utf8_count(const char *s, size_t len) {
     int64_t n = 0;
     for (size_t p = 0; p < len; p += (size_t)rt_utf8_width((unsigned char)s[p])) n++;

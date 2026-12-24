@@ -289,6 +289,19 @@ func (*UnknownIdent) exprNode()        {}
 func (e *UnknownIdent) Line() int      { return e.LineNo }
 func (e *UnknownIdent) ExprType() Type { return e.Typ }
 
+// ShadowedIdent 是被作用域内隐式变量（例如未声明直接赋值 `len = 5`）遮蔽的内置函数名读取：
+// 运行时 cell 已定义则取 cell 值，否则回退到全局内置函数值（对齐解释器 env 查找先于 builtins）。
+type ShadowedIdent struct {
+	Name   string
+	Var    *Var
+	LineNo int
+	Typ    Type
+}
+
+func (*ShadowedIdent) exprNode()        {}
+func (e *ShadowedIdent) Line() int      { return e.LineNo }
+func (e *ShadowedIdent) ExprType() Type { return e.Typ }
+
 type Unary struct {
 	Op     string
 	X      Expr
