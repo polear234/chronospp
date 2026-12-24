@@ -1,22 +1,27 @@
 // chmm is the Chronospp package manager (pip-like).
 //
-// A .chm package is a tar.gz archive with a root chm.json manifest and the
-// module files. chm.json declares the package name and the module import name:
+// A .chm package is a ZIP archive (legacy tar.gz archives are also accepted)
+// with a root chm.json manifest and the module files. chm.json declares the
+// package name, module import name, entry files, dependencies and docs:
 //
 //	{
 //	  "name": "json",
 //	  "import": "json",
-//	  "version": "1.0.0",
-//	  "main": "index.chpp",
-//	  "requires": {}
+//	  "version": [1, 0, 0],
+//	  "main": ["main/json.chpp"],
+//	  "requires": [],
+//	  "descriptions": ["README.md"]
 //	}
 //
+// For compatibility, version may also be a string, main a single string and
+// requires an object mapping package names to version constraints.
 // Packages are installed into ~/.chronos/packages/<import>/ so the interpreter,
 // AOT and CBE module resolvers can find them by their import name.
 package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -29,6 +34,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -43,13 +49,139 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 // Manifest is the chm.json package manifest.
 type Manifest struct {
-	Name        string            `json:"name"`
-	Import      string            `json:"import"`
-	Version     string            `json:"version"`
-	Description string            `json:"description"`
-	Author      string            `json:"author"`
-	Main        string            `json:"main"`
-	Requires    map[string]string `json:"requires"`
+	Name         string            `json:"name"`
+	Import       string            `json:"import"`
+	Version      string            `json:"version"`
+	Description  string            `json:"description"`
+	Author       string            `json:"author"`
+	Main         string            `json:"main"`
+	Mains        []string          `json:"-"`
+	Requires     map[string]string `json:"requires"`
+	Descriptions []string          `json:"descriptions"`
+}
+
+// UnmarshalJSON accepts both the new manifest shape (version as an integer
+// array, main as an array of paths) and the legacy string/object shape.
+func (mf *Manifest) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name         string          `json:"name"`
+		Import       string          `json:"import"`
+		Version      json.RawMessage `json:"version"`
+		Description  string          `json:"description"`
+		Author       string          `json:"author"`
+		Main         json.RawMessage `json:"main"`
+		Requires     json.RawMessage `json:"requires"`
+		Descriptions json.RawMessage `json:"descriptions"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	mf.Name = raw.Name
+	mf.Import = raw.Import
+	mf.Description = raw.Description
+	mf.Author = raw.Author
+	ver, err := parseChmVersion(raw.Version)
+	if err != nil {
+		return err
+	}
+	mf.Version = ver
+	mains, err := parseChmStringList(raw.Main, "main")
+	if err != nil {
+		return err
+	}
+	mf.Mains = mains
+	mf.Main = ""
+	if len(mains) > 0 {
+		mf.Main = mains[0]
+	}
+	reqs, err := parseChmRequires(raw.Requires)
+	if err != nil {
+		return err
+	}
+	mf.Requires = reqs
+	descs, err := parseChmStringList(raw.Descriptions, "descriptions")
+	if err != nil {
+		return err
+	}
+	mf.Descriptions = descs
+	return nil
+}
+
+func parseChmVersion(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s, nil
+	}
+	var nums []json.Number
+	if err := json.Unmarshal(raw, &nums); err == nil {
+		if len(nums) == 0 {
+			return "", errors.New("chm.json version array must not be empty")
+		}
+		parts := make([]string, len(nums))
+		for i, num := range nums {
+			n, err := strconv.ParseInt(num.String(), 10, 64)
+			if err != nil || n < 0 {
+				return "", errors.New("chm.json version array must contain non-negative integers")
+			}
+			parts[i] = strconv.FormatInt(n, 10)
+		}
+		return strings.Join(parts, "."), nil
+	}
+	return "", errors.New("chm.json version must be a string or an array of integers")
+}
+
+func parseChmStringList(raw json.RawMessage, field string) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if s == "" {
+			return nil, nil
+		}
+		return []string{s}, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		for _, item := range list {
+			if item == "" {
+				return nil, fmt.Errorf("chm.json %s contains an empty path", field)
+			}
+		}
+		return list, nil
+	}
+	return nil, fmt.Errorf("chm.json %s must be a string or an array of strings", field)
+}
+
+func parseChmRequires(raw json.RawMessage) (map[string]string, error) {
+	out := map[string]string{}
+	if len(raw) == 0 || string(raw) == "null" {
+		return out, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		for _, name := range list {
+			if name == "" {
+				return nil, errors.New("chm.json requires contains an empty package name")
+			}
+			out[name] = "*"
+		}
+		return out, nil
+	}
+	var obj map[string]string
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		for name, constraint := range obj {
+			if constraint == "" {
+				constraint = "*"
+			}
+			out[name] = constraint
+		}
+		return out, nil
+	}
+	return nil, errors.New("chm.json requires must be an array of package names or an object of version constraints")
 }
 
 // Installed is one registry entry (keyed by package name).
@@ -274,31 +406,49 @@ func validateManifest(mf *Manifest, dir string) error {
 	if mf.Version == "" {
 		mf.Version = "0.0.0"
 	}
-	if mf.Main == "" {
+	mains := mf.Mains
+	if len(mains) == 0 && mf.Main != "" {
+		mains = []string{mf.Main}
+	}
+	if len(mains) == 0 {
 		for _, cand := range []string{"index.chpp", "index.chr", "index.px"} {
 			if st, err := os.Stat(filepath.Join(dir, cand)); err == nil && !st.IsDir() {
-				mf.Main = cand
+				mains = []string{cand}
 				break
 			}
 		}
 	}
-	if mf.Main == "" {
+	if len(mains) == 0 {
 		return errors.New("chm.json has no main and the package has no index.chpp/index.chr/index.px")
 	}
-	if !validRelPath(mf.Main) {
-		return fmt.Errorf("invalid chm.json main path: %q", mf.Main)
+	for _, rel := range mains {
+		if !validRelPath(rel) {
+			return fmt.Errorf("invalid chm.json main path: %q", rel)
+		}
+		mainPath := filepath.Join(dir, filepath.FromSlash(rel))
+		st, err := os.Stat(mainPath)
+		if err != nil || st.IsDir() {
+			return fmt.Errorf("main file specified by chm.json does not exist: %s", rel)
+		}
 	}
-	mainPath := filepath.Join(dir, filepath.FromSlash(mf.Main))
-	st, err := os.Stat(mainPath)
-	if err != nil || st.IsDir() {
-		return fmt.Errorf("main file specified by chm.json does not exist: %s", mf.Main)
-	}
+	mf.Mains = mains
+	mf.Main = mains[0]
 	if mf.Requires == nil {
 		mf.Requires = map[string]string{}
 	}
 	for dep := range mf.Requires {
 		if !validName(dep) {
 			return fmt.Errorf("chm.json requires contains an invalid package name: %q", dep)
+		}
+	}
+	for _, rel := range mf.Descriptions {
+		if !validRelPath(rel) {
+			return fmt.Errorf("invalid chm.json descriptions path: %q", rel)
+		}
+		descPath := filepath.Join(dir, filepath.FromSlash(rel))
+		st, err := os.Stat(descPath)
+		if err != nil || st.IsDir() {
+			return fmt.Errorf("chm.json descriptions file does not exist: %s", rel)
 		}
 	}
 	return nil
@@ -327,9 +477,12 @@ func normalizeArchivePath(name string) (string, bool, error) {
 }
 
 func extractArchive(data []byte, dest string) error {
+	if bytes.HasPrefix(data, []byte("PK\x03\x04")) || bytes.HasPrefix(data, []byte("PK\x05\x06")) {
+		return extractZipArchive(data, dest)
+	}
 	gz, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("not a valid .chm package (expected tar.gz): %v", err)
+		return fmt.Errorf("not a valid .chm package (expected zip or tar.gz): %v", err)
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
@@ -400,6 +553,83 @@ func extractArchive(data []byte, dest string) error {
 			}
 		default:
 			return fmt.Errorf("unsupported entry type (%v) in package: %s", hdr.Typeflag, hdr.Name)
+		}
+	}
+	return nil
+}
+
+// extractZipArchive unpacks a ZIP .chm with the same path-safety and size
+// limits as the legacy tar.gz reader.
+func extractZipArchive(data []byte, dest string) error {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return fmt.Errorf("not a valid .chm package (zip): %v", err)
+	}
+	seen := map[string]bool{}
+	var total int64
+	files := 0
+	const maxTotal = 256 << 20
+	const maxFile = 64 << 20
+	for _, f := range zr.File {
+		rel, isDir, nerr := normalizeArchivePath(f.Name)
+		if nerr != nil {
+			return nerr
+		}
+		mode := f.Mode()
+		if mode&os.ModeSymlink != 0 {
+			return fmt.Errorf("unsupported symlink in package: %s", f.Name)
+		}
+		if mode&os.ModeType != 0 && !mode.IsRegular() && !mode.IsDir() {
+			return fmt.Errorf("unsupported entry type in package: %s", f.Name)
+		}
+		if rel == "" {
+			continue
+		}
+		if seen[rel] {
+			return fmt.Errorf("duplicate path in package: %s", rel)
+		}
+		seen[rel] = true
+		target := filepath.Join(dest, filepath.FromSlash(rel))
+		if isDir || f.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		files++
+		if files > 10000 {
+			return errors.New("package contains more than 10000 files")
+		}
+		if f.UncompressedSize64 > maxFile {
+			return fmt.Errorf("file too large: %s", rel)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		n, cerr := io.Copy(out, io.LimitReader(rc, maxFile+1))
+		rc.Close()
+		closeErr := out.Close()
+		if cerr != nil {
+			return cerr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if n > maxFile {
+			return fmt.Errorf("file too large: %s", rel)
+		}
+		total += n
+		if total > maxTotal {
+			return errors.New("extracted package exceeds 256 MB limit")
 		}
 	}
 	return nil
@@ -937,6 +1167,7 @@ func infoPackage(name string, stdout, stderr io.Writer) int {
 				if mf.Author != "" {
 					fmt.Fprintf(stdout, "  Author: %s\n", mf.Author)
 				}
+				printChmDescriptions(stdout, filepath.Join(packagesDir(), e.Import), mf.Descriptions)
 			}
 			return 0
 		}
@@ -959,8 +1190,32 @@ func infoPackage(name string, stdout, stderr io.Writer) int {
 	if p.mf.Author != "" {
 		fmt.Fprintf(stdout, "  Author: %s\n", p.mf.Author)
 	}
+	printChmDescriptions(stdout, p.dir, p.mf.Descriptions)
 	fmt.Fprintf(stdout, "  import: %s\n  main: %s\n", p.mf.Import, p.mf.Main)
 	return 0
+}
+
+// printChmDescriptions lists the manifest's descriptions files and prints
+// their non-empty contents.
+func printChmDescriptions(w io.Writer, baseDir string, descriptions []string) {
+	if len(descriptions) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "  descriptions:")
+	for _, rel := range descriptions {
+		fmt.Fprintf(w, "    %s\n", rel)
+		data, err := os.ReadFile(filepath.Join(baseDir, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		text := strings.TrimRight(string(data), "\r\n")
+		if text == "" {
+			continue
+		}
+		for _, line := range strings.Split(text, "\n") {
+			fmt.Fprintf(w, "      %s\n", strings.TrimRight(line, "\r"))
+		}
+	}
 }
 
 func fileExists(path string) bool {
@@ -983,13 +1238,14 @@ Usage:
 
 Subcommands install/remove/update/list/search/info are also accepted.
 
-Package format: a .chm is a tar.gz whose root must contain chm.json and module files:
+Package format: a .chm is a ZIP (legacy tar.gz is also accepted) whose root must contain chm.json:
   {
-    "name": "json",        // package name (used by --remove/--update/repository index)
-    "import": "json",      // module name used by import "json" (install directory name)
-    "version": "1.0.0",
-    "main": "index.chpp",  // entry file; defaults to index.chpp/index.chr/index.px
-    "requires": {}         // optional dependencies (package name -> version constraint)
+    "name": "json",                // package name (used by --remove/--update/repository index)
+    "import": "json",              // module name used by import "json" (install directory name)
+    "version": [1, 0, 0],          // or "1.0.0" (legacy string)
+    "main": ["main/json.chpp"],    // first entry is the import entry; other files stay available by path
+    "requires": [],                // package name array, or legacy object {name: constraint}
+    "descriptions": ["README.md"]  // optional Markdown docs
   }
 A .chm without chm.json (or with an invalid manifest) fails to install.
 Install directory: %s (override with CHMM_PACKAGES_DIR)

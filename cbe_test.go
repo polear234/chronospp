@@ -406,14 +406,14 @@ func TestCBackendRejectsImplicitShadowing(t *testing.T) {
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")
-	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(pkgDir, "main"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"name":"demo","import":"demo_mod","version":"1.0.0","main":"main.chr"}`
+	manifest := `{"name":"demo","import":"demo_mod","version":[1,0,0],"main":["main/main.chr"],"requires":[]}`
 	if err := os.WriteFile(filepath.Join(pkgDir, "chm.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(pkgDir, "main.chr"), []byte("fn hello() {\n    return \"hi\"\n}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(pkgDir, "main", "main.chr"), []byte("fn hello() {\n    return \"hi\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)

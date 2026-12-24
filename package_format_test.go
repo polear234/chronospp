@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"os"
@@ -27,6 +28,25 @@ func makeTestChm(t *testing.T, files map[string]string) []byte {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func makeTestZipChm(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -131,4 +151,135 @@ func TestPackagesDirOverrideForImports(t *testing.T) {
 	if !ok || filepath.Clean(got) != filepath.Join(pkgDir, "entry.chr") {
 		t.Fatalf("aotResolvePackageModule with CHMM_PACKAGES_DIR = %q, %v", got, ok)
 	}
+}
+
+func TestChppPackZipNewFormatAndInstall(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	srcDir := filepath.Join(t.TempDir(), "src")
+	if err := os.MkdirAll(filepath.Join(srcDir, "main"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(srcDir, "descriptions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+  "name": "zipdemo",
+  "import": "zipdemo_mod",
+  "version": [1, 2, 3],
+  "main": ["main/entry.chpp", "main/extra.chpp"],
+  "requires": [],
+  "descriptions": ["README.md", "descriptions/other.md"]
+}
+`
+	files := map[string]string{
+		"chm.json":              manifest,
+		"main/entry.chpp":       "fn value() {\n    return 42\n}\n",
+		"main/extra.chpp":       "fn other() {\n    return 7\n}\n",
+		"README.md":             "# zipdemo\n",
+		"descriptions/other.md": "more docs\n",
+	}
+	for rel, content := range files {
+		if err := os.WriteFile(filepath.Join(srcDir, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmPath := filepath.Join(t.TempDir(), "zipdemo.chm")
+	var out, errOut bytes.Buffer
+	if code := cmdPack([]string{srcDir, "-o", chmPath}, &out, &errOut); code != 0 {
+		t.Fatalf("pack failed code=%d out=%s err=%s", code, out.String(), errOut.String())
+	}
+	raw, err := os.ReadFile(chmPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) < 4 || string(raw[:4]) != "PK\x03\x04" {
+		t.Fatalf("chpp pack did not produce a ZIP archive, head=%x", raw[:minInt(4, len(raw))])
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := cmdInstall([]string{chmPath}, &out, &errOut); code != 0 {
+		t.Fatalf("install failed code=%d out=%s err=%s", code, out.String(), errOut.String())
+	}
+	installed := filepath.Join(packagesDir(), "zipdemo_mod")
+	mf, err := readPackageManifest(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mf.Name != "zipdemo" || mf.Import != "zipdemo_mod" || mf.Version != "1.2.3" {
+		t.Fatalf("normalized manifest unexpected: %#v", mf)
+	}
+	if mf.Main != "main/entry.chpp" || len(mf.Mains) != 2 || mf.Mains[1] != "main/extra.chpp" {
+		t.Fatalf("main array not preserved: main=%q mains=%v", mf.Main, mf.Mains)
+	}
+	if len(mf.Descriptions) != 2 || mf.Descriptions[0] != "README.md" || mf.Descriptions[1] != "descriptions/other.md" {
+		t.Fatalf("descriptions not parsed: %v", mf.Descriptions)
+	}
+	got, ok := aotResolvePackageModule("zipdemo_mod")
+	want := filepath.Join(installed, "main", "entry.chpp")
+	if !ok || filepath.Clean(got) != want {
+		t.Fatalf("aotResolvePackageModule = %q, %v; want %q", got, ok, want)
+	}
+	gotSub, okSub := aotResolvePackageModule("zipdemo_mod/main/extra")
+	wantSub := filepath.Join(installed, "main", "extra.chpp")
+	if !okSub || filepath.Clean(gotSub) != wantSub {
+		t.Fatalf("subpath resolver = %q, %v; want %q", gotSub, okSub, wantSub)
+	}
+}
+
+func TestChppInstallLegacyTarGzCompatibility(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	legacy := makeTestChm(t, map[string]string{
+		"chm.json":   `{"name":"legacyzip","import":"legacy_mod","version":"0.9.0","main":"index.chpp","requires":{}}`,
+		"index.chpp": "fn v() {\n    return 1\n}\n",
+	})
+	path := filepath.Join(t.TempDir(), "legacy.chm")
+	if err := os.WriteFile(path, legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := cmdInstall([]string{path}, &out, &errOut); code != 0 {
+		t.Fatalf("legacy install failed code=%d out=%s err=%s", code, out.String(), errOut.String())
+	}
+	mf, err := readPackageManifest(filepath.Join(packagesDir(), "legacy_mod"))
+	if err != nil || mf.Version != "0.9.0" || mf.Main != "index.chpp" {
+		t.Fatalf("legacy manifest unexpected: %v %#v", err, mf)
+	}
+}
+
+func TestChppInstallRejectsMalformedJSONInZip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	bad := makeTestZipChm(t, map[string]string{
+		"chm.json": `{
+  "name": "bad",
+  "import": "bad",
+  "version": [1,0,0]
+  "main": ["main/bad.chpp"],
+  "requires": []
+}`,
+		"main/bad.chpp": "print(1)\n",
+	})
+	path := filepath.Join(t.TempDir(), "bad.chm")
+	if err := os.WriteFile(path, bad, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := cmdInstall([]string{path}, &out, &errOut); code == 0 {
+		t.Fatalf("malformed JSON in ZIP must fail")
+	}
+	if !strings.Contains(errOut.String(), "chm.json") {
+		t.Fatalf("error should mention chm.json, got: %s", errOut.String())
+	}
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

@@ -1,5 +1,27 @@
 # 更新日志
 
+## 未发布 —— chmm 包格式升级：ZIP 容器与 main/version/requires/descriptions 数组
+
+- **`.chm` 改为 ZIP 容器**：`chpp pack` 输出 ZIP；`chmm` 与 `chpp install` 自动识别 ZIP，同时继续兼容旧 tar.gz 包；ZIP 解包保持路径穿越、重复路径、符号链接、文件数/大小与总大小限制
+- **`chm.json` 新字段**：`version` 支持非负整数数组（`[1, 0, 0]` 规范化为 `"1.0.0"`）；`main` 支持路径数组（`main[0]` 为 `import "<import>"` 的入口，其余文件保留在包内可按子路径导入）；`requires` 支持包名数组（不约束版本，规范化为 `"*"`）；新增 `descriptions` Markdown 说明文件数组。旧格式字符串 `version` / 字符串 `main` / 对象 `requires`（版本约束）继续兼容
+- **完整校验**：`chmm` 安装时校验 `main` 数组每个入口与 `descriptions` 每个文件存在；非法 JSON（例如附件示例里 `version` 后缺逗号）严格拒绝；`chmm --info` 与 `chpp info` 展示 descriptions 列表及内容
+- **三端解析**：解释器、Go AOT、typed IR/CBE 的第三方包解析器均支持 `main` 字符串或数组（取 `main[0]`）；子模块可按 `import "<pkg>/main/extra"` 等方式解析
+- **测试**：新增 `TestChppPackZipNewFormatAndInstall`、`TestChppInstallLegacyTarGzCompatibility`、`TestChppInstallRejectsMalformedJSONInZip`、`TestInstallZipNewFormat`、`TestInstallZipValidation`、`TestInstallZipRequiresArray`、`TestResolvePackageModuleMainArray`（interpreter/ir）；现有 `TestCBackendPackageImportChmJSON` 改为新格式（main 数组、version 数组）
+- **文档**：`docs/MODULES.md`、`README.md`、`README.en.md`、`cmd/chmm` usage 更新为新格式说明
+
+```json
+{
+  "name": "example",
+  "import": "example",
+  "version": [1, 0, 0],
+  "main": ["main/example.chpp", "main/extra.chpp"],
+  "requires": [],
+  "descriptions": ["README.md", "descriptions/other_descriptions.md"]
+}
+```
+
+验证：`go build -o chpp.exe .`、`go build -o chmm.exe ./cmd/chmm`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 重跑全绿（首次全量运行时既有 `TestStartTimeBasic` 出现任务计时为 0 的抖动，单独重复 3 次与全量重跑均通过）；手动用 `chpp pack` 打 ZIP、`chmm --install/--info` 安装查看，并验证解释器 / AOT / CBE 三端导入输出一致。
+
 ## 未发布 —— 自研后端第 54 轮：表达式位置 match 分支逃逸三端对齐
 
 - **CBE 运行时值对象**：新增 `RT_RETURN_VALUE`/`RT_BREAK`/`RT_CONTINUE` 标签与 `RtReturnValue` 负载；`rt_return_value`/`rt_break_value`/`rt_continue_value` 构造（Break/Continue 各自分配指针保持身份相等语义），`rt_unwrap_return_value` 在函数隐式返回边界解一层 ReturnValue；`type` 返回 `RETURN_VALUE`/`BREAK`/`CONTINUE`，`str`/`print` 输出内部值/`break`/`continue`，相等按指针身份，不可作哈希键

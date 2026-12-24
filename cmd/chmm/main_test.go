@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -44,6 +45,37 @@ func buildChm(t *testing.T, manifest map[string]any, files map[string]string) []
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func buildZipChm(t *testing.T, manifest map[string]any, files map[string]string) []byte {
+	t.Helper()
+	if manifest != nil {
+		b, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if files == nil {
+			files = map[string]string{}
+		}
+		if _, ok := files["chm.json"]; !ok {
+			files["chm.json"] = string(b)
+		}
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -326,4 +358,168 @@ func TestUsageAndUnknown(t *testing.T) {
 		t.Fatalf("unknown arg should exit 2, got %d", code)
 	}
 	_ = fmt.Sprint("")
+}
+
+func TestInstallZipNewFormat(t *testing.T) {
+	pkgs := setupTempPackages(t)
+	manifest := map[string]any{
+		"name": "example", "import": "example",
+		"version":      []any{1, 0, 0},
+		"main":         []string{"main/example.chpp", "main/extra.chpp"},
+		"requires":     []string{},
+		"descriptions": []string{"README.md", "descriptions/other_descriptions.md"},
+	}
+	files := map[string]string{
+		"main/example.chpp":                  "fn greet() {\n    return \"hello\"\n}\n",
+		"main/extra.chpp":                    "fn extra() {\n    return 1\n}\n",
+		"README.md":                          "# Example\nread me\n",
+		"descriptions/other_descriptions.md": "Other docs\n",
+	}
+	data := buildZipChm(t, manifest, files)
+	path := filepath.Join(t.TempDir(), "example.chm")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "--install", path)
+	if code != 0 {
+		t.Fatalf("ZIP install failed code=%d out=%s err=%s", code, out, errOut)
+	}
+	installed := filepath.Join(pkgs, "example")
+	for _, rel := range []string{"chm.json", "main/example.chpp", "main/extra.chpp", "README.md", "descriptions/other_descriptions.md"} {
+		if _, err := os.Stat(filepath.Join(installed, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("installed package missing %s: %v", rel, err)
+		}
+	}
+	mf, err := readManifestFile(filepath.Join(installed, "chm.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mf.Version != "1.0.0" {
+		t.Fatalf("version array not normalized: %q", mf.Version)
+	}
+	if mf.Main != "main/example.chpp" || len(mf.Mains) != 2 || mf.Mains[1] != "main/extra.chpp" {
+		t.Fatalf("main array unexpected: main=%q mains=%v", mf.Main, mf.Mains)
+	}
+	if len(mf.Requires) != 0 {
+		t.Fatalf("requires array should be empty: %v", mf.Requires)
+	}
+	if len(mf.Descriptions) != 2 {
+		t.Fatalf("descriptions unexpected: %v", mf.Descriptions)
+	}
+	code, out, errOut = runCLI(t, "--info", "example")
+	if code != 0 {
+		t.Fatalf("info failed code=%d err=%s", code, errOut)
+	}
+	for _, want := range []string{"1.0.0", "import: example", "descriptions:", "README.md", "# Example", "descriptions/other_descriptions.md", "Other docs"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("info output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestInstallZipValidation(t *testing.T) {
+	setupTempPackages(t)
+	cases := []struct {
+		name     string
+		manifest map[string]any
+		files    map[string]string
+		wantErr  string
+	}{
+		{
+			name: "missing second main entry",
+			manifest: map[string]any{
+				"name": "p", "import": "p", "version": []any{1, 0, 0},
+				"main": []string{"main/a.chpp", "main/missing.chpp"},
+			},
+			files:   map[string]string{"main/a.chpp": "print(1)\n"},
+			wantErr: "main",
+		},
+		{
+			name: "missing description file",
+			manifest: map[string]any{
+				"name": "p", "import": "p", "version": []any{1, 0, 0},
+				"main": []string{"main/a.chpp"}, "descriptions": []string{"README.md"},
+			},
+			files:   map[string]string{"main/a.chpp": "print(1)\n"},
+			wantErr: "descriptions",
+		},
+		{
+			name: "malformed json",
+			files: map[string]string{
+				"chm.json":    "{\n  \"name\": \"p\",\n  \"version\": [1,0,0]\n  \"main\": [\"a.chpp\"]\n}",
+				"main/a.chpp": "print(1)\n",
+			},
+			wantErr: "chm.json",
+		},
+		{
+			name: "bad version element",
+			manifest: map[string]any{
+				"name": "p", "import": "p", "version": []any{"x", 0, 0},
+				"main": []string{"main/a.chpp"},
+			},
+			files:   map[string]string{"main/a.chpp": "print(1)\n"},
+			wantErr: "version",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := buildZipChm(t, tc.manifest, tc.files)
+			path := filepath.Join(t.TempDir(), "bad.chm")
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			code, _, errOut := runCLI(t, "--install", path)
+			if code == 0 {
+				t.Fatalf("expected failure for %s", tc.name)
+			}
+			if !strings.Contains(errOut, tc.wantErr) {
+				t.Fatalf("error %q should contain %q", errOut, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestInstallZipRequiresArray(t *testing.T) {
+	pkgs := setupTempPackages(t)
+	dep := buildZipChm(t, map[string]any{
+		"name": "dep", "import": "dep", "version": []any{1, 2, 0},
+		"main": []string{"main/dep.chpp"}, "requires": []string{},
+	}, map[string]string{"main/dep.chpp": "fn f() {\n    return 1\n}\n"})
+	mainPkg := buildZipChm(t, map[string]any{
+		"name": "mainpkg", "import": "mainpkg", "version": []any{2, 0, 0},
+		"main": []string{"main/mainpkg.chpp"}, "requires": []string{"dep"},
+	}, map[string]string{"main/mainpkg.chpp": "import \"dep\"\nprint(dep.f())\n"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/packages/mainpkg/mainpkg.chm"):
+			w.Write(mainPkg)
+		case strings.HasSuffix(r.URL.Path, "/packages/dep/dep.chm"):
+			w.Write(dep)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CHMM_GITHUB_API", srv.URL)
+	t.Setenv("CHMM_REPO", "owner/repo")
+	code, out, errOut := runCLI(t, "--install", "mainpkg")
+	if code != 0 {
+		t.Fatalf("repo ZIP install failed code=%d out=%s err=%s", code, out, errOut)
+	}
+	for _, dir := range []string{"mainpkg", "dep"} {
+		if _, err := os.Stat(filepath.Join(pkgs, dir, "chm.json")); err != nil {
+			t.Fatalf("expected %s installed: %v", dir, err)
+		}
+	}
+	mf, err := readManifestFile(filepath.Join(pkgs, "mainpkg", "chm.json"))
+	if err != nil || mf.Requires["dep"] != "*" || mf.Version != "2.0.0" {
+		t.Fatalf("mainpkg manifest unexpected: %v %#v", err, mf)
+	}
+	reg, err := loadRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.Packages["dep"].Version != "1.2.0" || reg.Packages["mainpkg"].Version != "2.0.0" {
+		t.Fatalf("registry versions unexpected: %#v", reg.Packages)
+	}
 }

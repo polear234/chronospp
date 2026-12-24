@@ -212,28 +212,31 @@ math.inf              // +Inf
 
 ## 打包成 .chm
 
-`.chm` 是 Chronospp 的第三方包格式，本质是 **tar.gz**。压缩包**根目录必须有 `chm.json`**，否则安装会失败（旧包里的 `manifest.json` 只为已安装包保留兼容读取）。
+`.chm` 是 Chronospp 的第三方包格式，本质是 **ZIP**（旧的 tar.gz 包仍然可以安装）。压缩包**根目录必须有 `chm.json`**，否则安装会失败（旧包里的 `manifest.json` 只为已安装包保留兼容读取）。
 
 ### 1. 准备目录
 
 ```
-mypkg/
+example/
 ├── chm.json
-├── index.chpp
-└── extra.chpp
+├── README.md
+├── main/
+│   ├── example.chpp
+│   └── extra.chpp
+└── descriptions/
+    └── other_descriptions.md
 ```
 
 ### 2. 写 chm.json
 
 ```json
 {
-  "name": "mypkg",
-  "import": "mypkg",
-  "version": "1.0.0",
-  "description": "一句话说明这个包做什么",
-  "author": "你的名字",
-  "main": "index.chpp",
-  "requires": { "string": ">=1.0.0" }
+  "name": "example",
+  "import": "example",
+  "version": [1, 0, 0],
+  "main": ["main/example.chpp", "main/extra.chpp"],
+  "requires": [],
+  "descriptions": ["README.md", "descriptions/other_descriptions.md"]
 }
 ```
 
@@ -241,60 +244,64 @@ mypkg/
 |------|------|------|
 | `name` | ✅ | 包 id（仓库索引、`--remove`/`--update` 使用） |
 | `import` | ✅ | 模块导入名，也是安装目录名：`import "<import>"`，装在 `~/.chronos/packages/<import>/` |
-| `version` | 建议 | 版本号，缺省按 `0.0.0` |
-| `description` | 建议 | 一句话描述 |
-| `author` | 可选 | 作者 |
-| `main` | 建议 | 入口文件，默认 `index.chpp`；缺失时按 `index.chpp` / `index.chr` / `index.px` 查找 |
-| `requires` | 可选 | 依赖表：包名 → 版本约束（`>=` `<` `^` `~` `*`） |
+| `version` | 建议 | 非负整数数组 `[major, minor, patch]`（规范化为 `"1.0.0"`）；缺省按 `0.0.0`；旧格式字符串版本仍兼容 |
+| `main` | 建议 | 入口文件路径数组；**`main[0]` 是 `import "<import>"` 的入口**，其余文件保留在包内，可用子路径导入（例如 `import "example/main/extra"`）。缺失时回退查找 `index.chpp` / `index.chr` / `index.px`；旧格式字符串 `main` 仍兼容 |
+| `requires` | 可选 | 依赖的包名数组，例如 `["json", "string"]`（不约束版本）；旧格式对象 `{ "json": ">=1.0.0" }` 仍兼容版本约束（`>=` `<` `^` `~` `*`） |
+| `descriptions` | 可选 | Markdown 说明文件路径数组；`chmm --info` 会列出并在终端展示其内容 |
+| `description` / `author` | 可选 | 兼容旧字段：一句话描述 / 作者 |
+
+> `chm.json` 必须是合法 JSON（例如数组元素之间要有逗号）。安装器不会偷偷修补缺失逗号等语法错误。
 
 ### 3. 打包
 
 ```bash
-chpp pack ./mypkg -o mypkg.chm
+chpp pack ./example -o example.chm
 ```
 
-也可以手动打包：
+`chpp pack` 生成 ZIP 格式 `.chm`。也可以手动打包：
 
 ```bash
-tar czf mypkg.chm -C mypkg .
+cd example && zip -r ../example.chm .
 ```
 
-> 注意 `-C mypkg .`：让包内是 `./chm.json` 而不是 `mypkg/chm.json`。
+> 注意不要包进外层 `example/` 目录：`chm.json` 必须在压缩包根目录。
 
 检查一下内容：
 
 ```bash
-tar tzf mypkg.chm
-# ./
-# ./chm.json
-# ./index.chpp
-# ./extra.chpp
+unzip -l example.chm
+# chm.json
+# README.md
+# main/example.chpp
+# main/extra.chpp
+# descriptions/other_descriptions.md
 ```
 
 ### 4. 安装测试
 
 ```bash
-chmm --install mypkg.chm
+chmm --install example.chm
 chmm --list
+chmm --info example
 ```
 
 然后写个脚本试：
 
 ```chronos
-import "mypkg"
-print(mypkg.something())
+import "example"
+print(example.something())
 ```
 
 ### 5. 卸载
 
 ```bash
-chmm --remove mypkg
+chmm --remove example
 ```
 
 ### 校验与安全
 
-- 缺少或无法解析 `chm.json`、缺少 `name`/`import`、入口文件不存在、重复路径、符号链接、越出压缩包根目录的路径，都会在安装时被拒绝
-- `requires` 中的依赖按仓库逐个安装；循环依赖会报错
+- 缺少或无法解析 `chm.json`、缺少 `name`/`import`、`main` 数组中的任一入口文件不存在、`descriptions` 中的文件不存在、重复路径、符号链接、越出压缩包根目录的路径，都会在安装时被拒绝
+- `requires` 中的依赖按仓库逐个安装；旧格式对象约束仍会校验版本；循环依赖会报错
 - 同一个 `import` 名已被另一个包占用时拒绝安装
 - 安装目录默认 `~/.chronos/packages/<import>/`，注册表在 `~/.chronos/packages/.chmm-registry.json`
 - `CHMM_PACKAGES_DIR` 可覆盖安装目录；`CHMM_REPO` 可覆盖包仓库（`owner/repo`）；`CHMM_GITHUB_API` 可覆盖 GitHub API 地址
@@ -310,10 +317,13 @@ chronospp-packages/
 ├── index.json
 └── packages/
     ├── mypkg/
-    │   ├── mypkg.chm
-    │   └── src/
-    │       ├── chm.json
-    │       └── index.chpp
+        │   ├── mypkg.chm
+        │   └── src/
+        │       ├── chm.json
+        │       ├── README.md
+        │       ├── main/
+        │       │   └── mypkg.chpp
+        │       └── descriptions/
     └── otherpkg/
         ├── otherpkg.chm
         └── src/

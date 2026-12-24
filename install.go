@@ -4,6 +4,8 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
@@ -12,20 +14,150 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // chmManifest .chm 包里的清单文件
 type chmManifest struct {
-	Name        string            `json:"name"`
-	Import      string            `json:"import"` // 导入模块名（安装目录名）；缺省回退到 name
-	Version     string            `json:"version"`
-	Description string            `json:"description"`
-	Author      string            `json:"author"`
-	Main        string            `json:"main"`     // 入口文件，默认 index.chpp
-	Files       []string          `json:"files"`    // 包含的文件列表
-	Requires    map[string]string `json:"requires"` // 依赖的其它包
+	Name         string            `json:"name"`
+	Import       string            `json:"import"` // 导入模块名（安装目录名）；缺省回退到 name
+	Version      string            `json:"version"`
+	Description  string            `json:"description"`
+	Author       string            `json:"author"`
+	Main         string            `json:"main"`     // 入口文件（main[0]），默认 index.chpp
+	Mains        []string          `json:"-"`        // main 数组
+	Files        []string          `json:"files"`    // 包含的文件列表
+	Requires     map[string]string `json:"requires"` // 依赖的其它包；数组元素规范化为 "*"
+	Descriptions []string          `json:"descriptions"`
+}
+
+// UnmarshalJSON accepts both the new manifest shape (version integer array,
+// main path array, requires name array, descriptions list) and the legacy
+// string/object shape used by older packages.
+func (mf *chmManifest) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name         string          `json:"name"`
+		Import       string          `json:"import"`
+		Version      json.RawMessage `json:"version"`
+		Description  string          `json:"description"`
+		Author       string          `json:"author"`
+		Main         json.RawMessage `json:"main"`
+		Files        []string        `json:"files"`
+		Requires     json.RawMessage `json:"requires"`
+		Descriptions json.RawMessage `json:"descriptions"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	mf.Name = raw.Name
+	mf.Import = raw.Import
+	mf.Description = raw.Description
+	mf.Author = raw.Author
+	mf.Files = raw.Files
+	ver, err := parseChmVersion(raw.Version)
+	if err != nil {
+		return err
+	}
+	mf.Version = ver
+	mains, err := parseChmStringList(raw.Main, "main")
+	if err != nil {
+		return err
+	}
+	mf.Mains = mains
+	mf.Main = ""
+	if len(mains) > 0 {
+		mf.Main = mains[0]
+	}
+	reqs, err := parseChmRequires(raw.Requires)
+	if err != nil {
+		return err
+	}
+	mf.Requires = reqs
+	descs, err := parseChmStringList(raw.Descriptions, "descriptions")
+	if err != nil {
+		return err
+	}
+	mf.Descriptions = descs
+	return nil
+}
+
+func parseChmVersion(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s, nil
+	}
+	var nums []json.Number
+	if err := json.Unmarshal(raw, &nums); err == nil {
+		if len(nums) == 0 {
+			return "", fmt.Errorf("chm.json version array must not be empty")
+		}
+		parts := make([]string, len(nums))
+		for i, num := range nums {
+			n, err := strconv.ParseInt(num.String(), 10, 64)
+			if err != nil || n < 0 {
+				return "", fmt.Errorf("chm.json version array must contain non-negative integers")
+			}
+			parts[i] = strconv.FormatInt(n, 10)
+		}
+		return strings.Join(parts, "."), nil
+	}
+	return "", fmt.Errorf("chm.json version must be a string or an array of integers")
+}
+
+func parseChmStringList(raw json.RawMessage, field string) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if s == "" {
+			return nil, nil
+		}
+		return []string{s}, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		for _, item := range list {
+			if item == "" {
+				return nil, fmt.Errorf("chm.json %s contains an empty path", field)
+			}
+		}
+		return list, nil
+	}
+	return nil, fmt.Errorf("chm.json %s must be a string or an array of strings", field)
+}
+
+func parseChmRequires(raw json.RawMessage) (map[string]string, error) {
+	out := map[string]string{}
+	if len(raw) == 0 || string(raw) == "null" {
+		return out, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		for _, name := range list {
+			if name == "" {
+				return nil, fmt.Errorf("chm.json requires contains an empty package name")
+			}
+			out[name] = "*"
+		}
+		return out, nil
+	}
+	var obj map[string]string
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		for name, constraint := range obj {
+			if constraint == "" {
+				constraint = "*"
+			}
+			out[name] = constraint
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("chm.json requires must be an array of package names or an object of version constraints")
 }
 
 // packagesDir 返回第三方包安装目录（CHMM_PACKAGES_DIR 可覆盖，默认 ~/.chronos/packages）
@@ -115,19 +247,11 @@ func installFromFile(path string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: 无法打开 %s: %v\n", path, err)
 		return 1
 	}
-	defer f.Close()
-
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: %s 不是有效的 .chm 包（gzip 解压失败）\n", path)
-		return 1
-	}
-	defer gz.Close()
 
 	// 先读到内存解析 manifest，再决定装到哪
 	tmpDir, err := os.MkdirTemp("", "chm-install-*")
@@ -137,7 +261,7 @@ func installFromFile(path string, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	if err := extractTar(gz, tmpDir); err != nil {
+	if err := extractChmArchive(data, tmpDir); err != nil {
 		fmt.Fprintf(stderr, "error: 解包失败: %v\n", err)
 		return 1
 	}
@@ -513,6 +637,7 @@ func cmdInfo(args []string, stdout, stderr io.Writer) int {
 		if mf.Author != "" {
 			fmt.Fprintf(stdout, "  作者: %s\n", mf.Author)
 		}
+		printPackageDescriptions(stdout, localDir, mf.Descriptions)
 		if len(mf.Requires) > 0 {
 			fmt.Fprintf(stdout, "  依赖:\n")
 			for k, v := range mf.Requires {
@@ -538,6 +663,7 @@ func cmdInfo(args []string, stdout, stderr io.Writer) int {
 	if mf.Author != "" {
 		fmt.Fprintf(stdout, "  作者: %s\n", mf.Author)
 	}
+	printPackageDescriptions(stdout, "", mf.Descriptions)
 	if len(mf.Requires) > 0 {
 		fmt.Fprintf(stdout, "  依赖:\n")
 		for k, v := range mf.Requires {
@@ -547,6 +673,30 @@ func cmdInfo(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  import: %s\n  main: %s\n", mf.Import, mf.Main)
 	fmt.Fprintf(stdout, "\n安装: chpp install %s\n", name)
 	return 0
+}
+
+func printPackageDescriptions(w io.Writer, baseDir string, descriptions []string) {
+	if len(descriptions) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "  说明:")
+	for _, rel := range descriptions {
+		fmt.Fprintf(w, "    %s\n", rel)
+		if baseDir == "" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(baseDir, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		text := strings.TrimRight(string(data), "\r\n")
+		if text == "" {
+			continue
+		}
+		for _, line := range strings.Split(text, "\n") {
+			fmt.Fprintf(w, "      %s\n", strings.TrimRight(line, "\r"))
+		}
+	}
 }
 
 // cmdFreeze 输出已安装包的精确版本（类似 pip freeze）
@@ -624,25 +774,21 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 		outPath = mf.Name + ".chm"
 	}
 
-	// 创建 tar.gz
+	// 创建 ZIP（新 .chm 格式；安装器仍兼容旧 tar.gz）
 	f, err := os.Create(outPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: 无法创建 %s: %v\n", outPath, err)
 		return 1
 	}
-	defer f.Close()
+	zw := zip.NewWriter(f)
+	absOut, _ := filepath.Abs(outPath)
 
-	gz := gzip.NewWriter(f)
-	defer gz.Close()
-	tw := tar.NewWriter(gz)
-	defer tw.Close()
-
-	err = filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
+	walkErr := filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		// 跳过输出文件自身和隐藏文件
-		if path == outPath {
+		if absPath, aerr := filepath.Abs(path); aerr == nil && absPath == absOut {
 			return nil
 		}
 		base := filepath.Base(path)
@@ -660,16 +806,20 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 		if rel == "." {
 			return nil
 		}
-
-		hdr, err := tar.FileInfoHeader(info, "")
+		rel = filepath.ToSlash(rel)
+		hdr, err := zip.FileInfoHeader(info)
 		if err != nil {
 			return err
 		}
 		hdr.Name = rel
 		if info.IsDir() {
 			hdr.Name += "/"
+			hdr.Method = zip.Store
+		} else {
+			hdr.Method = zip.Deflate
 		}
-		if err := tw.WriteHeader(hdr); err != nil {
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
 			return err
 		}
 		if !info.IsDir() {
@@ -677,23 +827,26 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return err
 			}
-			if _, err := tw.Write(data); err != nil {
+			if _, err := w.Write(data); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 
-	if err != nil {
-		fmt.Fprintf(stderr, "error: 打包失败: %v\n", err)
+	if walkErr != nil {
+		zw.Close()
+		f.Close()
+		fmt.Fprintf(stderr, "error: 打包失败: %v\n", walkErr)
 		return 1
 	}
 
-	if err := tw.Close(); err != nil {
+	if err := zw.Close(); err != nil {
+		f.Close()
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	if err := gz.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
@@ -764,6 +917,102 @@ func extractTar(r io.Reader, destDir string) error {
 			out.Close()
 		}
 	}
+}
+
+// extractChmArchive accepts the new ZIP .chm and legacy tar.gz archives.
+func extractChmArchive(data []byte, destDir string) error {
+	if bytes.HasPrefix(data, []byte("PK\x03\x04")) || bytes.HasPrefix(data, []byte("PK\x05\x06")) {
+		return extractZipData(data, destDir)
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("不是有效的 .chm 包（需要 zip 或 tar.gz）: %v", err)
+	}
+	defer gz.Close()
+	return extractTar(gz, destDir)
+}
+
+func extractZipData(data []byte, destDir string) error {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return fmt.Errorf("不是有效的 .chm 包（zip）: %v", err)
+	}
+	seen := map[string]bool{}
+	var total int64
+	files := 0
+	const maxTotal = 256 << 20
+	const maxFile = 64 << 20
+	for _, f := range zr.File {
+		raw := f.Name
+		name := strings.ReplaceAll(raw, "\\", "/")
+		isDir := strings.HasSuffix(name, "/") || f.FileInfo().IsDir()
+		name = strings.TrimSuffix(name, "/")
+		for strings.HasPrefix(name, "./") {
+			name = strings.TrimPrefix(name, "./")
+		}
+		if name == "" || name == "." {
+			continue
+		}
+		if strings.HasPrefix(name, "/") || strings.Contains(name, ":") || strings.ContainsRune(name, '\x00') {
+			return fmt.Errorf("包内含非法路径: %s", raw)
+		}
+		for _, seg := range strings.Split(name, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return fmt.Errorf("包内含非法路径: %s", raw)
+			}
+		}
+		mode := f.Mode()
+		if mode&os.ModeSymlink != 0 {
+			return fmt.Errorf("包内含不支持的符号链接: %s", raw)
+		}
+		if seen[name] {
+			return fmt.Errorf("包内含重复路径: %s", raw)
+		}
+		seen[name] = true
+		target := filepath.Join(destDir, filepath.FromSlash(name))
+		if isDir {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		files++
+		if files > 10000 {
+			return fmt.Errorf("包内文件数超过 10000")
+		}
+		if f.UncompressedSize64 > maxFile {
+			return fmt.Errorf("包内文件过大: %s", raw)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		n, cerr := io.Copy(out, io.LimitReader(rc, maxFile+1))
+		rc.Close()
+		closeErr := out.Close()
+		if cerr != nil {
+			return cerr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if n > maxFile {
+			return fmt.Errorf("包内文件过大: %s", raw)
+		}
+		total += n
+		if total > maxTotal {
+			return fmt.Errorf("解包后超过 256 MB 上限")
+		}
+	}
+	return nil
 }
 
 func copyDir(src, dst string) error {

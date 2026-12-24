@@ -214,7 +214,7 @@ chpp run hello.chpp
 | 📦 **模块系统** | `import` / `as` · 循环引用检测 · 内置 `os`/`math`/`requests` |
 | 🔗 **FFI** | 调用 `.so`/`.dll`/`.dylib` · `ffi.load`/`lib.call` · 纯 Go 零 cgo |
 | 📱 **交互 UI** | `ui.button`/`input`/`slider`/`checkbox` · 生成 HTML · 手机 APK 内置渲染 |
-| 📚 **包管理** | `chmm`（pip 风格）：`install/remove/update/list/search/info` · `.chm` 包根目录 `chm.json`（`name`/`import`/`version`/`main`/`requires`）· 依赖与版本约束 |
+| 📚 **包管理** | `chmm`（pip 风格）：`install/remove/update/list/search/info` · `.chm`（ZIP，兼容旧 tar.gz）根目录 `chm.json`（`name`/`import`/`version` 数组/`main` 路径数组/`requires` 数组/`descriptions`）· 依赖与版本约束 |
 | 🌏 **国际化** | Unicode 标识符：中文 / 日文 / 俄文均可命名 |
 | 🖥️ **工具链** | `chpp serve` 静态服务器 · `chpp upgrade` 自更新 · **Chronospp Studio** 编辑器 |
 | 📱 **分发** | 编译为 APK · 编译为自包含 SH 脚本 |
@@ -771,19 +771,20 @@ chmm --remove string                    # 卸载
 chpp pack ./mypkg -o out.chm            # 把目录打成 .chm
 ```
 
-包内的 `chm.json`（位于 `.chm` 压缩包根目录）声明包信息，`name` 是包 id，`import` 是 `import "..."` 使用的模块名和安装目录名，`main` 是入口文件；依赖写在 `requires`：
+`.chm` 是 ZIP 压缩包（旧 tar.gz 包仍兼容）。包内的 `chm.json` 位于压缩包根目录，`name` 是包 id，`import` 是 `import "..."` 使用的模块名和安装目录名，`main` 是入口文件路径数组（`main[0]` 为入口，其余文件可用子路径导入），`requires` 是依赖包名数组，`descriptions` 是说明文件数组：
 
 ```json
 {
   "name": "mypkg",
   "import": "mypkg",
-  "version": "1.0.0",
-  "main": "index.chpp",
-  "requires": { "json": ">=1.0.0", "string": "^1.2.0" }
+  "version": [1, 0, 0],
+  "main": ["main/mypkg.chpp"],
+  "requires": ["json", "string"],
+  "descriptions": ["README.md"]
 }
 ```
 
-版本约束支持 `>=` `<` `^` `~` `*`。
+包目录通常把代码放在 `main/`、说明放在 `descriptions/`。旧格式的字符串 `version`、单个字符串 `main` 和对象形式 `requires`（支持 `>=` `<` `^` `~` `*` 版本约束）仍然兼容。
 
 默认仓库是 [polear234/chronospp-packages](https://github.com/polear234/chronospp-packages)；可用 `CHMM_REPO` 覆盖，`CHMM_PACKAGES_DIR` 覆盖安装目录（默认 `~/.chronos/packages/`）。包格式、依赖和发布流程见 [docs/MODULES.md](docs/MODULES.md)。
 

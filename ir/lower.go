@@ -703,10 +703,21 @@ func resolvePackageModule(modPath string) (string, bool) {
 			continue
 		}
 		var mf struct {
-			Main string `json:"main"`
+			Main json.RawMessage `json:"main"`
 		}
-		if json.Unmarshal(data, &mf) == nil && mf.Main != "" {
-			if p, ok := exists(filepath.Join(pkgDir, filepath.FromSlash(mf.Main))); ok {
+		if json.Unmarshal(data, &mf) != nil || len(mf.Main) == 0 {
+			continue
+		}
+		var mainRel string
+		if err := json.Unmarshal(mf.Main, &mainRel); err != nil {
+			var mains []string
+			if json.Unmarshal(mf.Main, &mains) != nil || len(mains) == 0 {
+				continue
+			}
+			mainRel = mains[0]
+		}
+		if mainRel != "" {
+			if p, ok := exists(filepath.Join(pkgDir, filepath.FromSlash(mainRel))); ok {
 				return p, true
 			}
 		}

@@ -3072,10 +3072,21 @@ func resolveModulePathPackage(modPath string) string {
 				continue
 			}
 			var mf struct {
-				Main string `json:"main"`
+				Main json.RawMessage `json:"main"`
 			}
-			if json.Unmarshal(data, &mf) == nil && mf.Main != "" {
-				mainPath := filepath.Join(pkgDir, mf.Main)
+			if json.Unmarshal(data, &mf) != nil || len(mf.Main) == 0 {
+				continue
+			}
+			var mainRel string
+			if err := json.Unmarshal(mf.Main, &mainRel); err != nil {
+				var mains []string
+				if json.Unmarshal(mf.Main, &mains) != nil || len(mains) == 0 {
+					continue
+				}
+				mainRel = mains[0]
+			}
+			if mainRel != "" {
+				mainPath := filepath.Join(pkgDir, filepath.FromSlash(mainRel))
 				if moduleFileExists(mainPath) {
 					return mainPath
 				}

@@ -172,19 +172,20 @@ chmm --remove string                     # remove a package
 chpp pack ./mypkg -o out.chm             # build a .chm from a directory
 ```
 
-A `.chm` file is a gzipped tar archive whose **root must contain `chm.json`**:
+A `.chm` file is a ZIP archive (legacy tar.gz archives are still accepted) whose **root must contain `chm.json`**:
 
 ```json
 {
   "name": "mypkg",
   "import": "mypkg",
-  "version": "1.0.0",
-  "main": "index.chpp",
-  "requires": { "json": ">=1.0.0" }
+  "version": [1, 0, 0],
+  "main": ["main/mypkg.chpp"],
+  "requires": ["json"],
+  "descriptions": ["README.md"]
 }
 ```
 
-`name` is the package id; `import` is the module name used by `import "..."` and the install directory name; `main` is the entry file. Packages install to `~/.chronos/packages/<import>`. The default repository is [chronospp-packages](https://github.com/polear234/chronospp-packages); override it with `CHMM_REPO` or the install directory with `CHMM_PACKAGES_DIR`. See the [packages guide](https://polear234.github.io/doc/packages/) and [docs/MODULES.md](docs/MODULES.md).
+`name` is the package id; `import` is the module name used by `import "..."` and the install directory name; `main[0]` is the entry file (other `main` files remain available by path); `requires` lists dependency package names; `descriptions` lists Markdown docs files. `version` is an integer array (normalized to `"1.0.0"`). Legacy string `version`, string `main`, and object `requires` with version constraints remain accepted. `chpp pack` now writes ZIP archives. Packages install to `~/.chronos/packages/<import>`. The default repository is [chronospp-packages](https://github.com/polear234/chronospp-packages); override it with `CHMM_REPO` or the install directory with `CHMM_PACKAGES_DIR`. See the [packages guide](https://polear234.github.io/doc/packages/) and [docs/MODULES.md](docs/MODULES.md).
 
 ---
 
@@ -201,7 +202,7 @@ A `.chm` file is a gzipped tar archive whose **root must contain `chm.json`**:
 | Concurrency | Real parallelism with `parallel` |
 | AOT | `chpp aot` transpiles a script to Go and builds a native executable (no interpreter runtime; near-complete parity with the interpreter; `--target` cross-compilation) |
 | Self-developed C backend | `chpp cbe` lowers through a typed IR to C; Windows builds bundle TinyCC so no C compiler install is needed (no Go toolchain; `--target` for the host target only; see [docs/BACKEND.md](docs/BACKEND.md)) |
-| Modules &amp; packages | `import`/`export`, built-in modules, and `chmm` package manager for `.chm` packages with `chm.json` |
+| Modules &amp; packages | `import`/`export`, built-in modules, and `chmm` package manager for ZIP `.chm` packages with `chm.json` (`main`/`requires`/`descriptions` arrays) |
 | Tooling | test, lint, fmt, doc, bench, impact, record/replay, profile, migrate, deps, explain, diff, watch, stats |
 | Editors | Chronospp Studio (Win32 + GTK3), Android IDE, VSCode extension |
 | FFI | Call native dynamic libraries |
