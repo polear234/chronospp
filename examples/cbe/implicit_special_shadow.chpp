@@ -1,0 +1,34 @@
+// 求值器特殊全局名（时间旅行 API）与 prints 的隐式赋值：
+// 读取走同名变量；mark/restore/diff/withSnapshot/Timeline 调用即使同名
+// 变量已赋值，也仍按解释器特殊形式拦截（prints 在无任务输出缓冲时按普通变量调用）。
+try { print(mark) } catch (e) { print("mark pre:", e) }
+fn readMark() { return mark }
+try { print(readMark()) } catch (e) { print("readMark pre:", e) }
+mark = 41
+print("mark:", mark, type(mark), "call:", type(mark("m0")), mark)
+mark = mark + 1
+print("mark2:", mark)
+fn bumpMark() { mark = mark + 1; return mark }
+print("bump:", bumpMark(), readMark())
+restore = 1
+let m = mark("m1")
+mark = 99
+let c = restore(m)
+print("restore call:", c, "restore var:", restore, type(restore), "mark after:", mark)
+diff = "d"
+let d = diff(mark("m2"))
+print("diff len:", len(d), "diff var:", diff, type(diff))
+withSnapshot = [1, 2]
+let a = [1, 2]
+let r = withSnapshot([a], fn() { a = [3, 4, 5]; return "ok" })
+print("ws:", r, a, withSnapshot, type(withSnapshot))
+Timeline = 9
+let t = Timeline([1, 2])
+print("tl:", type(t), Timeline, type(Timeline))
+try { print(prints) } catch (e) { print("prints pre:", e) }
+prints = 7
+print("prints:", prints, type(prints))
+prints = fn(x) { return x + 1 }
+print("prints call:", prints(4))
+let snap = withSnapshot
+print("snapshot alias:", type(snap), len(snap))

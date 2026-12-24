@@ -1785,3 +1785,64 @@ fn f() {
 		t.Fatalf("return min should be ShadowedIdent implicit var, got %#v", retStmt.Value)
 	}
 }
+
+func TestLowerImplicitSpecialShadow(t *testing.T) {
+	src := `mark = 1
+restore = 2
+diff = "d"
+withSnapshot = [1]
+Timeline = 9
+prints = 3
+let m = mark("x")
+let r = restore(m)
+print(mark, restore, diff, withSnapshot, Timeline, prints)`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	wantImplicit := []string{"mark", "restore", "diff", "withSnapshot", "Timeline", "prints"}
+	implicit := map[string]*Var{}
+	for _, v := range prog.Vars {
+		if v.Implicit {
+			implicit[v.Name] = v
+		}
+	}
+	for _, name := range wantImplicit {
+		if implicit[name] == nil {
+			t.Fatalf("%s should be predeclared as implicit var", name)
+		}
+	}
+	if len(prog.Stmts) < 9 {
+		t.Fatalf("expected >=9 stmts, got %d", len(prog.Stmts))
+	}
+	// 调用仍按解释器特殊形式拦截，不变成同名变量调用。
+	letM, ok := prog.Stmts[6].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 6 not LetStmt: %T", prog.Stmts[6])
+	}
+	markCall, ok := letM.Value.(*MarkCreateExpr)
+	if !ok || len(markCall.Args) != 1 {
+		t.Fatalf("let m value should be MarkCreateExpr with 1 arg, got %#v", letM.Value)
+	}
+	letR, ok := prog.Stmts[7].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 7 not LetStmt: %T", prog.Stmts[7])
+	}
+	if _, ok := letR.Value.(*RestoreExpr); !ok {
+		t.Fatalf("let r value should be RestoreExpr, got %T", letR.Value)
+	}
+	printStmt, ok := prog.Stmts[8].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 8 not ExprStmt: %T", prog.Stmts[8])
+	}
+	printCall, ok := printStmt.X.(*Call)
+	if !ok || len(printCall.Args) != len(wantImplicit) {
+		t.Fatalf("stmt 8 should be print with %d args, got %#v", len(wantImplicit), printStmt.X)
+	}
+	for i, name := range wantImplicit {
+		ident, ok := printCall.Args[i].(*Ident)
+		if !ok || ident.Var == nil || !ident.Var.Implicit || ident.Var.Name != name {
+			t.Fatalf("print arg %d should be Ident of implicit %s, got %#v", i, name, printCall.Args[i])
+		}
+	}
+}

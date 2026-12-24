@@ -66,7 +66,9 @@ break/continue 不回滚；浅快照；嵌套逐层回滚；外层环境变量�
 未声明直接赋值隐式创建变量（当前运行时环境内创建；首次赋值前读取/复合赋值报运行时可 catch 的 identifier not found；
 首次赋值不记历史、后续赋值记历史；闭包/for 每轮/catch 独立，if/while 共享；mark/restore 与 transaction 按 cell 的
 defined 状态处理尚未赋值的隐式变量；普通内置函数名的隐式遮蔽已支持（赋值前读取/调用回退内置函数值，首次赋值后使用
-  变量值，闭包共享同一 cell；第 52 轮）；隐式遮蔽求值器特殊全局名或给顶层函数名赋值编译期拒绝）、
+  变量值，闭包共享同一 cell；第 52 轮）；求值器特殊全局名中 mark/restore/diff/withSnapshot/Timeline 与 prints 的
+  隐式赋值已支持（第 55 轮；读取走同名变量，时间旅行 API 调用仍特殊拦截）；start/close/startTime/inputs 与全局高阶
+  函数名 map/filter/forEach/reduce/find/sort 的隐式赋值以及给顶层函数名赋值仍编译期拒绝）、
 完全未声明的标识符读取/函数调用在当前语句运行时报 identifier not found（可 catch）、
 变量历史与 traveller（每次成功赋值在当前 cell 记录旧值，上限 100 步，声明清空历史；普通变量 x.rollback()；
 let/make traveller 声明后提供 current/value/history/changes/step 属性与 history()/at(n)/changes()/step()/reset() 方法，
@@ -104,7 +106,9 @@ sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（P
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
 暂不支持：super 属性赋值/接口继承/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
-start()/close() 并发/大数或指针类型标注等（隐式创建变量与普通内置函数名的隐式遮蔽已支持，见上；不支持隐式遮蔽求值器特殊全局名或给顶层函数名赋值）；
+start()/close() 并发/大数或指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
+Timeline 与 prints 的隐式赋值已支持；不支持其余特殊全局名（start/close/startTime/inputs 与全局数组高阶函数名）
+的隐式赋值或给顶层函数名赋值）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；

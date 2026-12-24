@@ -774,6 +774,13 @@ func TestCBackendImplicitBuiltinShadowExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_builtin_shadow.chpp"))
 }
 
+// TestCBackendImplicitSpecialShadowExample 特殊全局名 mark/restore/diff/
+// withSnapshot/Timeline/prints 的隐式赋值：读取取同名变量，时间旅行 API 调用
+// 仍走特殊形式（与解释器一致），含函数内读写与函数值调用。
+func TestCBackendImplicitSpecialShadowExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_special_shadow.chpp"))
+}
+
 // TestCBackendUIModuleExample ui 模块：所有构造函数、Seq 递增、元素方法、完整 HTML 渲染与错误文案。
 func TestCBackendUIModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_ui_demo.chpp"))

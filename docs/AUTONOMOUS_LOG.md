@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-25（第一百零二轮 / 自研后端第 55 轮）求值器特殊全局名的隐式赋值三端对齐
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `1b4569b`（远程 `56992214521033b4b937e3633325bcc5bdeb1c1f`、tag `v2.5.1-preview105`；chmm 格式升级已发布并 CI 成功），`git status` 干净；无未竟 CBE 改动。从 `docs/BACKEND.md` 的不支持清单和上轮“下一步”选择缺口：CBE 仍拒绝隐式赋值给求值器特殊全局名。
+- **语义确认（解释器 / AOT 探针）**：`mark = 1`、`restore = 7`、`diff = "D"`、`withSnapshot = [1,2]`、`Timeline = 9`、`prints = 5` 均可在解释器中隐式创建变量并读取；赋值前读取报 `identifier not found`；`mark/restore/diff` 命名调用在变量绑定后仍特殊拦截（AOT 已一致）。`withSnapshot`/`Timeline` 在解释器中同样无条件特殊拦截，但 AOT 在同名隐式变量赋值后调用报 `not a function: INTEGER`，已在本轮同步修正。
+- **CBE lowerer**：`implicitShadowReserved` 去掉 `mark`/`restore`/`diff`/`withSnapshot`/`Timeline`/`prints`；upper predeclare 照常为这些名字建未定义隐式 cell（赋值前读取走 `rt_cell_get_checked`，首次赋值后为变量值；函数内/闭包共享 cell）。`mark`/`restore`/`diff`/`withSnapshot`/`Timeline` 的命名调用仍先于作用域查找走特殊 IR；`prints` 在独立 CLI 无任务输出缓冲时按普通变量调用。`start`/`close`/`startTime`/`inputs` 与全局高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 仍保留 `implicitShadowReserved`，给顶层函数名赋值仍拒绝。
+- **AOT 修正**：在 `emitCall` 的早期特殊形式 switch（实参求值/变量查找之前）加入 `withSnapshot`/`Timeline` 分支，按原辅助函数生成 `aotWithSnapshot(...)`/`aotTimelineCtor(...)`；移除通用路径里被遮蔽后不可达的旧分支。这样即使同名隐式变量已赋值，调用仍与解释器一致走特殊形式。
+- **示例/测试**：新增 `examples/cbe/implicit_special_shadow.chpp`（覆盖 6 个名字赋值前读取错误、赋值后读取、`mark`/`restore`/`diff` 调用与变量并存、函数内 `bumpMark` 更新共享变量、withSnapshot/Timeline 调用与变量并存、prints 赋值与函数值调用、读取快照别名），`TestCBackendImplicitSpecialShadowExample`、`TestAOTParityImplicitSpecialShadowCBEExample`、`ir/ir_test.go` 的 `TestLowerImplicitSpecialShadow`。手动三端运行输出逐字节一致。
+- **文档**：`docs/BACKEND.md`（第 55 轮支持/限制/测试）、`docs/AOT_PARITY.md`（最后更新、第 26/27 行备注修正、新增特殊全局名隐式赋值行）、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`go test ./ir -run 'TestLowerImplicitSpecialShadow|TestLowerImplicitBuiltinShadow' -count=1` 通过（ok chronospp/ir 0.076s）；根包定向（新 CBE/AOT 测试 + `TestCBackendRejectsImplicitShadowing` + `TestCBackendImplicitBuiltinShadowExample` + `TestAOTParityWithSnapshotTimelineCBEExample` + `TestCBackendWithSnapshotTimelineExample`）通过（ok chronospp 9.465s）；示例三端手动运行一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`chpp version` = `Chronospp 2.5.1`；`go test ./...` 全绿（root 399.282s，全量命令 443.3s）；`gofmt -l` 对改动 Go 文件无输出。
+
+**下轮建议**
+
+- 继续缺口：隐式赋值给 `map`/`filter`/`forEach`/`reduce`/`find`/`sort`（全局高阶函数特殊形式与变量绑定后的调用切换；当前 AOT 已有不一致需先修）、给顶层函数名赋值、`start()`/`close()` 并发、其余内置模块 `requests`/`server`/`process`/`ffi`、前缀/表达式位置 `++`/`--`。
+
+---
+
 ## 2026-12-24（第一百零一轮 / 自研后端第 54 轮）表达式位置 match 分支逃逸三端对齐
 
 **做了什么**

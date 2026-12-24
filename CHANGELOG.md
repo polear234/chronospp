@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 55 轮：求值器特殊全局名的隐式赋值三端对齐
+
+- **CBE 隐式赋值支持范围扩大**：lowerer 的 `implicitShadowReserved` 去掉 `mark`/`restore`/`diff`/`withSnapshot`/`Timeline`/`prints`，这些名字可由未声明直接赋值预声明为隐式 cell；赋值前读取/复合赋值运行时报可 catch 的 `identifier not found`，首次赋值后读取同名变量值；函数内/闭包共享同一隐式 cell
+- **特殊调用仍按解释器拦截**：`mark`/`restore`/`diff`/`withSnapshot`/`Timeline` 的命名调用在 CBE lowerer 仍于作用域查找前走特殊形式，即使同名变量已赋值也不调用变量；`prints` 在独立 CLI 无任务输出缓冲时按普通变量/函数值调用
+- **AOT 修正**：`withSnapshot` 与 `Timeline` 的调用拦截提前到通用实参求值和变量查找之前，修复这两个名字被隐式变量赋值后调用报 `not a function: T` 的三端差异（与 `mark`/`restore`/`diff` 的既有提前拦截保持一致）
+- **保留的编译期拒绝**：仍拒绝隐式赋值 `start`/`close`/`startTime`/`inputs` 与全局数组高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort`，以及给顶层函数名赋值（显式 `let` 同名遮蔽仍允许）
+- **示例/测试**：新增 `examples/cbe/implicit_special_shadow.chpp`（赋值前读取报错、赋值后读取、时间旅行 API 在变量绑定后仍特殊调用、函数内更新共享变量、`prints` 函数值调用）、`TestCBackendImplicitSpecialShadowExample`、`TestAOTParityImplicitSpecialShadowCBEExample`、`ir` 的 `TestLowerImplicitSpecialShadow`（6 个隐式 Var、`MarkCreateExpr`/`RestoreExpr` 调用保留）
+- **文档**：`docs/BACKEND.md`（第 55 轮授权/限制/测试）、`docs/AOT_PARITY.md`（第 55 轮新行）、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+
+验证：定向 `go test ./ir -run 'TestLowerImplicitSpecialShadow|TestLowerImplicitBuiltinShadow'` 与根包定向用例通过；`examples/cbe/implicit_special_shadow.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；全量 `go test ./...` 通过（root 399.282s，全量命令 443.3s）；`gofmt -l` 无输出。
+
 ## 未发布 —— chmm 包格式升级：ZIP 容器与 main/version/requires/descriptions 数组
 
 - **`.chm` 改为 ZIP 容器**：`chpp pack` 输出 ZIP；`chmm` 与 `chpp install` 自动识别 ZIP，同时继续兼容旧 tar.gz 包；ZIP 解包保持路径穿越、重复路径、符号链接、文件数/大小与总大小限制

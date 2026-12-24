@@ -268,8 +268,7 @@ func (l *lowerer) newImplicitVar(name string) *Var {
 func implicitShadowReserved(name string) bool {
 	switch name {
 	case "map", "filter", "forEach", "reduce", "find", "sort",
-		"mark", "restore", "diff", "withSnapshot", "Timeline",
-		"start", "close", "startTime", "prints", "inputs":
+		"start", "close", "startTime", "inputs":
 		return true
 	}
 	return false

@@ -937,6 +937,12 @@ func TestAOTParityImplicitBuiltinShadow(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "implicit_builtin_shadow.chpp"))
 }
 
+// TestAOTParityImplicitSpecialShadowCBEExample 特殊全局名的隐式赋值三端语义；
+// 同时锁定 AOT 修正：withSnapshot/Timeline 调用在变量查找之前拦截（与解释器一致）。
+func TestAOTParityImplicitSpecialShadowCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "implicit_special_shadow.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

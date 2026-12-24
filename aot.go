@@ -4306,6 +4306,25 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 				return "", err
 			}
 			return "aotMakeMarkDiff(" + g.currentEnv() + ", " + a0 + ")", nil
+		case "withSnapshot", "Timeline":
+			// 解释器在变量/函数/内置查找之前就拦截这两个特殊调用；即使
+			// 同名隐式变量已经被赋值，调用仍然走特殊形式（读取才取变量值）。
+			argParts := make([]string, 0, len(ce.Arguments))
+			for _, a := range ce.Arguments {
+				v, err := g.emitExpr(a)
+				if err != nil {
+					return "", err
+				}
+				argParts = append(argParts, v)
+			}
+			helper := "aotWithSnapshot"
+			if id0.Value == "Timeline" {
+				helper = "aotTimelineCtor"
+			}
+			if len(argParts) == 0 {
+				return helper + "()", nil
+			}
+			return helper + "(" + strings.Join(argParts, ", ") + ")", nil
 		}
 	}
 	argParts := make([]string, 0, len(ce.Arguments))
@@ -4430,10 +4449,6 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			return "aotMakeMarkDiff(" + g.currentEnv() + ")", nil
 		}
 		return "aotMakeMarkDiff(" + g.currentEnv() + ", " + args + ")", nil
-	case "withSnapshot":
-		return "aotWithSnapshot(" + args + ")", nil
-	case "Timeline":
-		return "aotTimelineCtor(" + args + ")", nil
 	case "startTime":
 		if args == "" {
 			return "aotStartTime()", nil
