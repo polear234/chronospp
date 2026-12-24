@@ -1,0 +1,78 @@
+// 未声明直接赋值隐式创建变量（对齐解释器 evalAssignTarget -> env.Set）。
+// 覆盖：首次赋值前读取/复合赋值、类型变化、赋值表达式值、if/while 共享环境、
+// 函数局部、闭包捕获、for 每轮独立、首次赋值不记历史、mark/restore 与 transaction。
+
+x = 10
+print("1:", x, type(x))
+x += 5
+print("2:", x)
+x = "hi"
+print("3:", x, type(x))
+w = 7
+print("4:", w)
+
+if false { hidden = 1 }
+try { print(hidden) } catch (e) { print("5:", e) }
+if true { shown = 3 }
+let wi = 0
+while wi < 2 {
+    wi = wi + 1
+    last = wi * 2
+}
+print("6:", shown, last)
+
+fn g(flag) {
+    if flag { k = 1 }
+    try { return k } catch (e) { return str(e) }
+}
+print("7:", g(false), g(true))
+
+fn outer() {
+    let rd = fn() { return late }
+    try { print("8a:", rd()) } catch (e) { print("8aerr:", e) }
+    late = 7
+    return rd()
+}
+print("8:", outer())
+
+y = 1
+let inc = fn() {
+    y = y + 1
+    return y
+}
+let a = inc()
+let b = inc()
+print("9:", a, b, y)
+
+for i in range(3) {
+    try { print("10before:", u) } catch (e) { print("10err:", e) }
+    u = i * 2
+    print("10:", u)
+}
+
+try { q += 1 } catch (e) { print("11:", e) }
+q = 9
+print("11b:", q)
+
+h = 1
+h = 2
+print("12:", h.rollback(), h)
+
+let m = mark()
+z = 5
+print("13restore:", restore(m))
+try { print("13z:", z) } catch (e) { print("13zerr:", e) }
+
+try {
+    transaction {
+        tq = 4
+        throw "tx"
+    }
+} catch (e) { print("14:", e) }
+print("14q:", tq)
+
+fn globalGet() { return gx }
+try { print("15pre:", globalGet()) } catch (e) { print("15preerr:", e) }
+gx = 11
+print("15post:", globalGet())
+print("done")

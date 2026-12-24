@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 46 轮：隐式创建变量 + 未声明标识符的运行时错误（CBE）
+
+- **未声明直接赋值隐式创建变量**：在当前词法/运行时环境创建变量（顶层、函数/闭包/方法、if/while 共享环境、for 每轮独立、catch 独立）；lowerer 预扫描同环境赋值目标，作用域入口建未定义 cell（`Var.Implicit` + `RtCell.defined`、`rt_cell_new_undefined`）；首次赋值前读取/复合赋值报运行时可 catch 的 `identifier not found: X`（`rt_cell_get_checked`）；首次赋值不记历史、后续赋值记历史与 rollback；显式 `let`/`const` 复用同一 cell 并置 defined；完全未声明的标识符读取与函数调用也改为运行时 `identifier not found`（`UnknownIdent`，调用先报 callee 错误再求值实参）
+- **mark/restore/transaction 的 defined 语义**：`rt_mark_new` 增加 defined 标志数组，快照只收录标记时已定义的变量（尚未赋值的隐式变量不进入 restore 计数，diff 不把它当成已存在；后续赋值后按新变量列出）；transaction 记录每个可见 cell 入口的 defined 状态，入口未定义的隐式变量回滚时不覆盖，保留事务内首次赋值（对齐解释器）；正常变量语义不变
+- **限制（编译期带行号拒绝）**：隐式给内置/特殊全局名赋值（如 `print = 5`）或给顶层函数名赋值不支持，明确报错；显式 `let` 同名遮蔽仍允许。闭包内给未声明名字赋值时，如果外层同名字变量在闭包之后才声明，CBE 静态按闭包本地处理（与既有局部前向引用限制一致）；`thisMemberHint` 专属提示未实现
+- **示例/测试**：新增 `examples/cbe/implicit_vars.chpp`、`TestCBackendImplicitVarsExample`、`TestAOTParityImplicitVarsCBEExample`、`TestCBackendAOTImplicitVarDemo`（既有 `examples/aot_implicit_var_demo.chpp` 在 CBE 下输出一致）、`TestCBackendRejectsImplicitShadowing`、`ir` 的 `TestLowerImplicitVariables`；`ir` 原「隐式变量拒绝」样例改为内置/函数名隐式遮蔽拒绝
+- **文档**：`docs/BACKEND.md`（当前状态/支持表赋值与标识符解析行/不支持清单/已知限制/第 46 轮说明/测试清单）、`docs/AOT_PARITY.md` 隐式变量行与第 46 轮补充、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：定向测试通过；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 365.907s，全量命令 405.9s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 45 轮：表达式位置 class/interface（CBE）+ AOT 扫描修复
 
 - **CBE 支持表达式位置 class/interface**：`let c = class Inner {...}`、`return interface I {...}`、实参等表达式位置求值时复用类/接口声明 lowering 生成 `Assign{Define:true}`（`rt_cell_redefine`：覆盖绑定、清类型约束与历史、保留 const 粘性），属性/接口先于新名字绑定求值，返回类/接口对象；支持方法、泛型、`implements`、`new` 与 `type`/`str`

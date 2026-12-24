@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 40 轮：CBE const 只读改为运行时错误，完整支持 aot_time_travel_demo.chpp 三端运行）
+最后更新：2026-12-24（自研后端第 46 轮：CBE 隐式创建变量、未声明标识符/调用的运行时错误，mark/restore 与 transaction 的 defined 语义对齐）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -23,7 +23,7 @@
 | `let` / `make` 变量声明（含无类型标注） | ✅ | |
 | 类型标注 `int/float/string/bool/array/dict/big int/big float/any`（含隐式转换、零值声明 `make int x`；`any` 不做类型检查） | ✅ | `TestAOTParityDictTypesMethods`、`TestAOTParityBigNumbers`、`TestAOTParityStreamInput`、`TestAOTParityLooseTypesAndIndexAssign`（白名单外类型名如 let money x=1 / make custom v=5 同样允许，解释器不校验未知类型，AOT 透传 env.types 不做强制检查） |
 | `let` 变量重新声明（同环境覆盖） | ✅ | Go 赋值 |
-| 未声明直接赋值在当前 env 隐式创建变量（解释器 `evalAssignTarget` 找不到绑定时 `env.Set`：顶层 `x = 5`、函数内 `y = 7`、匿名闭包/方法/嵌套函数、for 循环体 loopEnv、catch 块 catchEnv、if/while 块共享外层 env；首次赋值不记历史、后续赋值记历史与 rollback；显式 let 覆盖并重置历史；赋值前读取/未定义复合赋值报 identifier not found 可 catch；循环/捕捉块结束后不可见；已有外层变量仍更新外层；可遮蔽内置名） | ✅ | `TestAOTParityImplicitVariables`（examples/aot_implicit_var_demo.chpp）；实现：扫描普通 `=` 标识符目标，新名字按作用域定义为隐式变量（`implicitGo`），读取走 `aotEnvReadDual`，赋值走 `aotEnvAssignAuto`（已有绑定 Set；无绑定在当前 env 新建绑定、不记历史）；for/catch 不给隐式变量预绑定；普通局部变量赋值仍走原快路径 |
+| 未声明直接赋值在当前 env 隐式创建变量（解释器 `evalAssignTarget` 找不到绑定时 `env.Set`：顶层 `x = 5`、函数内 `y = 7`、匿名闭包/方法/嵌套函数、for 循环体 loopEnv、catch 块 catchEnv、if/while 块共享外层 env；首次赋值不记历史、后续赋值记历史与 rollback；显式 let 覆盖并重置历史；赋值前读取/未定义复合赋值报 identifier not found 可 catch；循环/捕捉块结束后不可见；已有外层变量仍更新外层；可遮蔽内置名） | ✅ | `TestAOTParityImplicitVariables`（examples/aot_implicit_var_demo.chpp）；实现：扫描普通 `=` 标识符目标，新名字按作用域定义为隐式变量（`implicitGo`），读取走 `aotEnvReadDual`，赋值走 `aotEnvAssignAuto`（已有绑定 Set；无绑定在当前 env 新建绑定、不记历史）；for/catch 不给隐式变量预绑定；普通局部变量赋值仍走原快路径；CBE 第 46 轮已支持（`TestCBackendImplicitVarsExample`、`TestCBackendAOTImplicitVarDemo`、`TestAOTParityImplicitVarsCBEExample`；CBE 不支持隐式遮蔽内置/特殊全局名或给顶层函数名赋值，编译期带行号拒绝，见 `TestCBackendRejectsImplicitShadowing`；CBE 的 `thisMemberHint` 专属提示未实现，未知标识符统一运行时报 identifier not found） |
 | 未定义标识符（从未在任何作用域绑定/内置）读取与调用的运行时错误（解释器 `evalIdentifier` → identifier not found；AOT 未解析标识符/调用回退运行时 env 查询 `aotEnvReadDual`/`aotEnvOverCall`，可被 try/catch，未捕获含行号与调用栈/CLI 尾行；调用参数先求值） | ✅ | `TestAOTParityImplicitVariables`（第 13 节 catch）、`TestAOTParityUnknownIdentifierErrors`（read / call / local_out_of_scope 未捕获完整输出对比） |
 | 函数/闭包/方法/for 循环体/catch 块内局部 `let`/`const`/`import`/嵌套命名函数声明语句的执行时机（声明前读取：沿 env.parent 作用域链找外层绑定，找不到报 `identifier not found` 可 catch；声明前普通赋值：外层已有绑定则更新外层，否则在当前 env 新建并立即标记生效；声明前复合赋值先求值 RHS 再读旧值；声明执行后走 Go 局部变量快路径；if/while 共享 env 条件声明、for 每轮 loopEnv 重置、闭包捕获声明前后、内置函数值/调用的遮蔽回退） | ✅ | `TestAOTParityLocalLetDeclarationTiming`（examples/aot_local_let_timing_demo.chpp）；实现：局部声明变量生成运行时定义标志 `localDefFlags`，读取/赋值按标志分派，env 新增 `parent` 指针，`aotEnvReadDual`/`aotEnvReadSoft`/`aotEnvCallDual`/`aotEnvAssignLocal` 沿作用域链回退 |
 | 给顶层函数名直接赋值（解释器 `fn f(x) {...}; f = 5` 更新普通绑定并保留重载表：赋值后普通函数调用报 `not a function`，带类型标注的重载调用仍按 overloads 分派；函数内赋值更新全局/定义前赋值、被覆盖值读取、复合赋值先求值 RHS 再读旧值报错） | ✅ | `TestAOTParityTopLevelFunctionAssignment`（examples/aot_fn_assign_demo.chpp）；实现：`collectAssignedFuncs` 禁用被赋值顶层函数的 `topSimple` 直调快路径，`emitAssign` 走 `aotEnvAssignName` 沿 env.parent 更新已有普通绑定或在当前 env 新建 cell |
@@ -169,3 +169,5 @@
 > 自研后端第 44 轮补充：CBE `struct` 已支持（字段零值、方法、泛型、调用构造与重声明），测试 `TestCBackendStructExample`、`TestAOTParityStructCBEExample`。
 >
 > 自研后端第 45 轮补充：CBE 表达式位置 `class`/`interface` 已支持；AOT 同步修复扫描器漏登记表达式位置类/接口名的问题，测试 `TestCBackendExprClassExample`、`TestAOTParityExprClassCBEExample`；同时更正第 44 轮 `struct Pair<T, U>` 限制记录（原探针误写成单类型参数 `Pair<T>`，多类型参数正常）。
+>
+> 自研后端第 46 轮补充：CBE 支持未声明直接赋值隐式创建变量（当前运行时环境内创建、首次赋值前读取/复合赋值可 catch 的运行时 identifier not found、首次赋值不记历史、显式 let 复用绑定）；完全未声明的标识符读取与函数调用也改为运行时 identifier not found（`UnknownIdent`）；mark 快照按运行时 defined 状态过滤尚未赋值的隐式变量，restore 计数/恢复与 diff 对齐；transaction 回滚不覆盖进入时未定义的隐式变量；AOT 既有隐式变量综合示例 `examples/aot_implicit_var_demo.chpp` 在 CBE 下输出一致；测试 `TestCBackendImplicitVarsExample`、`TestCBackendAOTImplicitVarDemo`、`TestAOTParityImplicitVarsCBEExample`、`TestCBackendRejectsImplicitShadowing`、`TestLowerImplicitVariables`。

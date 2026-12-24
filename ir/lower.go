@@ -55,6 +55,7 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	// function callable from this point on (definition-order check below).
 	l.scope = l.global
 	l.inTop = true
+	l.predeclareImplicits(p.Statements)
 	for _, st := range p.Statements {
 		if fl := topLevelFuncDecl(st); fl != nil {
 			l.definedFuncs[fl.Name] = true
@@ -87,6 +88,10 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		if body == nil {
 			l.envID = oldEnv
 			continue
+		}
+		l.predeclareImplicits(body.Statements)
+		if alt := l.fnAltAST[fn]; alt != nil {
+			l.predeclareImplicits(alt.Statements)
 		}
 		for _, st := range body.Statements {
 			stmt, err := l.lowerStmt(st)
@@ -240,6 +245,170 @@ func (l *lowerer) newVar(name string, isConst, global bool, owner string, typ Ty
 	v := &Var{ID: len(l.prog.Vars), Name: name, Const: isConst, Global: global, Owner: owner, EnvID: l.envID, Typ: typ}
 	l.prog.Vars = append(l.prog.Vars, v)
 	return v
+}
+
+// newImplicitVar 对齐解释器 evalAssignTarget：向未声明的标识符赋值时，在当前运行时
+// 环境（当前词法作用域）里创建变量。C 后端在作用域入口建一个未定义 cell，读取时
+// 由 rt_cell_get_checked 报 identifier not found，首次赋值后才算已定义。
+func (l *lowerer) newImplicitVar(name string) *Var {
+	global := l.curFn == nil && l.scope == l.global
+	owner := ""
+	if l.curFn != nil {
+		owner = l.curFn.Name
+	}
+	v := l.newVar(name, false, global, owner, TypeDyn)
+	v.Implicit = true
+	l.scope.vars[name] = v
+	return v
+}
+
+// implicitShadowReserved reports names whose implicit creation is not supported:
+// builtins and interpreter special call forms. Explicit `let`/`const` still
+// shadow them as before; only assignment-to-undeclared is rejected.
+func implicitShadowReserved(name string) bool {
+	if _, ok := cBuiltins[name]; ok {
+		return true
+	}
+	switch name {
+	case "map", "filter", "forEach", "reduce", "find", "sort",
+		"mark", "restore", "diff", "withSnapshot", "Timeline",
+		"start", "close", "startTime", "prints", "inputs":
+		return true
+	}
+	return false
+}
+
+// predeclareImplicits scans a same-environment block (and nested if/while/try/
+// match branches that share it) and creates undefined cells for every
+// undeclared assignment target up front. This allows a read before the first
+// assignment to lower to a runtime "identifier not found" error that can be
+// caught, matching the interpreter's environment.
+func (l *lowerer) predeclareImplicits(stmts []ast.Statement) {
+	for _, st := range stmts {
+		l.scanImplicitStmt(st)
+	}
+}
+
+func (l *lowerer) addImplicitCandidate(name string) {
+	if name == "" || l.scope.lookup(name) != nil {
+		return
+	}
+	if _, isFn := l.funcs[name]; isFn {
+		return
+	}
+	if implicitShadowReserved(name) {
+		return
+	}
+	l.newImplicitVar(name)
+}
+
+func (l *lowerer) scanImplicitBlock(block *ast.BlockStatement) {
+	if block == nil {
+		return
+	}
+	l.predeclareImplicits(block.Statements)
+}
+
+func (l *lowerer) scanImplicitStmt(st ast.Statement) {
+	if st == nil {
+		return
+	}
+	switch s := st.(type) {
+	case *ast.ExpressionStatement:
+		l.scanImplicitExpr(s.Expression)
+	case *ast.LetStatement:
+		l.scanImplicitExpr(s.Value)
+	case *ast.ConstStatement:
+		l.scanImplicitExpr(s.Value)
+	case *ast.ReturnStatement:
+		l.scanImplicitExpr(s.ReturnValue)
+	case *ast.ThrowStatement:
+		l.scanImplicitExpr(s.Value)
+	case *ast.ExportStatement:
+		l.scanImplicitExpr(s.Value)
+	case *ast.TryStatement:
+		l.scanImplicitBlock(s.Body)
+		l.scanImplicitBlock(s.FinallyBody)
+	case *ast.TransactionStatement:
+		l.scanImplicitBlock(s.Body)
+	}
+}
+
+func (l *lowerer) scanImplicitExpr(e ast.Expression) {
+	if e == nil {
+		return
+	}
+	switch x := e.(type) {
+	case *ast.AssignExpression:
+		if id, ok := x.Left.(*ast.Identifier); ok {
+			l.addImplicitCandidate(id.Value)
+		} else {
+			l.scanImplicitExpr(x.Left)
+		}
+		l.scanImplicitExpr(x.Value)
+	case *ast.CallExpression:
+		l.scanImplicitExpr(x.Function)
+		for _, a := range x.Arguments {
+			l.scanImplicitExpr(a)
+		}
+		l.scanImplicitBlock(x.Alternative)
+	case *ast.InfixExpression:
+		l.scanImplicitExpr(x.Left)
+		l.scanImplicitExpr(x.Right)
+	case *ast.PrefixExpression:
+		l.scanImplicitExpr(x.Right)
+	case *ast.IndexExpression:
+		l.scanImplicitExpr(x.Left)
+		l.scanImplicitExpr(x.Index)
+		l.scanImplicitExpr(x.Upper)
+	case *ast.PropertyExpression:
+		l.scanImplicitExpr(x.Object)
+	case *ast.MethodCallExpression:
+		l.scanImplicitExpr(x.Object)
+		for _, a := range x.Arguments {
+			l.scanImplicitExpr(a)
+		}
+	case *ast.ArrayLiteral:
+		for _, el := range x.Elements {
+			l.scanImplicitExpr(el)
+		}
+	case *ast.HashLiteral:
+		for k, v := range x.Pairs {
+			l.scanImplicitExpr(k)
+			l.scanImplicitExpr(v)
+		}
+	case *ast.IfExpression:
+		l.scanImplicitExpr(x.Condition)
+		l.scanImplicitBlock(x.Consequence)
+		l.scanImplicitBlock(x.Alternative)
+	case *ast.WhileExpression:
+		l.scanImplicitExpr(x.Condition)
+		l.scanImplicitBlock(x.Body)
+		l.scanImplicitBlock(x.Alternative)
+	case *ast.ForExpression:
+		// Iterable and else execute in the current environment; the body gets a
+		// fresh per-iteration environment and is scanned when lowered.
+		l.scanImplicitExpr(x.Iterable)
+		l.scanImplicitBlock(x.Alternative)
+	case *ast.MatchExpression:
+		l.scanImplicitExpr(x.Value)
+		for _, c := range x.Cases {
+			if c != nil {
+				l.scanImplicitExpr(c.Condition)
+				l.scanImplicitBlock(c.Body)
+			}
+		}
+		l.scanImplicitBlock(x.Default)
+	case *ast.NewExpression:
+		l.scanImplicitExpr(x.Class)
+		for _, a := range x.Arguments {
+			l.scanImplicitExpr(a)
+		}
+	case *ast.ClassLiteral:
+		l.scanImplicitExpr(x.SuperClass)
+	case *ast.FunctionLiteral:
+		// Separate environment; its body gets its own pre-scan when lowered.
+	}
 }
 
 func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
@@ -786,6 +955,7 @@ func (l *lowerer) lowerBlockSameScope(block *ast.BlockStatement) ([]Stmt, error)
 	if block == nil {
 		return nil, nil
 	}
+	l.predeclareImplicits(block.Statements)
 	var out []Stmt
 	for _, st := range block.Statements {
 		s, err := l.lowerStmt(st)
@@ -1139,7 +1309,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			if _, ok := cBuiltins[x.Value]; ok {
 				return &BuiltinRef{Name: x.Value, LineNo: line}, nil
 			}
-			return nil, lowerErr(line, "identifier not found: %s", x.Value)
+			return &UnknownIdent{Name: x.Value, LineNo: line, Typ: TypeDyn}, nil
 		}
 		typ := v.Typ
 		return &Ident{Var: v, LineNo: line, Typ: typ}, nil
@@ -1239,7 +1409,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			if name == "map" || name == "filter" || name == "forEach" || name == "reduce" || name == "find" || name == "sort" {
 				return &Call{Name: name, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
-			return nil, lowerErr(line, "identifier not found: %s", name)
+			// 解释器在运行期对未知函数名报 identifier not found（可 catch）。
+			return &Call{Name: "", Callee: &UnknownIdent{Name: name, LineNo: lineOfExpr(callee), Typ: TypeDyn},
+				Args: args, LineNo: line, Typ: TypeDyn}, nil
 		}
 		fnExpr, err := l.lowerExpr(x.Function)
 		if err != nil {
@@ -1267,11 +1439,21 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		case *ast.Identifier:
 			v := l.scope.lookup(target.Value)
 			if v == nil {
-				return nil, lowerErr(line, "identifier not found: %s (chpp cbe does not support implicit variable creation)", target.Value)
+				if _, isFn := l.funcs[target.Value]; isFn {
+					return nil, lowerErr(line, "chpp cbe does not support assigning to a function: %s", target.Value)
+				}
+				if implicitShadowReserved(target.Value) {
+					return nil, lowerErr(line, "chpp cbe does not support implicitly shadowing a built-in: %s", target.Value)
+				}
+				// 解释器先求值右侧再查找/创建目标；先降低 RHS，使 `len = len([1])`
+				// 里的 len 仍解析为内置函数，然后才登记隐式变量。
 			}
 			val, err := l.lowerExpr(x.Value)
 			if err != nil {
 				return nil, err
+			}
+			if v == nil {
+				v = l.newImplicitVar(target.Value)
 			}
 			if compound != "" {
 				return &CompoundAssign{Var: v, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
@@ -1581,6 +1763,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 		l.scope.vars[p.Value] = pv
 	}
 	if x.Body != nil {
+		l.predeclareImplicits(x.Body.Statements)
 		for _, st := range x.Body.Statements {
 			s, err := l.lowerStmt(st)
 			if err != nil {
@@ -1592,6 +1775,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 		}
 	}
 	if x.Alternative != nil {
+		l.predeclareImplicits(x.Alternative.Statements)
 		for _, st := range x.Alternative.Statements {
 			s, err := l.lowerStmt(st)
 			if err != nil {

@@ -101,6 +101,35 @@ func cVar(v *ir.Var) string {
 	return fmt.Sprintf("cbv_%d", v.ID)
 }
 
+// cellInitExpr returns the initializer for a variable's cell. Implicit variables
+// start undefined so that reads before the first assignment report identifier
+// not found, matching the interpreter's environment.
+func cellInitExpr(v *ir.Var) string {
+	if v != nil && v.Implicit {
+		return "rt_cell_new_undefined()"
+	}
+	return "rt_cell_new(rt_nil())"
+}
+
+// cellReadExpr emits a read of a variable cell. Declared variables use the raw
+// cell value; implicit variables check the defined flag first.
+func cellReadExpr(v *ir.Var) string {
+	if v != nil && v.Implicit {
+		return fmt.Sprintf("rt_cell_get_checked(%s, %s)", cVar(v), cQuoteBytes(v.Name))
+	}
+	return "rt_cell_get(" + cVar(v) + ")"
+}
+
+// checkImplicitCell wraps an expression that receives a cell directly (traveller
+// APIs) so reading an undefined implicit variable still reports identifier not
+// found before the method/property logic runs.
+func checkImplicitCell(v *ir.Var, expr string) string {
+	if v != nil && v.Implicit {
+		return "({ " + cellReadExpr(v) + "; " + expr + "; })"
+	}
+	return expr
+}
+
 func cArg(v *ir.Var) string {
 	if v == nil {
 		return "__arg_invalid"
@@ -204,7 +233,7 @@ func (g *cgen) emitFunction(fn *ir.Function) {
 			continue
 		}
 		if v.EnvID == fn.EnvID {
-			g.w("RtCell *%s = rt_cell_new(rt_nil());", cVar(v))
+			g.w("RtCell *%s = %s;", cVar(v), cellInitExpr(v))
 		} else {
 			g.w("RtCell *%s = NULL;", cVar(v))
 		}
@@ -332,7 +361,7 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 			continue
 		}
 		if v.EnvID == lit.EnvID {
-			g.w("RtCell *%s = rt_cell_new(rt_nil());", cVar(v))
+			g.w("RtCell *%s = %s;", cVar(v), cellInitExpr(v))
 		} else {
 			g.w("RtCell *%s = NULL;", cVar(v))
 		}
@@ -364,9 +393,9 @@ func (g *cgen) emitMain() {
 	}
 	for _, v := range g.p.Vars {
 		if v.Global {
-			g.w("%s = rt_cell_new(rt_nil());", cVar(v))
+			g.w("%s = %s;", cVar(v), cellInitExpr(v))
 		} else if v.Owner == "" && v.EnvID == 0 {
-			g.w("%s = rt_cell_new(rt_nil());", cVar(v))
+			g.w("%s = %s;", cVar(v), cellInitExpr(v))
 		}
 	}
 	for _, fn := range g.p.Funcs {
@@ -606,7 +635,7 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 	if hasCatch {
 		for _, v := range g.p.Vars {
 			if v.EnvID == s.CatchEnvID && !v.Global {
-				g.w("%s = rt_cell_new(rt_nil());", cVar(v))
+				g.w("%s = %s;", cVar(v), cellInitExpr(v))
 			}
 		}
 		if s.CatchVar != nil {
@@ -674,12 +703,15 @@ func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
 	ret := g.newTmp("txret")
 	done := g.newTmp("txdone")
 	snaps := make([]string, len(s.Snap))
+	txdefs := make([]string, len(s.Snap))
 	g.w("RtTryFrame %s;", frame)
 	g.w("%s.prev = rt_try_top;", frame)
 	g.w("int %s = 0;", flow)
 	g.w("RtValue %s = rt_nil();", ret)
 	for i, v := range s.Snap {
 		snaps[i] = g.newTmp("txsnap")
+		txdefs[i] = g.newTmp("txdef")
+		g.w("int %s = rt_cell_is_defined(%s);", txdefs[i], cVar(v))
 		g.w("RtValue %s = rt_cell_get(%s);", snaps[i], cVar(v))
 	}
 	g.w("rt_try_top = &%s;", frame)
@@ -694,7 +726,7 @@ func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
 	g.w("} else {")
 	g.indent++
 	for i, v := range s.Snap {
-		g.w("rt_cell_restore(%s, %s);", cVar(v), snaps[i])
+		g.w("if (%s) rt_cell_restore(%s, %s);", txdefs[i], cVar(v), snaps[i])
 	}
 	g.w("rt_try_top = %s.prev;", frame)
 	g.w("rt_rethrow_value(rt_exc_string(), rt_exc_line);")
@@ -804,7 +836,7 @@ func (g *cgen) emitLoopEnvCells(envID, loopVarID int) {
 		if v.Global || v.EnvID != envID || v.ID == loopVarID {
 			continue
 		}
-		g.w("%s = rt_cell_new(rt_nil());", cVar(v))
+		g.w("%s = %s;", cVar(v), cellInitExpr(v))
 	}
 }
 
@@ -877,7 +909,9 @@ func (g *cgen) expr(e ir.Expr) string {
 	case *ir.NilLit:
 		return "rt_nil()"
 	case *ir.Ident:
-		return "rt_cell_get(" + cVar(x.Var) + ")"
+		return cellReadExpr(x.Var)
+	case *ir.UnknownIdent:
+		return fmt.Sprintf("({ rt_errorf(\"identifier not found: %%s\", %s); rt_nil(); })", cQuoteBytes(x.Name))
 	case *ir.FunctionLit:
 		return g.closureExpr(x)
 	case *ir.FuncRef:
@@ -1015,8 +1049,8 @@ func (g *cgen) expr(e ir.Expr) string {
 		old := g.newTmp("old")
 		nv := g.newTmp("new")
 		v := cVar(x.Var)
-		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = rt_cell_get(%s); RtValue %s = %s(%s, %s); rt_cell_assign(%s, %s); })",
-			rhs, g.expr(x.Value), old, v, nv, fn, old, rhs, v, nv)
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s(%s, %s); rt_cell_assign(%s, %s); })",
+			rhs, g.expr(x.Value), old, cellReadExpr(x.Var), nv, fn, old, rhs, v, nv)
 	case *ir.IndexCompoundAssign:
 		fn := arithFunc(x.Op)
 		tRhs := g.newTmp("rhs")
@@ -1029,17 +1063,20 @@ func (g *cgen) expr(e ir.Expr) string {
 			tOld, tObj, tIdx, tNew, fn, tOld, tRhs, tObj, tIdx, tNew)
 	case *ir.CellProperty:
 		cell := cVar(x.Var)
+		var out string
 		switch x.Name {
 		case "current", "value":
-			return fmt.Sprintf("rt_cell_trav_current(%s)", cell)
+			out = fmt.Sprintf("rt_cell_trav_current(%s)", cell)
 		case "history":
-			return fmt.Sprintf("rt_cell_trav_history(%s, 0, NULL)", cell)
+			out = fmt.Sprintf("rt_cell_trav_history(%s, 0, NULL)", cell)
 		case "changes":
-			return fmt.Sprintf("rt_cell_trav_changes_prop(%s)", cell)
+			out = fmt.Sprintf("rt_cell_trav_changes_prop(%s)", cell)
 		case "step":
-			return fmt.Sprintf("rt_cell_trav_step(%s, 0, NULL)", cell)
+			out = fmt.Sprintf("rt_cell_trav_step(%s, 0, NULL)", cell)
+		default:
+			return "rt_nil()"
 		}
-		return "rt_nil()"
+		return checkImplicitCell(x.Var, out)
 	case *ir.CellMethodCall:
 		return g.cellMethodExpr(x)
 	case *ir.WithSnapshotExpr:
@@ -1062,6 +1099,10 @@ func (g *cgen) expr(e ir.Expr) string {
 }
 
 func (g *cgen) cellMethodExpr(x *ir.CellMethodCall) string {
+	return checkImplicitCell(x.Var, g.cellMethodExprRaw(x))
+}
+
+func (g *cgen) cellMethodExprRaw(x *ir.CellMethodCall) string {
 	cell := cVar(x.Var)
 	call := func(argc int, argv string) string {
 		switch x.Method {
@@ -1158,27 +1199,31 @@ func (g *cgen) markExpr(x *ir.MarkCreateExpr) string {
 	}
 	funcsExpr := g.cFuncNamesExpr(x.Funcs)
 	if len(x.Vars) == 0 {
-		return fmt.Sprintf("({ %srt_mark_new(%s, 0, NULL, NULL, NULL, %d, %s); })",
+		return fmt.Sprintf("({ %srt_mark_new(%s, 0, NULL, NULL, NULL, NULL, %d, %s); })",
 			prefix, nameExpr, len(x.Funcs), funcsExpr)
 	}
 	ids := make([]string, len(x.Vars))
 	names := make([]string, len(x.Vars))
 	cells := make([]string, len(x.Vars))
 	vals := make([]string, len(x.Vars))
+	defs := make([]string, len(x.Vars))
 	for i, v := range x.Vars {
 		ids[i] = strconv.Itoa(v.ID)
 		names[i] = cQuoteBytes(v.Name)
 		cells[i] = cVar(v)
 		vals[i] = "rt_cell_get(" + cVar(v) + ")"
+		defs[i] = "rt_cell_is_defined(" + cVar(v) + ")"
 	}
 	idsName := g.newTmp("mkids")
 	namesName := g.newTmp("mknames")
 	cellsName := g.newTmp("mkcells")
 	valsName := g.newTmp("mkvals")
-	return fmt.Sprintf("({ %sint %s[] = {%s}; const char *%s[] = {%s}; RtCell *%s[] = {%s}; RtValue %s[] = {%s}; rt_mark_new(%s, %d, %s, %s, %s, %d, %s); })",
+	defsName := g.newTmp("mkdefs")
+	return fmt.Sprintf("({ %sint %s[] = {%s}; const char *%s[] = {%s}; RtCell *%s[] = {%s}; RtValue %s[] = {%s}; int %s[] = {%s}; rt_mark_new(%s, %d, %s, %s, %s, %s, %d, %s); })",
 		prefix, idsName, strings.Join(ids, ", "), namesName, strings.Join(names, ", "),
 		cellsName, strings.Join(cells, ", "), valsName, strings.Join(vals, ", "),
-		nameExpr, len(x.Vars), idsName, namesName, valsName, len(x.Funcs), funcsExpr)
+		defsName, strings.Join(defs, ", "),
+		nameExpr, len(x.Vars), idsName, namesName, valsName, defsName, len(x.Funcs), funcsExpr)
 }
 
 func (g *cgen) restoreExpr(x *ir.RestoreExpr) string {
@@ -1304,7 +1349,7 @@ func (g *cgen) streamPrintExpr(x *ir.StreamPrintExpr) string {
 	var b strings.Builder
 	if x.StreamVar != nil {
 		has = 1
-		fmt.Fprintf(&b, "({ RtValue %s = rt_cell_get(%s); ", st, cVar(x.StreamVar))
+		fmt.Fprintf(&b, "({ RtValue %s = %s; ", st, cellReadExpr(x.StreamVar))
 	} else {
 		fmt.Fprintf(&b, "({ RtValue %s = rt_nil(); ", st)
 	}
@@ -1333,7 +1378,7 @@ func (g *cgen) streamInputExpr(x *ir.StreamInputExpr) string {
 	var b strings.Builder
 	if x.StreamVar != nil {
 		has = 1
-		fmt.Fprintf(&b, "({ RtValue %s = rt_cell_get(%s); ", st, cVar(x.StreamVar))
+		fmt.Fprintf(&b, "({ RtValue %s = %s; ", st, cellReadExpr(x.StreamVar))
 	} else {
 		fmt.Fprintf(&b, "({ RtValue %s = rt_nil(); ", st)
 	}

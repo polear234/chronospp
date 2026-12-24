@@ -133,6 +133,7 @@ struct RtModule {
 
 struct RtCell {
     RtValue value;
+    int defined;       /* 0 for implicit variables created by assignment but not yet assigned */
     const char *vtype; /* 类型化变量约束（interpreter varTypes）；NULL/空串表示无约束 */
     int is_trav;       /* traveller modifier: introspection APIs available */
     int is_const;      /* const binding: assignment raises runtime error */
@@ -329,6 +330,7 @@ static RtCell *rt_cell_new(RtValue v) {
         exit(1);
     }
     c->value = v;
+    c->defined = 1;
     c->vtype = NULL;
     c->is_trav = 0;
     c->is_const = 0;
@@ -344,9 +346,30 @@ static RtValue rt_cell_get(RtCell *c) {
     return c->value;
 }
 
+static RtCell *rt_cell_new_undefined(void) {
+    RtCell *c = rt_cell_new(rt_nil());
+    c->defined = 0;
+    return c;
+}
+
+/* Implicit variables (assignment to an undeclared name) exist only after their
+ * first successful assignment. Reading before that matches the interpreter's
+ * "identifier not found" error. */
+static RtValue rt_cell_get_checked(RtCell *c, const char *name) {
+    if (!c || !c->defined) {
+        rt_errorf("identifier not found: %s", name ? name : "");
+    }
+    return c->value;
+}
+
+static int rt_cell_is_defined(RtCell *c) {
+    return c && c->defined;
+}
+
 static RtValue rt_cell_set(RtCell *c, RtValue v) {
     if (c) {
         c->value = v;
+        c->defined = 1;
         c->nhist = 0;
     }
     return v;
@@ -357,6 +380,7 @@ static RtValue rt_cell_set(RtCell *c, RtValue v) {
 static RtValue rt_cell_redefine(RtCell *c, RtValue v) {
     if (c) {
         c->value = v;
+        c->defined = 1;
         c->vtype = NULL;
         c->nhist = 0;
     }
@@ -2913,6 +2937,7 @@ static const char *rt_infer_var_type(RtValue v) {
 static RtValue rt_cell_declare(RtCell *c, RtValue v, const char *vtype) {
     if (c) {
         c->value = v;
+        c->defined = 1;
         c->vtype = vtype;
         c->nhist = 0;
     }
@@ -2922,6 +2947,7 @@ static RtValue rt_cell_declare(RtCell *c, RtValue v, const char *vtype) {
 static RtValue rt_cell_declare_infer(RtCell *c, RtValue v) {
     if (c) {
         c->value = v;
+        c->defined = 1;
         c->vtype = rt_infer_var_type(v);
         c->nhist = 0;
     }
@@ -2987,6 +3013,7 @@ static int64_t rt_mark_seq = 0;
 
 static RtValue rt_mark_new(const char *name, int nvars, const int *ids,
                            const char *const *names, const RtValue *vals,
+                           const int *defs,
                            int nfuncs, const char *const *funcs) {
     RtMark *m = (RtMark *)malloc(sizeof(RtMark));
     if (!m) {
@@ -3008,18 +3035,29 @@ static RtValue rt_mark_new(const char *name, int nvars, const int *ids,
     }
     if (nl > 0) memcpy((char *)m->name, nm, nl);
     ((char *)m->name)[nl] = '\0';
-    m->count = nvars;
-    m->entries = NULL;
+    /* Only defined variables exist in the interpreter's environment store.
+     * Implicit variables that have not been assigned yet are omitted. */
+    int ndef = 0;
     if (nvars > 0) {
-        m->entries = (RtMarkEntry *)malloc((size_t)nvars * sizeof(RtMarkEntry));
+        for (int i = 0; i < nvars; i++) {
+            if (!defs || defs[i]) ndef++;
+        }
+    }
+    m->count = ndef;
+    m->entries = NULL;
+    if (ndef > 0) {
+        m->entries = (RtMarkEntry *)malloc((size_t)ndef * sizeof(RtMarkEntry));
         if (!m->entries) {
             fputs("ERROR: out of memory\n", stderr);
             exit(1);
         }
+        int k = 0;
         for (int i = 0; i < nvars; i++) {
-            m->entries[i].id = ids[i];
-            m->entries[i].name = names[i] ? names[i] : "";
-            m->entries[i].value = vals[i];
+            if (defs && !defs[i]) continue;
+            m->entries[k].id = ids[i];
+            m->entries[k].name = names[i] ? names[i] : "";
+            m->entries[k].value = vals[i];
+            k++;
         }
     }
     m->func_count = nfuncs;
@@ -3109,6 +3147,7 @@ static RtValue rt_mark_diff(RtValue markv, int nvars, const int *ids,
         }
     }
     for (int j = 0; j < nvars; j++) {
+        if (!cells[j] || !cells[j]->defined) continue;
         int found = 0;
         for (int i = 0; i < m->count; i++) {
             if (m->entries[i].id == ids[j]) {
@@ -3144,7 +3183,11 @@ static RtValue rt_cell_assign(RtCell *c, RtValue v) {
         }
     }
     if (c) {
-        rt_cell_hist_push(c, c->value);
+        if (!c->defined) {
+            c->defined = 1;
+        } else {
+            rt_cell_hist_push(c, c->value);
+        }
         c->value = v;
     }
     return v;

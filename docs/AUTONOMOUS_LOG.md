@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-24（第九十三轮 / 自研后端第 46 轮）隐式创建变量与未声明标识符运行时错误（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `c50e552`（远程 `9ee0c7d`、tag `v2.5.1-preview95`，CI 成功 22 资产），`git status` 干净；从 `docs/BACKEND.md` 不支持清单选「隐式创建变量」，同时验证既有 AOT 隐式变量示例，补上完全未声明标识符/调用的运行时错误。
+- **IR/lowering**：新增 `Var.Implicit`、`UnknownIdent`（未绑定标识符读取/调用改生成运行时错误，调用先报 callee 错误再求值实参）；未声明赋值目标的 RHS 先降低再登记隐式变量，避免 `len = len([1])` 的 RHS 解析错位（内置/特殊全局名与顶层函数名赋值改为编译期带行号拒绝）；新增同环境预扫描 `predeclareImplicits`（递归 if/while/try/match/事务与 for-else，跳过函数/类方法/for 循环体等独立环境），顶层、函数/闭包体、各 `lowerBlockSameScope` 块入口调用；只在作用域无既有绑定时登记，显式 let/const 后续复用同一 cell。
+- **C 运行时**：`RtCell` 增加 `defined`；新增 `rt_cell_new_undefined`、`rt_cell_get_checked`、`rt_cell_is_defined`；`rt_cell_set/declare/declare_infer/redefine` 置 defined；`rt_cell_assign` 首次写入未定义 cell 不压历史、之后压历史；`rt_mark_new` 增加 `defs` 参数并按 defined 过滤快照条目；`rt_mark_diff` 跳过尚未定义的当前变量；transaction 生成代码记录入口 defined 并在回滚时只恢复入口已定义变量。
+- **C 代码生成**：隐式变量 cell 初始化用 `rt_cell_new_undefined()`，读取/复合赋值/流变量/特殊 cell 属性/方法先用 `cellReadExpr`/`checkImplicitCell` 做 defined 检查；`*ir.UnknownIdent` 生成 `rt_errorf("identifier not found: %s")`；mark/restore/transaction 代码生成传递 defined 信息。
+- **示例/测试**：新增 `examples/cbe/implicit_vars.chpp`（基础赋值/复合/类型变化、if/while 共享、函数局部、闭包捕获未赋值前的隐式变量、for 每轮独立、首次赋值历史、mark/restore 与 transaction），探针与正式示例三端输出一致；新增 `TestCBackendImplicitVarsExample`、`TestAOTParityImplicitVarsCBEExample`、`TestCBackendAOTImplicitVarDemo`、`TestCBackendRejectsImplicitShadowing`；`ir/ir_test.go` 新增 `TestLowerImplicitVariables`，并把原隐式变量拒绝样例替换为内置名/顶层函数名隐式遮蔽拒绝；AOT 已有 `TestAOTParityImplicitVariables` 继续通过。
+- **文档**：`docs/BACKEND.md`（第 46 轮、赋值行、新增标识符解析行、不支持清单、已知限制、第 46 轮说明、测试清单）、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证过程细节**
+
+- 首轮探针 CBE 在 for 循环体读取首次赋值前的 `u` 报编译期 identifier not found；加入同环境预扫描后解决；`x = x + 1` 等 RHS 先于变量创建，运行时报 identifier not found 可 catch，文案/行号与解释器一致。
+- 对比发现 mark/restore 与 transaction 对预扫描但尚未赋值的隐式变量处理不同：CBE 原先把 nil 恢复覆盖，解释器不把未存在变量列入快照/不覆盖；通过增加 defined 过滤与入口 defined 记录修复，探针 `markimp`/`txnimp` 输出一致。
+- `examples/aot_implicit_var_demo.chpp`（含跨函数/方法/for/catch 外部读取、未知标识符与未知调用）在 CBE 下完整输出与解释器一致；`examples/cbe/implicit_vars.chpp` 经解释器/AOT/CBE 三端逐字节检查一致。
+- 明确限制：隐式遮蔽内置名/顶层函数名编译期拒绝；完全未声明标识符按语句级行号报运行时错误，未实现 `thisMemberHint` 专属提示；闭包之后才在外层声明的同名变量沿用既有前向引用静态限制。
+- 全量验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 365.907s，全量命令 405.9s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、`%=`/`++`/`--` 解析器限制、剩余内置模块 `requests/server/process/ffi/ui`、match 分支逃逸控制流。
+
+---
+
 ## 2026-12-24（第九十二轮 / 自研后端第 45 轮）表达式位置 class/interface 三端对齐（CBE + AOT 扫描修复）
 
 **做了什么**

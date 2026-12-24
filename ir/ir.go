@@ -58,6 +58,7 @@ type Var struct {
 	InputType  string // explicit or statically inferred variable type for `inputs >>`
 	InferInput bool   // infer variable type from its runtime value for `inputs >>`
 	Traveller  bool   // declared with the `traveller` modifier (exposes history/at/... APIs)
+	Implicit   bool   // created by assigning to an undeclared identifier; undefined until first assignment
 	Typ        Type
 }
 
@@ -273,6 +274,19 @@ type Ident struct {
 func (*Ident) exprNode()        {}
 func (e *Ident) Line() int      { return e.LineNo }
 func (e *Ident) ExprType() Type { return e.Typ }
+
+// UnknownIdent is an identifier that has no binding in the static scope. The
+// interpreter reports "identifier not found" at runtime (so the error can be
+// caught in a try/catch); the C backend emits the same runtime error.
+type UnknownIdent struct {
+	Name   string
+	LineNo int
+	Typ    Type
+}
+
+func (*UnknownIdent) exprNode()        {}
+func (e *UnknownIdent) Line() int      { return e.LineNo }
+func (e *UnknownIdent) ExprType() Type { return e.Typ }
 
 type Unary struct {
 	Op     string

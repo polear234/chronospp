@@ -59,7 +59,8 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"implicit-var", "x = 1\n", "identifier not found"},
+		{"assign-builtin", "print = 1\n", "implicitly shadowing"},
+		{"assign-function", "fn foo() { return 1 }\nfoo = 2\n", "assigning to a function"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let big int x = 1\n", "type annotations"},
@@ -79,6 +80,37 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestLowerImplicitVariables(t *testing.T) {
+	src := "x = 1\nfn f() {\n    y = x + 1\n    return y\n}\nprint(f())\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var xVar, yVar *Var
+	for _, v := range prog.Vars {
+		switch v.Name {
+		case "x":
+			xVar = v
+		case "y":
+			yVar = v
+		}
+	}
+	if xVar == nil || !xVar.Implicit || !xVar.Global {
+		t.Fatalf("x should be a global implicit variable: %#v", xVar)
+	}
+	if yVar == nil || !yVar.Implicit || yVar.Global || yVar.Owner != "f" {
+		t.Fatalf("y should be a function-local implicit variable: %#v", yVar)
+	}
+	assign, ok := prog.Stmts[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not ExprStmt: %T", prog.Stmts[0])
+	}
+	a, ok := assign.X.(*Assign)
+	if !ok || a.Var != xVar {
+		t.Fatalf("stmt 0 should assign implicit x: %#v", assign.X)
 	}
 }
 

@@ -331,6 +331,52 @@ func TestCBackendExprClassExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "expr_class.chpp"))
 }
 
+// TestCBackendImplicitVarsExample 对比未声明直接赋值隐式创建变量：
+// 首次赋值前读取/复合赋值、类型变化、if/while 共享环境、函数局部、闭包捕获、
+// for 每轮独立环境、首次赋值不记历史、mark/restore 与 transaction。
+func TestCBackendImplicitVarsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_vars.chpp"))
+}
+
+// TestCBackendAOTImplicitVarDemo CBE 也必须通过已有的 AOT 隐式变量综合示例。
+func TestCBackendAOTImplicitVarDemo(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
+}
+
+// TestCBackendRejectsImplicitShadowing 隐式创建不支持遮蔽内置名或给顶层函数名赋值，
+// 必须在编译期带行号拒绝而不是静默产生不同语义。
+func TestCBackendRejectsImplicitShadowing(t *testing.T) {
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"builtin", "print = 1\n", "implicitly shadowing a built-in: print (line 1)"},
+		{"function", "fn foo() { return 1 }\nfoo = 2\n", "assigning to a function: foo (line 2)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			srcPath := filepath.Join(dir, "bad.chpp")
+			if err := os.WriteFile(srcPath, []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			outPath := filepath.Join(dir, "bad_out")
+			var stdout, stderr bytes.Buffer
+			if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code == 0 {
+				t.Fatal("unsupported script should fail")
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Errorf("stderr should contain %q, got: %s", tc.want, stderr.String())
+			}
+			if _, err := os.Stat(outPath); err == nil {
+				t.Fatal("output should not be produced on lowering failure")
+			}
+		})
+	}
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

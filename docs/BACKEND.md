@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 45 轮）
+## 当前状态（第 46 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,12 +46,13 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 45 轮）
+## 当前支持的子集（第 46 轮）
 
 | 类别 | 支持 |
 |---|---|
 | 字面量/值 | int64、float64、string、bool、nil（动态 `RtValue` 运行时） |
 | 变量 | `let` / `const` / `make`（无初始值声明，按 `zeroValueOfType` 取零值：int→0、float→0、string→""、bool→false、array→[]、dict→{}、any/无类型→nil）；顶层变量与函数作用域；`for` 循环变量 |
+| 标识符解析 | 作用域内绑定（含隐式变量）静态解析为 cell；完全没有绑定的标识符读取与函数调用在当前语句行号处运行时报 `identifier not found: X`（`UnknownIdent`，可被 `try/catch` 捕获，对齐解释器/AOT 的通用路径）；调用先报 callee 错误再求值实参；解释器 `thisMemberHint`（类方法忘写 `this.` 的专属提示）未实现，统一报通用 `identifier not found` |
 | 变量历史 / traveller | 所有变量成功赋值时在当前 cell 记录旧值（上限 100 步；声明/`make`/表达式位置命名函数重定义清空历史；类型检查/转换失败不记历史）；`x.rollback()` 回滚普通变量，错误文案 `cannot rollback X: no previous value`；`let/make traveller <支持的类型>` 声明 traveller 变量（cell 标记，读取仍透明返回当前值），提供 `.current`/`.value`/`.history`/`.changes`/`.step` 属性与 `history()`/`at(n)`/`changes()`/`step()`/`reset()` 方法，`rollback()` 空历史报 `Traveller history is empty`；`.changes()` 方法返回 `[{from, to}, ...]` 哈希数组，`.changes` 属性返回 `[[old, new], ...]` 二维数组（对齐解释器两种访问的差异）；闭包捕获/共享同一 cell 历史；traveller 字典等普通属性/方法透传到当前值；特殊方法实参求值顺序对齐（`rollback(...)` 有参不变量求值、`history/changes/step/reset` 忽略且不求值实参、`at` 仅恰一个参数时求值）；`mark()/restore()/diff()` 见环境时间点行 |
 | 环境时间点 | `mark([name])` 创建 `MARK` 对象（`type` 为 `MARK`、str/打印 `<mark NAME>`、按对象身份相等）；有实参时只求值第一个实参并以其 Inspect 文本为名称（多余实参不求值），无参默认名为 `t<序号>`；快照当前运行时环境的非 const 变量（排除正在初始化的声明变量；含函数参数、局部命名函数、类/interface/import 绑定、闭包 cell）及顶层函数绑定（对齐解释器 env.store 的 SnapshotMark）。`restore(mark)` 参数个数≠1 时先报 `restore 需要一个时间点参数` 且不求值实参，参数非 MARK 报 `restore 的参数要是 mark() 返回的时间点`，按快照写回匹配 Var ID 的当前 cell（不改赋值历史、不恢复常量、不删除新变量），返回快照非 const 项数（含顶层函数绑定）；`diff(mark)` 参数个数≠1 先报 `diff 需要一个时间点参数` 且不求值实参，参数非 MARK 报 `diff 的参数要是 mark() 返回的时间点`，返回变化/新增的变量与顶层函数名数组（类型或 Inspect 文本变化；新声明变量/函数出现；CBE 顺序为声明顺序 + 新函数顺序，解释器 Go map 顺序不确定，调用方须自行 sort）。已知限制：跨运行时环境恢复/比较不会创建新绑定（只更新同环境匹配 Var ID 的 cell）；快照不含 const（mark 后新声明 const 不出现在 CBE diff；restore 本来也跳过 const）；无参默认名文本与解释器/AOT 的随机纳秒时间名不同 |
 | 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
@@ -69,7 +70,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 模块（stream） | 内置 `import "stream"`；模块 type/str、导出 `__stream_loaded__ = true`；`prints <<` / `cout <<` 链式输出（左结合，逐值 `Inspect()` 不换行不加分隔）、右侧 `endl` 输出换行、`flush` 刷新 stdout（不把它们当变量求值）；`inputs >> 变量` 按行从 stdin 读取（ReadInput 语义：去掉行尾 `\r\n`，字符串保留其它空白/空格）：显式 `int/float/bool/string/any/array/dict` 或未标注 let 按初值推断 int/float/string/bool；int/float 按 TrimSpace 后解析，失败报 `inputs >> NAME：期望整数，收到 "原始行"` / `期望小数，收到 "原始行"`（先消费该行）；bool 仅 `true/1/yes` 为真，其它为假；default/any 直接按原行字符串存入；未导入（错误提示先给出 import 写法）、右侧非变量、未声明变量、无类型变量（数组/哈希/函数/参数或无类型元数据）分别对齐解释器错误文案；运行时仅把名为 `stream` 的 MODULE 视为已导入（别名不算） |
 | 模块（test） | 内置 `import "test"` / `as 别名`；导出 `run`/`skip`（`type` 为 BUILTIN、`str` 为 `builtin function`，模块 type/str 与 `math` 等一致）；独立运行（`chpp cbe` 产物）不在 `chpp test` 运行器上下文里：`test.run(name, fn)` 校验 2 个参数、名称必须是字符串、第二参数必须是普通函数（非绑定方法/内置函数）后直接返回 nil，不执行测试函数；`test.skip(...)` 任意参数返回 nil；参数错误文案对齐解释器（`test.run 需要 2 个参数（名称, 测试函数）` / `第一个参数必须是测试名称（字符串）` / `第二个参数必须是函数`）。另提供内置 `assert(cond[, msg])`、`assertEq(actual, expected[, msg])`、`assertThrows(fn)`：失败时以运行时错误抛出，可被 `try/catch` 捕获；`assert` 用逻辑真值（0/0.0 为假）、自定义提示仅接受字符串、默认提示 `期望为真，实际 <Inspect>`；`assertEq` 用严格类型比较（与解释器 `objectsEqual` 一致，int 1 与 float 1.0 不相等）、提示格式 `期望 <期望>，实际 <实际>`、第三参数字符串时加 `提示：` 前缀；`assertThrows` 捕获函数内任何 throw/运行时错误，要求参数为普通函数，未抛错报 `期望抛出错误，但没有`；三者参数个数错误为运行时可捕获错误（对齐解释器，不做编译期 arity 拒绝） |
 | 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获） |
-| 赋值 | `=`、复合赋值 `+= -= *= /=`（变量、数组/哈希下标、切片赋值）、`const` 只读检查（运行时 `RtCell.is_const` 标记；赋值/复合赋值抛可 catch 的 `cannot reassign to constant: X`，检查先于类型约束转换；`import` 覆盖已有 const 绑定走 `rt_cell_redefine`，保留 const 标记、清类型约束，后续赋值仍报只读；`inputs >>` 对 const 不更新）；**类型化变量赋值**（显式 `let int/float/bool/string/array/dict/any`、`make`、标量初值推断类型的无标注 let、带类型标注的函数/闭包/方法参数）先按解释器 `coerceToType` 隐式转换再做 `checkVarType`，失败报 `type mismatch: declared T, got U`（可被 `try/catch` 捕获，失败时不改原值；数值字符串→int/float、float→int、int→float 等转换一致）；数组/字典/nil 初值的无标注变量与 `any` 变量不受约束；全局变量、闭包捕获变量按 cell 共享同一类型约束；`inputs >>` 按已声明类型解析后直接写入；事务回滚恢复旧值不重新检查；**切片赋值** `a[low:upper] = v` / `a[low:upper] += v` 按解释器 `evalAssignTarget` 语义取 `low` 作普通下标，`upper` 忽略且不求值，无下界为 nil 下标并报 `array index must be integer`；赋值目标下标要求数组整数、负下标/越界 `index out of bounds`，哈希键错误 `unusable as hash key`，字符串/非数组 `index assignment not supported on T`；复合赋值旧值读取走 `rt_index_get_assign` 对齐这些错误 |
+| 赋值 | `=`、复合赋值 `+= -= *= /=`（变量、数组/哈希下标、切片赋值）、`const` 只读检查（运行时 `RtCell.is_const` 标记；赋值/复合赋值抛可 catch 的 `cannot reassign to constant: X`，检查先于类型约束转换；`import` 覆盖已有 const 绑定走 `rt_cell_redefine`，保留 const 标记、清类型约束，后续赋值仍报只读；`inputs >>` 对 const 不更新）；**未声明直接赋值**（第 46 轮）：在当前词法/运行时环境隐式创建变量，lowerer 预扫描同环境（含嵌套 if/while/try/match 与 for-else）的赋值目标，先在作用域入口建未定义 cell（`rt_cell_new_undefined`，`Var.Implicit`），首次赋值前读取/复合赋值报运行时 `identifier not found: X`（可 catch；`rt_cell_get_checked`），首次赋值不记历史、后续赋值记历史，显式 let/const 复用同一 cell 并置 defined；闭包/闭包重定义、for 每轮环境与 catch 环境各自独立，if/while 共享外层；RHS 先于目标创建求值；隐式遮蔽内置/特殊全局名或给顶层函数名赋值编译期带行号拒绝；**类型化变量赋值**（显式 `let int/float/bool/string/array/dict/any`、`make`、标量初值推断类型的无标注 let、带类型标注的函数/闭包/方法参数）先按解释器 `coerceToType` 隐式转换再做 `checkVarType`，失败报 `type mismatch: declared T, got U`（可被 `try/catch` 捕获，失败时不改原值；数值字符串→int/float、float→int、int→float 等转换一致）；数组/字典/nil 初值的无标注变量与 `any` 变量不受约束；全局变量、闭包捕获变量按 cell 共享同一类型约束；`inputs >>` 按已声明类型解析后直接写入；事务回滚恢复旧值不重新检查；**切片赋值** `a[low:upper] = v` / `a[low:upper] += v` 按解释器 `evalAssignTarget` 语义取 `low` 作普通下标，`upper` 忽略且不求值，无下界为 nil 下标并报 `array index must be integer`；赋值目标下标要求数组整数、负下标/越界 `index out of bounds`，哈希键错误 `unusable as hash key`，字符串/非数组 `index assignment not supported on T`；复合赋值旧值读取走 `rt_index_get_assign` 对齐这些错误 |
 | 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析；**函数 `else` 分支**（`fn f(...) { ... } else { ... }`：函数体执行完后运行——正常结束、提前 `return`、函数体抛错都会运行；与函数共享环境，可读参数/体内局部变量/`this`；else 的返回值、`return`/`break`/`continue` 与错误均被忽略；函数返回值仍是函数体结果或提前 `return` 值；顶层函数、闭包、局部命名函数、方法、`init` 均支持） |
 | 表达式位置命名函数 | `let f = fn g(...) {...}`、作为参数/返回值/调用/print 值；求值时在当前环境定义/覆盖绑定并返回函数值，覆盖已有绑定时清除其类型约束（`rt_cell_redefine`，对齐解释器 `Environment.Define`）；支持自递归、后续按名调用、局部遮蔽外层、函数/闭包内定义、类型标注、共享外层变量；同名重定义复用当前绑定 |
 | 表达式位置 class/interface | `let c = class C {...}`、`return interface I {...}` 等表达式位置求值时定义名字（覆盖绑定清类型约束，`rt_cell_redefine`）并返回类/接口对象；属性/接口先于新名字绑定求值（与 `evalClassLiteral` 一致），支持方法/泛型/继承/implements/后续 `new` 与 `type`/`str`；第 45 轮 AOT 同步修复表达式扫描（`scanNamedFuncLits` 识别 ClassLiteral/InterfaceLiteral 并扫描父类与属性） |
@@ -91,7 +92,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、
-`start()`/`close()` 并发、隐式创建变量、
+`start()`/`close()` 并发、隐式给内置/特殊全局名赋值或给顶层函数名赋值（显式 `let` 同名遮蔽仍允许）、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
 ### 已知限制（首版）
@@ -116,6 +117,10 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   复用当前绑定并清空历史（第 43 轮对齐解释器）；表达式位置命名函数允许重定义并复用当前绑定（对齐 `Environment.Define`，
   覆盖时清除运行时类型约束），类型标注命名函数表达式仅按普通函数绑定（不支持多个同名重载）；`export` 不会产生任何跨文件可见性，
   `export {names}` 不校验名字是否存在
+- 隐式变量（第 46 轮）依赖 lowerer 预扫描：读取/复合赋值在首次赋值前运行时 `identifier not found`，完全未声明的标识符读取与调用也
+  改为运行时错误（按语句级行号；`thisMemberHint` 专属提示未实现）；闭包内给未声明名字赋值时，如果外层同名变量在闭包之后才声明，
+  CBE 会静态按闭包本地隐式变量处理（解释器运行期会更新外层变量），与上面的前向引用限制一致；隐式变量可被 mark 快照的 defined 过滤
+  排除（尚未赋值时），restore/transaction 不覆盖进入时未定义的隐式变量（新赋值保留，与解释器一致）
 - 变量按解释器环境分组为 cell：主环境、每次函数/闭包调用、每个 `for` 迭代独立；`while`/`if` 共享所在环境。
   顶层 `for` 循环体里的 `let` 是循环环境局部变量（不再是全局变量），闭包按每轮独立 cell 捕获
 - 异常输出没有解释器的调用栈帧：未捕获的运行时错误只输出 `ERROR: msg (line N)`，显式 `throw` 按解释器
@@ -190,6 +195,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
 - 下标/字段赋值与复合赋值的操作数求值顺序维持既有实现（本轮未改）；本轮只对齐切片赋值语义与赋值目标错误文案
 - `struct`（第 44 轮）：移除 CBE lowerer 的 struct 拒绝；解析器已把 C 风格 struct 字段按类型生成零值属性（int/int 默认 0、string `""`、bool `false`、float `0.0`，其他类型退回整数 0），方法进入 `Methods`，泛型类型参数进入 `TypeParams`；CBE 复用 class lowering/codegen 支持 `new`/调用构造、`type`/`str`、方法、泛型特化与同作用域重声明。示例 `examples/cbe/struct.chpp`（字段零值、修改字段、方法 `len2`、调用构造、`Pair<T, U>` 多类型参数、结构体重声明）三端逐字节一致；第 45 轮更正：先前记录的 `Pair<T, U>` 只登记首个类型参数是探针误写为 `struct Pair<T>`（只声明一个类型参数）所致，解析器多类型参数正常
 - 表达式位置 class/interface（第 45 轮）：CBE lowerExpr 接受 `*ast.ClassLiteral`/`*ast.InterfaceLiteral`，复用 lowerClassDecl/lowerInterfaceDecl 生成 `Assign{Define:true}`（`rt_cell_redefine`：覆盖绑定、清类型约束与历史、保留 const 粘性；求值结果为类/接口对象，属性/接口先于新名字绑定求值）；AOT 修复 `scanNamedFuncLits` 未识别表达式位置 ClassLiteral/InterfaceLiteral 的问题（在 let 值/return/实参等位置登记名字，并扫描 super 与属性表达式），`emitClassLiteral`/`emitInterfaceLiteral` 原已支持表达式路径；示例 `examples/cbe/expr_class.chpp`（函数内 `let cls = class Inner`、返回值；接口表达式与 `implements`；别名 `class Base` 覆盖旧绑定并保留旧类引用）三端逐字节一致
+- 隐式创建变量（第 46 轮）：`Var.Implicit` + `RtCell.defined`（`rt_cell_new_undefined`/`rt_cell_get_checked`/`rt_cell_is_defined`）；lowerer 在顶层、函数/闭包体与同环境块入口预扫描赋值目标（跳过函数/类/方法体与 for 循环体等独立环境；内置/特殊全局名与顶层函数名不预声明并编译期拒绝），RHS 先降低再登记变量；codegen 对隐式变量使用未定义 cell 初始化、读取/复合赋值/流变量/特殊 cell 属性方法前做 defined 检查；首次 `rt_cell_assign` 不压历史，后续赋值压历史；`rt_cell_set/declare/declare_infer/redefine` 置 defined；mark 快照按 `rt_cell_is_defined` 过滤尚未赋值的隐式变量（restore 计数与 diff 对齐），transaction 记录入口 defined 状态（入口未定义的隐式变量回滚时不覆盖，保留事务内首次赋值，与解释器一致）；完全未声明标识符/调用分别生成 `UnknownIdent` 与动态调用未知 callee，运行时 `identifier not found`（可 catch，AOT 隐式变量综合示例在 CBE 下输出一致）
 - 自增/自减、带类型注解的变量/函数、隐式返回值在循环/复杂分支末尾的精确语义后续补齐
 - Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
   Linux/macOS 使用系统 gcc/clang/tcc；MSVC 直接编译暂不支持。已知：内置 TinyCC 回退路径在
@@ -207,6 +213,10 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 
 测试示例：
 
+- 第 46 轮隐式变量：`TestCBackendImplicitVarsExample`（`examples/cbe/implicit_vars.chpp` 解释器 vs CBE）、
+  `TestCBackendAOTImplicitVarDemo`（既有 `examples/aot_implicit_var_demo.chpp` 在 CBE 下输出一致）、
+  `TestAOTParityImplicitVarsCBEExample`（三端一致）、`TestCBackendRejectsImplicitShadowing`（内置名/顶层函数名隐式遮蔽编译期拒绝）、
+  `ir/ir_test.go` 的 `TestLowerImplicitVariables`（全局/函数局部隐式 `Var.Implicit`）
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
 - `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign/named_func_expr/operator_overload/traveller/traveller_arg_order/time_snapshot/mark_restore_diff/const_assign/time_win 解释器 vs C 后端输出对比（`TestCBackendTimeWinExample` 覆盖 `now()/elapsed()` 亚秒精度、`sleep(0.05)` 实际耗时范围与负数/非数字错误；`TestAOTParityTimeWinCBEExample` 锁定三端一致；`TestCBackendTravellerHistoryExample` 覆盖普通/常量/未赋值回滚错误、traveller 属性与方法（含 `.changes()` 哈希数组与 `.changes` 二维数组差异）、闭包共享 cell 历史、traveller 字典代理、普通变量与 traveller 的 100 步上限截断；`TestCBackendTravellerArgOrderExample` 覆盖特殊方法实参不被求值的顺序；`TestAOTParityTravellerCBEExample` 锁定三端一致，并修正 AOT `.changes()` 方法返回哈希数组与解释器一致；`TestCBackendWithSnapshotTimelineExample` 覆盖 withSnapshot 数组截断/字典全量恢复/回调抛错恢复重抛/回调表达式求值抛错不恢复/参数错误文案与 Timeline 类型、身份相等、数组与字典 commit/undo/错误文案；`TestAOTParityWithSnapshotTimelineCBEExample` 锁定三端一致并修正 AOT Timeline 身份相等；`TestCBackendMarkRestoreDiffExample` 覆盖环境变量/顶层函数快照计数与恢复、差异（含 mark 后新增变量与函数）、MARK 类型/str/身份相等、多余/缺失实参求值顺序、函数参数/闭包局部环境、恢复不改历史；`TestAOTParityMarkRestoreDiffCBEExample` 锁定三端一致并修正 AOT 三者参数求值顺序；`TestCBackendConstAssignExample` 覆盖顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、import 覆盖 const 后仍只读；`TestCBackendTimeTravelDemoExample` 与 `TestAOTParityTimeTravelCBEExample` 用既有 `examples/aot_time_travel_demo.chpp` 综合锁定三端一致）；`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注；`TestCBackendOperatorOverloadExample` 覆盖类运算符重载兜底、复合赋值、继承链、==/!= 原生相等、错误文案与运算符参数原始值；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
