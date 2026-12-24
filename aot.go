@@ -3883,6 +3883,8 @@ func aotCompoundHelper(t token.TokenType) string {
 		return "aotMul"
 	case token.DIV_ASSIGN:
 		return "aotDiv"
+	case token.MOD_ASSIGN:
+		return "aotMod"
 	}
 	return ""
 }

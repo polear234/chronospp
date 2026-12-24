@@ -338,6 +338,12 @@ func TestCBackendImplicitVarsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_vars.chpp"))
 }
 
+// TestCBackendCompoundModExample 对比复合赋值 %=：变量/下标/字段、RHS 先求值、
+// 负整数与 float 取模、除零可捕获错误。
+func TestCBackendCompoundModExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "compound_mod_demo.chpp"))
+}
+
 // TestCBackendAOTImplicitVarDemo CBE 也必须通过已有的 AOT 隐式变量综合示例。
 func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))

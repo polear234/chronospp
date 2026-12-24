@@ -328,3 +328,27 @@ func TestBOM(t *testing.T) {
 		t.Fatalf("BOM 未剥离：首 token 类型 = %s, 期望 LET", tok.Type)
 	}
 }
+
+func TestLexerModuloAssign(t *testing.T) {
+	input := `x %= 3; y % 2`
+	want := []struct {
+		typ token.TokenType
+		lit string
+	}{
+		{token.IDENT, "x"},
+		{token.MOD_ASSIGN, "%="},
+		{token.INT, "3"},
+		{token.SEMICOLON, ";"},
+		{token.IDENT, "y"},
+		{token.MOD, "%"},
+		{token.INT, "2"},
+		{token.EOF, ""},
+	}
+	l := New(input)
+	for i, w := range want {
+		tok := l.NextToken()
+		if tok.Type != w.typ || tok.Literal != w.lit {
+			t.Fatalf("token %d: got (%s, %q), want (%s, %q)", i, tok.Type, tok.Literal, w.typ, w.lit)
+		}
+	}
+}

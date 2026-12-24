@@ -896,6 +896,12 @@ func TestAOTParityImplicitVarsCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "implicit_vars.chpp"))
 }
 
+// TestAOTParityCompoundMod 对比复合赋值 %=：变量/数组下标/字典下标/实例字段、
+// RHS 先求值、负整数与 float 取模、除零错误文案（解释器/AOT/CBE 三端一致）。
+func TestAOTParityCompoundMod(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "compound_mod_demo.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

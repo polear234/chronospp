@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 46 轮：CBE 隐式创建变量、未声明标识符/调用的运行时错误，mark/restore 与 transaction 的 defined 语义对齐）
+最后更新：2026-12-24（自研后端第 47 轮：三端补齐复合赋值 %=，词法/解析/解释器/AOT/CBE 对齐）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -72,7 +72,7 @@
 | 第三方包 import（`~/.chronos/packages`：`<modPath>` 原路径、目录 `index.chpp`/`index.px`、`manifest.json` 的 `main`、子路径 `mypkg/sub`（`+.chpp`）；导入优先级 本地文件 → 内置模块 → 第三方包；`as` 别名；包模块对象语义同本地模块） | ✅ | `TestAOTParityPackageModules`（示例 `examples/aot_package_cases/`，测试把 `packages/` 复制到临时 HOME 下） |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛）。切片赋值按解释器语义：`a[low:upper] = v` 按低界当普通下标赋值（上界忽略且不求值）、`a[:] = v` / `a[:] += v` 报 `array index must be integer`；`TestAOTParitySliceAssignSemantics` |
-| 下标复合赋值（`a[0] += 5` / `-=` / `*=` / `/=`、`h["k"] += 4`、切片下界复合赋值；对象与下标各求值一次，读取旧值→运算→写回；旧值读取改用 `aotIndexGetAssign` 对齐 `evalAssignTarget`：数组要求整数、负下标/越界 `index out of bounds`、哈希键错误 `unusable as hash key`（无类型后缀）、字符串/非数组 `index assignment not supported on T`；`aotIndexSet` 哈希键错误同步去掉类型后缀） | ✅ | `TestAOTParityLooseTypesAndIndexAssign`、`TestAOTParitySliceAssignSemantics` |
+| 下标复合赋值（`a[0] += 5` / `-=` / `*=` / `/=` / `%=`、`h["k"] += 4`、切片下界复合赋值；对象与下标各求值一次，读取旧值→运算→写回；旧值读取改用 `aotIndexGetAssign` 对齐 `evalAssignTarget`：数组要求整数、负下标/越界 `index out of bounds`、哈希键错误 `unusable as hash key`（无类型后缀）、字符串/非数组 `index assignment not supported on T`；`aotIndexSet` 哈希键错误同步去掉类型后缀） | ✅ | `TestAOTParityLooseTypesAndIndexAssign`、`TestAOTParitySliceAssignSemantics` |
 | 局部变量/参数/循环变量/catch 变量/嵌套函数声明与用户顶层函数同名（遮蔽函数名；标识符解析优先当前作用域变量，调用走 `aotCall`；函数内 let 局部、参数、for 变量、catch 变量、嵌套函数同名、闭包内局部均对齐） | ✅ | `TestAOTParityFuncNameShadow` |
 | 顶层 `let`/`const` 变量与用户顶层函数同名（含带类型标注的重载）：普通绑定与重载表分离，共用全局变量槽与顶层 env 活绑定；带类型标注的顶层函数语句注册进 `env.overloads` 且仅在无普通绑定时绑定函数值（`aotEnvDefOverload`），无类型定义无条件覆盖普通绑定为该次定义的闭包；顶层重载调用走运行时 `env.overloads` 分派（精确 > 可隐式转换 > any > 普通绑定，`aotEnvOverCall`），值读取/未命中调用走当前普通绑定（`aotEnvReadDual`/`aotEnvCallDual`）；函数/闭包/循环内部环境只看普通绑定；声明顺序任意（let 先/后、多类型重载 + 变量、let + 重载 + 无类型定义、const 同名均对齐） | ✅ | `TestAOTParityTopLetFnShadow`、`TestAOTParityTopFunctionBindings`（examples/aot_top_binding_demo.chpp） |
 | 顶层函数普通绑定按执行顺序生效 / 重复定义中间调用 / 值读取当前定义（无类型定义覆盖普通绑定；类型重载表保留并优先；`fn f(int x)` 后 `fn f(z)` 混合顺序下值与调用均对齐） | ✅ | `TestAOTParityTopFunctionBindings`（demo 第 5、6 节） |
@@ -171,3 +171,5 @@
 > 自研后端第 45 轮补充：CBE 表达式位置 `class`/`interface` 已支持；AOT 同步修复扫描器漏登记表达式位置类/接口名的问题，测试 `TestCBackendExprClassExample`、`TestAOTParityExprClassCBEExample`；同时更正第 44 轮 `struct Pair<T, U>` 限制记录（原探针误写成单类型参数 `Pair<T>`，多类型参数正常）。
 >
 > 自研后端第 46 轮补充：CBE 支持未声明直接赋值隐式创建变量（当前运行时环境内创建、首次赋值前读取/复合赋值可 catch 的运行时 identifier not found、首次赋值不记历史、显式 let 复用绑定）；完全未声明的标识符读取与函数调用也改为运行时 identifier not found（`UnknownIdent`）；mark 快照按运行时 defined 状态过滤尚未赋值的隐式变量，restore 计数/恢复与 diff 对齐；transaction 回滚不覆盖进入时未定义的隐式变量；AOT 既有隐式变量综合示例 `examples/aot_implicit_var_demo.chpp` 在 CBE 下输出一致；测试 `TestCBackendImplicitVarsExample`、`TestCBackendAOTImplicitVarDemo`、`TestAOTParityImplicitVarsCBEExample`、`TestCBackendRejectsImplicitShadowing`、`TestLowerImplicitVariables`。
+>
+> 自研后端第 47 轮补充：三端补齐复合赋值 `%=`（`token.MOD_ASSIGN`、lexer `%=`、parser 赋值表达式、解释器 compoundOperator `%`、AOT `aotMod`、CBE lowerer `%=` 路径）；覆盖变量/数组下标/字典下标/实例字段、RHS 先求值、负整数与 float 取模、除零错误可捕获；测试 `TestLexerModuloAssign`、`TestParseModuloAssign`、`TestCompoundModuloAssignment`、`TestCompoundModuloAssignmentByZero`、`TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`（`examples/compound_mod_demo.chpp` 三端逐字节一致）。

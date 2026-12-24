@@ -2027,6 +2027,8 @@ func compoundOperator(t token.TokenType) string {
 		return "*"
 	case token.DIV_ASSIGN:
 		return "/"
+	case token.MOD_ASSIGN:
+		return "%"
 	default:
 		return "+"
 	}

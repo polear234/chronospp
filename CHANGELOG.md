@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 47 轮：三端补齐复合赋值 `%=` 
+
+- **词法/解析**：新增 `token.MOD_ASSIGN`（`%=`），lexer 先判 `%=` 再回落 `%`（`%` 取模不变）；parser 给 `%=` 赋 ASSIGN 优先级并注册 `parseAssignExpression`，生成 `AssignExpression`（token.Literal `%=`）
+- **解释器/AOT/CBE 三端**：解释器 `compoundOperator` 支持 `%=` → `%`；AOT `aotCompoundHelper` 支持 `%=` → `aotMod`；CBE lowerer 原有 `%=` → `%` 路径现在可被解析器实际产生，`ir`/`rt_mod` 已具备取模运算
+- **覆盖语义**：变量、数组下标、字典下标、实例字段的 `%=`；RHS 先求值再读旧值；整数/float 取模（解释器既有 float 取模为 `float64(int64(l) % int64(r))`，与 AOT/CBE 对齐）；负整数；除零报 `modulo by zero`（可 catch，原变量不变）；`%=` 结果类型/值三端一致
+- **示例/测试**：新增 `examples/compound_mod_demo.chpp`、`TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`、`lexer` 的 `TestLexerModuloAssign`、`parser` 的 `TestParseModuloAssign`、解释器 `TestCompoundModuloAssignment`/`TestCompoundModuloAssignmentByZero`
+- **文档**：`docs/BACKEND.md`（第 47 轮、支持表赋值行、不再列为不支持、第 47 轮说明与测试清单）、`docs/AOT_PARITY.md` 下标复合赋值行/第 47 轮补充、`README.md` 语法糖行、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：定向测试通过；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 364.570s，全量命令 404.3s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出；`examples/compound_mod_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 46 轮：隐式创建变量 + 未声明标识符的运行时错误（CBE）
 
 - **未声明直接赋值隐式创建变量**：在当前词法/运行时环境创建变量（顶层、函数/闭包/方法、if/while 共享环境、for 每轮独立、catch 独立）；lowerer 预扫描同环境赋值目标，作用域入口建未定义 cell（`Var.Implicit` + `RtCell.defined`、`rt_cell_new_undefined`）；首次赋值前读取/复合赋值报运行时可 catch 的 `identifier not found: X`（`rt_cell_get_checked`）；首次赋值不记历史、后续赋值记历史与 rollback；显式 `let`/`const` 复用同一 cell 并置 defined；完全未声明的标识符读取与函数调用也改为运行时 `identifier not found`（`UnknownIdent`，调用先报 callee 错误再求值实参）

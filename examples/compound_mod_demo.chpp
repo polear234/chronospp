@@ -1,0 +1,49 @@
+// 复合赋值 %=：变量、数组下标、字典下标、实例字段、负整数与运行时错误。
+let a = 10
+a %= 3
+print("a:", a)
+
+let neg = -7
+neg %= 3
+print("neg:", neg)
+
+let arr = [10, 11, 12]
+arr[1] %= 4
+print("arr:", arr)
+
+let d = {"k": 10, "m": 11}
+d["k"] %= 3
+print("dict:", d["k"], d["m"])
+
+class Box {
+    n = 10
+    fn run() {
+        this.n %= 4
+        return this.n
+    }
+}
+let b = new Box()
+b.n %= 3
+print("prop:", b.n, b.run())
+
+let calls = 0
+fn next() {
+    calls += 1
+    return 3
+}
+let x = 10
+x %= next()
+print("order:", x, calls)
+
+let zero = 5
+try {
+    zero %= 0
+} catch (e) {
+    print("zero:", e, zero)
+}
+
+let fl = 10.5
+fl %= 3
+print("float:", fl, type(fl))
+
+print("done")

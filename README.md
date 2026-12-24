@@ -207,7 +207,7 @@ chpp run hello.chpp
 | ⚡ **并发** | `start(fn1, fn2)` 真并行执行，实测快 3 倍 |
 | 🚀 **AOT 编译** | `chpp aot` 转译成 Go 并编译为原生可执行文件（不依赖解释器运行时；语言特性与解释器基本对齐；支持 `--target` 交叉编译） |
 | 🧪 **自研 C 后端** | `chpp cbe` 通过 typed IR 生成 C；Windows 内置 TinyCC，无需安装 C 编译器（不依赖 Go 工具链；支持范围与限制见 [docs/BACKEND.md](docs/BACKEND.md)） |
-| ⛓️ **语法糖** | 管道 `\|>` · 方法链 · 类型标注 · 复合赋值 `+= -= *= /=` |
+| ⛓️ **语法糖** | 管道 `\|>` · 方法链 · 类型标注 · 复合赋值 `+= -= *= /= %=` |
 | 🎯 **控制流** | `if`/`elif`/`else` · `while` · `for-in` · `break`/`continue` · 循环 `else` |
 | 🧩 **模式匹配** | `match` / `case` / `default` |
 | 🛡️ **错误处理** | `try` / `catch` / `finally` / `throw` |

@@ -162,11 +162,12 @@ func (p *Parser) parseStatement() ast.Statement {
 
 // isTypeName 判断是否是内置类型名（用于识别 C++ 风格函数定义）
 // combineTypeWords 把多词类型名组合成规范写法：
-//   ["big","int"]       → "big int"
-//   ["big","big","int"] → "big big int"（等价 long long）
-//   ["long","double"]   → "big float"
-//   ["long"]            → "big int"
-//   ["int"]             → "int"
+//
+//	["big","int"]       → "big int"
+//	["big","big","int"] → "big big int"（等价 long long）
+//	["long","double"]   → "big float"
+//	["long"]            → "big int"
+//	["int"]             → "int"
 //
 // big int / big float 是语言内置类型，不需要 import。
 func combineTypeWords(words []string) string {
@@ -197,10 +198,11 @@ func combineTypeWords(words []string) string {
 // 返回类型名（可能是空字符串表示无类型标注）和变量名。
 // 用快照向后看：IDENT+ 直到 = 之前，最后一个 IDENT 是变量名，
 // 前面的全部组合成类型名。
-//   make x = 5            → ("", "x")
-//   make int x = 5        → ("int", "x")
-//   make big int x = 5    → ("big int", "x")
-//   make big big int x = 5 → ("big big int", "x")
+//
+//	make x = 5            → ("", "x")
+//	make int x = 5        → ("int", "x")
+//	make big int x = 5    → ("big int", "x")
+//	make big big int x = 5 → ("big big int", "x")
 func (p *Parser) parseTypeAndName() (string, *ast.Identifier) {
 	// 词边界规则：
 	//   有 =  → 收集到 = 之前的所有 IDENT
@@ -479,7 +481,6 @@ func (p *Parser) parseConstStatement() *ast.ConstStatement {
 	p.nextToken()
 	stmt.Value = p.parseExpression(LOWEST)
 
-
 	p.consumeSemicolon()
 	return stmt
 }
@@ -566,6 +567,7 @@ var precedences = map[token.TokenType]int{
 	token.MINUS_ASSIGN: ASSIGN,
 	token.MUL_ASSIGN:   ASSIGN,
 	token.DIV_ASSIGN:   ASSIGN,
+	token.MOD_ASSIGN:   ASSIGN,
 	token.AND:          LOGICAL,
 	token.OR:           LOGICAL,
 	token.AND_KW:       LOGICAL,
@@ -1193,10 +1195,11 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 
 // parseFunctionParameters 解析 fn 函数的参数列表。
 // 支持带类型注解的写法：
-//   fn f(a, b)              无类型
-//   fn f(int a, int b)      带类型
-//   fn f(big int a)         复合类型
-//   fn f(int *p)            指针类型
+//
+//	fn f(a, b)              无类型
+//	fn f(int a, int b)      带类型
+//	fn f(big int a)         复合类型
+//	fn f(int *p)            指针类型
 func (p *Parser) parseFunctionParameters() []*ast.Identifier {
 	idents := []*ast.Identifier{}
 	if p.peekTokenIs(token.RPAREN) {
@@ -1270,9 +1273,10 @@ func (p *Parser) parseArrayLiteral() ast.Expression {
 }
 
 // parseBraceLiteral 解析 { } 字面量，自动区分列表和字典：
-//   {1, 2, 3}          → 列表
-//   {"a": 1, "b": 2}   → 字典
-//   {}                 → 空列表
+//
+//	{1, 2, 3}          → 列表
+//	{"a": 1, "b": 2}   → 字典
+//	{}                 → 空列表
 //
 // 判断方法：空的就是空列表；否则先解析第一个元素，
 // 后面紧跟冒号就按字典走，否则按列表走。
@@ -2123,7 +2127,6 @@ func (p *Parser) parseThrowStatement() *ast.ThrowStatement {
 	p.nextToken()
 	stmt.Value = p.parseExpression(LOWEST)
 
-
 	p.consumeSemicolon()
 	return stmt
 }
@@ -2190,6 +2193,7 @@ func (p *Parser) registerInfixFns() {
 		token.MINUS_ASSIGN: p.parseAssignExpression,
 		token.MUL_ASSIGN:   p.parseAssignExpression,
 		token.DIV_ASSIGN:   p.parseAssignExpression,
+		token.MOD_ASSIGN:   p.parseAssignExpression,
 		token.SHL:          p.parseStreamExpression,
 		token.SHR:          p.parseStreamExpression,
 		token.LPAREN:       p.parseCallExpression,

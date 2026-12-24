@@ -5,6 +5,7 @@ import (
 
 	"chronospp/ast"
 	"chronospp/lexer"
+	"chronospp/token"
 )
 
 func TestLetStatements(t *testing.T) {
@@ -358,5 +359,36 @@ func TestBareReturn(t *testing.T) {
 		if len(p.Errors()) > 0 {
 			t.Errorf("%q 解析失败: %v", src, p.Errors())
 		}
+	}
+}
+
+func TestParseModuloAssign(t *testing.T) {
+	p := New(lexer.New("x %= 3\nprint(x % 2)\n"))
+	prog := p.ParseProgram()
+	checkParserErrors(t, p)
+	if len(prog.Statements) != 2 {
+		t.Fatalf("expected 2 statements, got %d", len(prog.Statements))
+	}
+	exprStmt, ok := prog.Statements[0].(*ast.ExpressionStatement)
+	if !ok {
+		t.Fatalf("statement 0 = %T, want *ast.ExpressionStatement", prog.Statements[0])
+	}
+	assign, ok := exprStmt.Expression.(*ast.AssignExpression)
+	if !ok {
+		t.Fatalf("statement 0 expression = %T, want *ast.AssignExpression", exprStmt.Expression)
+	}
+	if assign.Token.Type != token.MOD_ASSIGN || assign.Token.Literal != "%=" {
+		t.Fatalf("assignment token = (%s, %q), want (MOD_ASSIGN, %%=)", assign.Token.Type, assign.Token.Literal)
+	}
+	if _, ok := assign.Left.(*ast.Identifier); !ok {
+		t.Fatalf("assignment target = %T, want *ast.Identifier", assign.Left)
+	}
+	callStmt, ok := prog.Statements[1].(*ast.ExpressionStatement)
+	if !ok {
+		t.Fatalf("statement 1 = %T", prog.Statements[1])
+	}
+	call, ok := callStmt.Expression.(*ast.CallExpression)
+	if !ok || call.Function == nil {
+		t.Fatalf("statement 1 expression = %T, want *ast.CallExpression", callStmt.Expression)
 	}
 }

@@ -198,6 +198,12 @@ func (l *Lexer) NextToken() token.Token {
 		l.readChar()
 		return tok
 	case '%':
+		if l.peekChar() == '=' {
+			l.readChar()
+			tok := makeTok(token.MOD_ASSIGN, "%=")
+			l.readChar()
+			return tok
+		}
 		tok := makeTok(token.MOD, string(l.ch))
 		l.readChar()
 		return tok

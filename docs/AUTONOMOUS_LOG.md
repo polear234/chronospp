@@ -6,6 +6,29 @@
 
 ---
 
+## 2026-12-24（第九十四轮 / 自研后端第 47 轮）复合赋值 `%=` 三端补齐
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `bb43ec5`（远程 `655fefb`、tag `v2.5.1-preview96`，CI 成功 22 资产），`git status` 干净；无未提交/未验证项。确认 `docs/BACKEND.md` 不支持清单中的 `%=`；解释器/AOT/CBE 已有其余复合赋值，仅缺词法/解析及解释器/AOT 的 `%` 映射，选它作为小而完整的三端里程碑。
+- **词法/解析**：`token` 新增 `MOD_ASSIGN = "%="`；lexer 在 `%` 分支先检查 peek `=`，生成 `MOD_ASSIGN` 后前进，否则仍生成 `MOD`；parser precedence/infix 表加入 `MOD_ASSIGN`，沿用 `parseAssignExpression`（token 保留 `%=`）；新增 lexer `TestLexerModuloAssign`、parser `TestParseModuloAssign` 同时验证 `%=` 与普通 `%`。
+- **解释器/AOT/CBE**：`compoundOperator` 新增 `MOD_ASSIGN -> "%"`；`aotCompoundHelper` 新增 `MOD_ASSIGN -> "aotMod"`；CBE lowerer 的 `"%=" -> "%"` 路径此前已存在，现在解析器能产生对应节点；探针与正式示例在解释器/AOT/CBE 三端逐字节一致。
+- **覆盖语义**：变量、数组下标、字典下标、实例字段；RHS 先求值（`calls` 计数验证）；负整数 `-7 % 3 == -1`；float `10.5 %= 3` 结果 `1 FLOAT`（对齐解释器既有 float 取模的截断语义）；除零错误 `modulo by zero` 可 catch 且变量保持原值。
+- **示例/测试**：新增 `examples/compound_mod_demo.chpp`、`TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`、`interpreter/compound_mod_test.go`（`TestCompoundModuloAssignment`、`TestCompoundModuloAssignmentByZero`）；lexer/parser 定向测试通过。
+- **文档**：`docs/BACKEND.md`（第 47 轮、赋值行、不支持清单移除 `%=`、第 47 轮说明与测试清单）、`docs/AOT_PARITY.md` 下标复合赋值行/第 47 轮补充、`README.md` 语法糖行、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证过程**
+
+- `go build -o chpp.exe .` 成功；`go test ./lexer ./parser ./interpreter` 全部通过。
+- 三端手动编译/运行 `examples/compound_mod_demo.chpp`：解释器、AOT 产物、CBE 产物 stdout 逐字节一致；`gofmt -l` 对相关文件无输出（`token.go`/`parser.go` 已格式化）。
+- 全量验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 364.570s，全量命令 404.3s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、`++`/`--`（parser 未实现）、剩余内置模块 `requests/server/process/ffi/ui`、match 分支逃逸控制流；以及 AOT 不支持表达式位置赋值（`let r = (x = 1)`）的记录/候选改进。
+
+---
+
 ## 2026-12-24（第九十三轮 / 自研后端第 46 轮）隐式创建变量与未声明标识符运行时错误（CBE）
 
 **做了什么**
