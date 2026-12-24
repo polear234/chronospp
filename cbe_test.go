@@ -321,6 +321,11 @@ func TestCBackendRedeclareExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "redeclare.chpp"))
 }
 
+// TestCBackendStructExample 验证 C 风格 struct：字段零值、方法、调用构造、泛型 struct 与重声明。
+func TestCBackendStructExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "struct.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

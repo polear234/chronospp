@@ -1,0 +1,33 @@
+// CBE 专项：struct（C 风格结构体）——字段零值、方法、调用构造、泛型 struct 与重声明。
+struct Point {
+    int x
+    int y
+    string name
+    bool flag
+    float weight
+}
+let p = new Point()
+print("p:", type(p), str(p), p.x, p.y, str(p.name), p.flag, p.weight)
+p.x = 3
+p.y = 4
+p.name = "pt"
+p.flag = true
+print("sum:", p.x + p.y, p.name, p.flag)
+
+struct Vec { int x; int y; fn len2() { return this.x * this.x + this.y * this.y } }
+let v = new Vec()
+v.x = 3
+v.y = 4
+print("vec:", str(v), v.len2(), type(Vec))
+let v2 = Vec()
+print("call:", type(v2), v2.len2())
+
+struct Pair<T> { T first; T second }
+let pr = new Pair<int>()
+print("pair:", str(pr), pr.first, str(pr.second), type(pr))
+pr.first = 7
+print("pair2:", pr.first, pr)
+
+struct Point { int a; int b }
+let p2 = new Point()
+print("redef:", p2.a, p2.b, p2.x, str(p2))

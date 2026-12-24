@@ -1640,9 +1640,6 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 	if cl.Name == nil || cl.Name.Value == "" {
 		return nil, lowerErr(line, "class requires a name")
 	}
-	if cl.IsStruct {
-		return nil, lowerErr(line, "chpp cbe does not support struct: %s", cl.Name.Value)
-	}
 	name := cl.Name.Value
 	var superExpr Expr
 	if cl.SuperClass != nil {

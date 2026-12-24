@@ -165,3 +165,5 @@
 > 每完成一项把它从本表的 ❌/🚧 改成 ✅，并写上测试位置。
 >
 > 自研后端第 43 轮补充：CBE 同一作用域重复声明（类/接口/局部命名函数/let/const）已对齐，测试 `TestCBackendRedeclareExample`、`TestAOTParityRedeclareCBEExample`。
+>
+> 自研后端第 44 轮补充：CBE `struct` 已支持（字段零值、方法、泛型、调用构造与重声明），测试 `TestCBackendStructExample`、`TestAOTParityStructCBEExample`。

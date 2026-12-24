@@ -87,7 +87,7 @@ now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 10
 sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
-暂不支持：struct/表达式位置 class 或 interface/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
+暂不支持：表达式位置 class 或 interface/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/隐式创建变量/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
@@ -122,7 +122,7 @@ int/float 解析失败会先消费该行再报错；函数体顶层作用域导�
 test 模块只实现独立运行语义（test.run 校验参数但不执行、test.skip 直接返回 nil），不接入 chpp test 用例收集/
 报告；assert/assertEq/assertThrows 失败时抛运行时错误（可 catch），参数个数错误也为运行时错误；
 assertEq 用严格类型比较（int 1 与 float 1.0 不相等）；assertThrows 只接受普通函数（非绑定方法/内置）；
-类暂不支持 struct；类名同作用域重复声明会覆盖绑定（旧实例保留旧类）；this/super 在方法外是运行期可捕获错误；
+struct 与 class 同等支持（字段由解析器按类型置零值；struct 可含方法/泛型/重声明）；类名同作用域重复声明会覆盖绑定（旧实例保留旧类）；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；
 接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明覆盖绑定；
 父类字段默认值不复制到子类实例，super.property 只读直接父类默认属性（与解释器一致）。

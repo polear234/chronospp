@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 44 轮：struct 支持（CBE）
+
+- **CBE 支持 `struct`**：移除 `ir/lower.go` 中 `ClassLiteral.IsStruct` 的编译期拒绝，复用 class 的 lowering/codegen 路径；解析器已把 C 风格字段按类型生成零值属性（`int` 0、`string` `""`、`bool` `false`、`float` 0.0，其他类型退回整数 0），支持字段读写、方法、`new`/直接调用构造、`type`/`str`、泛型 struct 特化（如 `Pair<int>`）以及同作用域 struct 重声明（第 43 轮重声明机制）
+- **示例/测试**：新增 `examples/cbe/struct.chpp`、`TestCBackendStructExample`、`TestAOTParityStructCBEExample`；覆盖 `Point` 五类型零值字段与赋值、`Vec` 方法 `len2`、`Vec()` 调用构造、泛型 `Pair<int>` 与字段赋值、结构体重声明；解释器/AOT/CBE 三端 stdout 逐字节一致
+- **已知限制**：解析器 `struct Pair<T, U>` 多类型参数只登记首个类型参数（三端一致报 `Pair 需要 1 个类型参数，收到 2 个`），本轮不改解析器
+- **文档**：`docs/BACKEND.md`（顶部第 44 轮、struct 说明与已知限制、移除已不支持的 struct/类重定义条目）、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助、本日志
+
+验证：定向测试通过；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 384.453s，全量命令 425.5s）、`GOOS=js GOARCH=wasm go build` 全绿。
+
 ## 未发布 —— 自研后端第 43 轮：同一作用域重复声明（CBE）
 
 - **CBE 不再拒绝同作用域重声明**：类、接口、局部命名函数、`let`/`const`/`make` 在同一词法作用域重复声明时复用同一变量绑定；旧闭包与旧实例保留原语义（`let g = f` 在 `fn f` 重声明后仍返回旧结果、旧实例仍按旧类字段 Inspect、新实例使用新类）

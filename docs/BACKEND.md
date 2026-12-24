@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 43 轮）
+## 当前状态（第 44 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 43 轮）
+## 当前支持的子集（第 44 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -86,7 +86,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 
 ### 首版暂不支持（编译期报错并带行号）
 
-struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
+表达式位置 `class` 或 `interface`、`super` 属性赋值、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、
@@ -163,7 +163,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   已知限制：函数/模块内 `stream` 变量在流表达式之后才导入的极少数前向可见性依赖 CBE 静态解析；`const` 变量的
   `inputs >>` 只消费输入不更新（与解释器忽略 env.Set 错误一致）；读入为阻塞式 stdin，无输入时 EOF 得到空行；
   流表达式中的嵌套错误依赖运行时抛出/捕获
-- 类暂不支持 `struct`；类名在同一作用域重复声明会复用绑定并覆盖为新类（旧实例仍保留旧类）；
+- `struct` 与 `class` 同等支持（第 44 轮）：字段由解析器按类型置零值，支持方法、泛型与同作用域重声明；类名在同一作用域重复声明会复用绑定并覆盖为新类（旧实例仍保留旧类）；
   `this`/`super` 在方法外是运行期可捕获错误；类只能出现在声明语句位置；`super` 属性赋值编译期拒绝；
   父类字段默认值不复制到子类实例；`super.property` 只读直接父类声明的默认属性；`C.member` 只查自身成员（与解释器一致）
 - 接口目前仅在类声明时按名称校验（与解释器一致）：不检查方法参数个数/类型，不支持接口继承、运行时接口类型标注或鸭子类型；
@@ -187,6 +187,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
 - traveller 特殊方法实参求值顺序三端对齐（第 42 轮，AOT 修复）：AOT 对 traveller 标识符的 `rollback/history/at/changes/step/reset` 与普通变量 `x.rollback` 先生成参数个数检查而不求值实参——`rollback` 有参传占位 nil 触发 `rollback takes no arguments`、`at` 参数个数≠1 传两个占位 nil 触发 `at() 需要一个索引`、`history/changes/step/reset` 直接忽略实参、`at` 仅恰好 1 个参数时求值该实参；新增 `TestAOTParityTravellerArgOrderCBEExample`（`examples/cbe/traveller_arg_order.chpp` 补普通变量 `x.rollback(note())` 与 traveller `changes/reset` 额外实参），三端输出逐字节一致
 - 同一作用域重复声明（第 43 轮）：类、接口、局部命名函数、`let`/`const`/`make` 在同一词法作用域重声明时复用同一 `Var` cell（不再编译期拒绝）；`LetStmt` 新增声明点元数据 `DeclConst/DeclTraveller/DeclInputType/DeclInferInput`，C 代码生成读取声明点而不是共享 `Var` 的最新标志，避免早期声明被后续重声明改写语义；`StreamInputExpr` 在 lowering 时捕获 `ConstVar`；局部命名函数重声明走 `rt_cell_redefine`（覆盖值、清类型约束与历史），类/接口/let 重声明走 `rt_cell_set`/`declare`（清历史）；`const` 标记粘性保留（`const c=1; let c=2; c=3` 仍报只读）；旧闭包/旧实例保留原语义（旧函数值 g 仍返回旧结果，旧实例 c1 仍按旧类字段 Inspect、新实例使用新类），对齐解释器/AOT
 - 下标/字段赋值与复合赋值的操作数求值顺序维持既有实现（本轮未改）；本轮只对齐切片赋值语义与赋值目标错误文案
+- `struct`（第 44 轮）：移除 CBE lowerer 的 struct 拒绝；解析器已把 C 风格 struct 字段按类型生成零值属性（int/int 默认 0、string `""`、bool `false`、float `0.0`，其他类型退回整数 0），方法进入 `Methods`，泛型类型参数进入 `TypeParams`；CBE 复用 class lowering/codegen 支持 `new`/调用构造、`type`/`str`、方法、泛型特化与同作用域重声明。示例 `examples/cbe/struct.chpp`（字段零值、修改字段、方法 `len2`、调用构造、`Pair<int>`、结构体重声明）三端逐字节一致；已知解析器限制：`struct Pair<T, U>` 的多类型参数写法解析只登记首个类型参数（与解释器/AOT 同样报 `Pair 需要 1 个类型参数，收到 2 个`）
 - 自增/自减、带类型注解的变量/函数、隐式返回值在循环/复杂分支末尾的精确语义后续补齐
 - Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
   Linux/macOS 使用系统 gcc/clang/tcc；MSVC 直接编译暂不支持。已知：内置 TinyCC 回退路径在
