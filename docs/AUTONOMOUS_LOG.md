@@ -6,6 +6,26 @@
 
 ---
 
+## 2026-12-24（第八十九轮 / 自研后端第 42 轮）AOT 对齐 traveller 特殊方法实参求值顺序
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `5845c36`（远程 `bf3894bf`、tag `v2.5.1-preview91`，CI 成功 22 资产、changelog 已含 GetSystemTimeAsFileTime），`git status` 干净；选第 37 轮记录的「AOT traveller 特殊方法仍先求值实参」缺口，扫清三端残余差异。
+- **AOT 生成器**：`aot.go` 的 `*ast.MethodCallExpression` 改为按场景生成实参（闭包 `buildArgs`），不再先求值全部实参：traveller 的 `rollback` 有参、`at` 参数个数≠1 时只传占位 nil 触发运行时原文错误而不求值用户实参；`history/changes/step/reset` 直接忽略实参；`at` 仅恰一参时求值该实参；普通变量 `x.rollback(note())` 有参同样先报 `rollback takes no arguments`；`super.method(...)` 与其他方法回退路径恢复原求值顺序（在需要时调用 `buildArgs`）。
+- **示例/测试**：`examples/cbe/traveller_arg_order.chpp` 补充普通变量 `x.rollback(note())`（不触发 note、x 保持 2）与 traveller `changes(note())/reset(note())`（不触发 note）场景；最初直接打印 `hp.changes(note())` 时全量测试暴露 AOT Go map 哈希键 Inspect 顺序随机（解释器 `{to:1, from:0}` vs AOT `{from:0, to:1}`），改为 `len(hp.changes(note()))` 只验证实参不求值且输出稳定；`aot_test.go` 新增 `TestAOTParityTravellerArgOrderCBEExample`。三端对比输出逐字节一致（`xrbarg: rollback takes no arguments`、`x after: 2`、`travmore: 1 nil`、`final: 1 0`）。
+- **文档**：`docs/AOT_PARITY.md` traveller 行改为 AOT 已对齐（测试名）并更新过时的 CBE 未支持说明；`docs/BACKEND.md` 第 42 轮条目；`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`examples/cbe/traveller_arg_order.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；`TestAOTParityTravellerArgOrderCBEExample` 与 `TestCBackendTravellerArgOrderExample` 连续 3 次 `go test -count=1` 均 PASS。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 367.183s，全量命令 407.1s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、隐式创建变量、剩余内置模块 `requests/server/process/ffi/ui`、`match` 分支逃逸控制流等。
+
+---
+
 ## 2026-12-24（第八十八轮 / 自研后端第 41 轮）Windows 时间内置亚秒精度与真实挂起（CBE）
 
 **做了什么**

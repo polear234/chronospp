@@ -10,3 +10,9 @@ print("ignored:", hp.history(note()), hp.step(note()))
 print("after:", hp, hp.step)
 try { hp.at(note()) } catch (e) { print("atone:", e) }
 print("after2:", hp, hp.step)
+let x = 1
+x = 2
+try { print("xrb:", str(x.rollback(note()))) } catch (e) { print("xrbarg:", e) }
+print("x after:", x)
+print("travmore:", len(hp.changes(note())), hp.reset(note()))
+print("final:", hp, hp.step)

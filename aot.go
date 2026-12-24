@@ -4041,20 +4041,27 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		}
 		return "func() any {\n\t" + goVar + " = " + closure + "\n\taotEnvDefine(" + g.currentEnv() + ", " + strconv.Quote(x.Name) + ", &" + goVar + ")\n\treturn " + goVar + "\n}()", nil
 	case *ast.MethodCallExpression:
-		argParts := make([]string, 0, len(x.Arguments))
-		for _, a := range x.Arguments {
-			v, err := g.emitExpr(a)
-			if err != nil {
-				return "", err
+		buildArgs := func() ([]string, error) {
+			parts := make([]string, 0, len(x.Arguments))
+			for _, a := range x.Arguments {
+				v, err := g.emitExpr(a)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, v)
 			}
-			argParts = append(argParts, v)
-		}
-		argSuffix := ""
-		if len(argParts) > 0 {
-			argSuffix = ", " + strings.Join(argParts, ", ")
+			return parts, nil
 		}
 		// super.method(...) 特殊处理：从当前方法所属类的父类开始查找
 		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
+			argParts, err := buildArgs()
+			if err != nil {
+				return "", err
+			}
+			argSuffix := ""
+			if len(argParts) > 0 {
+				argSuffix = ", " + strings.Join(argParts, ", ")
+			}
 			thisExpr, superExpr := "nil", "nil"
 			if len(g.thisStack) > 0 {
 				thisExpr = g.thisStack[len(g.thisStack)-1]
@@ -4067,11 +4074,23 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 				if g.isTrav(id.Value) {
 					switch x.Method {
 					case "rollback":
-						return "aotTravRollback(&" + goVar + argSuffix + ")", nil
+						if len(x.Arguments) != 0 {
+							// 解释器先报 rollback takes no arguments，不求值实参
+							return "aotTravRollback(&" + goVar + ", nil)", nil
+						}
+						return "aotTravRollback(&" + goVar + ")", nil
 					case "history":
 						return "aotTravHistoryArr(&" + goVar + ")", nil
 					case "at":
-						return "aotTravAt(&" + goVar + argSuffix + ")", nil
+						if len(x.Arguments) != 1 {
+							// 解释器先报 at() 需要一个索引，不求值实参
+							return "aotTravAt(&" + goVar + ", nil, nil)", nil
+						}
+						argParts, err := buildArgs()
+						if err != nil {
+							return "", err
+						}
+						return "aotTravAt(&" + goVar + ", " + argParts[0] + ")", nil
 					case "changes":
 						return "aotTravChangesHashArr(&" + goVar + ")", nil
 					case "step":
@@ -4080,9 +4099,17 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 						return "aotTravReset(&" + goVar + ")", nil
 					}
 				} else if x.Method == "rollback" {
-					return "aotEnvRollback(" + g.envOwner(id.Value) + ", " + strconv.Quote(id.Value) + ", &" + goVar + argSuffix + ")", nil
+					if len(x.Arguments) != 0 {
+						// 普通变量 rollback 也先报 rollback takes no arguments
+						return "aotEnvRollback(" + g.envOwner(id.Value) + ", " + strconv.Quote(id.Value) + ", &" + goVar + ", nil)", nil
+					}
+					return "aotEnvRollback(" + g.envOwner(id.Value) + ", " + strconv.Quote(id.Value) + ", &" + goVar + ")", nil
 				}
 			}
+		}
+		argParts, err := buildArgs()
+		if err != nil {
+			return "", err
 		}
 		obj, err := g.emitExpr(x.Object)
 		if err != nil {

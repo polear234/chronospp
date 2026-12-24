@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 42 轮：AOT 对齐 traveller 特殊方法实参求值顺序
+
+- **AOT 修复**：`*ast.MethodCallExpression` 的 traveller/普通变量特殊方法不再提前生成全部实参表达式；`rollback` 有参时传占位 nil（不求值用户实参）由运行时先报 `rollback takes no arguments`；`at` 参数个数≠1 时传占位 nil（先报 `at() 需要一个索引`），仅恰好 1 个参数时求值该实参；traveller 的 `history/changes/step/reset` 忽略且不求值实参；普通变量 `x.rollback(note())` 同样先报 `rollback takes no arguments`；其余方法调用与 `super.method(...)` 保持原求值顺序
+- **三端对齐**：解释器、AOT、CBE 对 `examples/cbe/traveller_arg_order.chpp` 输出逐字节一致；示例补充普通变量 `x.rollback(note())`、traveller `len(hp.changes(note()))` 与 `reset(note())` 场景（避免打印哈希键顺序依赖 AOT Go `map` 随机遍历）
+- **测试**：新增 `TestAOTParityTravellerArgOrderCBEExample`；既有 `TestCBackendTravellerArgOrderExample` 继续通过
+- **文档**：`docs/AOT_PARITY.md` traveller 行（删除 AOT 已知求值顺序差异与过时的 CBE 未支持说明）、`docs/BACKEND.md` 第 42 轮条目、本日志与 CHANGELOG
+
+验证：三端 `chpp run`/AOT/CBE 产物输出逐字节一致；定向测试连续 3 次通过；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 367.183s，全量命令 407.1s）、`GOOS=js GOARCH=wasm go build` 全绿。
+
 ## 未发布 —— 自研后端第 41 轮：Windows 时间内置亚秒精度与真实挂起（CBE）
 
 - **`now()`/`elapsed()` 亚秒精度**：C 运行时在 Windows 改用 `GetSystemTimeAsFileTime` 读取 100ns 文件时间并换算 Unix 纪元秒（`- 11644473600`），不再用 `time(NULL)` 整秒；Linux/macOS 保持 `clock_gettime`
