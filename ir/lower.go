@@ -442,7 +442,10 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {
-			return nil, lowerErr(line, "cannot reassign to constant: %s", bindName)
+			// Interpreter import rebinding writes the env store directly even
+			// for a const binding; keep the binding marked const for later
+			// assignments while allowing this import to replace its value.
+			return &ExprStmt{X: &Assign{Var: v, Value: moduleValue, LineNo: line, Typ: TypeDyn, Define: true}, LineNo: line}, nil
 		}
 		return &ExprStmt{X: &Assign{Var: v, Value: moduleValue, LineNo: line, Typ: TypeDyn}, LineNo: line}, nil
 	}
@@ -1246,9 +1249,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			v := l.scope.lookup(target.Value)
 			if v == nil {
 				return nil, lowerErr(line, "identifier not found: %s (chpp cbe does not support implicit variable creation)", target.Value)
-			}
-			if v.Const {
-				return nil, lowerErr(line, "cannot reassign to constant: %s", target.Value)
 			}
 			val, err := l.lowerExpr(x.Value)
 			if err != nil {

@@ -49,6 +49,7 @@ make 无初始值声明（int→0、float→0、string→""、bool→false、arr
 import "test"（test.run 校验参数后跳过、test.skip；独立运行不在测试收集器上下文）、
 assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格类型相等；assertThrows 捕获 throw/运行时错误）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
+const 只读（赋值/复合赋值在运行时抛可 catch 的 cannot reassign to constant: X，检查先于类型转换；import 覆盖已有 const 绑定保留只读标记）、
 字典字面量（let dict d = {} 造空字典）、字典下标读写、for k in 字典 遍历键、
 字典 keys/values/has/remove/get/length 方法、
 顶层函数引用、匿名函数 fn(...) {...}、闭包捕获（按引用捕获外层局部变量）、函数作为参数/返回值/数组或字典元素、

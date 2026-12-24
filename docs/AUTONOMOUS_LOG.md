@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-24（第八十七轮 / 自研后端第 40 轮）const 只读运行时错误（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `f6e9f48`、远程 master `c280068a`（第 39 轮已发布、tag `v2.5.1-preview89`），`git status` 干净；选 CBE `docs/BACKEND.md` 已知限制里的「顶层 `const` 重赋值在编译期拒绝」，并顺带让既有综合示例 `examples/aot_time_travel_demo.chpp` 在 CBE 上完整运行。
+- **运行时**：`RtCell` 增加 `is_const`/`const_name`（`rt_cell_new` 初始化 0/NULL），新增 `rt_cell_mark_const(c, name)`（返回 nil）；`rt_cell_assign` 在类型转换/类型检查/写历史之前检查 `is_const` 并 `rt_errorf("cannot reassign to constant: %s", ...)`；`rt_cell_redefine` 保留 `is_const` 以保持 import 覆盖 const 后仍只读、清 vtype，对齐解释器 `Environment.Define` 与 import 直接写 store 的差异。
+- **C 后端/lowerer**：`LetStmt` 在设置初值后若 `s.Var.Const` 生成 `rt_cell_mark_const(cell, name)`；`ir/lower.go` 删除 `AssignExpression` 中的编译期 const 拒绝；`lowerImport` 遇到已存在 const 绑定时生成 `Define: true` 的 `Assign`（走 `rt_cell_redefine`），不再编译期报错。
+- **探针验证**：解释器/AOT/CBE 对比 `const K=1; try{K=2}`、`K += 5`、`K = "bad"`（类型不匹配也先报只读）、函数内给顶层 const 赋值、函数内局部 const、`mark`/`restore`/`diff` 下 const 不参与快照（`diff` 只列新变量 `m`、`restore` 计数不变）、`const stream = 5; import "stream"` 后 type MODULE 且后续赋值仍报只读。
+- **示例/测试**：新增 `examples/cbe/const_assign.chpp`、`TestCBackendConstAssignExample`、`TestAOTParityConstAssignCBEExample`；新增 `TestCBackendTimeTravelDemoExample`、`TestAOTParityTimeTravelCBEExample` 直接锁定 `examples/aot_time_travel_demo.chpp` 三端一致。
+- **文档**：`docs/BACKEND.md` 第 40 轮赋值行/已知限制/测试清单（移除旧的编译期拒绝条目，并修正 traveller 第 37 轮已知限制中过时的「mark/restore/diff 仍未接入」）；`docs/AOT_PARITY.md` const 行与最后更新；`cbe.go` 帮助；`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`examples/cbe/const_assign.chpp` 与 `examples/aot_time_travel_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 373.791s，全量命令 413.9s）、`GOOS=js GOARCH=wasm go build` 全绿。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、隐式创建变量、剩余内置模块 `requests`/`server`/`process`/`ffi`/`ui`；可选小修 AOT traveller 特殊方法（`at`/`rollback`）实参求值顺序。
+
+---
+
 ## 2026-12-24（第八十六轮 / 自研后端第 39 轮）mark/restore/diff 环境时间点（CBE）
 
 **做了什么**

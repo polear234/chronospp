@@ -1,0 +1,35 @@
+// CBE 第 40 轮示例：const 只读约束是赋值时的可捕获运行时错误（对齐解释器/AOT）
+// 覆盖顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、
+// import 覆盖已有 const 绑定（保留 const 标记、后续赋值仍报只读）。
+const K = 1
+try { K = 2 } catch (e) { print("a:", e) }
+print("K:", K)
+try { K += 5 } catch (e) { print("b:", e) }
+print("K:", K)
+try { K = "bad" } catch (e) { print("mismatch:", e) }
+print("K:", K)
+
+fn f() { try { K = 3 } catch (e) { print("c:", e) } }
+f()
+print("K:", K)
+
+fn g() {
+    const L = 10
+    try { L = 11 } catch (e) { print("d:", e) }
+    try { L = "x" } catch (e) { print("local mismatch:", e) }
+    print("L:", L)
+}
+g()
+
+let x = 1
+const C2 = 2
+let m = mark("c")
+try { C2 = 3 } catch (e) { print("e:", e) }
+print("diff:", sort(diff(m)), "restore:", restore(m), "C2:", C2)
+
+const stream = 5
+import "stream"
+print("after import:", type(stream))
+try { stream = 9 } catch (e) { print("assign after import:", e) }
+print("still:", type(stream))
+print("done")

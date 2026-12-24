@@ -451,6 +451,9 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 		if s.Var.Traveller {
 			g.w("rt_cell_mark_trav(%s);", cVar(s.Var))
 		}
+		if s.Var.Const {
+			g.w("rt_cell_mark_const(%s, %s);", cVar(s.Var), cQuoteBytes(s.Var.Name))
+		}
 	case *ir.ExprStmt:
 		g.w("_res = %s;", g.expr(s.X))
 	case *ir.IfStmt:

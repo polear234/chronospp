@@ -853,6 +853,17 @@ func TestAOTParityMarkRestoreDiffCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "mark_restore_diff.chpp"))
 }
 
+// TestAOTParityConstAssignCBEExample 锁定 const 只读运行时错误三端一致
+// （含顶层/局部、复合赋值、import 覆盖 const 绑定后仍只读、mark 快照不含 const）。
+func TestAOTParityConstAssignCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "const_assign.chpp"))
+}
+
+// TestAOTParityTimeTravelCBEExample 锁定既有 aot_time_travel_demo.chpp 现在可三端一致运行。
+func TestAOTParityTimeTravelCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_time_travel_demo.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

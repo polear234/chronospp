@@ -296,6 +296,19 @@ func TestCBackendMarkRestoreDiffExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "mark_restore_diff.chpp"))
 }
 
+// TestCBackendConstAssignExample 对比 const 只读约束在赋值时抛可捕获运行时错误：
+// 顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、
+// import 覆盖已有 const 绑定（保留 const 标记、后续赋值仍报只读）。
+func TestCBackendConstAssignExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "const_assign.chpp"))
+}
+
+// TestCBackendTimeTravelDemoExample 用既有 AOT 时间旅行综合示例验证 CBE 已能完整覆盖
+// rollback/traveller/mark-restore-diff/withSnapshot/Timeline/const 只读组合。
+func TestCBackendTimeTravelDemoExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_time_travel_demo.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

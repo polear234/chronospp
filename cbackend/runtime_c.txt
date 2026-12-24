@@ -123,6 +123,8 @@ struct RtCell {
     RtValue value;
     const char *vtype; /* 类型化变量约束（interpreter varTypes）；NULL/空串表示无约束 */
     int is_trav;       /* traveller modifier: introspection APIs available */
+    int is_const;      /* const binding: assignment raises runtime error */
+    const char *const_name;
     RtValue *hist;     /* previous values (oldest -> newest), capped at 100 */
     int nhist;
     int hist_cap;
@@ -317,6 +319,8 @@ static RtCell *rt_cell_new(RtValue v) {
     c->value = v;
     c->vtype = NULL;
     c->is_trav = 0;
+    c->is_const = 0;
+    c->const_name = NULL;
     c->hist = NULL;
     c->nhist = 0;
     c->hist_cap = 0;
@@ -2936,6 +2940,14 @@ static RtValue rt_cell_mark_trav(RtCell *c) {
     return rt_nil();
 }
 
+static RtValue rt_cell_mark_const(RtCell *c, const char *name) {
+    if (c) {
+        c->is_const = 1;
+        c->const_name = name;
+    }
+    return rt_nil();
+}
+
 static RtValue rt_cell_restore(RtCell *c, RtValue v) {
     /* Internal snapshot restore: keep the assignment history untouched. */
     if (c) c->value = v;
@@ -3095,6 +3107,9 @@ static RtValue rt_mark_diff(RtValue markv, int nvars, const int *ids,
 }
 
 static RtValue rt_cell_assign(RtCell *c, RtValue v) {
+    if (c && c->is_const) {
+        rt_errorf("cannot reassign to constant: %s", c->const_name ? c->const_name : "");
+    }
     if (c && c->vtype && c->vtype[0]) {
         v = rt_coerce_type(v, c->vtype);
         if (!rt_type_ok(c->vtype, v)) {

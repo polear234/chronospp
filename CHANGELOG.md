@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 40 轮：const 只读改为运行时错误（CBE）
+
+- **CBE const 只读对齐解释器/AOT**：`RtCell` 增加 `is_const`/`const_name`，新增 `rt_cell_mark_const(cell, name)`；`LetStmt` 初始化常量后标记；`rt_cell_assign` 在任何类型转换/类型检查与写历史之前检查并抛出可被 `try/catch` 捕获的 `cannot reassign to constant: X`（顶层、局部、函数/闭包内 const、复合赋值与跨作用域赋值统一生效）
+- **移除 compile-time 拒绝**：lowerer 不再在 `AssignExpression` 对 const 变量提前报错；`import` 覆盖已有 const 绑定时走 `rt_cell_redefine`（直接写值、清 vtype、保留 `is_const`，后续赋值仍报只读），对齐解释器 import 直接写 env store 且 const 标记保留的行为
+- **综合示例打通**：既有 `examples/aot_time_travel_demo.chpp` 现在可由 `chpp cbe` 编译并在解释器/AOT/CBE 三端逐字节一致运行（rollback/traveller/mark-restore-diff/withSnapshot/Timeline/const 只读）
+- **示例/测试**：新增 `examples/cbe/const_assign.chpp`、`TestCBackendConstAssignExample`、`TestAOTParityConstAssignCBEExample`、`TestCBackendTimeTravelDemoExample`、`TestAOTParityTimeTravelCBEExample`；覆盖顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、import 覆盖 const 后仍只读
+- **文档**：`docs/BACKEND.md` 第 40 轮（赋值行/已知限制/测试清单，删除已过时的编译期拒绝条目与 traveller 段里 mark/restore/diff 未接入的旧句）、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 同步
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 373.791s，全量命令 413.9s）、`GOOS=js GOARCH=wasm go build` 全绿；`examples/cbe/const_assign.chpp` 与 `examples/aot_time_travel_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 39 轮：mark/restore/diff 环境时间点（CBE + AOT 求值顺序修正）
 
 - **CBE 环境时间点**：typed IR 新增 `MarkCreateExpr`/`RestoreExpr`/`DiffExpr`；lowerer 在变量/函数/内置查找之前无条件拦截 `mark`/`restore`/`diff`（对齐解释器 `evalCallExpression`），收集当前运行时环境非 const 变量（`Var` ID/名称/cell）与顶层函数名，并排除正在初始化其初值的声明变量（解释器先求值 RHS 再 env.Set；`let m = mark()` 快照不含 m）
