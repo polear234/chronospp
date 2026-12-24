@@ -22,8 +22,8 @@ print("vec:", str(v), v.len2(), type(Vec))
 let v2 = Vec()
 print("call:", type(v2), v2.len2())
 
-struct Pair<T> { T first; T second }
-let pr = new Pair<int>()
+struct Pair<T, U> { T first; U second }
+let pr = new Pair<int, string>()
 print("pair:", str(pr), pr.first, str(pr.second), type(pr))
 pr.first = 7
 print("pair2:", pr.first, pr)

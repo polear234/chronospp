@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-24（第九十二轮 / 自研后端第 45 轮）表达式位置 class/interface 三端对齐（CBE + AOT 扫描修复）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `e5f3708`（远程 `348036ce`、tag `v2.5.1-preview94`，CI 成功 22 资产），`git status` 干净；从 `docs/BACKEND.md` 不支持清单选「表达式位置 class / interface」，并发现 AOT 也报 `AOT 内部错误：未登记的类名 Inner`，需同步修复以保持三端一致。
+- **探针**：`examples` 探针脚本 `expr_class_probe.chpp` 验证解释器语义：函数内 `let cls = class Inner {...}` 返回类、`type(cls)`/`type(Inner)` 皆 CLASS 且相等；接口表达式 `let iface = interface Shape {...}`；`implements Shape` 可用；别名 `let Holder = class Box {...}` 后 `Holder == Box`；函数 `return interface Mark2 {...}` 后外部 `class N implements M2` 可用；`class Base` 表达式覆盖旧绑定且属性引用旧类（`prev.old == Base` 为 false）。首轮探针函数名 `make` 与关键字冲突，改名重测。
+- **CBE**：`ir/lower.go` 的 `lowerExpr` 接受 `*ast.ClassLiteral`/`*ast.InterfaceLiteral`，调用 `lowerClassDecl`/`lowerInterfaceDecl` 后把返回的 `LetStmt` 包装为 `Assign{Var, Value, Define:true}`（运行时 `rt_cell_redefine`，求值返回类/接口对象，清类型约束/历史并保留 const 粘性）；lowering 顺序保持属性/接口先于新名字绑定、方法后绑定。
+- **AOT**：`aot.go` `scanNamedFuncLits` 增加 `*ast.ClassLiteral`（登记名字、扫描 SuperClass 与属性表达式）和 `*ast.InterfaceLiteral`（登记名字），使表达式位置的类/接口变量被分配；已有 `emitClassLiteral`/`emitInterfaceLiteral` 负责运行时 `aotEnvDefine` 与返回对象。
+- **示例/测试**：新增 `examples/cbe/expr_class.chpp`（函数内类 + 返回、接口表达式、`implements`、函数返回接口、别名重声明旧类引用）、`TestCBackendExprClassExample`、`TestAOTParityExprClassCBEExample`；三端 stdout 逐字节一致。另把 `examples/cbe/struct.chpp` 改为 `struct Pair<T, U>` / `new Pair<int, string>()` 并三端验证通过，更正第 44 轮误记的限制（实为探针声明只有 `Pair<T>`）；同步修正 `docs/BACKEND.md`、`CHANGELOG.md`、本日志中的对应表述。
+- **文档**：`docs/BACKEND.md`（顶部第 45 轮、表达式位置 class/interface 支持行、已知限制、第 45 轮说明）、`docs/AOT.md` 类/接口行、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`TestCBackendExprClassExample`、`TestAOTParityExprClassCBEExample`、`TestCBackendStructExample`、`TestAOTParityStructCBEExample` 均 PASS；`expr_class.chpp` 与 `struct.chpp` 三端 stdout 逐字节一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 360.456s，全量命令 399.5s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、隐式创建变量、剩余内置模块 `requests/server/process/ffi/ui`、`match` 分支逃逸控制流等。
+
+---
+
 ## 2026-12-24（第九十一轮 / 自研后端第 44 轮）struct 支持（CBE）
 
 **做了什么**
@@ -13,7 +35,7 @@
 - **未竟项检查**：开始时本地 HEAD `3094da3`（远程 `eef081bc`、tag `v2.5.1-preview93`，CI 成功 22 资产），`git status` 干净；从 `docs/BACKEND.md` 不支持清单选 `struct`。
 - **调研**：`parser.parseStructLiteral` 已构造 `ClassLiteral{IsStruct:true}`：字段带类型时通过 `zeroValueForType` 写成 `Properties` 中的字面量初值（string `""`、bool `false`、float `0.0`，其余整数 0），方法进入 `Methods`，泛型类型参数进入 `TypeParams`；解释器对 struct 与 class 走同一 `evalClassLiteral` 路径；CBE 唯一障碍是 `lowerClassDecl` 开头的 `IsStruct` 拒绝。
 - **实现**：删除 `ir/lower.go` 的 struct 拒绝后复用 class lowering/codegen（零值字段、字段读写、`new`/直接调用、`type`/`str`、方法、泛型 `new Pair<int>()`、struct 重声明）；未改运行时与解析器。
-- **探针**：构造 `struct_probe.chpp` 覆盖 5 类型字段零值、方法、调用构造、`Pair<T>`（发现解析器 `Pair<T,U>` 只登记一个类型参数，三端一致报 `Pair 需要 1 个类型参数，收到 2 个`）与重声明；解释器/AOT/CBE 输出一致（最终示例三端逐字节一致）。
+- **探针**：构造 `struct_probe.chpp` 覆盖 5 类型字段零值、方法、调用构造、`Pair<T>`（当时探针把声明误写成 `struct Pair<T>` 却传两个类型参数，三端一致报 `Pair 需要 1 个类型参数，收到 2 个`）与重声明；解释器/AOT/CBE 输出一致（最终示例三端逐字节一致）。第 45 轮更正：`struct Pair<T, U>` 多类型参数解析正常，已加入示例并三端对比。
 - **示例/测试**：新增 `examples/cbe/struct.chpp`、`TestCBackendStructExample`、`TestAOTParityStructCBEExample`；`go test -run 'TestCBackendStructExample|TestAOTParityStructCBEExample'` 均 PASS（三端输出 `p: INSTANCE <instance of Point> 0 0  false 0`、`sum: 7 pt true`、`vec: <instance of Vec> 25 CLASS`、`call: INSTANCE 0`、`pair: <instance of Pair<int>> 0 0 INSTANCE`、`pair2: 7 ...`、`redef: 0 0 nil ...`）。
 - **文档**：`docs/BACKEND.md`（顶部第 44 轮、struct 已知限制说明、删除不支持清单中的 struct 与过时的类重定义字段、类限制条目改写）、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
 
@@ -24,7 +46,7 @@
 
 **下轮建议**
 
-- 继续 CBE 缺口：`start()/close()` 并发任务、隐式创建变量、剩余内置模块 `requests/server/process/ffi/ui`、`match` 分支逃逸控制流等；顺手修解析器 `struct Pair<T, U>` 多类型参数只解析首个的问题（若确认影响）。
+- 继续 CBE 缺口：`start()/close()` 并发任务、隐式创建变量、剩余内置模块 `requests/server/process/ffi/ui`、`match` 分支逃逸控制流等。
 
 ---
 

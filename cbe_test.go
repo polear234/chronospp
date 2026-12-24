@@ -326,6 +326,11 @@ func TestCBackendStructExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "struct.chpp"))
 }
 
+// TestCBackendExprClassExample 验证表达式位置 class/interface（env.Define 绑定并返回对象）。
+func TestCBackendExprClassExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "expr_class.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

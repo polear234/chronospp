@@ -989,6 +989,33 @@ func (g *aotGen) scanNamedFuncLits(e ast.Expression, add func(name string) error
 		if x.Default != nil {
 			return g.scanEnvDecls(x.Default.Statements, add)
 		}
+	case *ast.ClassLiteral:
+		// 表达式位置的 class/interface 在求值时 env.Define 名字并返回类/接口值
+		// （对齐 evalClassLiteral / evalInterfaceLiteral）。
+		if x.Name != nil {
+			if err := add(x.Name.Value); err != nil {
+				return err
+			}
+		}
+		if x.SuperClass != nil {
+			if err := g.scanNamedFuncLits(x.SuperClass, add); err != nil {
+				return err
+			}
+		}
+		propNames := make([]string, 0, len(x.Properties))
+		for pn := range x.Properties {
+			propNames = append(propNames, pn)
+		}
+		sort.Strings(propNames)
+		for _, pn := range propNames {
+			if err := g.scanNamedFuncLits(x.Properties[pn], add); err != nil {
+				return err
+			}
+		}
+	case *ast.InterfaceLiteral:
+		if x.Name != nil {
+			return add(x.Name.Value)
+		}
 	}
 	return nil
 }

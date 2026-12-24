@@ -884,6 +884,11 @@ func TestAOTParityStructCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "struct.chpp"))
 }
 
+// TestAOTParityExprClassCBEExample 锁定表达式位置 class/interface 三端一致（含 AOT 扫描修复）。
+func TestAOTParityExprClassCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "expr_class.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

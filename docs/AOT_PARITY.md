@@ -167,3 +167,5 @@
 > 自研后端第 43 轮补充：CBE 同一作用域重复声明（类/接口/局部命名函数/let/const）已对齐，测试 `TestCBackendRedeclareExample`、`TestAOTParityRedeclareCBEExample`。
 >
 > 自研后端第 44 轮补充：CBE `struct` 已支持（字段零值、方法、泛型、调用构造与重声明），测试 `TestCBackendStructExample`、`TestAOTParityStructCBEExample`。
+>
+> 自研后端第 45 轮补充：CBE 表达式位置 `class`/`interface` 已支持；AOT 同步修复扫描器漏登记表达式位置类/接口名的问题，测试 `TestCBackendExprClassExample`、`TestAOTParityExprClassCBEExample`；同时更正第 44 轮 `struct Pair<T, U>` 限制记录（原探针误写成单类型参数 `Pair<T>`，多类型参数正常）。

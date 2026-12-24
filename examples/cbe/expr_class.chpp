@@ -1,0 +1,33 @@
+// CBE 专项：表达式位置 class / interface（解释器求值时 env.Define 名字并返回类/接口对象）。
+fn build() {
+    let cls = class Inner { x = 3; fn get() { return this.x } }
+    print("cls:", type(cls), type(Inner), cls == Inner, str(cls))
+    let obj = new cls()
+    print("obj:", obj.get(), str(obj))
+    return cls
+}
+let Saved = build()
+print("saved:", type(Saved), str(Saved))
+
+let iface = interface Shape { fn area() }
+print("iface:", type(iface), str(iface), type(Shape))
+class Sq implements Shape { fn area() { return 4 } }
+print("sq:", new Sq().area())
+
+let Holder = class Box { val = 5; fn show() { return this.val } }
+let b = new Holder()
+print("box:", b.show(), type(Holder), type(Box), Holder == Box)
+
+let J = interface Mark { fn tag() }
+let M = class Mk implements Mark { fn tag() { return "m" } }
+print("mark:", new M().tag(), type(J))
+
+fn makeMark() { return interface Mark2 { fn tag() } }
+let M2 = makeMark()
+class N implements M2 { fn tag() { return "n" } }
+print("returned:", type(M2), new N().tag())
+
+class Base { v = 1 }
+let Alias = class Base { v = 2; old = Base }
+let prev = new Alias()
+print("alias:", prev.v, prev.old == Base, Base == Alias, type(Base), type(Alias))

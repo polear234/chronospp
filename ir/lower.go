@@ -1475,9 +1475,27 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Property{Obj: obj, Name: x.Property, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.ClassLiteral:
-		return nil, lowerErr(line, "chpp cbe does not support class in expressions; only class declarations are supported")
+		st, err := l.lowerClassDecl(x)
+		if err != nil {
+			return nil, err
+		}
+		decl, ok := st.(*LetStmt)
+		if !ok {
+			return nil, lowerErr(line, "chpp cbe internal error: class lowering did not produce a declaration")
+		}
+		// 表达式位置 class 求值后 env.Define 名字并返回类对象（对齐 evalClassLiteral）。
+		return &Assign{Var: decl.Var, Value: decl.Value, LineNo: line, Typ: TypeDyn, Define: true}, nil
 	case *ast.InterfaceLiteral:
-		return nil, lowerErr(line, "chpp cbe does not support interface in expressions; only interface declarations are supported")
+		st, err := l.lowerInterfaceDecl(x)
+		if err != nil {
+			return nil, err
+		}
+		decl, ok := st.(*LetStmt)
+		if !ok {
+			return nil, lowerErr(line, "chpp cbe internal error: interface lowering did not produce a declaration")
+		}
+		// 表达式位置 interface 求值后 env.Define 名字并返回接口对象（对齐 evalInterfaceLiteral）。
+		return &Assign{Var: decl.Var, Value: decl.Value, LineNo: line, Typ: TypeDyn, Define: true}, nil
 	case *ast.NewExpression:
 		cls, err := l.lowerExpr(x.Class)
 		if err != nil {

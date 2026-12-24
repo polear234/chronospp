@@ -87,13 +87,15 @@ now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 10
 sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
-暂不支持：表达式位置 class 或 interface/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
+暂不支持：super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/隐式创建变量/大数或指针类型标注等；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；
 表达式位置命名函数（let f = fn g... / 调用实参）求值时定义并返回闭包，覆盖已有变量时清除类型约束；
+表达式位置 class/interface（let x = class C {...} / return interface I {...} 等）求值时定义名字
+（覆盖绑定清类型约束）并返回类/接口对象，属性/接口先于新名字绑定求值；
 同一作用域重复声明类/接口/局部命名函数/let/const 复用同一绑定（重声明清空历史；const 标记粘性保留；旧闭包/实例保留原语义）；
 异常输出无调用栈帧（运行时错误带行号，显式 throw 不带行号，未捕获退出码 1）；
 transaction 回滚只恢复当前环境可见变量的绑定（浅快照，不撤销数组/对象内容变更），外层环境不回滚；

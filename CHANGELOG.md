@@ -1,10 +1,20 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 45 轮：表达式位置 class/interface（CBE）+ AOT 扫描修复
+
+- **CBE 支持表达式位置 class/interface**：`let c = class Inner {...}`、`return interface I {...}`、实参等表达式位置求值时复用类/接口声明 lowering 生成 `Assign{Define:true}`（`rt_cell_redefine`：覆盖绑定、清类型约束与历史、保留 const 粘性），属性/接口先于新名字绑定求值，返回类/接口对象；支持方法、泛型、`implements`、`new` 与 `type`/`str`
+- **AOT 扫描修复**：`scanNamedFuncLits` 增加 `ClassLiteral`/`InterfaceLiteral` 分支，登记表达式位置名字并扫描父类与属性表达式，修复 `let cls = class Inner {...}` 报 `AOT 内部错误：未登记的类名 Inner`；`emitClassLiteral`/`emitInterfaceLiteral` 原已支持表达式路径
+- **示例/测试**：新增 `examples/cbe/expr_class.chpp`、`TestCBackendExprClassExample`、`TestAOTParityExprClassCBEExample`；覆盖函数内 `let cls = class Inner` 与 `new cls()`、返回类、接口表达式 + `implements`、别名重声明类（`class Base` 表达式覆盖绑定保留旧类引用 `prev.old == Base` 为 false）、函数内返回接口；解释器/AOT/CBE 三端 stdout 逐字节一致
+- **修正第 44 轮记录**：`struct Pair<T, U>` 多类型参数解析正常（第 44 轮探针误把声明写成 `struct Pair<T>` 却传两个实参）；`examples/cbe/struct.chpp` 已升级为 `struct Pair<T, U>` + `new Pair<int, string>()`，三端一致；同步更正 `docs/BACKEND.md`、`docs/AUTONOMOUS_LOG.md`
+- **文档**：`docs/BACKEND.md`（顶部第 45 轮、新增表达式位置 class/interface 支持行、已知限制条目、第 45 轮说明）、`docs/AOT.md` 类/接口行、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助、本日志
+
+验证：定向测试通过；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 360.456s，全量命令 399.5s）、`GOOS=js GOARCH=wasm go build` 全绿。
+
 ## 未发布 —— 自研后端第 44 轮：struct 支持（CBE）
 
 - **CBE 支持 `struct`**：移除 `ir/lower.go` 中 `ClassLiteral.IsStruct` 的编译期拒绝，复用 class 的 lowering/codegen 路径；解析器已把 C 风格字段按类型生成零值属性（`int` 0、`string` `""`、`bool` `false`、`float` 0.0，其他类型退回整数 0），支持字段读写、方法、`new`/直接调用构造、`type`/`str`、泛型 struct 特化（如 `Pair<int>`）以及同作用域 struct 重声明（第 43 轮重声明机制）
 - **示例/测试**：新增 `examples/cbe/struct.chpp`、`TestCBackendStructExample`、`TestAOTParityStructCBEExample`；覆盖 `Point` 五类型零值字段与赋值、`Vec` 方法 `len2`、`Vec()` 调用构造、泛型 `Pair<int>` 与字段赋值、结构体重声明；解释器/AOT/CBE 三端 stdout 逐字节一致
-- **已知限制**：解析器 `struct Pair<T, U>` 多类型参数只登记首个类型参数（三端一致报 `Pair 需要 1 个类型参数，收到 2 个`），本轮不改解析器
+- **泛型参数**：多类型参数 `struct Pair<T, U>` 由解析器完整登记（第 45 轮更正：第 44 轮曾误记为只登记首个，实为探针把声明误写成 `struct Pair<T>`，却传了两个类型参数）
 - **文档**：`docs/BACKEND.md`（顶部第 44 轮、struct 说明与已知限制、移除已不支持的 struct/类重定义条目）、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助、本日志
 
 验证：定向测试通过；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 384.453s，全量命令 425.5s）、`GOOS=js GOARCH=wasm go build` 全绿。
