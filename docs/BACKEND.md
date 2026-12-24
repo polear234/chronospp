@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 55 轮）
+## 当前状态（第 56 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 55 轮）
+## 当前支持的子集（第 56 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -92,7 +92,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 `super` 属性赋值、
 其他内置模块（`server`/`requests`/`process`/`ffi`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test`/`ui` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、
-`start()`/`close()` 并发、隐式给 `start`/`close`/`startTime`/`inputs` 或全局数组高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 赋值（普通内置函数名的隐式遮蔽已支持，见第 52 轮；时间旅行 API 与 `prints` 的隐式赋值已支持，见第 55 轮）或给顶层函数名赋值（显式 `let` 同名遮蔽仍允许）、
+`start()`/`close()` 并发、隐式给 `start`/`close`/`startTime`/`inputs` 或全局数组高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 赋值（普通内置函数名的隐式遮蔽已支持，见第 52 轮；时间旅行 API 与 `prints` 的隐式赋值已支持，见第 55 轮）或给带参数类型标注的顶层函数名赋值（无类型顶层函数名赋值已支持，见第 56 轮；显式 `let` 同名遮蔽仍允许）、
 前缀或表达式位置的 `++`/`--`（`++x`、`let y = x++`、`f(x++)`）等。**不支持的构造不会被静默降级。**
 
 ### 已知限制（首版）
@@ -210,6 +210,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - `ui` 模块（第 53 轮，CBE 补齐最后一个纯逻辑内置模块）：C 运行时新增 `RT_UI` 值标签与 `RtUi` 元素结构（tag/text/elem_id/cb_id/dirty/attrs/children）；`rt_typename` 返回 `UI_ELEMENT`、`rt_repr_string`/`rt_fprint_val` 输出 `<ui tag id=eN>`、`rt_values_equal` 按实例身份相等、`rt_hash_key_of` 仍拒绝作键；`rt_method` 对 `RT_UI` 分派 `update/set/id`（文案对齐）；`rt_builtin_module("ui")` 导出 `reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html`，由 `rt_ui_ctor` 按闭包 name 分派构造并维护全局 root/Seq；HTML 头尾（内联 CSS/JS）从解释器源码提取逐字节嵌入，`rt_ui_write_el` 实现所有标签/转义/默认 placeholder/回调属性；lowerer 的内置模块列表加入 `ui`（错误提示同步）；测试辅助 `aotCompareScript`/`cbeCompareScript`/`cbeCompareScriptInput` 在跑解释器前调用 `interpreter.ResetUI()`，修复既有 `TestAOTParityUIModule -count=3` 失败（根因是解释器进程内 UI 状态跨测试残留，不是属性 map 顺序）；新增 `TestCBackendUIModuleExample` 用既有 `examples/aot_ui_demo.chpp` 锁定 CBE 输出逐字节一致，`TestAOTParityUIModule -count=3` 现稳定通过
 - 表达式位置 match 分支逃逸（第 54 轮，三端对齐解释器/AOT）：C 运行时新增 `RT_RETURN_VALUE`/`RT_BREAK`/`RT_CONTINUE` 值标签与 `RtReturnValue` 负载；`rt_return_value`/`rt_break_value`/`rt_continue_value` 构造（Break/Continue 也各自分配指针以保持身份相等语义），`rt_unwrap_return_value` 在函数隐式返回边界解一层；`rt_typename` 返回 `RETURN_VALUE`/`BREAK`/`CONTINUE`，`rt_repr_string`/`rt_fprint_val` 返回内部值/`break`/`continue`，`rt_values_equal` 按指针身份比较，hash key 仍拒绝；`cgen.matchStack` 记录每个表达式 match 的 label/result/loopBase/tryBase，`emitMatchEscape` 用 `rt_return_value(...)` 等包装值并 `goto` match 结果标签，分支内 try/transaction 以 flow 4/5/6 穿透 finally 后落到 match 标签，`emitFlowDisposition` 解析 4/5/6；`emitBreakStmt`/`emitContinueStmt` 仅在目标循环位于 match 内（`len(loopElse) > loopBase`）时走真实控制流，否则产出值对象；`matchExpr` 在每个分支生成唯一结果标签，分支结束仍 `mres = _res`，逃逸直接 `goto`；`emitFunctionBody` 的隐式返回改为 `rt_unwrap_return_value(_res/bodyRes)`，显式 return 保持原值；lowerer 移除表达式 match 的 return/break/continue 拒绝（保留模块顶层 return 拒绝；match 内顶层 return 与无循环 break/continue 允许产出值对象）；`ir/ir_test.go` 删除旧拒绝样例并新增 `TestLowerMatchExpressionEscapes`；`TestCBackendMatchExprEscapeExample` + `TestAOTParityMatchExprEscapesCBE` 使用新增 `examples/cbe/match_expr_escape.chpp`（原 AOT 示例顶层 `lam` 重名，CBE 不支持顶层函数重定义；新示例改名后三端逐字节一致）
 - 求值器特殊全局名隐式赋值（第 55 轮）：`mark`/`restore`/`diff`/`withSnapshot`/`Timeline` 与 `prints` 可被未声明直接赋值预声明为隐式 cell，赋值前读取/复合赋值报可 catch 的 `identifier not found`，首次赋值后读取取同名变量；`mark`/`restore`/`diff`/`withSnapshot`/`Timeline` 的命名调用始终按解释器特殊形式拦截（变量绑定后也不调用变量），`withSnapshot`/`Timeline` 的参数求值顺序与无参/多参由 AOT/CBE 特殊拦截统一；AOT 修正了这两个名字在变量绑定后调用报 `not a function` 的差异；`prints` 在独立 CLI 中无任务输出缓冲，调用遵循普通变量/函数（赋值后可调用函数值）；`start`/`close`/`startTime`/`inputs` 与全局数组高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 的隐式赋值仍编译期拒绝，给顶层函数名赋值仍拒绝
+- 顶层函数名赋值（第 56 轮，三端对齐无类型函数）：无类型顶层函数名在会被赋值时建立全局活绑定（`lowerer.fnVars`，`Var.Global/Implicit`；`collectAssignTargets` 沿 AST 保守扫描顶层/函数体/闭包/类体里的标识符赋值目标）；声明语句在源码位置生成 `Assign{Define:true, FuncRef}`→`rt_cell_redefine`（写入闭包、置 defined、清历史与类型约束，对齐解释器 `env.Define`）；赋值前读取或调用未首次赋值/声明时按 `rt_cell_get_checked`/动态调用报可 catch 的 `identifier not found`，首次赋值后读写当前绑定；`f = 5` 在声明前、声明后覆盖为闭包/非函数、嵌套函数内更新全局、递归经可变绑定、`mark/restore` 计数（`currentEnvFuncs` 排除已有 cell 的函数名避免双计）、`let` 复用后继续赋值均对齐解释器/AOT；只处理无类型函数，带参数类型标注的顶层函数（解释器有 overloads 表，赋值只改普通绑定而调用仍走重载）仍保留 `assigning to a function: f (line N)` 编译期拒绝；未在任何位置被赋值的函数保持原静态直调与调用顺序检查
 - 前缀/表达式位置 `++`/`--`、带类型注解的变量/函数与隐式返回值在循环/复杂分支末尾的精确语义后续补齐
 - Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
   Linux/macOS 使用系统 gcc/clang/tcc；MSVC 直接编译暂不支持。已知：内置 TinyCC 回退路径在
@@ -240,6 +241,7 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 - 第 53 轮 ui 模块：`TestCBackendUIModuleExample`（`examples/aot_ui_demo.chpp` 解释器/CBE 逐字节一致，覆盖全部构造器、Seq 顺序、元素方法 `update/set/id`、type/Inspect、完整 HTML 渲染与错误文案）；`TestAOTParityUIModule -count=3` 在 helper `interpreter.ResetUI()` 下稳定通过
 - 第 54 轮表达式 match 逃逸：`TestCBackendMatchExprEscapeExample`、`TestAOTParityMatchExprEscapesCBE`（`examples/cbe/match_expr_escape.chpp` 三端逐字节一致：let 中 ReturnValue、`return match` 返回 ReturnValue、语句 match 真返回、外层循环 break/continue 产出值对象、while 内 break、嵌套函数/参数类型标注/隐式返回解一层 ReturnValue）；`ir/ir_test.go` 的 `TestLowerMatchExpressionEscapes`（函数/循环/顶层表达式 match 的 Return/Break/Continue IR 节点）；额外探针 try/finally、transaction、嵌套 match 与分支内循环 break 的 CBE 输出与解释器一致
 - 第 55 轮特殊全局名隐式赋值：`TestCBackendImplicitSpecialShadowExample`、`TestAOTParityImplicitSpecialShadowCBEExample`（`examples/cbe/implicit_special_shadow.chpp` 三端逐字节一致：`mark`/`restore`/`diff`/`withSnapshot`/`Timeline`/`prints` 赋值前读取报 `identifier not found`，赋值后读取同名变量，时间旅行 API 调用在变量绑定后仍返回 MARK/TIMELINE/快照结果，函数内 `bumpMark` 更新共享变量，`prints` 函数值调用）；`ir/ir_test.go` 的 `TestLowerImplicitSpecialShadow`（6 个隐式 `Var`、`mark`/`restore` 调用仍 lower 为 `MarkCreateExpr`/`RestoreExpr`、print 取出同名 `Ident`）
+- 第 56 轮顶层函数名赋值：`TestCBackendFunctionAssignExample`、`TestAOTParityFunctionAssignCBEExample`（`examples/cbe/function_assign.chpp` 三端逐字节一致：声明前赋值/声明覆盖/函数值 Inspect、覆盖为闭包与非函数、赋值前读取/调用 `identifier not found`、嵌套函数更新全局绑定、经绑定递归、`mark/restore`、`let` 复用）；`ir/ir_test.go` 的 `TestLowerFunctionAssignmentBinding`（`Var.Global/Implicit`、声明点 `Define` 赋值 `FuncRef`、调用为动态 `Ident`、未赋值函数保持静态调用）；拒绝表改测带类型参数顶层函数赋值
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
 - `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign/named_func_expr/operator_overload/traveller/traveller_arg_order/time_snapshot/mark_restore_diff/const_assign/time_win 解释器 vs C 后端输出对比（`TestCBackendTimeWinExample` 覆盖 `now()/elapsed()` 亚秒精度、`sleep(0.05)` 实际耗时范围与负数/非数字错误；`TestAOTParityTimeWinCBEExample` 锁定三端一致；`TestCBackendTravellerHistoryExample` 覆盖普通/常量/未赋值回滚错误、traveller 属性与方法（含 `.changes()` 哈希数组与 `.changes` 二维数组差异）、闭包共享 cell 历史、traveller 字典代理、普通变量与 traveller 的 100 步上限截断；`TestCBackendTravellerArgOrderExample` 覆盖特殊方法实参不被求值的顺序；`TestAOTParityTravellerCBEExample` 锁定三端一致，并修正 AOT `.changes()` 方法返回哈希数组与解释器一致；`TestCBackendWithSnapshotTimelineExample` 覆盖 withSnapshot 数组截断/字典全量恢复/回调抛错恢复重抛/回调表达式求值抛错不恢复/参数错误文案与 Timeline 类型、身份相等、数组与字典 commit/undo/错误文案；`TestAOTParityWithSnapshotTimelineCBEExample` 锁定三端一致并修正 AOT Timeline 身份相等；`TestCBackendMarkRestoreDiffExample` 覆盖环境变量/顶层函数快照计数与恢复、差异（含 mark 后新增变量与函数）、MARK 类型/str/身份相等、多余/缺失实参求值顺序、函数参数/闭包局部环境、恢复不改历史；`TestAOTParityMarkRestoreDiffCBEExample` 锁定三端一致并修正 AOT 三者参数求值顺序；`TestCBackendConstAssignExample` 覆盖顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、import 覆盖 const 后仍只读；`TestCBackendTimeTravelDemoExample` 与 `TestAOTParityTimeTravelCBEExample` 用既有 `examples/aot_time_travel_demo.chpp` 综合锁定三端一致）；`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注；`TestCBackendOperatorOverloadExample` 覆盖类运算符重载兜底、复合赋值、继承链、==/!= 原生相等、错误文案与运算符参数原始值；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；

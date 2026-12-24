@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 56 轮：无类型顶层函数名赋值三端对齐
+
+- **CBE 支持无类型顶层函数名赋值**：`ir/lower.go` 用 `collectAssignTargets` 保守扫描 AST 里被赋值的标识符目标，命中顶层函数名时为它建立全局隐式活绑定（`lowerer.fnVars`，`Var.Global/Implicit`）；顶层函数声明在源码位置生成 `Assign{Define:true, Value:FuncRef}`（`rt_cell_redefine`，写入闭包并清历史/类型约束，对齐解释器 `env.Define`），赋值、读取与调用按当前绑定解析（动态 `rt_call`）
+- **语义覆盖**：声明前赋值 `f = 5` 后声明覆盖为函数、覆盖为闭包/非函数、赋值前读取/调用报可 catch 的 `identifier not found`、嵌套函数内赋值更新共享全局绑定、经绑定递归、`mark/restore` 快照计数（`currentEnvFuncs` 排除已有 cell 的函数名避免双计）、`let` 复用后继续赋值为共享 cell；未在任何位置被赋值的顶层函数保持原静态直调与调用顺序检查
+- **保留的限制**：带参数类型标注的顶层函数在解释器里另有 overloads 表（赋值只改普通绑定、调用仍走重载），本轮仍以 `chpp cbe does not support assigning to a function: f (line N)` 编译期拒绝
+- **示例/测试**：新增 `examples/cbe/function_assign.chpp`、`TestCBackendFunctionAssignExample`、`TestAOTParityFunctionAssignCBEExample`、`ir` 的 `TestLowerFunctionAssignmentBinding`；`TestCBackendRejectsImplicitShadowing` 与 `ir` 的拒绝样例改为带参数类型标注的顶层函数赋值
+- **文档**：`docs/BACKEND.md`（第 56 轮支持/限制/测试）、`docs/AOT_PARITY.md`（第 55/56 轮补充与最后更新）、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 与本日志；在线文档站 `/doc/cbe/` 的状态说明同步更新
+
+验证：定向测试（IR + CBE + AOT 三端对比）通过；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；全量 `go test ./...` 通过（root 360.436s，全量命令 397.8s）；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 55 轮：求值器特殊全局名的隐式赋值三端对齐
 
 - **CBE 隐式赋值支持范围扩大**：lowerer 的 `implicitShadowReserved` 去掉 `mark`/`restore`/`diff`/`withSnapshot`/`Timeline`/`prints`，这些名字可由未声明直接赋值预声明为隐式 cell；赋值前读取/复合赋值运行时报可 catch 的 `identifier not found`，首次赋值后读取同名变量值；函数内/闭包共享同一隐式 cell

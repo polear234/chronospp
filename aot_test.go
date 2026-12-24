@@ -943,6 +943,11 @@ func TestAOTParityImplicitSpecialShadowCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "implicit_special_shadow.chpp"))
 }
 
+// TestAOTParityFunctionAssignCBEExample 对比顶层函数名赋值（解释器/AOT/CBE 三端一致）。
+func TestAOTParityFunctionAssignCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "function_assign.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

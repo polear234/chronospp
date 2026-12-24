@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-25（自研后端第 55 轮：求值器特殊全局名 mark/restore/diff/withSnapshot/Timeline/prints 的隐式赋值三端对齐，AOT 修正 withSnapshot/Timeline 特殊调用拦截顺序）
+最后更新：2026-12-25（自研后端第 56 轮：无类型顶层函数名赋值三端对齐，CBE 新增可赋值的全局函数活绑定并保留带类型参数顶层函数的编译期拒绝）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -190,3 +190,7 @@
 > 自研后端第 53 轮补充：CBE 实现完整 `ui` 模块（最后一块纯逻辑内置模块），新增 `RT_UI` 值标签/`RtUi` 结构、`rt_builtin_module("ui")` 的 15 个导出与 `rt_ui_ctor` 构造器、元素方法 `update/set/id`、type/inspect/identity 语义、逐字节对齐解释器的 HTML 头尾与 `rt_ui_write_el` 渲染（`examples/aot_ui_demo.chpp` 三端一致，`TestCBackendUIModuleExample`）。同时修复测试辅助未重置解释器全局 UI 状态导致 `TestAOTParityUIModule -count=3` 间歇失败（`aotCompareScript`/`cbeCompareScript`/`cbeCompareScriptInput` 前调用 `interpreter.ResetUI()`；第 51 轮日志里“疑似 map 顺序”猜测已由本轮实测纠正为状态残留）。
 >
 > 自研后端第 54 轮补充：CBE 支持表达式位置 match 分支内的 `return`/`break`/`continue`：C 运行时新增 `RT_RETURN_VALUE`/`RT_BREAK`/`RT_CONTINUE` 值对象与 `rt_return_value`/`rt_break_value`/`rt_continue_value`/`rt_unwrap_return_value`；`cgen.matchStack` 为每个表达式 match 分支记录 label/result/loopBase/tryBase，`emitMatchEscape` 包装值并 `goto` match 结果标签，分支内 try/finally/transaction 用 flow 4/5/6 穿透 finally，`emitFlowDisposition` 解析；`matchExpr` 生成唯一标签；函数隐式返回边界 `rt_unwrap_return_value` 解一层，显式 return 不解包；lowerer 移除表达式 match 逃逸拒绝并更新 `TestLowerRejectsUnsupportedWithLine`；新增 `examples/cbe/match_expr_escape.chpp`（AOT 原示例顶层 `lam` 重名，CBE 不支持顶层函数重定义，改名兼容）、`TestCBackendMatchExprEscapeExample`、`TestAOTParityMatchExprEscapesCBE`、`TestLowerMatchExpressionEscapes`；额外探针 try/finally、transaction、嵌套 match、分支内循环 break 的 CBE 与解释器输出一致（AOT 对 try/finally 内 match break/continue 另有 `break is not in a loop` 编译失败，未纳入本轮三端示例）。
+>
+> 自研后端第 55 轮补充：CBE 允许求值器特殊全局名 `mark`/`restore`/`diff`/`withSnapshot`/`Timeline`/`prints` 被未声明直接赋值预声明为隐式 cell；读取同名变量，时间旅行 API 调用仍无条件特殊拦截；AOT 修正 `withSnapshot`/`Timeline` 调用拦截提前到实参求值与变量查找之前；`examples/cbe/implicit_special_shadow.chpp`、`TestCBackendImplicitSpecialShadowExample`、`TestAOTParityImplicitSpecialShadowCBEExample`、`TestLowerImplicitSpecialShadow` 三端锁定。
+>
+> 自研后端第 56 轮补充：无类型顶层函数名赋值三端对齐。CBE lowerer 用 `collectAssignTargets` 扫描被赋值的顶层函数名并建立全局隐式 cell（`fnVars`），声明语句在源码位置生成 `Assign{Define:true, FuncRef}`（`rt_cell_redefine`），赋值/读取/调用走当前绑定（动态 `rt_call`）；函数内赋值更新全局，递归经绑定，`currentEnvFuncs` 排除已有 cell 的函数名避免 mark/restore 双计；未赋值函数保持原静态直调。带参数类型标注的顶层函数（解释器 overloads 语义）赋值仍编译期带行号拒绝。AOT 该功能已有 `TestAOTParityTopLevelFunctionAssignment`；新增 CBE 三端示例 `examples/cbe/function_assign.chpp`、`TestCBackendFunctionAssignExample`、`TestAOTParityFunctionAssignCBEExample`、IR 测试 `TestLowerFunctionAssignmentBinding`，并将拒绝表改为带类型参数顶层函数赋值。

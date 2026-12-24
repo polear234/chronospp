@@ -6,6 +6,27 @@
 
 ---
 
+## 2026-12-25（第一百零三轮 / 自研后端第 56 轮）顶层函数名赋值三端对齐（CBE）
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `b2c48d1`（远程 `93fe8561d5045f5c13504a868b6a2d38f974639f`、tag `v2.5.1-preview106`，CI 成功 22 资产、工作区干净），第 55 轮已完整发布，无未竟改动。按上轮建议与 `docs/BACKEND.md` 不支持清单选择“给顶层函数名赋值”（CBE 仍报 `chpp cbe does not support assigning to a function: f (line 2)`）。
+- **语义探针（解释器 / AOT）**：A 声明前 `f = 5`、声明 `fn f(){return 1}` 输出 `pre 5` / `post fn f() {...} 1`；B `fn f; let f = 5` 输出 5（CBE 旧版已支持）；C 带类型参数顶层函数 `fn f(int x)` 赋值后 `f` 读为 5 但 `f(2)` 仍按 overloads 返回 2；D 嵌套函数内 `f = 9` 更新全局绑定，之后普通调用报 `not a function: INTEGER`；E 声明前调用未赋值函数 `try { f() } catch` 在解释器/AOT 为 `identifier not found: f`（CBE 未赋值函数保持原有带行号编译错误，本轮不改）；F 局部命名函数赋值 CBE 已支持。
+- **CBE lowerer**：新增 `reflect` 驱动的 `collectAssignTargets`（遍历整个程序 AST，包括函数/闭包/类体，保守收集 `AssignExpression` 左值为 `Identifier` 的名字）；`lowerer` 新增 `fnVars map[string]*Var`；`LowerWithBase` 在 `predeclareImplicits` 前为被赋值且无参数类型标注的顶层函数调用 `newImplicitVar` 建立全局隐式 cell。顶层语句循环遇到该函数声明时不再跳过，而是追加 `ExprStmt{Assign{Var: v, Value: FuncRef{fn}, Define: true}}`，在源码声明点生成 `rt_cell_redefine`（覆盖并清历史/类型约束）。作用域查找自然让该名字的读取、调用、函数体内赋值走同一个全局 cell；未赋值函数仍走原 `FuncRef`/静态 `Call.Fn` 路径。`currentEnvFuncs` 跳过 `fnVars` 里的名字，使 `mark`/`restore`/`diff` 只按变量 cell 计数与比较（避免同一绑定被算两次）。带参数类型标注的顶层函数不建 cell，赋值仍命中原有 `l.funcs` 拒绝分支，报错带行号。
+- **示例/测试**：新增 `examples/cbe/function_assign.chpp`，覆盖声明前赋值、声明覆盖、`type/str`、覆盖为闭包与非函数、`callerr not a function: INTEGER`、声明前读取/调用 `identifier not found`、嵌套函数 `setg` 更新全局、经互变绑定递归 `rec(5)`、`mark/restore` 计数 8、`let named = 5` 复用后再赋值；手动三端逐字节一致。新增 `TestCBackendFunctionAssignExample`、`TestAOTParityFunctionAssignCBEExample`、`ir.TestLowerFunctionAssignmentBinding`（检查全局隐式 `Var`、声明点 `Define` 赋值 `FuncRef`、调用为动态 `Ident`、未赋值函数保持静态 `Func.Fn` 直调）；`TestCBackendRejectsImplicitShadowing` 与 `TestLowerRejectsUnsupportedWithLine` 的函数赋值拒绝样例改为 `fn foo(int x) { return x }` + `foo = 2`。
+- **文档**：`docs/BACKEND.md` 第 55→56 轮、首版不支持清单、第 56 轮实现说明与测试清单；`docs/AOT_PARITY.md` 最后更新、补齐第 55/56 轮补充说明；`cbe.go` 帮助（支持项与仍然拒绝清单）；`CHANGELOG.md` 与本日志；在线文档站 `polear234.github.io` 的 `/doc/cbe/` 状态段落同步为当前支持/缺口（struct、切片赋值、隐式变量、traveller、类/泛型等已在早前轮次解决）。
+
+**验证**
+
+- 定向：`go test ./ir -run 'TestLowerFunctionAssignmentBinding|TestLowerRejectsUnsupportedWithLine|TestLowerImplicitSpecialShadow' -count=1` 通过（ok chronospp/ir 0.078s）；`go test . -run 'TestCBackendFunctionAssignExample|TestAOTParityFunctionAssignCBEExample|TestCBackendRejectsImplicitShadowing' -count=1` 通过（ok chronospp 3.270s）；`examples/cbe/function_assign.chpp` 解释器/AOT/CBE 手动输出逐字节一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿，`chpp version` = `Chronospp 2.5.1`；`go test ./...` 全绿（root 360.436s，全量命令 397.8s）；`gofmt -l` 对改动 Go 文件无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：声明前调用未赋值顶层函数从编译期错误改为可 catch 的运行期 `identifier not found`（当前 E 仍与解释器/AOT 不一致，本轮仅按“被赋值函数”建立活绑定以避免扩大回归面）；随后处理隐式赋值给 `map`/`filter`/`forEach`/`reduce`/`find`/`sort`、`start()`/`close()` 并发及剩余内置模块 `server`/`requests`/`process`/`ffi`。
+
+---
+
 ## 2026-12-25（第一百零二轮 / 自研后端第 55 轮）求值器特殊全局名的隐式赋值三端对齐
 
 **做了什么**

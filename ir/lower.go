@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -34,6 +35,7 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		fnAST:        map[*Function]*ast.BlockStatement{},
 		fnAltAST:     map[*Function]*ast.BlockStatement{},
 		definedFuncs: map[string]bool{},
+		fnVars:       map[string]*Var{},
 		baseDir:      baseDir,
 		moduleCache:  map[string]*FunctionLit{},
 		importChain:  map[string]bool{},
@@ -55,10 +57,34 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	// function callable from this point on (definition-order check below).
 	l.scope = l.global
 	l.inTop = true
+	// 给会被赋值的无类型顶层函数名建活绑定（同解释器：函数声明 env.Define
+	// 写入当前环境，后续赋值可覆盖它；调用/读取随后按当前绑定解析）。
+	// 带参数类型标注的顶层函数在解释器里另有 overloads 表，赋值仍只改普通
+	// 绑定而调用走重载表，本轮仍显式拒绝。
+	assignedNames := map[string]bool{}
+	collectAssignTargets(reflect.ValueOf(p), assignedNames)
+	for _, fn := range l.fnOrder {
+		if !assignedNames[fn.Name] || topFuncHasTypedParams(fn) {
+			continue
+		}
+		l.fnVars[fn.Name] = l.newImplicitVar(fn.Name)
+	}
 	l.predeclareImplicits(p.Statements)
 	for _, st := range p.Statements {
 		if fl := topLevelFuncDecl(st); fl != nil {
 			l.definedFuncs[fl.Name] = true
+			if v := l.fnVars[fl.Name]; v != nil {
+				if fn := l.funcs[fl.Name]; fn != nil {
+					line := lineOfExpr(fl)
+					l.prog.Stmts = append(l.prog.Stmts, &ExprStmt{
+						X: &Assign{
+							Var: v, Value: &FuncRef{Func: fn, LineNo: line},
+							LineNo: line, Typ: TypeDyn, Define: true,
+						},
+						LineNo: line,
+					})
+				}
+			}
 			continue
 		}
 		stmt, err := l.lowerStmt(st)
@@ -120,6 +146,63 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	return l.prog, nil
 }
 
+// collectAssignTargets finds identifier assignment targets anywhere in the
+// program, including nested function/class bodies. It is deliberately
+// conservative (a local shadow counts too): creating a global binding for the
+// same top-level function name is harmless when all uses resolve locally.
+func collectAssignTargets(v reflect.Value, out map[string]bool) {
+	if !v.IsValid() {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Interface:
+		if v.IsNil() {
+			return
+		}
+		collectAssignTargets(v.Elem(), out)
+	case reflect.Ptr:
+		if v.IsNil() {
+			return
+		}
+		if v.CanInterface() {
+			if ae, ok := v.Interface().(*ast.AssignExpression); ok {
+				if id, ok := ae.Left.(*ast.Identifier); ok {
+					out[id.Value] = true
+				}
+			}
+		}
+		collectAssignTargets(v.Elem(), out)
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if f := v.Field(i); f.CanInterface() {
+				collectAssignTargets(f, out)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			collectAssignTargets(v.Index(i), out)
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			collectAssignTargets(v.MapIndex(k), out)
+		}
+	}
+}
+
+// topFuncHasTypedParams reports whether the interpreter would register this
+// top-level function in the environment's overload table (any typed parameter).
+func topFuncHasTypedParams(fn *Function) bool {
+	if fn == nil {
+		return false
+	}
+	for _, p := range fn.Params {
+		if p != nil && p.TypeHint != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // topLevelFuncDecl returns a named function declared directly at the top
 // level, either as `fn name(...) {...}` or `export fn name(...) {...}`.
 func topLevelFuncDecl(st ast.Statement) *ast.FunctionLiteral {
@@ -157,6 +240,7 @@ func (s *scope) lookup(name string) *Var {
 type lowerer struct {
 	prog         *Program
 	funcs        map[string]*Function
+	fnVars       map[string]*Var // assigned untyped top-level function names -> global bindings
 	fnAST        map[*Function]*ast.BlockStatement
 	fnAltAST     map[*Function]*ast.BlockStatement
 	fnOrder      []*Function
@@ -1019,7 +1103,7 @@ func (l *lowerer) currentEnvFuncs() []string {
 	}
 	out := make([]string, 0, len(l.definedFuncs))
 	for _, fn := range l.fnOrder {
-		if fn != nil && l.definedFuncs[fn.Name] {
+		if fn != nil && l.definedFuncs[fn.Name] && l.fnVars[fn.Name] == nil {
 			out = append(out, fn.Name)
 		}
 	}

@@ -1,0 +1,58 @@
+// Top-level function names are ordinary mutable bindings, matching the
+// interpreter: assignment before/after a declaration changes the binding and
+// calls use the current value. Typed-parameter top-level functions (overload
+// table) remain compile-time rejected in CBE.
+f = 5
+print("pre", f)
+fn f() { return 1 }
+print("post", f, f())
+print("type", type(f), "str", str(f))
+
+let old = f
+f = fn(a, b) { return a + b }
+print("new", f(20, 22), "old", old())
+f = 9
+print("num", f)
+try { print("call", f()) } catch (e) { print("callerr", e) }
+
+// read/call before the first assignment or declaration is a catchable runtime error
+try { print("prelate", late) } catch (e) { print("prelateerr", e) }
+try { print("precall", later()) } catch (e) { print("precallerr", e) }
+late = 11
+print("late", late)
+fn late() { return 12 }
+print("latefn", late, late())
+later = 5
+fn later() { return 13 }
+print("later", later())
+
+// assignment from another function updates the shared global binding
+fn setg() { g = 42 }
+fn g() { return 7 }
+print("gbefore", g())
+setg()
+print("gafter", g)
+try { print("gcall", g()) } catch (e) { print("gcallerr", e) }
+
+// recursive calls go through the mutable binding
+fn rec(n) {
+    if n <= 1 { return 1 }
+    return n * rec(n - 1)
+}
+rec = rec
+print("rec", rec(5))
+
+// mark/restore snapshots the function binding once (not twice as a cell + function)
+fn h() { return 1 }
+let m = mark("before-h")
+h = fn() { return 2 }
+print("hnew", h())
+let restored = restore(m)
+print("restored", restored, h())
+
+// let reuse + later assignment still works
+fn named() { return 3 }
+let named = 5
+named = 6
+print("shadow", named)
+print("done")

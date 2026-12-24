@@ -60,7 +60,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		want string
 	}{
 		{"assign-special", "start = 1\n", "implicitly shadowing"},
-		{"assign-function", "fn foo() { return 1 }\nfoo = 2\n", "assigning to a function"},
+		{"assign-typed-function", "fn foo(int x) { return x }\nfoo = 2\n", "assigning to a function"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let big int x = 1\n", "type annotations"},
@@ -1844,5 +1844,98 @@ print(mark, restore, diff, withSnapshot, Timeline, prints)`
 		if !ok || ident.Var == nil || !ident.Var.Implicit || ident.Var.Name != name {
 			t.Fatalf("print arg %d should be Ident of implicit %s, got %#v", i, name, printCall.Args[i])
 		}
+	}
+}
+
+func TestLowerFunctionAssignmentBinding(t *testing.T) {
+	src := "f = 5\nfn f() { return 1 }\nf = fn() { return 2 }\nprint(f())\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var fVar *Var
+	for _, v := range prog.Vars {
+		if v.Name == "f" {
+			if fVar != nil {
+				t.Fatalf("expected a single binding for f, got vars %d and %d", fVar.ID, v.ID)
+			}
+			fVar = v
+		}
+	}
+	if fVar == nil || !fVar.Global || !fVar.Implicit {
+		t.Fatalf("f should be a global implicit binding, got %#v", fVar)
+	}
+	if len(prog.Stmts) != 4 {
+		t.Fatalf("expected 4 top-level stmts (assign, declaration init, assign, print), got %d", len(prog.Stmts))
+	}
+	s0, ok := prog.Stmts[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not ExprStmt: %T", prog.Stmts[0])
+	}
+	a0, ok := s0.X.(*Assign)
+	if !ok || a0.Var != fVar || a0.Define {
+		t.Fatalf("stmt 0 should be normal assignment to f, got %#v", s0.X)
+	}
+	s1, ok := prog.Stmts[1].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not ExprStmt: %T", prog.Stmts[1])
+	}
+	a1, ok := s1.X.(*Assign)
+	if !ok || a1.Var != fVar || !a1.Define {
+		t.Fatalf("stmt 1 should be Define assignment to f at declaration, got %#v", s1.X)
+	}
+	fr, ok := a1.Value.(*FuncRef)
+	if !ok || fr.Func == nil || fr.Func.Name != "f" {
+		t.Fatalf("stmt 1 value should be FuncRef(f), got %#v", a1.Value)
+	}
+	s2, ok := prog.Stmts[2].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 2 not ExprStmt: %T", prog.Stmts[2])
+	}
+	a2, ok := s2.X.(*Assign)
+	if !ok || a2.Var != fVar || a2.Define {
+		t.Fatalf("stmt 2 should assign closure to f, got %#v", s2.X)
+	}
+	s3, ok := prog.Stmts[3].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 3 not ExprStmt: %T", prog.Stmts[3])
+	}
+	printCall, ok := s3.X.(*Call)
+	if !ok || printCall.Name != "print" || len(printCall.Args) != 1 {
+		t.Fatalf("stmt 3 should be print(f()), got %#v", s3.X)
+	}
+	callF, ok := printCall.Args[0].(*Call)
+	if !ok || callF.Fn != nil || callF.Name != "f" {
+		t.Fatalf("f() should be a dynamic call through the binding, got %#v", printCall.Args[0])
+	}
+	callee, ok := callF.Callee.(*Ident)
+	if !ok || callee.Var != fVar {
+		t.Fatalf("f() callee should be Ident(f), got %#v", callF.Callee)
+	}
+
+	// Functions without any assignment keep the direct static lowering.
+	prog2, err := Lower(parseForIR(t, "fn g() { return 1 }\nprint(g())\n"))
+	if err != nil {
+		t.Fatalf("lower unassigned: %v", err)
+	}
+	for _, v := range prog2.Vars {
+		if v.Name == "g" {
+			t.Fatalf("unassigned g should not get a global binding: %#v", v)
+		}
+	}
+	if len(prog2.Stmts) != 1 {
+		t.Fatalf("expected 1 stmt, got %d", len(prog2.Stmts))
+	}
+	sg, ok := prog2.Stmts[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not ExprStmt: %T", prog2.Stmts[0])
+	}
+	pg, ok := sg.X.(*Call)
+	if !ok || pg.Name != "print" || len(pg.Args) != 1 {
+		t.Fatalf("stmt 0 should be print(g()), got %#v", sg.X)
+	}
+	cg, ok := pg.Args[0].(*Call)
+	if !ok || cg.Fn == nil || cg.Fn.Name != "g" || cg.Callee != nil {
+		t.Fatalf("unassigned g() should stay a direct static call, got %#v", pg.Args[0])
 	}
 }

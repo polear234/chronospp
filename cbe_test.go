@@ -369,8 +369,8 @@ func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
 }
 
-// TestCBackendRejectsImplicitShadowing 隐式创建不支持遮蔽内置名或给顶层函数名赋值，
-// 必须在编译期带行号拒绝而不是静默产生不同语义。
+// TestCBackendRejectsImplicitShadowing 隐式创建不支持遮蔽特殊全局名或给带参数类型标注的
+// 顶层函数（重载表语义）名字赋值，必须在编译期带行号拒绝而不是静默产生不同语义。
 func TestCBackendRejectsImplicitShadowing(t *testing.T) {
 	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
 	cases := []struct {
@@ -379,7 +379,7 @@ func TestCBackendRejectsImplicitShadowing(t *testing.T) {
 		want string
 	}{
 		{"special", "start = 1\n", "implicitly shadowing a special global: start (line 1)"},
-		{"function", "fn foo() { return 1 }\nfoo = 2\n", "assigning to a function: foo (line 2)"},
+		{"typed-function", "fn foo(int x) { return x }\nfoo = 2\n", "assigning to a function: foo (line 2)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -779,6 +779,12 @@ func TestCBackendImplicitBuiltinShadowExample(t *testing.T) {
 // 仍走特殊形式（与解释器一致），含函数内读写与函数值调用。
 func TestCBackendImplicitSpecialShadowExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_special_shadow.chpp"))
+}
+
+// TestCBackendFunctionAssignExample 顶层函数名赋值：声明前后赋值、覆盖为闭包/非函数、
+// 内部函数更新全局、递归、mark/restore、let 复用与运行时错误文案。
+func TestCBackendFunctionAssignExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "function_assign.chpp"))
 }
 
 // TestCBackendUIModuleExample ui 模块：所有构造函数、Seq 递增、元素方法、完整 HTML 渲染与错误文案。
