@@ -840,6 +840,12 @@ func TestAOTParityTravellerCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "traveller.chpp"))
 }
 
+// TestAOTParityWithSnapshotTimelineCBEExample 锁定 withSnapshot/Timeline 三端一致
+// （含 Timeline 身份相等 true/false 与字典快照恢复）。
+func TestAOTParityWithSnapshotTimelineCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "time_snapshot.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

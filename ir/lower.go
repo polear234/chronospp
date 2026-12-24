@@ -1142,6 +1142,14 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		if callee, ok := x.Function.(*ast.Identifier); ok {
 			name := callee.Value
+			// Interpreter special forms evaluated before normal variable /
+			// function / builtin lookup.
+			if name == "withSnapshot" {
+				return &WithSnapshotExpr{Args: args, LineNo: line, Typ: TypeDyn}, nil
+			}
+			if name == "Timeline" {
+				return &TimelineExpr{Args: args, LineNo: line, Typ: TypeDyn}, nil
+			}
 			// Variables (including local named functions) shadow top-level
 			// function declarations, matching the interpreter's environment
 			// lookup order.

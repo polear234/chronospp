@@ -331,6 +331,30 @@ func (*CellProperty) exprNode()        {}
 func (e *CellProperty) Line() int      { return e.LineNo }
 func (e *CellProperty) ExprType() Type { return e.Typ }
 
+// WithSnapshotExpr is the withSnapshot(targets, callback) special form. Args
+// keeps every syntactic argument so the runtime can report the same argument
+// count errors as the interpreter (including errors before evaluating args).
+type WithSnapshotExpr struct {
+	Args   []Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*WithSnapshotExpr) exprNode()        {}
+func (e *WithSnapshotExpr) Line() int      { return e.LineNo }
+func (e *WithSnapshotExpr) ExprType() Type { return e.Typ }
+
+// TimelineExpr is the Timeline(target) special form.
+type TimelineExpr struct {
+	Args   []Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*TimelineExpr) exprNode()        {}
+func (e *TimelineExpr) Line() int      { return e.LineNo }
+func (e *TimelineExpr) ExprType() Type { return e.Typ }
+
 // FunctionLit is an anonymous function expression. Name is an internal unique
 // identifier used to associate its locals; Captures are outer local variables
 // (including variables of enclosing function literals) accessed by the body,

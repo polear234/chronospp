@@ -979,6 +979,14 @@ func aotEqVal(a, b any) bool {
 		if bv, ok := b.(*aotRange); ok {
 			return av == bv
 		}
+	case *aotTimeline:
+		if bv, ok := b.(*aotTimeline); ok {
+			return av == bv
+		}
+	case *aotMark:
+		if bv, ok := b.(*aotMark); ok {
+			return av == bv
+		}
 	case *aotBigInt:
 		if bv, ok := b.(*aotBigInt); ok {
 			return av == bv
@@ -1074,6 +1082,10 @@ func aotObjectsEqual(a, b any) bool {
 		return av == b.(*aotInstance)
 	case *aotBoundMethod:
 		return av == b.(*aotBoundMethod)
+	case *aotTimeline:
+		return av == b.(*aotTimeline)
+	case *aotMark:
+		return av == b.(*aotMark)
 	}
 	return false
 }

@@ -58,6 +58,8 @@ break/continue 不回滚；浅快照；嵌套逐层回滚；外层环境变量�
 变量历史与 traveller（每次成功赋值在当前 cell 记录旧值，上限 100 步，声明清空历史；普通变量 x.rollback()；
 let/make traveller 声明后提供 current/value/history/changes/step 属性与 history()/at(n)/changes()/step()/reset() 方法，
 rollback 空历史报 Traveller history is empty；.changes() 方法返回哈希数组、.changes 属性返回 [old,new] 数组；闭包共享 cell 历史）、
+值快照 withSnapshot(targets, callback)（数组记长度、字典复制键值对；先快照再求值并调用 callback；回调抛错恢复后按原消息/行号重抛，回调表达式求值抛错不恢复；数组只截断不增长、字典全量恢复）与
+Timeline(target)（type TIMELINE/str <timeline>/身份相等；commit 追加快照返回 nil，undo 弹出并恢复返回 target；数组只截断不增长、字典全量恢复；带参/未知方法/空栈错误文案对齐）、
 class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成员访问、局部类及闭包捕获 this）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
 interface 声明与 implements 校验（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
@@ -82,7 +84,7 @@ now 在 Windows 上为整秒精度（Linux/macOS 亚秒）；sleep 在 Windows �
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
 暂不支持：struct/类重定义/表达式位置 class 或 interface/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
-mark/restore/diff/withSnapshot/Timeline 等其他时间旅行 API/start() 并发/隐式创建变量/大数或指针类型标注等；
+mark/restore/diff 等其他时间旅行 API/start() 并发/隐式创建变量/大数或指针类型标注等（withSnapshot/Timeline 已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；

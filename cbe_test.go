@@ -282,6 +282,13 @@ func TestCBackendTravellerArgOrderExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "traveller_arg_order.chpp"))
 }
 
+// TestCBackendWithSnapshotTimelineExample 对比 withSnapshot(targets, callback) 与 Timeline(target)：
+// 数组仅截断长度恢复、字典全量恢复、回调抛错后恢复并重抛、回调表达式抛错不恢复、
+// 参数校验错误文案、Timeline 的 type/str/身份相等、数组/字典 commit/undo 栈与错误。
+func TestCBackendWithSnapshotTimelineExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "time_snapshot.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

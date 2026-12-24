@@ -120,6 +120,14 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		if x.Var != nil {
 			refs[x.Var] = true
 		}
+	case *WithSnapshotExpr:
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *TimelineExpr:
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
 	case *CompoundAssign:
 		if x.Var != nil {
 			refs[x.Var] = true

@@ -6,6 +6,45 @@
 
 ---
 
+## 2026-12-24（第八十五轮 / 自研后端第 38 轮）withSnapshot 与 Timeline 值快照（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `d6c9de7`、远程 master `f8091a75`（内容为本轮开始前的第 37 轮提交）、
+  tag `v2.5.1-preview87`，`git status` 干净；继续补齐 CBE 时间旅行/值快照缺口（上一轮留下的 `withSnapshot`、`Timeline`）。
+- **IR/lowerer**：新增 `WithSnapshotExpr{Args}` 与 `TimelineExpr{Args}`（`ir/ir.go`），`walkExprRefs` 跟踪实参与闭包捕获
+  （`ir/captures.go`）；`ir/lower.go` 在 CallExpression 的变量/函数/内置查找之前拦截两个特殊名（对齐解释器 `evalCallExpression`
+  无条件特殊拦截），并保留全部参数以在运行时按顺序报个数错误。
+- **C 后端**：`cbackend.go` 新增 `withSnapshotExpr`/`timelineExpr`：个数错误直接生成 `rt_errorf` 且不求值实参；
+  正确个数时用 GNU statement expression 保证 `targets` 求值 → `rt_withsnapshot_prepare` 快照 → `callback` 求值 →
+  `rt_withsnapshot_run` 调用与恢复的中间顺序（回调表达式求值抛错时不恢复，匹配解释器的提前 return 路径）。
+- **C 运行时**：新增 `RT_TIMELINE=14`、`RtTimeline`/`RtSnapshot`/`RtWithSnapshot` 结构；`rt_capture_snapshot`/
+  `rt_restore_snapshot`（数组只截断不增长；字典复制/替换全部键值对）；`rt_withsnapshot_prepare`/`rt_withsnapshot_run`
+  （setjmp 捕获回调运行时错误，恢复全部 targets 后按保存的消息/行号重抛；正常返回保留结果）；`rt_timeline_new`/
+  `rt_timeline_method`（commit/undo 快照栈、带参/未知方法/空栈/目标失效错误文案）；`rt_method` 分派 Timeline；
+  `rt_typename`/`rt_repr_string`/`rt_print`/`rt_values_equal` 增加 TIMELINE 处理（`TIMELINE`、`<timeline>`、身份相等）。
+- **AOT 修正**：三端对比发现 `tl == tl` 在 AOT 为 false（解释器为 true）；`aotValuesEqual` 与 `aotObjectsEqual`
+  增加 `*aotTimeline`/`*aotMark` 指针身份比较，修正后示例三端一致。
+- **示例/测试**：`examples/cbe/time_snapshot.chpp`（withSnapshot 数组长度截断/字典全量恢复/回调抛错恢复重抛/
+  回调表达式抛错不恢复/参数错误文案；Timeline 数组/字典 commit/undo、type/str/身份相等、空栈/带参/未知方法/构造错误文案）；
+  `TestCBackendWithSnapshotTimelineExample`、`TestAOTParityWithSnapshotTimelineCBEExample`（原有 `TestAOTParityTimeTravel` 保持通过）。
+- **文档**：`docs/BACKEND.md` 第 38 轮（支持表/不支持清单/已知限制/测试清单）、`docs/AOT_PARITY.md`、
+  `cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`TestCBackendWithSnapshotTimelineExample`、`TestAOTParityWithSnapshotTimelineCBEExample`、`TestAOTParityTimeTravel` 通过；
+  `examples/cbe/time_snapshot.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 365.675s，全量命令 406s）、
+  `GOOS=js GOARCH=wasm go build` 全绿。
+
+**下轮建议**
+
+- 继续 CBE 时间旅行缺口：`mark()/restore()/diff()`（环境变量快照）以及 AOT 特殊方法实参求值顺序（`hp.at(0, note())`、
+  `hp.rollback(note())` 不应对 note() 求值）；随后 `start()/close()` 并发与其余内置模块（requests/server/process/ffi/ui）。
+
+---
+
 ## 2026-12-24（第八十四轮 / 自研后端第 37 轮）变量历史 rollback 与 traveller API（CBE）
 
 **做了什么**

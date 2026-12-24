@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 38 轮：withSnapshot 与 Timeline 值快照（CBE）
+
+- **CBE 新增特殊形式**：typed IR 增加 `WithSnapshotExpr`/`TimelineExpr`，lowerer 按解释器语义在变量/函数/内置查找之前拦截 `withSnapshot(...)` 与 `Timeline(...)`，并把实参保留给后端以对齐参数个数错误的「不先求值实参」行为
+- **`withSnapshot(targets, callback)`**：`withSnapshot expects 2 arguments (targets, callback), got N`（错误前不求值实参）、`withSnapshot first argument must be an array of targets, got T`、`withSnapshot target must be array or hash, got T`；先对 targets 逐项快照（数组记录长度、字典复制全部键值对），再求值并以零参数调用 callback，保留返回值；回调执行抛错/运行时错误时恢复全部 targets 并按原消息/行号重抛；回调表达式本身求值抛错时不恢复（对齐解释器）；数组恢复只在快照长度 <= 当前长度时截断，不恢复元素修改、不重新增长被删除元素；字典恢复替换全部键值对
+- **`Timeline(target)`**：新运行时标签 `RT_TIMELINE`（`TIMELINE` / `<timeline>` / 按对象身份相等）；`Timeline expects 1 argument (target), got N`（错误前不求值实参）、`Timeline target must be array or hash, got T`；`commit()` 保存当前数组长度/字典键值对快照并返回 nil（`timeline target is no longer array or hash`），`undo()` 弹出最近快照原地恢复并返回 target（空栈 `timeline undo: no committed state to restore`）；带参方法报 `METHOD takes no arguments`，未知方法 `unknown timeline method: X`；数组快照恢复同样只截断不增长，字典全量恢复
+- **AOT 修正**：`aotValuesEqual` 与 `aotObjectsEqual` 补充 `*aotTimeline`/`*aotMark` 身份比较，`tl == tl` 由 false 修正为 true（与解释器一致），两个不同 `Timeline` 不等
+- **示例/测试**：新增 `examples/cbe/time_snapshot.chpp`、`TestCBackendWithSnapshotTimelineExample`、`TestAOTParityWithSnapshotTimelineCBEExample`；覆盖数组/字典快照恢复、回调抛错、回调表达式抛错、参数错误文案、Timeline 类型/身份、数组与字典 commit/undo/错误文案
+- **文档**：`docs/BACKEND.md` 第 38 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 同步
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 365.675s，全量命令 406s）、`GOOS=js GOARCH=wasm go build` 全绿；`examples/cbe/time_snapshot.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 37 轮：变量历史 rollback 与 traveller API（CBE）
 
 - **CBE 变量历史**：每个变量 cell 成功赋值时记录旧值（上限 100 步，超过丢弃最旧记录；声明/`make`/表达式位置命名函数重定义清空历史；类型转换/检查失败不记录），普通变量 `x.rollback()` 生效；新增 `let`/`make traveller` 声明（沿用已有类型标注支持），提供 `.current`/`.value`/`.history`/`.changes`/`.step` 属性和 `history()`/`at(n)`/`changes()`/`step()`/`reset()` 方法；错误文案、traveller 字典属性/方法代理、闭包共享 cell 历史、100 步上限截断均对齐解释器

@@ -1039,6 +1039,10 @@ func (g *cgen) expr(e ir.Expr) string {
 		return "rt_nil()"
 	case *ir.CellMethodCall:
 		return g.cellMethodExpr(x)
+	case *ir.WithSnapshotExpr:
+		return g.withSnapshotExpr(x)
+	case *ir.TimelineExpr:
+		return g.timelineExpr(x)
 	case *ir.MethodCall:
 		return g.methodExpr(x)
 	case *ir.Call:
@@ -1100,6 +1104,26 @@ func (g *cgen) cellMethodExpr(x *ir.CellMethodCall) string {
 	arr := g.newTmp("hargv")
 	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; %s; })", arr, len(args), strings.Join(tmps, ", "), call(len(args), arr))
 	return b.String()
+}
+
+func (g *cgen) withSnapshotExpr(x *ir.WithSnapshotExpr) string {
+	if len(x.Args) != 2 {
+		return fmt.Sprintf("({ rt_errorf(%s, %d); rt_nil(); })",
+			cQuoteBytes("withSnapshot expects 2 arguments (targets, callback), got %d"), len(x.Args))
+	}
+	wt := g.newTmp("wsarg")
+	wp := g.newTmp("wsprep")
+	wc := g.newTmp("wscb")
+	return fmt.Sprintf("({ RtValue %s = %s; RtWithSnapshot *%s = rt_withsnapshot_prepare(%s); RtValue %s = %s; rt_withsnapshot_run(%s, %s); })",
+		wt, g.expr(x.Args[0]), wp, wt, wc, g.expr(x.Args[1]), wp, wc)
+}
+
+func (g *cgen) timelineExpr(x *ir.TimelineExpr) string {
+	if len(x.Args) != 1 {
+		return fmt.Sprintf("({ rt_errorf(%s, %d); rt_nil(); })",
+			cQuoteBytes("Timeline expects 1 argument (target), got %d"), len(x.Args))
+	}
+	return fmt.Sprintf("rt_timeline_new(%s)", g.expr(x.Args[0]))
 }
 
 func (g *cgen) methodExpr(x *ir.MethodCall) string {

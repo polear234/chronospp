@@ -1,0 +1,68 @@
+// CBE 第 38 轮示例：withSnapshot 与 Timeline 版本历史
+// 约定：输出全部为确定性文本（字典多键状态用显式键/长度打印，避免 Go map 打印顺序影响对比）。
+let arr = [1, 2, 3]
+let h = {"k": 1}
+let r = withSnapshot([arr, h], fn() {
+    push(arr, 4)
+    arr[0] = 99
+    h["k"] = 42
+    h["new"] = 1
+    print("inside:", len(arr), arr[0], h["k"], h["new"], len(h))
+    return "inside"
+})
+print("result:", r)
+print("arr:", arr)
+print("hash:", h["k"], h["new"], len(h))
+
+let arr2 = [1, 2]
+try {
+    withSnapshot([arr2], fn() { push(arr2, 3); throw "boom" })
+} catch (e) { print("ws err:", e, arr2) }
+
+let b = [1, 2, 3]
+let r2 = withSnapshot([b], fn() { push(b, 4); pop(b); pop(b); return "reduced" })
+print("shrunk:", r2, b)
+
+try { withSnapshot() } catch (e) { print("ws0:", e) }
+try { withSnapshot([1], fn() {}) } catch (e) { print("wst:", e) }
+try { withSnapshot(1, fn() {}) } catch (e) { print("ws1:", e) }
+try { withSnapshot([arr2], 5) } catch (e) { print("wsfn:", e) }
+
+let c = [7]
+fn badCallback() { push(c, 9); throw "cberr" }
+try { withSnapshot([c], badCallback()) } catch (e) { print("wscb:", e, c) }
+
+// Timeline：数组提交/撤销
+let tarr = [1, 2]
+let tl = Timeline(tarr)
+print("tl type:", type(tl), str(tl), tl == tl, tl == Timeline(tarr))
+tl.commit()
+push(tarr, 100)
+tl.commit()
+push(tarr, 200)
+print("before undo:", tarr)
+let u1 = tl.undo()
+print("undo1:", u1, tarr)
+tl.undo()
+print("undo2:", tarr)
+try { tl.undo() } catch (e) { print("undoerr:", e) }
+try { tl.commit(1) } catch (e) { print("commitarg:", e) }
+try { tl.undo(1) } catch (e) { print("undoarg:", e) }
+try { tl.foo() } catch (e) { print("foo:", e) }
+try { tl.foo(1) } catch (e) { print("fooarg:", e) }
+try { Timeline() } catch (e) { print("tl0:", e) }
+try { Timeline(1) } catch (e) { print("tl1:", e) }
+
+// Timeline：字典提交/撤销
+let hh = {"a": 1}
+let th = Timeline(hh)
+th.commit()
+hh["b"] = 2
+th.commit()
+hh["a"] = 9
+print("hash before:", hh["a"], hh["b"], len(hh))
+let uh1 = th.undo()
+print("hash undo1:", uh1["a"], hh["a"], hh["b"], len(hh))
+th.undo()
+print("hash undo2:", hh["a"], hh["b"], len(hh))
+print("done")
