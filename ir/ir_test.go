@@ -1558,3 +1558,95 @@ func TestLowerGenericClassesAndNewTypeArgs(t *testing.T) {
 		t.Fatalf("new Box<int>(5) lowering missing type args: %#v", nl.Value)
 	}
 }
+
+func TestLowerUnknownIdentThisHint(t *testing.T) {
+	src := `class C {
+    f = 1
+    fn g() { return 2 }
+    fn m() {
+        let inner = fn() { try { print(f) } catch (e) { print(e) } }
+        inner()
+        try { print(g()) } catch (e) { print(e) }
+    }
+}`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 1 {
+		t.Fatalf("expected 1 class stmt, got %d", len(prog.Stmts))
+	}
+	letStmt, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	cls, ok := letStmt.Value.(*ClassLit)
+	if !ok {
+		t.Fatalf("class value not ClassLit: %T", letStmt.Value)
+	}
+	var mLit *FunctionLit
+	for _, m := range cls.Methods {
+		if m.Name == "m" {
+			mLit = m.Lit
+		}
+	}
+	if mLit == nil || mLit.ThisVar == nil {
+		t.Fatalf("method m missing ThisVar")
+	}
+	innerLet, ok := mLit.Body[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("method stmt 0 not LetStmt: %T", mLit.Body[0])
+	}
+	inner, ok := innerLet.Value.(*FunctionLit)
+	if !ok {
+		t.Fatalf("inner value not FunctionLit: %T", innerLet.Value)
+	}
+	capturedThis := false
+	for _, c := range inner.Captures {
+		if c == mLit.ThisVar {
+			capturedThis = true
+		}
+	}
+	if !capturedThis {
+		t.Fatalf("inner closure should capture this var, got %+v", inner.Captures)
+	}
+	innerTry, ok := inner.Body[0].(*TryStmt)
+	if !ok {
+		t.Fatalf("inner stmt 0 not TryStmt: %T", inner.Body[0])
+	}
+	innerExpr, ok := innerTry.Try[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("inner try stmt not ExprStmt: %T", innerTry.Try[0])
+	}
+	innerCall, ok := innerExpr.X.(*Call)
+	if !ok {
+		t.Fatalf("inner try expr not Call: %T", innerExpr.X)
+	}
+	fieldUnknown, ok := innerCall.Args[len(innerCall.Args)-1].(*UnknownIdent)
+	if !ok {
+		t.Fatalf("inner field read not UnknownIdent: %T", innerCall.Args[len(innerCall.Args)-1])
+	}
+	if fieldUnknown.ThisVar != mLit.ThisVar {
+		t.Fatalf("inner unknown field should carry method this, got %+v", fieldUnknown)
+	}
+	tryStmt, ok := mLit.Body[2].(*TryStmt)
+	if !ok {
+		t.Fatalf("method stmt 2 not TryStmt: %T", mLit.Body[2])
+	}
+	exprStmt, ok := tryStmt.Try[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("method try stmt not ExprStmt: %T", tryStmt.Try[0])
+	}
+	printCall, ok := exprStmt.X.(*Call)
+	if !ok {
+		t.Fatalf("method try expr not Call: %T", exprStmt.X)
+	}
+	argCall, ok := printCall.Args[0].(*Call)
+	if !ok {
+		t.Fatalf("method print arg not Call: %T", printCall.Args[0])
+	}
+	methodUnknown, ok := argCall.Callee.(*UnknownIdent)
+	if !ok || methodUnknown.ThisVar != mLit.ThisVar {
+		t.Fatalf("unknown method call should carry method this, got %#v", argCall.Callee)
+	}
+}

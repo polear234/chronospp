@@ -71,6 +71,8 @@ Timeline(target)（type TIMELINE/str <timeline>/身份相等；commit 追加快�
 restore/diff 参数个数或类型错误文案对齐且个数错误不求值实参；restore 写回匹配 cell 不改历史并返回计数（含顶层函数），diff 返回变化/新增变量与函数名数组；
 限制：仅同一运行时环境、不含 const、默认无参名文本与解释器不同）、
 class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成员访问、局部类及闭包捕获 this）、
+类方法/闭包漏写 this. 的未知标识符提示（thisMemberHint 对齐解释器：按实例实际类的自身字段/方法提示
+identifier not found: X（类 C 的字段，这里要写 this.X）或 …的方法，这里要写 this.X()）；非成员仍报通用错误）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
 interface 声明与 implements 校验（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
 函数/闭包/方法参数与返回类型标注（int/float/string/bool/array/dict/any/void、隐式转换/严格检查、

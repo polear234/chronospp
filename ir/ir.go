@@ -279,9 +279,10 @@ func (e *Ident) ExprType() Type { return e.Typ }
 // interpreter reports "identifier not found" at runtime (so the error can be
 // caught in a try/catch); the C backend emits the same runtime error.
 type UnknownIdent struct {
-	Name   string
-	LineNo int
-	Typ    Type
+	Name    string
+	ThisVar *Var // 所在方法的 this（仅用于对齐解释器 thisMemberHint，可为 nil）
+	LineNo  int
+	Typ     Type
 }
 
 func (*UnknownIdent) exprNode()        {}

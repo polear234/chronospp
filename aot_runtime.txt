@@ -5582,7 +5582,7 @@ func aotEnvOverCall(env *aotEnv, name string, args ...any) any {
 			return aotCall(*p, args...)
 		}
 	}
-	aotFail("identifier not found: " + name)
+	aotUnknownIdent(env, name)
 	return nil
 }
 
@@ -6072,6 +6072,34 @@ func aotEnvReadDual(env *aotEnv, name string) any {
 				return *p
 			}
 		}
+	}
+	aotUnknownIdent(env, name)
+	return nil
+}
+
+// aotUnknownIdent 对齐解释器 evalIdentifier 的 thisMemberHint：找不到名字时，
+// 如果最近的 this 绑定是实例且该类/实例有同名字段或方法，给出针对性提示。
+func aotUnknownIdent(env *aotEnv, name string) any {
+	for e := env; e != nil; e = e.parent {
+		if e.vars == nil {
+			continue
+		}
+		p, ok := e.vars["this"]
+		if !ok || p == nil {
+			continue
+		}
+		inst, ok := (*p).(*aotInstance)
+		if ok && inst != nil && inst.class != nil {
+			if _, exists := inst.fields[name]; exists {
+				aotFail(fmt.Sprintf("identifier not found: %s（类 %s 的字段，这里要写 this.%s）",
+					name, inst.class.name, name))
+			}
+			if _, exists := inst.class.methods[name]; exists {
+				aotFail(fmt.Sprintf("identifier not found: %s（类 %s 的方法，这里要写 this.%s()）",
+					name, inst.class.name, name))
+			}
+		}
+		break
 	}
 	aotFail("identifier not found: " + name)
 	return nil

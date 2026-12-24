@@ -1311,7 +1311,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			if _, ok := cBuiltins[x.Value]; ok {
 				return &BuiltinRef{Name: x.Value, LineNo: line}, nil
 			}
-			return &UnknownIdent{Name: x.Value, LineNo: line, Typ: TypeDyn}, nil
+			return &UnknownIdent{Name: x.Value, ThisVar: l.thisVar, LineNo: line, Typ: TypeDyn}, nil
 		}
 		typ := v.Typ
 		return &Ident{Var: v, LineNo: line, Typ: typ}, nil
@@ -1412,7 +1412,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				return &Call{Name: name, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			// 解释器在运行期对未知函数名报 identifier not found（可 catch）。
-			return &Call{Name: "", Callee: &UnknownIdent{Name: name, LineNo: lineOfExpr(callee), Typ: TypeDyn},
+			return &Call{Name: "", Callee: &UnknownIdent{Name: name, ThisVar: l.thisVar, LineNo: lineOfExpr(callee), Typ: TypeDyn},
 				Args: args, LineNo: line, Typ: TypeDyn}, nil
 		}
 		fnExpr, err := l.lowerExpr(x.Function)

@@ -551,6 +551,27 @@ static int rt_field_find(RtField *fields, int n, const char *name) {
     return -1;
 }
 
+/* 对齐解释器 evalIdentifier 的 thisMemberHint：类方法里漏写 this. 时给针对性提示。 */
+static void rt_this_unknown_hint(RtValue tv, const char *name) {
+    if (!name) name = "";
+    if (tv.tag == RT_INSTANCE && tv.inst != NULL) {
+        RtInstance *inst = tv.inst;
+        if (rt_field_find(inst->fields, inst->nfields, name) >= 0) {
+            rt_errorf("identifier not found: %s（类 %s 的字段，这里要写 this.%s）",
+                      name, (inst->cls && inst->cls->name) ? inst->cls->name : "", name);
+        }
+        if (inst->cls != NULL) {
+            for (int i = 0; i < inst->cls->nmethods; i++) {
+                if (inst->cls->methods[i].name && strcmp(inst->cls->methods[i].name, name) == 0) {
+                    rt_errorf("identifier not found: %s（类 %s 的方法，这里要写 this.%s()）",
+                              name, inst->cls->name ? inst->cls->name : "", name);
+                }
+            }
+        }
+    }
+    rt_errorf("identifier not found: %s", name);
+}
+
 static void rt_field_add_or_set(RtField **fields, int *n, int *cap, const char *name, RtValue val) {
     int at = rt_field_find(*fields, *n, name);
     if (at >= 0) {

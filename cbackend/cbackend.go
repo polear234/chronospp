@@ -951,6 +951,9 @@ func (g *cgen) expr(e ir.Expr) string {
 	case *ir.Ident:
 		return cellReadExpr(x.Var)
 	case *ir.UnknownIdent:
+		if x.ThisVar != nil {
+			return fmt.Sprintf("({ rt_this_unknown_hint(rt_cell_get(%s), %s); rt_nil(); })", cVar(x.ThisVar), cQuoteBytes(x.Name))
+		}
 		return fmt.Sprintf("({ rt_errorf(\"identifier not found: %%s\", %s); rt_nil(); })", cQuoteBytes(x.Name))
 	case *ir.FunctionLit:
 		return g.closureExpr(x)

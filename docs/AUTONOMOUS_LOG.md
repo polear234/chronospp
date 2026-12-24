@@ -6,6 +6,30 @@
 
 ---
 
+## 2026-12-24（第九十七轮 / 自研后端第 50 轮）类方法 `thisMemberHint` 三端对齐
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `7e76cf2`（远程 `57163117`、tag `v2.5.1-preview99`，CI 成功 22 资产，`git status` 干净）；第 49 轮语句位置 match 逃逸已完整验证发布，无未竟项。从 `docs/BACKEND.md` 标识符解析/已知限制中的“`thisMemberHint` 专属提示未实现”缺口推进。
+- **IR/lowerer**：`UnknownIdent` 新增 `ThisVar *Var`（可为 nil）；lowerer 在未知标识符读取与未知函数调用两处都把当前 `l.thisVar` 填入；`walkExprRefs` 采集 `UnknownIdent.ThisVar`，让方法内匿名/命名闭包也捕获 `this` cell 并在错误路径可用。
+- **CBE 运行时**：`cbackend.go` 对带 `ThisVar` 的 `UnknownIdent` 生成 `rt_this_unknown_hint(rt_cell_get(cbv_this), name)`；`runtime_c.txt` 新增 helper，按实例实际类（`inst->cls`）用 `rt_field_find` 查实例字段、查类自身 `methods` 表，分别生成与解释器 `thisMemberHint` 完全一致的字段/方法提示，否则回退通用 `identifier not found`（全程可 `try/catch`，带语句行号）。
+- **AOT 运行时/代码生成**：新增 `aotUnknownIdent(env, name)`，沿 env 链找最近 `this` 绑定；若为 `*aotInstance` 则按 `inst.fields` 与 `inst.class.methods` 判定字段/方法提示。`aotEnvReadDual` / `aotEnvOverCall` 找不到绑定时改走该 helper。方法代码生成中把 `this`/`super` 写入方法 env（对照解释器方法环境），使方法内闭包沿 env.parent 也能拿到 `this`。
+- **三端探针**：修改前 CBE/AOT 仅报通用 `identifier not found`，解释器对 `A` 实例的 `field`/`helper` 给出提示；修改后 `examples/cbe/this_hint.chpp` 三端逐字节一致：A 实例字段/方法/闭包提示，B（继承 A 但自身无该字段/方法）仍通用错误，D 同名隐式局部（首次赋值前读取）提示，C `this.hit` 动态字段提示，方法外通用错误；非成员未知函数 `missing()` 通用错误。也确认父类默认字段不复制/自身方法表语义与解释器一致。
+- **测试/文档**：新增 `TestCBackendThisMemberHintExample`、`TestAOTParityThisMemberHint`、`ir/ir_test.go` 的 `TestLowerUnknownIdentThisHint`；更新 `docs/BACKEND.md`（当前子集标第 50 轮、标识符解析行、已知限制、第 50 轮说明与测试清单）、`docs/AOT_PARITY.md`（新增三端对齐行、第 46 轮记录的旧限制移除、第 50 轮补充）、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证过程**
+
+- 定向：`go test -run TestLowerUnknownIdentThisHint ./ir` 通过；`go test -run 'TestCBackendThisMemberHintExample|TestAOTParityThisMemberHint' .` 通过（ok chronospp 5.020s）。
+- 手动三端探针输出逐字节一致（见上）。
+- 全量验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 389.267s，全量命令 430.8s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出（`ir/lower.go` 已 gofmt）。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、剩余内置模块 `requests/server/process/ffi/ui`、表达式位置 match 分支逃逸、`this` 之外未知标识符的其余顺序细节。
+- 既有差异：AOT 未知函数调用带实参时仍先求值实参再报 callee 错误（CBE/解释器先报错不求值）；可在后续轮次对齐。
+
+---
+
 ## 2026-12-24（第九十六轮 / 自研后端第 49 轮）语句位置 `match` 分支逃逸控制流（CBE）
 
 **做了什么**

@@ -103,6 +103,10 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		if x.Var != nil {
 			refs[x.Var] = true
 		}
+	case *UnknownIdent:
+		if x.ThisVar != nil {
+			refs[x.ThisVar] = true
+		}
 	case *Unary:
 		walkExprRefs(x.X, refs)
 	case *Binary:

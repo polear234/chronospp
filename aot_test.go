@@ -914,6 +914,11 @@ func TestAOTParityMatchStmtEscape(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "match_stmt_escape_demo.chpp"))
 }
 
+// TestAOTParityThisMemberHint 对比类方法/闭包漏写 this. 的针对性提示（解释器/AOT/CBE 一致）。
+func TestAOTParityThisMemberHint(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "this_hint.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

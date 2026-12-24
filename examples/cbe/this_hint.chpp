@@ -1,0 +1,41 @@
+class A {
+    field = 1
+    fn helper() { return 2 }
+    fn run() {
+        try { print("field:", field) } catch (e) { print("field:", e) }
+        try { print("method:", helper()) } catch (e) { print("method:", e) }
+        let inner = fn() {
+            try { print("closure:", field) } catch (e) { print("closure:", e) }
+        }
+        inner()
+        try { print("missing:", missing()) } catch (e) { print("missing:", e) }
+    }
+}
+
+class B extends A { x = 5 }
+
+class D {
+    z = 1
+    fn run() {
+        try { print("z:", z) } catch (e) { print("z:", e) }
+        z = 3
+        print("local:", z, "this:", this.z)
+    }
+}
+
+class C {
+    fn add() {
+        this.hit = 9
+        try { print("dyn:", hit) } catch (e) { print("dyn:", e) }
+    }
+}
+
+print("A instance:")
+A().run()
+print("B instance:")
+B().run()
+print("D implicit local:")
+D().run()
+print("C dynamic field:")
+C().add()
+try { print("outside:", field) } catch (e) { print("outside:", e) }

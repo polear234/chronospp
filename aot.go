@@ -2414,6 +2414,9 @@ func (g *aotGen) genMethodBody(name string, fl *ast.FunctionLiteral) error {
 	g.line("%s := aotArgAt(vargs, 1)", superGo)
 	g.line("_ = %s", thisGo)
 	g.line("_ = %s", superGo)
+	// 对齐解释器方法环境里的 this/super 绑定：运行时未知标识符据此给出 thisMemberHint。
+	g.line("aotEnvDefine(%s, \"this\", &%s)", envGo, thisGo)
+	g.line("aotEnvDefine(%s, \"super\", &%s)", envGo, superGo)
 	for i, pg := range paramGos {
 		g.line("%s := aotArgAt(vargs, %d)", pg, i+2)
 		g.line("aotEnvDefine(%s, %q, &%s, %s)", envGo, fl.Parameters[i].Value, pg, strconv.Quote(fl.Parameters[i].TypeHint))

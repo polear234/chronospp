@@ -747,3 +747,9 @@ func TestCBackendCompilerSelection(t *testing.T) {
 		}
 	}
 }
+
+// TestCBackendThisMemberHintExample 对齐解释器 thisMemberHint：类方法/闭包漏写 this. 时
+// 字段/方法提示按实例实际类动态判断，非成员仍然报通用 identifier not found。
+func TestCBackendThisMemberHintExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "this_hint.chpp"))
+}

@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 50 轮：类方法 `thisMemberHint` 三端对齐
+
+- **IR**：`UnknownIdent` 增加 `ThisVar *Var`（所在方法的 `this`，可为 nil）；`ir/captures.go` 的 `walkExprRefs` 对 `UnknownIdent` 采集 `ThisVar`，使方法内匿名/命名闭包也捕获 `this` cell；lowerer 在未知标识符读取与未知函数调用两处都带入 `l.thisVar`
+- **CBE**：`UnknownIdent` 代码生成改用 `rt_this_unknown_hint(rt_cell_get(thisVar), name)`；C 运行时新增该 helper，按 `RT_INSTANCE` 的实际 `inst->cls` 检查实例字段（`rt_field_find`）与类自身方法表，命中字段/方法时分别报 `identifier not found: X（类 C 的字段，这里要写 this.X）` / `identifier not found: X（类 C 的方法，这里要写 this.X()）`（可被 `try/catch` 捕获）；非实例、无 `this`、非成员/父类未复制字段与父类方法仍报通用 `identifier not found`
+- **AOT**：新增 `aotUnknownIdent(env, name)`（沿 env 链找最近 `this` 绑定，按 `*aotInstance` 的 `fields` 与 `class.methods` 给出相同提示），`aotEnvReadDual`/`aotEnvOverCall` 失败路径改走它；方法代码生成中把 `this`/`super` 写入方法 env（对齐解释器方法环境），使方法内闭包也能沿 env 链找到 `this`
+- **示例/测试**：新增 `examples/cbe/this_hint.chpp`（A 实例字段/方法/闭包提示、B 继承实例通用错误、D 同名隐式局部、C 动态字段、方法外通用错误）、`TestCBackendThisMemberHintExample`、`TestAOTParityThisMemberHint`、`ir/ir_test.go` 的 `TestLowerUnknownIdentThisHint`（`UnknownIdent.ThisVar`、闭包捕获传播、未知函数调用携带 this）
+- **文档**：`docs/BACKEND.md`（当前子集标第 50 轮、标识符解析行、已知限制、第 50 轮说明、测试清单）、`docs/AOT_PARITY.md`（新增三端对齐行与第 50 轮补充）、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：`examples/cbe/this_hint.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 389.267s，全量命令 430.8s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。已知既有差异：AOT 未知函数调用带实参时仍先求值实参（提示文案本身一致）。
+
 ## 未发布 —— 自研后端第 49 轮：语句位置 `match` 分支逃逸控制流（CBE）
 
 - **IR**：新增语句节点 `MatchStmt`（`Value`/`Cases`/`Default`/`LineNo`）；`ir/captures.go` 的 `walkStmtRefs` 增加 MatchStmt 遍历，闭包捕获分支中的变量引用
