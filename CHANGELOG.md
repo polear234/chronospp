@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 54 轮：表达式位置 match 分支逃逸三端对齐
+
+- **CBE 运行时值对象**：新增 `RT_RETURN_VALUE`/`RT_BREAK`/`RT_CONTINUE` 标签与 `RtReturnValue` 负载；`rt_return_value`/`rt_break_value`/`rt_continue_value` 构造（Break/Continue 各自分配指针保持身份相等语义），`rt_unwrap_return_value` 在函数隐式返回边界解一层 ReturnValue；`type` 返回 `RETURN_VALUE`/`BREAK`/`CONTINUE`，`str`/`print` 输出内部值/`break`/`continue`，相等按指针身份，不可作哈希键
+- **CBE 代码生成**：`cgen.matchStack` 为每个表达式位置 match 分支记录 label/result/loopBase/tryBase；`emitMatchEscape` 包装值并 `goto` match 结果标签；分支内 try/finally/transaction 以 flow 4/5/6 穿透 finally，`emitFlowDisposition` 在回到 match 入口层级时落到 match 标签；`matchExpr` 每个分支生成唯一标签（GNU 语句表达式）；`break`/`continue` 目标为分支内循环时保持真实控制流，目标在 match 外或无循环时产出值对象；`emitFunctionBody` 的隐式返回改用 `rt_unwrap_return_value`，显式 return 保持原值；`emitFunction`/`emitClosure` 重置 matchStack 使嵌套函数体恢复普通 return
+- **lowerer**：移除表达式位置 match 分支内 `return`/`break`/`continue` 的编译期拒绝；模块顶层 return 仍拒绝，顶层/函数内表达式 match 的逃逸（含无循环 break/continue）产出值对象；更新 `TestLowerRejectsUnsupportedWithLine` 删除旧拒绝样例，新增 `TestLowerMatchExpressionEscapes`
+- **测试/示例**：新增 `examples/cbe/match_expr_escape.chpp`（AOT 原 `examples/aot_match_escape_demo.chpp` 顶层 `lam` 重名，CBE 不支持顶层函数重定义，改名兼容；覆盖 let 中 ReturnValue、`return match`、语句 match 真返回、外层循环 break/continue 值对象、while 内 break、嵌套函数/类型标注/隐式返回边界解包）；新增 `TestCBackendMatchExprEscapeExample`、`TestAOTParityMatchExprEscapesCBE`，三端逐字节一致；额外探针 try/finally、transaction、嵌套 match、分支内循环 break 的 CBE 与解释器输出一致（AOT 对 try/finally 内 match break/continue 另有 `break is not in a loop` 编译失败，未纳入本轮三端示例）
+- **文档**：`docs/BACKEND.md`（第 54 轮、match 支持行、已知限制、不支持清单/测试清单）、`docs/AOT_PARITY.md`（第 54 轮补充与 match 行测试）、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 406.486s，全量命令 449.3s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 53 轮：`ui` 模块三端对齐 + 测试 UI 状态重置
 
 - **CBE 运行时**：新增 `RT_UI` 值标签与 `RtUi` 元素结构；`rt_typename` 返回 `UI_ELEMENT`，`rt_repr_string`/`rt_fprint_val` 输出 `<ui tag id=eN>`，`rt_values_equal` 按实例身份相等（`rt_hash_key_of` 仍拒绝作键）；`rt_method` 分派 `update`/`set`/`id`（错误文案 `e1.update 需要一个字符串`、`UI 元素不支持方法 X`）

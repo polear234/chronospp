@@ -492,10 +492,7 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		if l.moduleTop {
 			return nil, lowerErr(line, "chpp cbe does not support top-level return in a module")
 		}
-		if l.matchDepth > 0 {
-			return nil, lowerErr(line, "chpp cbe does not support return inside a match branch (the interpreter returns a ReturnValue object)")
-		}
-		if l.curFn == nil {
+		if l.curFn == nil && l.matchDepth == 0 {
 			return nil, lowerErr(line, "chpp cbe does not support top-level return")
 		}
 		var val Expr
@@ -510,18 +507,12 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 		}
 		return &ReturnStmt{Value: val, LineNo: line}, nil
 	case *ast.BreakStatement:
-		if len(l.matchLoopBases) > 0 && l.loopDepth <= l.matchLoopBases[len(l.matchLoopBases)-1] {
-			return nil, lowerErr(line, "chpp cbe does not support break inside a match branch (the interpreter returns a Break object)")
-		}
-		if l.loopDepth == 0 {
+		if l.loopDepth == 0 && l.matchDepth == 0 {
 			return nil, lowerErr(line, "chpp cbe does not support break outside a loop")
 		}
 		return &BreakStmt{LineNo: line}, nil
 	case *ast.ContinueStatement:
-		if len(l.matchLoopBases) > 0 && l.loopDepth <= l.matchLoopBases[len(l.matchLoopBases)-1] {
-			return nil, lowerErr(line, "chpp cbe does not support continue inside a match branch (the interpreter returns a Continue object)")
-		}
-		if l.loopDepth == 0 {
+		if l.loopDepth == 0 && l.matchDepth == 0 {
 			return nil, lowerErr(line, "chpp cbe does not support continue outside a loop")
 		}
 		return &ContinueStmt{LineNo: line}, nil

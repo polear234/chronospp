@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 49 轮：CBE 语句位置 match 分支内 return/break/continue 支持）
+最后更新：2026-12-24（自研后端第 54 轮：CBE 表达式位置 match 分支内 return/break/continue 值对象支持）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -65,7 +65,7 @@
 | `try/catch/finally`、`throw`（含运行时错误可被 catch、catch 变量、finally 覆盖/忽略 return、嵌套） | ✅ | `TestAOTParityTryThrowMatch`（examples/aot_try_match_demo.chpp）；catch 分支 let 归 catchEnv 独立作用域 |
 | `match` 语句形式（case 顺序求值、default、分支内 return/break/continue） | ✅ | `TestAOTParityTryThrowMatch` |
 | `match` 表达式形式（作值/条件/参数；分支内 `let`/`const` 在当前 env 定义并保留到 match 之后，支持嵌套 match、函数内分支、循环内每轮定义、分支值作为结果） | ✅ | `TestAOTParityMatchExprDecls`、`TestAOTParityTryThrowMatch` |
-| `match` 表达式分支内的 `return`/`break`/`continue`（产出 `RETURN_VALUE`/`BREAK`/`CONTINUE` 值对象，分支以该值立即结束；`return` 包装使函数隐式返回值在边界解一层 ReturnValue、显式 `return x` 的包装与边界解包互相抵消；`break`/`continue` 在 match 内不打断外层循环，目标循环在 match 内部时仍正常跳出/继续；嵌套函数体不继承该模式） | ✅ | `TestAOTParityMatchExprEscapes` |
+| `match` 表达式分支内的 `return`/`break`/`continue`（产出 `RETURN_VALUE`/`BREAK`/`CONTINUE` 值对象，分支以该值立即结束；`return` 包装使函数隐式返回值在边界解一层 ReturnValue、显式 `return x` 的包装与边界解包互相抵消；`break`/`continue` 在 match 内不打断外层循环，目标循环在 match 内部时仍正常跳出/继续；嵌套函数体不继承该模式） | ✅ | `TestAOTParityMatchExprEscapes`、`TestAOTParityMatchExprEscapesCBE`、`TestCBackendMatchExprEscapeExample`（第 54 轮 CBE 补齐；`examples/cbe/match_expr_escape.chpp` 三端一致） |
 | `objectsEqual` 严格相等（match、`indexOf`/`contains`/`unique` 等类型严格相等，int 与 float 不相等） | ✅ | `TestAOTParityTryThrowMatch`（`[1,2].contains(1.0)`、`unique([1, 1.0, 1])`） |
 | `transaction`（出错回滚当前 env 变量值，不删快照后新定义的变量、不恢复常量；return/break/continue 穿透不回滚） | ✅ | `TestAOTParityTypedTransaction` |
 | `import "json"/"crypto"/"math"/"fs"/"os"`（含 `as` 别名；模块对象/成员/常量/属性与调用） | ✅ | `TestAOTParityModules`（examples/aot_modules/demo.chpp） |
@@ -187,3 +187,5 @@
 > 自研后端第 52 轮补充：三端对齐普通内置函数名的隐式遮蔽。CBE `implicitShadowReserved` 只保留求值器特殊全局名；普通内置名（`len`/`abs`/`min`/`max`/`str`/`print` 等）允许被未声明直接赋值隐式预声明为 cell，读取和调用通过 `ShadowedIdent` 与 `rt_cell_get_or_builtin(cell, name)` 在 cell 未定义时回退 `rt_builtin_value(name)`，赋值后使用变量值；`walkExprRefs` 采集 `ShadowedIdent.Var`，闭包共享同一 cell。AOT 对顶层/隐式局部普通内置绑定读取改用 `aotEnvReadOr(owner, name, aotBuiltinValue(name))`，带参调用用 `aotCall(aotEnvReadOr(...), args...)`，并在 `aotBuiltinValues` 补齐 `assert/assertEq/assertThrows`；求值器特殊全局名的隐式赋值与顶层函数名赋值仍编译期拒绝，`TestCBackendRejectsImplicitShadowing`/`TestLowerRejectsUnsupportedWithLine` 的拒绝样例改为 `start = 1`。新增 `examples/cbe/implicit_builtin_shadow.chpp`、`TestCBackendImplicitBuiltinShadowExample`、`TestAOTParityImplicitBuiltinShadow`、`TestLowerImplicitBuiltinShadow`。
 >
 > 自研后端第 53 轮补充：CBE 实现完整 `ui` 模块（最后一块纯逻辑内置模块），新增 `RT_UI` 值标签/`RtUi` 结构、`rt_builtin_module("ui")` 的 15 个导出与 `rt_ui_ctor` 构造器、元素方法 `update/set/id`、type/inspect/identity 语义、逐字节对齐解释器的 HTML 头尾与 `rt_ui_write_el` 渲染（`examples/aot_ui_demo.chpp` 三端一致，`TestCBackendUIModuleExample`）。同时修复测试辅助未重置解释器全局 UI 状态导致 `TestAOTParityUIModule -count=3` 间歇失败（`aotCompareScript`/`cbeCompareScript`/`cbeCompareScriptInput` 前调用 `interpreter.ResetUI()`；第 51 轮日志里“疑似 map 顺序”猜测已由本轮实测纠正为状态残留）。
+>
+> 自研后端第 54 轮补充：CBE 支持表达式位置 match 分支内的 `return`/`break`/`continue`：C 运行时新增 `RT_RETURN_VALUE`/`RT_BREAK`/`RT_CONTINUE` 值对象与 `rt_return_value`/`rt_break_value`/`rt_continue_value`/`rt_unwrap_return_value`；`cgen.matchStack` 为每个表达式 match 分支记录 label/result/loopBase/tryBase，`emitMatchEscape` 包装值并 `goto` match 结果标签，分支内 try/finally/transaction 用 flow 4/5/6 穿透 finally，`emitFlowDisposition` 解析；`matchExpr` 生成唯一标签；函数隐式返回边界 `rt_unwrap_return_value` 解一层，显式 return 不解包；lowerer 移除表达式 match 逃逸拒绝并更新 `TestLowerRejectsUnsupportedWithLine`；新增 `examples/cbe/match_expr_escape.chpp`（AOT 原示例顶层 `lam` 重名，CBE 不支持顶层函数重定义，改名兼容）、`TestCBackendMatchExprEscapeExample`、`TestAOTParityMatchExprEscapesCBE`、`TestLowerMatchExpressionEscapes`；额外探针 try/finally、transaction、嵌套 match、分支内循环 break 的 CBE 与解释器输出一致（AOT 对 try/finally 内 match break/continue 另有 `break is not in a loop` 编译失败，未纳入本轮三端示例）。

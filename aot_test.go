@@ -665,6 +665,12 @@ func TestAOTParityMatchExprEscapes(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_match_escape_demo.chpp"))
 }
 
+// TestAOTParityMatchExprEscapesCBE 对比 CBE 兼容版本（顶层函数名不重复）的表达式 match 逃逸：
+// 解释器/AOT/CBE 三端一致。
+func TestAOTParityMatchExprEscapesCBE(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "match_expr_escape.chpp"))
+}
+
 // TestAOTParityMatchExprDecls 对比 match 表达式分支内 let/const：当前 env 定义并保留、嵌套 match、
 // 函数内分支、循环内每轮定义、分支值作为结果。
 func TestAOTParityMatchExprDecls(t *testing.T) {

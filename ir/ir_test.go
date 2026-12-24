@@ -65,9 +65,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let big int x = 1\n", "type annotations"},
 		{"typed-big-param", "fn f(big int a) { return a }\n", "big number type annotation"},
-		{"match-return", "fn f(x) {\n    let y = match (x) { case 1: { return 2 } default: { 3 } }\n    return y\n}\n", "return inside a match branch"},
-		{"match-break", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { break } default: { i } }\n    }\n}\n", "break inside a match branch"},
-		{"match-continue", "fn f(x) {\n    for i in range(2) {\n        let y = match (x) { case 1: { continue } default: { i } }\n    }\n}\n", "continue inside a match branch"},
 		{"import-unsupported-module", "import \"server\"\n", "does not support module import"},
 	}
 	for _, tt := range cases {
@@ -352,6 +349,74 @@ while i < 3 {
 	}
 	if _, ok := loopMatch.Cases[1].Body[0].(*BreakStmt); !ok {
 		t.Fatalf("loop case[1] body[0] = %T, want *BreakStmt", loopMatch.Cases[1].Body[0])
+	}
+}
+
+func TestLowerMatchExpressionEscapes(t *testing.T) {
+	src := `fn f(x) {
+    let y = match (x) { case 1: { return 2 } default: { 3 } }
+    return y
+}
+for i in range(2) {
+    let z = match (i) { case 1: { break } case 2: { continue } default: { i } }
+}
+let top = match (1) { case 1: { return 5 } default: { 2 } }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("expression match escapes should lower: %v", err)
+	}
+	fn := prog.Funcs[0]
+	let, ok := fn.Body[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("function body[0] = %T, want *LetStmt", fn.Body[0])
+	}
+	m, ok := let.Value.(*MatchExpr)
+	if !ok {
+		t.Fatalf("let value = %T, want *MatchExpr", let.Value)
+	}
+	if _, ok := m.Cases[0].Body[0].(*ReturnStmt); !ok {
+		t.Fatalf("match case body[0] = %T, want *ReturnStmt", m.Cases[0].Body[0])
+	}
+	var fr *ForRangeStmt
+	for _, st := range prog.Stmts {
+		if f, ok := st.(*ForRangeStmt); ok {
+			fr = f
+		}
+	}
+	if fr == nil {
+		t.Fatalf("expected ForRangeStmt in program")
+	}
+	var loopMatch *MatchExpr
+	for _, st := range fr.Body {
+		if l, ok := st.(*LetStmt); ok {
+			if me, ok := l.Value.(*MatchExpr); ok {
+				loopMatch = me
+			}
+		}
+	}
+	if loopMatch == nil {
+		t.Fatalf("expected expression match in for body")
+	}
+	if _, ok := loopMatch.Cases[0].Body[0].(*BreakStmt); !ok {
+		t.Fatalf("loop match case[0] body[0] = %T, want *BreakStmt", loopMatch.Cases[0].Body[0])
+	}
+	if _, ok := loopMatch.Cases[1].Body[0].(*ContinueStmt); !ok {
+		t.Fatalf("loop match case[1] body[0] = %T, want *ContinueStmt", loopMatch.Cases[1].Body[0])
+	}
+	var topMatch *MatchExpr
+	for _, st := range prog.Stmts {
+		if l, ok := st.(*LetStmt); ok && l.Var.Name == "top" {
+			if me, ok := l.Value.(*MatchExpr); ok {
+				topMatch = me
+			}
+		}
+	}
+	if topMatch == nil {
+		t.Fatalf("expected top-level expression match")
+	}
+	if _, ok := topMatch.Cases[0].Body[0].(*ReturnStmt); !ok {
+		t.Fatalf("top-level match case body[0] = %T, want *ReturnStmt", topMatch.Cases[0].Body[0])
 	}
 }
 

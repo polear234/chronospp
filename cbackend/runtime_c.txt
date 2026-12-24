@@ -35,7 +35,7 @@ extern int RT_WINAPI QueryPerformanceFrequency(int64_t *lpFrequency);
 #include <dirent.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -49,6 +49,7 @@ typedef struct RtRange RtRange;
 typedef struct RtTimeline RtTimeline;
 typedef struct RtMark RtMark;
 typedef struct RtUi RtUi;
+typedef struct RtReturnValue RtReturnValue;
 
 typedef struct {
     RtTag tag;
@@ -69,7 +70,12 @@ typedef struct {
     RtTimeline *timeline;
     RtMark *mark;
     RtUi *ui;
+    RtReturnValue *retval;
 } RtValue;
+
+struct RtReturnValue {
+    RtValue value;
+};
 
 typedef struct {
     const char *key;
@@ -295,6 +301,9 @@ static const char *rt_typename(RtValue v) {
     case RT_TIMELINE: return "TIMELINE";
     case RT_MARK: return "MARK";
     case RT_UI: return "UI_ELEMENT";
+    case RT_RETURN_VALUE: return "RETURN_VALUE";
+    case RT_BREAK: return "BREAK";
+    case RT_CONTINUE: return "CONTINUE";
     }
     return "UNKNOWN";
 }
@@ -309,6 +318,46 @@ static RtValue rt_bool(int b) {
     RtValue v = rt_nil();
     v.tag = RT_BOOL;
     v.b = b ? 1 : 0;
+    return v;
+}
+static RtValue rt_return_value(RtValue inner) {
+    RtReturnValue *rv = (RtReturnValue *)malloc(sizeof(RtReturnValue));
+    if (!rv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    rv->value = inner;
+    RtValue v = rt_nil();
+    v.tag = RT_RETURN_VALUE;
+    v.retval = rv;
+    return v;
+}
+static RtValue rt_break_value(void) {
+    RtReturnValue *rv = (RtReturnValue *)malloc(sizeof(RtReturnValue));
+    if (!rv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    rv->value = rt_nil();
+    RtValue v = rt_nil();
+    v.tag = RT_BREAK;
+    v.retval = rv;
+    return v;
+}
+static RtValue rt_continue_value(void) {
+    RtReturnValue *rv = (RtReturnValue *)malloc(sizeof(RtReturnValue));
+    if (!rv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    rv->value = rt_nil();
+    RtValue v = rt_nil();
+    v.tag = RT_CONTINUE;
+    v.retval = rv;
+    return v;
+}
+static RtValue rt_unwrap_return_value(RtValue v) {
+    if (v.tag == RT_RETURN_VALUE && v.retval) return v.retval->value;
     return v;
 }
 static RtValue rt_int(int64_t i) {
@@ -1593,6 +1642,10 @@ static RtValue rt_repr_string(RtValue v) {
                  (v.ui && v.ui->elem_id[0]) ? v.ui->elem_id : "");
         return rt_cstr(buf);
     }
+    case RT_RETURN_VALUE:
+        return v.retval ? rt_repr_string(v.retval->value) : rt_cstr("nil");
+    case RT_BREAK: return rt_cstr("break");
+    case RT_CONTINUE: return rt_cstr("continue");
     }
     return rt_cstr("");
 }
@@ -1859,7 +1912,10 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_RANGE:
     case RT_TIMELINE:
     case RT_MARK:
-    case RT_UI: {
+    case RT_UI:
+    case RT_RETURN_VALUE:
+    case RT_BREAK:
+    case RT_CONTINUE: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -2042,6 +2098,10 @@ static int rt_values_equal(RtValue l, RtValue r) {
       case RT_TIMELINE: return l.timeline == r.timeline;
       case RT_MARK: return l.mark == r.mark;
       case RT_UI: return l.ui == r.ui;
+      case RT_RETURN_VALUE:
+      case RT_BREAK:
+      case RT_CONTINUE:
+          return l.retval == r.retval;
       }
     return 0;
 }

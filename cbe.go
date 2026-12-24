@@ -33,7 +33,10 @@ if/else、while、for x in range(...)/数组/字符串、break/continue、顶层
 while/for ... else、复合赋值 += -= *= /= %=（变量/数组下标/字段）、
 语句级自增/自减糖 x++ / x--（等价 x += 1 / x -= 1；仅变量/下标/字段的语句形式）、
 match 表达式（按顺序惰性比较、default/无匹配返回 nil、嵌套、分支内 let/for/try/闭包/局部函数）、
-语句位置 match 分支内 return/break/continue（作用于外层函数/循环，支持 try/finally 穿透；表达式位置 match 分支逃逸仍拒绝）、
+语句位置 match 分支内 return/break/continue（作用于外层函数/循环，支持 try/finally 穿透）、
+表达式位置 match 分支内 return/break/continue（产出 RETURN_VALUE/BREAK/CONTINUE 值对象，分支立即结束；
+函数隐式返回边界解一层 ReturnValue，显式 return 不解包；分支内 try/finally/transaction 先执行 finally；
+break/continue 目标为 match 内循环时仍正常控制流；嵌套函数体恢复普通 return）、
 import（本地模块文件相对/绝对路径与 .chpp/.px/index 解析、每次 import 独立实例、嵌套导入、实时导出绑定、
 循环 import 编译期检测；内置 math/json 的默认/别名绑定、属性/函数调用、type/str、参数转换与错误文案；
 json.parse/stringify/pretty/valid、Go encoding/json 风格的键排序/缩进/转义/浮点格式与常见错误文案）、
@@ -99,7 +102,7 @@ now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 10
 sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
-暂不支持：super 属性赋值/接口继承/表达式位置匹配分支内直接 return/break/continue（解释器返回对应值对象）/
+暂不支持：super 属性赋值/接口继承/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/大数或指针类型标注等（隐式创建变量与普通内置函数名的隐式遮蔽已支持，见上；不支持隐式遮蔽求值器特殊全局名或给顶层函数名赋值）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
@@ -114,7 +117,9 @@ transaction 回滚只恢复当前环境可见变量的绑定（浅快照，不�
 变量声明在未执行 if/while 分支中时，C 后端静态 cell 仍会把该变量列入快照（解释器此时环境中没有该变量）；
 match 分支使用外层环境：分支声明的变量对后续分支/匹配之后可见（同 if 的静态解析限制），重复声明编译期拒绝；
 语句位置 match 内联生成，分支内 return/break/continue 作用于外层函数/循环（含 try/finally 穿透）；
-表达式位置 match 分支内直接 return/break/continue 仍编译期拒绝（解释器返回对应值对象）；
+表达式位置 match 分支内 return/break/continue 产出 RETURN_VALUE/BREAK/CONTINUE 值对象（GNU 语句表达式唯一标签 +
+goto，分支内 try/finally/transaction 以 flow 4/5/6 穿透 finally；函数隐式返回边界解一层 ReturnValue，显式 return
+不解包；嵌套函数体重置 match 上下文；顶层 match 逃逸同样产出值对象）；
 本地模块优先于内置模块（相对路径基于导入文件目录；绝对路径、省略扩展名、index 文件按解释器规则解析）；
 每次 import 执行创建独立模块实例（独立 env/闭包/状态）；循环 import 编译期拒绝；
 模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获支持，前向引用/互递归局部函数暂不支持）；模块顶层 return 编译期拒绝；

@@ -6,6 +6,29 @@
 
 ---
 
+## 2026-12-24（第一百零一轮 / 自研后端第 54 轮）表达式位置 match 分支逃逸三端对齐
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `04c71c7`（远程 `e0db8aaf`、tag `v2.5.1-preview103`，CI 成功 22 资产），`git status` 干净；第 53 轮 `ui` 模块已发布，无未竟项。从 `docs/BACKEND.md` 不支持清单选择“表达式位置 match 分支内 return/break/continue”（AOT 已支持并有 `TestAOTParityMatchExprEscapes`，CBE 仍拒绝）。
+- **语义确认**：先用解释器探针确认：表达式 match 分支内 `return` 产出 `RETURN_VALUE` 值对象作为 match 值（`let x = match...{return 1}` → `x` 为 RETURN_VALUE），函数隐式返回边界只解一层 ReturnValue；显式 `return x` 的包装与边界解包互相抵消，若 `x` 本身是 ReturnValue 值对象则保留；`break`/`continue` 在 match 分支内产出 BREAK/CONTINUE 值对象、不打断外层循环；嵌套函数体恢复普通 return；顶层表达式 match 也允许产出值对象；嵌套语句 match 在外层表达式 match 分支内同样产出外层值对象（`nested [7, RETURN_VALUE]`）。
+- **C 运行时**：`RtTag` 增加 `RT_RETURN_VALUE=17`/`RT_BREAK=18`/`RT_CONTINUE=19`，`RtValue` 增加 `RtReturnValue *retval`；新增 `RtReturnValue` 结构、`rt_return_value`/`rt_break_value`/`rt_continue_value`/`rt_unwrap_return_value`；`rt_typename`、`rt_repr_string`（ReturnValue 输出内部值、Break 输出 break、Continue 输出 continue）、`rt_fprint_val`、`rt_values_equal`（按 retval 指针身份）加入新标签；hash key 仍拒绝；`rt_truthy` 默认对象为真。
+- **CBE 生成器**：`cgen.matchStack []matchCtx`（label/result/loopBase/tryBase）；`matchExpr` 为每个分支生成唯一标签并在分支代码生成期间 push matchCtx，分支正常结束仍 `mres = _res`，逃逸经 `goto` 跳过赋值直接到标签，之后恢复 `_res` 并返回 `mres`。`emitMatchEscape`：分支内存在 try/transaction 时用新 flow 码 4（return value）/5（break value）/6（continue value）写入顶层 try 的 flow/ret 并 goto finally，否则直接写 match result 并 goto match 标签；`emitFlowDisposition` 在 tryStack 回到 match 入口层级时识别 4/5/6 落到 match 标签，仍向更内层 try 传播。`emitReturnStmt` 在 match 内先包装 `rt_return_value(expr)`；`emitBreakStmt`/`emitContinueStmt` 只在 `len(loopElse) > match.loopBase`（目标循环位于分支内）时走原控制流，否则包装值对象。`emitFunctionBody` 隐式返回 `rt_unwrap_return_value(_res/bodyRes)`；显式 return 不变；`emitFunction`/`emitClosure` 重置 matchStack 保证嵌套函数恢复普通 return。
+- **lowerer/IR 测试**：`lower.go` 删除 match 内 return/break/continue 拒绝，保留模块顶层 return 拒绝与普通顶层 return/无循环 break 拒绝（在 matchDepth>0 时允许）；`ir/ir_test.go` 删除三个旧拒绝样例，新增 `TestLowerMatchExpressionEscapes`（函数/顶层/循环表达式 match 的 ReturnStmt/BreakStmt/ContinueStmt IR）。
+- **示例/测试**：直接复用 `examples/aot_match_escape_demo.chpp` 时 CBE 因顶层 `lam` 重复定义被拒（既有顶层函数重定义限制）；新增 `examples/cbe/match_expr_escape.chpp`（重命名 `lamA`/`lamB`，其余语义保留）并新增 `TestCBackendMatchExprEscapeExample`、`TestAOTParityMatchExprEscapesCBE`，三端逐字节一致。额外探针覆盖 try/finally、transaction、嵌套 match、分支内循环 break：CBE 与解释器完全一致；AOT 对该探针中的 try/finally 内 match break/continue 报 `break is not in a loop`，未纳入三端示例，留作后续候选缺口。
+- **文档**：`docs/BACKEND.md`（第 54 轮支持表/已知限制/不支持清单/测试清单）、`docs/AOT_PARITY.md`（最后更新、match 行、第 54 轮补充）、`cbe.go` 帮助、`CHANGELOG.md`、本日志。
+
+**验证**
+
+- 定向：`go test ./ir -run TestLowerMatch -count=1` 通过（ok chronospp/ir 0.102s）；`go test . -run 'TestCBackendMatchExprEscapeExample|TestAOTParityMatchExprEscapesCBE' -count=1` 通过（ok chronospp 26.947s）；解释器/CBE 手动探针输出逐字节一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 406.486s，全量命令 449.3s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续缺口：剩余内置模块 `requests`/`server`/`process`/`ffi`、求值器特殊全局名隐式遮蔽、顶层函数名赋值、`start()/close()` 并发、前缀/表达式位置 `++/--`；另可评估修复 AOT 在表达式 match 分支内 try/finally 的 break/continue 生成问题（本轮探针暴露）。
+
+---
+
 ## 2026-12-24（第一百轮 / 自研后端第 53 轮）`ui` 模块三端对齐 + 测试 UI 状态重置
 
 **做了什么**

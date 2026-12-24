@@ -83,6 +83,24 @@ type cgen struct {
 	loopElse []string
 	tryStack []tryCtx
 	inMain   bool
+	// matchStack tracks expression-position match branches. ReturnValue/Break/
+	// Continue escapes in those branches become runtime value objects and jump
+	// to the match expression's result label, matching interpreter/AOT.
+	matchStack []matchCtx
+}
+
+type matchCtx struct {
+	label    string
+	result   string
+	loopBase int
+	tryBase  int
+}
+
+func (g *cgen) currentMatch() *matchCtx {
+	if n := len(g.matchStack); n > 0 {
+		return &g.matchStack[n-1]
+	}
+	return nil
 }
 
 type tryCtx struct {
@@ -212,6 +230,7 @@ func (g *cgen) fnSig(fn *ir.Function) string {
 }
 
 func (g *cgen) emitFunction(fn *ir.Function) {
+	g.matchStack = nil
 	params := map[int]bool{}
 	for _, p := range fn.Params {
 		params[p.ID] = true
@@ -251,7 +270,7 @@ func (g *cgen) emitFunction(fn *ir.Function) {
 func (g *cgen) emitFunctionBody(body, alt []ir.Stmt) {
 	if len(alt) == 0 {
 		g.emitStmts(body)
-		g.w("return _res;")
+		g.w("return rt_unwrap_return_value(_res);")
 		return
 	}
 	frame := g.newTmp("fef")
@@ -318,7 +337,7 @@ func (g *cgen) emitFunctionBody(body, alt []ir.Stmt) {
 	g.indent--
 	g.w("}")
 	g.w("if (%s) rt_rethrow_value(%s, %s);", hadErr, savedMsg, savedLine)
-	g.w("return %s;", bodyRes)
+	g.w("return rt_unwrap_return_value(%s);", bodyRes)
 }
 
 func (g *cgen) emitWrap(fn *ir.Function) {
@@ -336,6 +355,7 @@ func (g *cgen) emitWrap(fn *ir.Function) {
 }
 
 func (g *cgen) emitClosure(lit *ir.FunctionLit) {
+	g.matchStack = nil
 	params := map[int]bool{}
 	for _, p := range lit.Params {
 		params[p.ID] = true
@@ -435,6 +455,7 @@ func (g *cgen) matchExpr(x *ir.MatchExpr) string {
 	saved := g.newTmp("msaved")
 	val := g.newTmp("mval")
 	res := g.newTmp("mres")
+	label := g.newTmp("mlabel")
 	var b strings.Builder
 	fmt.Fprintf(&b, "({ RtValue %s = _res; RtValue %s = %s; RtValue %s = rt_nil();", saved, val, g.expr(x.Value), res)
 	for i, c := range x.Cases {
@@ -444,7 +465,11 @@ func (g *cgen) matchExpr(x *ir.MatchExpr) string {
 		}
 		cond := g.expr(c.Cond)
 		fmt.Fprintf(&b, "\n%s (rt_match_values_equal(%s, %s)) {\n\t_res = rt_nil();\n", kw, val, cond)
-		b.WriteString(g.captureStmts(c.Body))
+		ctx := matchCtx{label: label, result: res, loopBase: len(g.loopElse), tryBase: len(g.tryStack)}
+		g.matchStack = append(g.matchStack, ctx)
+		body := g.captureStmts(c.Body)
+		g.matchStack = g.matchStack[:len(g.matchStack)-1]
+		b.WriteString(body)
 		fmt.Fprintf(&b, "\t%s = _res;\n}", res)
 	}
 	if len(x.Default) > 0 {
@@ -454,10 +479,14 @@ func (g *cgen) matchExpr(x *ir.MatchExpr) string {
 			b.WriteString(" else {\n")
 		}
 		b.WriteString("\t_res = rt_nil();\n")
-		b.WriteString(g.captureStmts(x.Default))
+		ctx := matchCtx{label: label, result: res, loopBase: len(g.loopElse), tryBase: len(g.tryStack)}
+		g.matchStack = append(g.matchStack, ctx)
+		body := g.captureStmts(x.Default)
+		g.matchStack = g.matchStack[:len(g.matchStack)-1]
+		b.WriteString(body)
 		fmt.Fprintf(&b, "\t%s = _res;\n}", res)
 	}
-	fmt.Fprintf(&b, "\n_res = %s;\n%s; })", saved, res)
+	fmt.Fprintf(&b, "\n%s: ;\n_res = %s;\n%s; })", label, saved, res)
 	return b.String()
 }
 
@@ -577,7 +606,36 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 	}
 }
 
+// emitMatchEscape routes a return/break/continue escape from an expression-
+// position match branch to the match result label. Escapes inside a try/
+// transaction within the branch propagate through its finally first; flow
+// codes 4/5/6 mark match return/break/continue value objects.
+func (g *cgen) emitMatchEscape(wrapped, code string) {
+	ctx := g.currentMatch()
+	if ctx == nil {
+		return
+	}
+	if len(g.tryStack) > ctx.tryBase {
+		tc := &g.tryStack[len(g.tryStack)-1]
+		t := g.newTmp("mev")
+		g.w("RtValue %s = %s;", t, wrapped)
+		g.w("%s = %s;", tc.flowVar, code)
+		g.w("%s = %s;", tc.retVar, t)
+		if !tc.isFinally {
+			g.w("rt_try_top = %s.prev;", tc.frameVar)
+		}
+		g.w("goto %s;", tc.finallyLabel)
+		return
+	}
+	g.w("%s = %s;", ctx.result, wrapped)
+	g.w("goto %s;", ctx.label)
+}
+
 func (g *cgen) emitReturnStmt(s *ir.ReturnStmt) {
+	if g.currentMatch() != nil {
+		g.emitMatchEscape(fmt.Sprintf("rt_return_value(%s)", g.expr(s.Value)), "4")
+		return
+	}
 	if len(g.tryStack) > 0 {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		t := g.newTmp("rv")
@@ -606,6 +664,10 @@ func (g *cgen) emitRawBreak() {
 }
 
 func (g *cgen) emitBreakStmt() {
+	if ctx := g.currentMatch(); ctx != nil && len(g.loopElse) <= ctx.loopBase {
+		g.emitMatchEscape("rt_break_value()", "5")
+		return
+	}
 	if len(g.tryStack) > 0 && !g.tryStack[len(g.tryStack)-1].noBreak {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		g.w("%s = 2;", ctx.flowVar)
@@ -619,6 +681,10 @@ func (g *cgen) emitBreakStmt() {
 }
 
 func (g *cgen) emitContinueStmt() {
+	if ctx := g.currentMatch(); ctx != nil && len(g.loopElse) <= ctx.loopBase {
+		g.emitMatchEscape("rt_continue_value()", "6")
+		return
+	}
 	if len(g.tryStack) > 0 && !g.tryStack[len(g.tryStack)-1].noBreak {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		g.w("%s = 3;", ctx.flowVar)
@@ -785,6 +851,14 @@ func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
 // enclosing try/finally contexts, or emits the real C control transfer at the
 // outermost try nesting level.
 func (g *cgen) emitFlowDisposition(flow, ret string) {
+	if ctx := g.currentMatch(); ctx != nil && len(g.tryStack) <= ctx.tryBase {
+		g.w("if (%s == 4 || %s == 5 || %s == 6) {", flow, flow, flow)
+		g.indent++
+		g.w("%s = %s;", ctx.result, ret)
+		g.w("goto %s;", ctx.label)
+		g.indent--
+		g.w("}")
+	}
 	if len(g.tryStack) > 0 {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		if ctx.noBreak {

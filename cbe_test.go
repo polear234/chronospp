@@ -358,6 +358,12 @@ func TestCBackendMatchStmtEscapeExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "match_stmt_escape_demo.chpp"))
 }
 
+// TestCBackendMatchExprEscapeExample 表达式位置 match 分支内 return/break/continue：
+// 以 RETURN_VALUE/BREAK/CONTINUE 值对象作为 match 结果，函数隐式返回边界解一层 ReturnValue。
+func TestCBackendMatchExprEscapeExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "match_expr_escape.chpp"))
+}
+
 // TestCBackendAOTImplicitVarDemo CBE 也必须通过已有的 AOT 隐式变量综合示例。
 func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
