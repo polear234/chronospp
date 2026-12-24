@@ -1043,6 +1043,12 @@ func (g *cgen) expr(e ir.Expr) string {
 		return g.withSnapshotExpr(x)
 	case *ir.TimelineExpr:
 		return g.timelineExpr(x)
+	case *ir.MarkCreateExpr:
+		return g.markExpr(x)
+	case *ir.RestoreExpr:
+		return g.restoreExpr(x)
+	case *ir.DiffExpr:
+		return g.diffExpr(x)
 	case *ir.MethodCall:
 		return g.methodExpr(x)
 	case *ir.Call:
@@ -1124,6 +1130,94 @@ func (g *cgen) timelineExpr(x *ir.TimelineExpr) string {
 			cQuoteBytes("Timeline expects 1 argument (target), got %d"), len(x.Args))
 	}
 	return fmt.Sprintf("rt_timeline_new(%s)", g.expr(x.Args[0]))
+}
+
+func (g *cgen) cFuncNamesExpr(names []string) string {
+	if len(names) == 0 {
+		return "NULL"
+	}
+	parts := make([]string, len(names))
+	for i, n := range names {
+		parts[i] = cQuoteBytes(n)
+	}
+	return "(const char *[]){" + strings.Join(parts, ", ") + "}"
+}
+
+func (g *cgen) markExpr(x *ir.MarkCreateExpr) string {
+	prefix := ""
+	nameExpr := "NULL"
+	if len(x.Args) > 0 {
+		n1 := g.newTmp("mkarg")
+		n2 := g.newTmp("mkname")
+		prefix = fmt.Sprintf("RtValue %s = %s; RtValue %s = rt_repr_string(%s); ",
+			n1, g.expr(x.Args[0]), n2, n1)
+		nameExpr = n2 + ".s"
+	}
+	funcsExpr := g.cFuncNamesExpr(x.Funcs)
+	if len(x.Vars) == 0 {
+		return fmt.Sprintf("({ %srt_mark_new(%s, 0, NULL, NULL, NULL, %d, %s); })",
+			prefix, nameExpr, len(x.Funcs), funcsExpr)
+	}
+	ids := make([]string, len(x.Vars))
+	names := make([]string, len(x.Vars))
+	cells := make([]string, len(x.Vars))
+	vals := make([]string, len(x.Vars))
+	for i, v := range x.Vars {
+		ids[i] = strconv.Itoa(v.ID)
+		names[i] = cQuoteBytes(v.Name)
+		cells[i] = cVar(v)
+		vals[i] = "rt_cell_get(" + cVar(v) + ")"
+	}
+	idsName := g.newTmp("mkids")
+	namesName := g.newTmp("mknames")
+	cellsName := g.newTmp("mkcells")
+	valsName := g.newTmp("mkvals")
+	return fmt.Sprintf("({ %sint %s[] = {%s}; const char *%s[] = {%s}; RtCell *%s[] = {%s}; RtValue %s[] = {%s}; rt_mark_new(%s, %d, %s, %s, %s, %d, %s); })",
+		prefix, idsName, strings.Join(ids, ", "), namesName, strings.Join(names, ", "),
+		cellsName, strings.Join(cells, ", "), valsName, strings.Join(vals, ", "),
+		nameExpr, len(x.Vars), idsName, namesName, valsName, len(x.Funcs), funcsExpr)
+}
+
+func (g *cgen) restoreExpr(x *ir.RestoreExpr) string {
+	if len(x.Args) != 1 {
+		return fmt.Sprintf("({ rt_errorf(%s); rt_nil(); })", cQuoteBytes("restore 需要一个时间点参数"))
+	}
+	arg := g.newTmp("rsarg")
+	call := fmt.Sprintf("rt_mark_restore(%s, 0, NULL, NULL)", arg)
+	if len(x.Vars) > 0 {
+		ids := make([]string, len(x.Vars))
+		cells := make([]string, len(x.Vars))
+		for i, v := range x.Vars {
+			ids[i] = strconv.Itoa(v.ID)
+			cells[i] = cVar(v)
+		}
+		call = fmt.Sprintf("rt_mark_restore(%s, %d, (const int[]){%s}, (RtCell *[]){%s})",
+			arg, len(x.Vars), strings.Join(ids, ", "), strings.Join(cells, ", "))
+	}
+	return fmt.Sprintf("({ RtValue %s = %s; %s; })", arg, g.expr(x.Args[0]), call)
+}
+
+func (g *cgen) diffExpr(x *ir.DiffExpr) string {
+	if len(x.Args) != 1 {
+		return fmt.Sprintf("({ rt_errorf(%s); rt_nil(); })", cQuoteBytes("diff 需要一个时间点参数"))
+	}
+	arg := g.newTmp("dfarg")
+	funcsExpr := g.cFuncNamesExpr(x.Funcs)
+	call := fmt.Sprintf("rt_mark_diff(%s, 0, NULL, NULL, NULL, %d, %s)", arg, len(x.Funcs), funcsExpr)
+	if len(x.Vars) > 0 {
+		ids := make([]string, len(x.Vars))
+		names := make([]string, len(x.Vars))
+		cells := make([]string, len(x.Vars))
+		for i, v := range x.Vars {
+			ids[i] = strconv.Itoa(v.ID)
+			names[i] = cQuoteBytes(v.Name)
+			cells[i] = cVar(v)
+		}
+		call = fmt.Sprintf("rt_mark_diff(%s, %d, (const int[]){%s}, (const char *[]){%s}, (RtCell *[]){%s}, %d, %s)",
+			arg, len(x.Vars), strings.Join(ids, ", "), strings.Join(names, ", "),
+			strings.Join(cells, ", "), len(x.Funcs), funcsExpr)
+	}
+	return fmt.Sprintf("({ RtValue %s = %s; %s; })", arg, g.expr(x.Args[0]), call)
 }
 
 func (g *cgen) methodExpr(x *ir.MethodCall) string {

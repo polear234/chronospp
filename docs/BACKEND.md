@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 38 轮）
+## 当前状态（第 39 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,13 +46,14 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 38 轮）
+## 当前支持的子集（第 39 轮）
 
 | 类别 | 支持 |
 |---|---|
 | 字面量/值 | int64、float64、string、bool、nil（动态 `RtValue` 运行时） |
 | 变量 | `let` / `const` / `make`（无初始值声明，按 `zeroValueOfType` 取零值：int→0、float→0、string→""、bool→false、array→[]、dict→{}、any/无类型→nil）；顶层变量与函数作用域；`for` 循环变量 |
-| 变量历史 / traveller | 所有变量成功赋值时在当前 cell 记录旧值（上限 100 步；声明/`make`/表达式位置命名函数重定义清空历史；类型检查/转换失败不记历史）；`x.rollback()` 回滚普通变量，错误文案 `cannot rollback X: no previous value`；`let/make traveller <支持的类型>` 声明 traveller 变量（cell 标记，读取仍透明返回当前值），提供 `.current`/`.value`/`.history`/`.changes`/`.step` 属性与 `history()`/`at(n)`/`changes()`/`step()`/`reset()` 方法，`rollback()` 空历史报 `Traveller history is empty`；`.changes()` 方法返回 `[{from, to}, ...]` 哈希数组，`.changes` 属性返回 `[[old, new], ...]` 二维数组（对齐解释器两种访问的差异）；闭包捕获/共享同一 cell 历史；traveller 字典等普通属性/方法透传到当前值；特殊方法实参求值顺序对齐（`rollback(...)` 有参不变量求值、`history/changes/step/reset` 忽略且不求值实参、`at` 仅恰一个参数时求值）；`mark/restore/diff` 等其他时间旅行 API 暂未支持（`withSnapshot`/`Timeline` 见值快照行） |
+| 变量历史 / traveller | 所有变量成功赋值时在当前 cell 记录旧值（上限 100 步；声明/`make`/表达式位置命名函数重定义清空历史；类型检查/转换失败不记历史）；`x.rollback()` 回滚普通变量，错误文案 `cannot rollback X: no previous value`；`let/make traveller <支持的类型>` 声明 traveller 变量（cell 标记，读取仍透明返回当前值），提供 `.current`/`.value`/`.history`/`.changes`/`.step` 属性与 `history()`/`at(n)`/`changes()`/`step()`/`reset()` 方法，`rollback()` 空历史报 `Traveller history is empty`；`.changes()` 方法返回 `[{from, to}, ...]` 哈希数组，`.changes` 属性返回 `[[old, new], ...]` 二维数组（对齐解释器两种访问的差异）；闭包捕获/共享同一 cell 历史；traveller 字典等普通属性/方法透传到当前值；特殊方法实参求值顺序对齐（`rollback(...)` 有参不变量求值、`history/changes/step/reset` 忽略且不求值实参、`at` 仅恰一个参数时求值）；`mark()/restore()/diff()` 见环境时间点行 |
+| 环境时间点 | `mark([name])` 创建 `MARK` 对象（`type` 为 `MARK`、str/打印 `<mark NAME>`、按对象身份相等）；有实参时只求值第一个实参并以其 Inspect 文本为名称（多余实参不求值），无参默认名为 `t<序号>`；快照当前运行时环境的非 const 变量（排除正在初始化的声明变量；含函数参数、局部命名函数、类/interface/import 绑定、闭包 cell）及顶层函数绑定（对齐解释器 env.store 的 SnapshotMark）。`restore(mark)` 参数个数≠1 时先报 `restore 需要一个时间点参数` 且不求值实参，参数非 MARK 报 `restore 的参数要是 mark() 返回的时间点`，按快照写回匹配 Var ID 的当前 cell（不改赋值历史、不恢复常量、不删除新变量），返回快照非 const 项数（含顶层函数绑定）；`diff(mark)` 参数个数≠1 先报 `diff 需要一个时间点参数` 且不求值实参，参数非 MARK 报 `diff 的参数要是 mark() 返回的时间点`，返回变化/新增的变量与顶层函数名数组（类型或 Inspect 文本变化；新声明变量/函数出现；CBE 顺序为声明顺序 + 新函数顺序，解释器 Go map 顺序不确定，调用方须自行 sort）。已知限制：跨运行时环境恢复/比较不会创建新绑定（只更新同环境匹配 Var ID 的 cell）；快照不含 const（mark 后新声明 const 不出现在 CBE diff；restore 本来也跳过 const）；无参默认名文本与解释器/AOT 的随机纳秒时间名不同 |
 | 集合 | 数组字面量 `[...]`；数组下标读写（负索引读、越界读 nil、越界写报错）；字符串下标读（UTF-8 rune）；数组/字符串切片 `a[low:upper]`（缺省边界、负索引、越界收敛、切片返回新数组/字符串）；`push`/`pop`；`len`/`type`/`bool`；数组 `+` 拼接；`for x in 数组/字符串` |
 | 字典 | 字面量 `{key: value, ...}`（键支持整数/浮点/字符串/布尔）；`let dict d = {}` 造空字典（无标注的 `{}` 仍为空列表，这是解析器既有语义）；下标读缺失返回 nil、下标写新增/更新；复合赋值支持字典下标；`len`/`type`/`for k in 字典`（遍历键）；方法 `length/keys/values/has/remove/get`（`get(key, default)` 支持缺省值） |
 | 方法 | 字符串：`length/upper/lower/trim/contains/split/replace/slice/indexOf/concat/reverse/join`；数组：`length/push/pop/shift/unshift/insert/removeAt/indexOf/contains/slice/concat/clear/join/reverse`；数组高阶方法 `map/filter/forEach/find/reduce`（回调为函数值，`reduce` 支持初值）；类型分派与参数个数在运行期检查（用户类方法同样在运行期查找）；**方法/`init` 支持 `else` 分支**（语义同函数 `else`，共享环境并可访问 `this`/`super` 与体内局部变量） |
@@ -88,7 +89,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋值、
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
-当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、`mark/restore/diff` 等其他时间旅行 API（`traveller` 变量与 `rollback`/`history`/`at`/`changes`/`step`/`reset`、`withSnapshot`、`Timeline` 已支持）、
+当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、
 `start()`/`close()` 并发、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
@@ -181,6 +182,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
 - 顶层 `const` 重赋值在编译期拒绝（不是运行时错误）
 - 变量历史与 traveller（第 37 轮）：历史保存在 `RtCell` 上（每 cell 首次赋值时按需分配，最多 100 条）；普通变量仅暴露 `x.rollback()`，traveller 变量额外暴露 `current/value/history/changes/step` 属性与 `history()/at()/changes()/step()/reset()` 方法；traveller 字典的 `d.a = v` 属性赋值与解释器一样报 `cannot access property of HASH`（不支持在 traveller 字典上直接改字段）；`if`/`while`/`for`/`catch`/函数调用环境的声明清空历史，`transaction` 回滚恢复旧值时不改动历史栈；`start()` 任务、`mark/restore/diff` 仍未接入 C 后端
 - 值快照（第 38 轮）：`withSnapshot` 的 targets 数组、目标列表和快照在进入回调前全部取好，回调返回值原样返回；回调抛错时恢复后按原错误消息/行号重抛；回调实参表达式求值阶段的错误按解释器顺序不执行恢复；数组快照仅记长度（恢复只截断，不恢复元素值、不重新增长被删除的元素），字典快照复制全部键值对并在恢复时替换；`Timeline` 为运行时新标签 `RT_TIMELINE`（`TIMELINE`/`<timeline>`/身份相等），维护提交快照栈，`undo()` 恢复并返回 target；`Timeline` 目标是构造时的同一对象引用，之后不能改变其数组/字典类型；`withSnapshot`/`Timeline` 的命名调用按解释器在变量/函数/内置查找之前拦截（与 `mark` 等特殊形式一致）
+- 环境时间点（第 39 轮）：`mark([name])`/`restore(mark)`/`diff(mark)` 按解释器在变量/函数/内置查找前特殊拦截，运行时新标签 `RT_MARK`（`MARK`/`<mark NAME>`/身份相等）；快照由 lowerer 收集当前运行时环境非 const 变量（`Var` ID/名称/cell 值与顶层函数名），并排除正在 lower 初始化器的 `let`/`const` 目标（解释器 RHS 求值先于 env.Set；`let m = mark()` 快照不含 m，后续 `diff` 把 m 作为新变量列出，恢复计数也不含 m）；`restore` 只写回匹配 Var ID 的 cell（`rt_cell_restore` 不动历史）并加顶层函数绑定数量，`diff` 按 Type + `rt_repr_string` 文本比较旧值与当前值并追加 mark 后新增变量/函数；`rt_mark_new` 只在首个实参求值后捕获值，参数错误在求值实参前由 C 语句表达式直接 `rt_errorf`；AOT 同步修正三者实参求值顺序（`TestAOTParityMarkRestoreDiffCBEExample`）；限制见本文件「已知限制」环境时间点行
 - 下标/字段赋值与复合赋值的操作数求值顺序维持既有实现（本轮未改）；本轮只对齐切片赋值语义与赋值目标错误文案
 - 自增/自减、带类型注解的变量/函数、隐式返回值在循环/复杂分支末尾的精确语义后续补齐
 - Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
@@ -200,7 +202,7 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign/named_func_expr/operator_overload/traveller/traveller_arg_order/time_snapshot 解释器 vs C 后端输出对比（`TestCBackendTravellerHistoryExample` 覆盖普通/常量/未赋值回滚错误、traveller 属性与方法（含 `.changes()` 哈希数组与 `.changes` 二维数组差异）、闭包共享 cell 历史、traveller 字典代理、普通变量与 traveller 的 100 步上限截断；`TestCBackendTravellerArgOrderExample` 覆盖特殊方法实参不被求值的顺序；`TestAOTParityTravellerCBEExample` 锁定三端一致，并修正 AOT `.changes()` 方法返回哈希数组与解释器一致；`TestCBackendWithSnapshotTimelineExample` 覆盖 withSnapshot 数组截断/字典全量恢复/回调抛错恢复重抛/回调表达式求值抛错不恢复/参数错误文案与 Timeline 类型、身份相等、数组与字典 commit/undo/错误文案；`TestAOTParityWithSnapshotTimelineCBEExample` 锁定三端一致并修正 AOT Timeline 身份相等）；`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注；`TestCBackendOperatorOverloadExample` 覆盖类运算符重载兜底、复合赋值、继承链、==/!= 原生相等、错误文案与运算符参数原始值；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign/named_func_expr/operator_overload/traveller/traveller_arg_order/time_snapshot/mark_restore_diff 解释器 vs C 后端输出对比（`TestCBackendTravellerHistoryExample` 覆盖普通/常量/未赋值回滚错误、traveller 属性与方法（含 `.changes()` 哈希数组与 `.changes` 二维数组差异）、闭包共享 cell 历史、traveller 字典代理、普通变量与 traveller 的 100 步上限截断；`TestCBackendTravellerArgOrderExample` 覆盖特殊方法实参不被求值的顺序；`TestAOTParityTravellerCBEExample` 锁定三端一致，并修正 AOT `.changes()` 方法返回哈希数组与解释器一致；`TestCBackendWithSnapshotTimelineExample` 覆盖 withSnapshot 数组截断/字典全量恢复/回调抛错恢复重抛/回调表达式求值抛错不恢复/参数错误文案与 Timeline 类型、身份相等、数组与字典 commit/undo/错误文案；`TestAOTParityWithSnapshotTimelineCBEExample` 锁定三端一致并修正 AOT Timeline 身份相等；`TestCBackendMarkRestoreDiffExample` 覆盖环境变量/顶层函数快照计数与恢复、差异（含 mark 后新增变量与函数）、MARK 类型/str/身份相等、多余/缺失实参求值顺序、函数参数/闭包局部环境、恢复不改历史；`TestAOTParityMarkRestoreDiffCBEExample` 锁定三端一致并修正 AOT 三者参数求值顺序）；`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注；`TestCBackendOperatorOverloadExample` 覆盖类运算符重载兜底、复合赋值、继承链、==/!= 原生相等、错误文案与运算符参数原始值；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
   未捕获 throw（finally 后终止、退出码非零）；match 表达式（惰性条件、严格类型比较、嵌套、捕获、分支内循环/异常、

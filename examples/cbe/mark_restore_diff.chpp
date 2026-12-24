@@ -1,0 +1,59 @@
+// CBE 第 39 轮示例：mark()/restore()/diff() 环境时间点
+// 输出保持确定性：diff 结果先 sort（解释器 Go map 顺序不确定），字典不整体打印。
+fn alpha() { return 1 }
+let a = 1
+let b = 2
+let m = mark("init")
+a = 10
+let c = 3
+fn beta() { return 2 }
+print("diff1:", sort(diff(m)))
+print("restore1:", restore(m))
+print("vars1:", a, b, c)
+print("mark meta:", type(m), str(m), m == m, m == mark("other"), alpha(), beta())
+
+// mark 不会求值多余的实参；restore/diff 参数个数错误也不求值
+fn loud() { print("SHOULD NOT RUN"); return 1 }
+let extra = mark("extra", loud())
+print("extra:", str(extra))
+try { restore() } catch (e) { print("r0:", e) }
+try { restore(1) } catch (e) { print("rt:", e) }
+try { restore(loud(), loud()) } catch (e) { print("r2:", e) }
+try { diff() } catch (e) { print("d0:", e) }
+try { diff("x") } catch (e) { print("dt:", e) }
+try { diff(loud(), loud()) } catch (e) { print("d2:", e) }
+
+// 非字符串名称用 Inspect()
+let nm = mark(123)
+print("name123:", str(nm))
+
+// 函数参数环境
+fn inner(x) {
+    let p = 7
+    let im = mark("inner")
+    x = x + 1
+    p = 8
+    let q = 9
+    return [sort(diff(im)), restore(im), x, p, q, str(im)]
+}
+print("inner:", inner(5))
+
+// 闭包环境
+let paired = fn(a) {
+    let b = 10
+    let cm = mark("closure")
+    a = a + 1
+    b = 20
+    let cc = 99
+    return [sort(diff(cm)), restore(cm), a, b, cc]
+}
+print("closure:", paired(5))
+
+// restore 不触碰赋值历史（随后 rollback 仍按原历史回退）
+let z = 1
+z = 2
+let zm = mark("hist")
+z = 3
+print("hist restore:", restore(zm), z, z.rollback(), z)
+
+print("done")

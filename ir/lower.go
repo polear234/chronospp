@@ -177,6 +177,10 @@ type lowerer struct {
 	// outside that match would produce a Break/Continue value object in the
 	// interpreter, so the C backend rejects it explicitly.
 	matchLoopBases []int
+	// declaring tracks variables whose let initializer is currently being
+	// lowered; mark() must not snapshot a binding that does not exist yet in
+	// the interpreter (eval RHS happens before env.Set).
+	declaring []*Var
 }
 
 func (l *lowerer) newEnvID() int {
@@ -727,7 +731,9 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 	} else {
 		v.InferInput = true
 	}
+	l.declaring = append(l.declaring, v)
 	x, err := l.lowerExpr(value)
+	l.declaring = l.declaring[:len(l.declaring)-1]
 	if err != nil {
 		return nil, err
 	}
@@ -783,6 +789,11 @@ func (l *lowerer) currentEnvVars() []*Var {
 		if v == nil || v.EnvID != l.envID || v.Const || seen[v.ID] {
 			return
 		}
+		for _, d := range l.declaring {
+			if d == v {
+				return
+			}
+		}
 		seen[v.ID] = true
 		out = append(out, v)
 	}
@@ -794,6 +805,24 @@ func (l *lowerer) currentEnvVars() []*Var {
 	add(l.thisVar)
 	add(l.superVar)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// currentEnvFuncs returns top-level function names defined before the current
+// point. Interpreter top-level functions live in the global environment store
+// (SnapshotMark includes them and RestoreMark counts them); function-local
+// environments do not inherit those bindings, so only the top-level env lists
+// them.
+func (l *lowerer) currentEnvFuncs() []string {
+	if l.curFn != nil || l.envID != 0 {
+		return nil
+	}
+	out := make([]string, 0, len(l.definedFuncs))
+	for _, fn := range l.fnOrder {
+		if fn != nil && l.definedFuncs[fn.Name] {
+			out = append(out, fn.Name)
+		}
+	}
 	return out
 }
 
@@ -1149,6 +1178,15 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			if name == "Timeline" {
 				return &TimelineExpr{Args: args, LineNo: line, Typ: TypeDyn}, nil
+			}
+			if name == "mark" {
+				return &MarkCreateExpr{Args: args, Vars: l.currentEnvVars(), Funcs: l.currentEnvFuncs(), LineNo: line, Typ: TypeDyn}, nil
+			}
+			if name == "restore" {
+				return &RestoreExpr{Args: args, Vars: l.currentEnvVars(), LineNo: line, Typ: TypeDyn}, nil
+			}
+			if name == "diff" {
+				return &DiffExpr{Args: args, Vars: l.currentEnvVars(), Funcs: l.currentEnvFuncs(), LineNo: line, Typ: TypeDyn}, nil
 			}
 			// Variables (including local named functions) shadow top-level
 			// function declarations, matching the interpreter's environment

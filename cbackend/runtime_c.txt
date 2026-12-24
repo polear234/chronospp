@@ -23,7 +23,7 @@
 #include <dirent.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -35,6 +35,7 @@ typedef struct RtInterface RtInterface;
 typedef struct RtModule RtModule;
 typedef struct RtRange RtRange;
 typedef struct RtTimeline RtTimeline;
+typedef struct RtMark RtMark;
 
 typedef struct {
     RtTag tag;
@@ -53,6 +54,7 @@ typedef struct {
     RtCell *cell; /* internal: live module export wrapper */
     RtRange *rng;
     RtTimeline *timeline;
+    RtMark *mark;
 } RtValue;
 
 struct RtArray {
@@ -97,6 +99,20 @@ typedef struct RtWithSnapshot {
     RtValue *targets;
     RtSnapshot *snaps;
 } RtWithSnapshot;
+
+typedef struct RtMarkEntry {
+    int id;
+    const char *name;
+    RtValue value;
+} RtMarkEntry;
+
+struct RtMark {
+    const char *name;
+    RtMarkEntry *entries;
+    int count;
+    const char **func_names;
+    int func_count;
+};
 
 struct RtModule {
     const char *name;
@@ -242,6 +258,7 @@ static const char *rt_typename(RtValue v) {
     case RT_CELL: return "CELL";
     case RT_RANGE: return "RANGE";
     case RT_TIMELINE: return "TIMELINE";
+    case RT_MARK: return "MARK";
     }
     return "UNKNOWN";
 }
@@ -1475,6 +1492,18 @@ static RtValue rt_repr_string(RtValue v) {
     }
     case RT_CELL: return v.cell ? rt_repr_string(rt_cell_get(v.cell)) : rt_cstr("nil");
     case RT_TIMELINE: return rt_cstr("<timeline>");
+    case RT_MARK: {
+        size_t n = strlen(v.mark->name ? v.mark->name : "");
+        char *mb = (char *)malloc(n + 16);
+        if (!mb) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        snprintf(mb, n + 16, "<mark %s>", v.mark->name ? v.mark->name : "");
+        RtValue res = rt_strn(mb, strlen(mb));
+        free(mb);
+        return res;
+    }
     }
     return rt_cstr("");
 }
@@ -1739,7 +1768,8 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_MODULE:
     case RT_CELL:
     case RT_RANGE:
-    case RT_TIMELINE: {
+    case RT_TIMELINE:
+    case RT_MARK: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -1920,6 +1950,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_CELL: return l.cell == r.cell;
     case RT_RANGE: return l.rng == r.rng;
     case RT_TIMELINE: return l.timeline == r.timeline;
+    case RT_MARK: return l.mark == r.mark;
     }
     return 0;
 }
@@ -2909,6 +2940,158 @@ static RtValue rt_cell_restore(RtCell *c, RtValue v) {
     /* Internal snapshot restore: keep the assignment history untouched. */
     if (c) c->value = v;
     return v;
+}
+
+/* ---- mark / restore / diff: environment snapshots ---- */
+
+static int64_t rt_mark_seq = 0;
+
+static RtValue rt_mark_new(const char *name, int nvars, const int *ids,
+                           const char *const *names, const RtValue *vals,
+                           int nfuncs, const char *const *funcs) {
+    RtMark *m = (RtMark *)malloc(sizeof(RtMark));
+    if (!m) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    char nb[64];
+    const char *nm = name;
+    if (!nm) {
+        rt_mark_seq++;
+        snprintf(nb, sizeof(nb), "t%lld", (long long)rt_mark_seq);
+        nm = nb;
+    }
+    size_t nl = strlen(nm);
+    m->name = (const char *)malloc(nl + 1);
+    if (!m->name) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    if (nl > 0) memcpy((char *)m->name, nm, nl);
+    ((char *)m->name)[nl] = '\0';
+    m->count = nvars;
+    m->entries = NULL;
+    if (nvars > 0) {
+        m->entries = (RtMarkEntry *)malloc((size_t)nvars * sizeof(RtMarkEntry));
+        if (!m->entries) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        for (int i = 0; i < nvars; i++) {
+            m->entries[i].id = ids[i];
+            m->entries[i].name = names[i] ? names[i] : "";
+            m->entries[i].value = vals[i];
+        }
+    }
+    m->func_count = nfuncs;
+    m->func_names = NULL;
+    if (nfuncs > 0) {
+        m->func_names = (const char **)malloc((size_t)nfuncs * sizeof(const char *));
+        if (!m->func_names) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        for (int i = 0; i < nfuncs; i++) m->func_names[i] = funcs[i] ? funcs[i] : "";
+    }
+    RtValue v = rt_nil();
+    v.tag = RT_MARK;
+    v.mark = m;
+    return v;
+}
+
+static RtValue rt_mark_restore(RtValue markv, int nvars, const int *ids, RtCell **cells) {
+    if (markv.tag != RT_MARK || !markv.mark) {
+        rt_errorf("restore 的参数要是 mark() 返回的时间点");
+    }
+    RtMark *m = markv.mark;
+    int64_t count = 0;
+    for (int i = 0; i < m->count; i++) {
+        int found = -1;
+        for (int j = 0; j < nvars; j++) {
+            if (ids[j] == m->entries[i].id) {
+                found = j;
+                break;
+            }
+        }
+        if (found >= 0) {
+            rt_cell_restore(cells[found], m->entries[i].value);
+            count++;
+        }
+    }
+    /* Interpreter RestoreMark counts every non-const snapshot entry,
+     * including top-level function bindings stored in the env store. */
+    count += m->func_count;
+    return rt_int(count);
+}
+
+static int rt_mark_val_differs(RtValue a, RtValue b) {
+    if (strcmp(rt_typename(a), rt_typename(b)) != 0) return 1;
+    RtValue sa = rt_repr_string(a);
+    RtValue sb = rt_repr_string(b);
+    if (sa.len != sb.len) return 1;
+    if (sa.len > 0 && memcmp(sa.s, sb.s, (size_t)sa.len) != 0) return 1;
+    return 0;
+}
+
+static int rt_mark_has_str(const char *const *arr, int n, const char *s) {
+    for (int i = 0; i < n; i++) {
+        if (strcmp(arr[i] ? arr[i] : "", s ? s : "") == 0) return 1;
+    }
+    return 0;
+}
+
+static RtValue rt_mark_diff(RtValue markv, int nvars, const int *ids,
+                            const char *const *names, RtCell **cells,
+                            int nfuncs, const char *const *funcs) {
+    if (markv.tag != RT_MARK || !markv.mark) {
+        rt_errorf("diff 的参数要是 mark() 返回的时间点");
+    }
+    RtMark *m = markv.mark;
+    int cap = m->count + nvars + m->func_count + nfuncs;
+    RtValue *items = NULL;
+    int outn = 0;
+    if (cap > 0) {
+        items = (RtValue *)malloc((size_t)cap * sizeof(RtValue));
+        if (!items) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+    }
+    for (int i = 0; i < m->count; i++) {
+        int found = -1;
+        for (int j = 0; j < nvars; j++) {
+            if (ids[j] == m->entries[i].id) {
+                found = j;
+                break;
+            }
+        }
+        if (found < 0 || rt_mark_val_differs(m->entries[i].value, rt_cell_get(cells[found]))) {
+            items[outn++] = rt_cstr(m->entries[i].name);
+        }
+    }
+    for (int j = 0; j < nvars; j++) {
+        int found = 0;
+        for (int i = 0; i < m->count; i++) {
+            if (m->entries[i].id == ids[j]) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) items[outn++] = rt_cstr(names[j] ? names[j] : "");
+    }
+    for (int i = 0; i < m->func_count; i++) {
+        if (!rt_mark_has_str(funcs, nfuncs, m->func_names[i])) {
+            items[outn++] = rt_cstr(m->func_names[i]);
+        }
+    }
+    for (int i = 0; i < nfuncs; i++) {
+        if (!rt_mark_has_str(m->func_names, m->func_count, funcs[i])) {
+            items[outn++] = rt_cstr(funcs[i] ? funcs[i] : "");
+        }
+    }
+    RtValue res = rt_array_new(outn, items);
+    free(items);
+    return res;
 }
 
 static RtValue rt_cell_assign(RtCell *c, RtValue v) {

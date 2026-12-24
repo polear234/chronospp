@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 38 轮：CBE withSnapshot / Timeline 值快照；修正 AOT Timeline/Mark 身份相等）
+最后更新：2026-12-24（自研后端第 39 轮：CBE mark/restore/diff 环境时间点；修正 AOT 三者实参求值顺序）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -89,7 +89,7 @@
 | `withSnapshot(fn)` | ✅ | `TestAOTParityTimeTravel`（回调成功/抛错都恢复；数组按解释器语义只截断长度，字典全量恢复；回调返回值保留）；CBE 第 38 轮已支持（`examples/cbe/time_snapshot.chpp`、`TestCBackendWithSnapshotTimelineExample`、`TestAOTParityWithSnapshotTimelineCBEExample`），含回调抛错恢复重抛、回调表达式求值抛错不恢复、参数个数错误不求值实参 |
 | `x.rollback() / x.history() / x.at(n) / x.changes() / x.step() / x.reset()` | ✅ | `TestAOTParityTimeTravel`（属性 `.current/.value/.history/.changes/.step` 与字典属性代理也支持）；CBE 第 37 轮已支持（`examples/cbe/traveller.chpp`、`TestCBackendTravellerHistoryExample`、`TestCBackendTravellerArgOrderExample`、`TestAOTParityTravellerCBEExample`）；注意 `.changes()` 方法返回 `{from,to}` 哈希数组，而 `.changes` 属性返回 `[old,new]` 二维数组（AOT 已修正）；已知差异：AOT 对特殊方法多参/有参调用仍会先求值实参（`hp.at(0, note())`、`hp.rollback(note())` 会触发 `note()`），CBE 已按解释器不求值；CBE 暂不支持 `mark/restore/diff/withSnapshot/Timeline` 与 `start()` 任务 |
 | `timeline.commit()` / `undo()` | ✅ | `TestAOTParityTimeTravel`（`Timeline(target)` 构造）；CBE 第 38 轮已支持并覆盖数组/字典快照、空栈/带参/未知方法错误与 `type`/`str`；AOT 第 38 轮补齐 `Timeline`/`Mark` 身份相等（`tl == tl` 为 true、两个不同 `Timeline` 不相等） |
-| `mark()` / `mark(name)` / `restore(mark)` / `diff(mark)`（当前 env 变量快照，含函数绑定） | ✅ | `TestAOTParityTimeTravel`（`MARK` 类型、`<mark name>` Inspect） |
+| `mark()` / `mark(name)` / `restore(mark)` / `diff(mark)`（当前 env 变量快照，含函数绑定） | ✅ | `TestAOTParityTimeTravel`（`MARK` 类型、`<mark name>` Inspect）；CBE 第 39 轮已支持（`examples/cbe/mark_restore_diff.chpp`、`TestCBackendMarkRestoreDiffExample`、`TestAOTParityMarkRestoreDiffCBEExample`），覆盖顶层函数计数、函数参数/闭包环境、mark 后新增变量/函数、恢复不改历史；同时修正 AOT 实参求值顺序（mark 只求值首个名称实参且忽略多余实参；restore/diff 参数个数错误时不求值实参）；CBE 限制：跨运行时环境不创建新绑定、快照不含 const、默认无参 mark 名称文本不同 |
 | `start()` 任务（函数参数、调用表达式参数延迟求值、结果数组按传入顺序、任务独立输出缓冲按任务顺序整段刷出、任务内 `prints(...)` 无换行、每任务 `else`、`start(...) else`、参数错误/嵌套 start 文案；任务用共享 GIL（互斥锁）+ `while`/`for` 每 1000 轮让出 + `sleep` 让出（醒来恢复任务输出/取消上下文） | ✅ | `TestAOTParityStartTasks`；其它阻塞内建（requests/fs/process 等）暂不让出 GIL，wall-clock 并行度小于解释器；任务内抛错以 ERROR 值放进结果数组（Inspect 含任务出错行号与调用栈；错误值传播语义见下一行） |
 | `start()` 任务错误对象（值传播语义：结果数组中的 ERROR 值在被下标取出 / `let` 赋值 / `type`/`print`/`str`/`len` / 传入函数调用时继续传播，保留任务出错行号与调用栈；`try/catch` 只取消息；`str(r)`/`print(r)` 整个数组显示元素完整 Error.Inspect；`for` 迭代变量用于 `print`/调用时传播、未使用不传播；错误对象 type=ERROR；未知崩溃 `start(): 任务 N 崩溃: ...`；错误值作为二元算术操作数等非常规路径未逐一覆盖） | ✅ | `TestAOTParityTaskErrorValues` |
 | `close(fn)` 取消运行中任务（`while`/`for` 循环内响应取消标志：循环返回 CANCELED 值、跳过 else、后续语句继续；close 返回 1/0；`close()` 无参/多参、非函数参数错误文案对齐；任务 else 仍执行） | ✅ | `TestAOTParityCloseCancel` |

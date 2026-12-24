@@ -6,6 +6,30 @@
 
 ---
 
+## 2026-12-24（第八十六轮 / 自研后端第 39 轮）mark/restore/diff 环境时间点（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `55fc72f`、远程 master `3fccb928`（第 38 轮已发布、tag `v2.5.1-preview88`），`git status` 干净；按 CBE 缺口清单继续补齐 `mark()/restore()/diff()`，并顺手修正其 AOT 实参求值顺序。
+- **IR/lowerer**：新增 `MarkCreateExpr{Args,Vars,Funcs}`、`RestoreExpr{Args,Vars}`、`DiffExpr{Args,Vars,Funcs}`，walkExprRefs 覆盖实参；CallExpression 在变量/函数/内置查找前无条件拦截三个特殊名（对齐解释器）。lowerer 新增 `declaring []*Var` 栈并在 `lowerLet` 求值初值期间压栈，`currentEnvVars()` 跳过正在声明的变量（`let m = mark()` 不把 m 纳入快照）；新增 `currentEnvFuncs()` 仅在顶层 env 列出已定义的顶层函数名（对应解释器 env.store 的函数绑定）。
+- **运行时**：新增 `RT_MARK=15`、`RtMarkEntry`/`RtMark` 与 `rt_mark_new`/`rt_mark_restore`/`rt_mark_diff`；`rt_repr_string`/`rt_typename`/打印分派/相等比较支持 MARK（`MARK`、`<mark NAME>`、身份相等）。restore 使用 `rt_cell_restore`（不改历史），按 Var ID 匹配当前 cell 并加顶层函数绑定数量作为恢复计数；diff 比较 Type + Inspect 文本，追加新增变量与 mark 后新声明顶层函数。
+- **C 后端**：`markExpr` 用语句表达式保证先求值名称实参再捕获各 cell 当前值；`restoreExpr`/`diffExpr` 在实参个数错误时直接生成 `rt_errorf`（不求值实参）；传给运行时的是唯一 Var ID 数组、名称数组、cell 指针数组（以及函数名数组）。
+- **AOT 修正**：三端对比发现 AOT 在 `mark("init", loud())`、`restore(loud(), loud())`、`diff(loud(), loud())` 中会求值被解释器忽略/不应对的实参；`emitCall` 在通用 argParts 循环之前提前处理 mark/restore/diff，mark 只 emit 首个实参，restore/diff 个数错误直接调用无实参 helper 报个数错。修正后示例 AOT 输出与解释器/CBE 一致。
+- **示例/测试**：`examples/cbe/mark_restore_diff.chpp`（顶层函数+变量快照计数 restore1=3、diff 含 mark 后新增变量与 beta 函数、MARK meta/身份/非字符串名、多余与缺失实参不求值、函数参数环境、闭包环境、restore 不改历史栈）；`TestCBackendMarkRestoreDiffExample`、`TestAOTParityMarkRestoreDiffCBEExample`。
+- **文档**：`docs/BACKEND.md` 第 39 轮（环境时间点行、已知限制、测试清单）、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`TestCBackendMarkRestoreDiffExample`、`TestAOTParityMarkRestoreDiffCBEExample` 通过；三端运行 `examples/cbe/mark_restore_diff.chpp` stdout 逐字节一致。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 361.039s，全量命令 400.2s）、`GOOS=js GOARCH=wasm go build` 全绿。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务（AOT 已有任务调度对照），随后内置模块 `requests`/`server`/`process`/`ffi`/`ui`；另可补齐 AOT 特殊方法实参求值顺序（`hp.at(0, note())`、`hp.rollback(note())`）。
+- 可选小修：CBE `mark` 快照含 const 的时间点差异（新声明 const 的 diff）以及跨运行时环境 restore 的新建绑定语义；CBE 对顶层 `const` 重赋值仍编译期拒绝，`examples/aot_time_travel_demo.chpp` 因此暂不能整段用 `chpp cbe` 编译。
+
+---
+
 ## 2026-12-24（第八十五轮 / 自研后端第 38 轮）withSnapshot 与 Timeline 值快照（CBE）
 
 **做了什么**

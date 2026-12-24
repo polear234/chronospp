@@ -289,6 +289,13 @@ func TestCBackendWithSnapshotTimelineExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "time_snapshot.chpp"))
 }
 
+// TestCBackendMarkRestoreDiffExample 对比 mark([name])/restore(mark)/diff(mark)：
+// 环境变量/顶层函数快照计数、恢复、差异（含 mark 之后新增变量与函数）、
+// typ/str/身份相等、多余或缺失实参求值顺序、函数/闭包局部环境、恢复不改历史。
+func TestCBackendMarkRestoreDiffExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "mark_restore_diff.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

@@ -4187,6 +4187,40 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 	if ce.Alternative != nil {
 		return "", &aotError{line: aotNodeLine(ce), msg: "AOT 不支持调用后的 else 分支"}
 	}
+	// 时间点特殊形式：解释器在求值任何实参之前检查 restore/diff 的参数
+	// 个数，mark 只求值第一个实参（名称），多余实参不求值。需在通用
+	// argParts 求值循环之前拦截，且这些名字按解释器无条件特殊拦截。
+	if id0, ok0 := ce.Function.(*ast.Identifier); ok0 {
+		switch id0.Value {
+		case "mark":
+			if len(ce.Arguments) == 0 {
+				return "aotMakeMark(" + g.currentEnv() + ")", nil
+			}
+			a0, err := g.emitExpr(ce.Arguments[0])
+			if err != nil {
+				return "", err
+			}
+			return "aotMakeMark(" + g.currentEnv() + ", " + a0 + ")", nil
+		case "restore":
+			if len(ce.Arguments) != 1 {
+				return "aotMakeMarkRestore(" + g.currentEnv() + ")", nil
+			}
+			a0, err := g.emitExpr(ce.Arguments[0])
+			if err != nil {
+				return "", err
+			}
+			return "aotMakeMarkRestore(" + g.currentEnv() + ", " + a0 + ")", nil
+		case "diff":
+			if len(ce.Arguments) != 1 {
+				return "aotMakeMarkDiff(" + g.currentEnv() + ")", nil
+			}
+			a0, err := g.emitExpr(ce.Arguments[0])
+			if err != nil {
+				return "", err
+			}
+			return "aotMakeMarkDiff(" + g.currentEnv() + ", " + a0 + ")", nil
+		}
+	}
 	argParts := make([]string, 0, len(ce.Arguments))
 	for _, a := range ce.Arguments {
 		v, err := g.emitExpr(a)

@@ -128,6 +128,18 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		for _, a := range x.Args {
 			walkExprRefs(a, refs)
 		}
+	case *MarkCreateExpr:
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *RestoreExpr:
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *DiffExpr:
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
 	case *CompoundAssign:
 		if x.Var != nil {
 			refs[x.Var] = true

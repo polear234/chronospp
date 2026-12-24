@@ -846,6 +846,13 @@ func TestAOTParityWithSnapshotTimelineCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "time_snapshot.chpp"))
 }
 
+// TestAOTParityMarkRestoreDiffCBEExample 锁定 mark/restore/diff 三端一致，
+// 并验证 AOT 参数求值顺序修正（mark 只求值首个名称实参、restore/diff 个数错误
+// 时不求值实参）。
+func TestAOTParityMarkRestoreDiffCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "mark_restore_diff.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

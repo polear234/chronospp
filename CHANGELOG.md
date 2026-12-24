@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 39 轮：mark/restore/diff 环境时间点（CBE + AOT 求值顺序修正）
+
+- **CBE 环境时间点**：typed IR 新增 `MarkCreateExpr`/`RestoreExpr`/`DiffExpr`；lowerer 在变量/函数/内置查找之前无条件拦截 `mark`/`restore`/`diff`（对齐解释器 `evalCallExpression`），收集当前运行时环境非 const 变量（`Var` ID/名称/cell）与顶层函数名，并排除正在初始化其初值的声明变量（解释器先求值 RHS 再 env.Set；`let m = mark()` 快照不含 m）
+- **运行时**：新增 `RT_MARK=15` 与 `RtMark`/`RtMarkEntry`；`type` 为 `MARK`、str/打印 `<mark NAME>`、按对象身份相等；`rt_mark_new` 保存变量值与顶层函数绑定；`rt_mark_restore` 只写回匹配 Var ID 的 cell（`rt_cell_restore` 不改历史栈）并返回恢复计数（含顶层函数绑定数）；`rt_mark_diff` 按 Type + `rt_repr_string` 文本比较旧值/当前值并列出新增变量与 mark 后新声明的顶层函数
+- **求值顺序/错误文案**：`restore`/`diff` 参数个数≠1 时先报 `restore 需要一个时间点参数` / `diff 需要一个时间点参数` 且不求值实参；参数非 MARK 报 `restore 的参数要是 mark() 返回的时间点` / `diff 的参数要是 mark() 返回的时间点`；`mark` 只求值第一个实参并以其 Inspect 为名称、多余实参不求值；无参默认名 CBE 使用 `t<序号>`（解释器/AOT 为随机纳秒时间名，不承诺默认文本一致）
+- **限制**：mark/restore/diff 只更新/比较同一 CBE 运行时环境中匹配 Var ID 的 cell（跨函数/外层环境不新建绑定）；快照不含 const 变量（restore 本来跳过 const；mark 后新声明 const 不出现在 CBE diff）；diff 顺序为 CBE 声明顺序，解释器 Go map 顺序不确定（调用方通常先 `sort(diff(m))`）
+- **AOT 修正**：`emitCall` 在通用实参求值前提前处理 `mark`/`restore`/`diff`：mark 只求值首个实参并忽略多余实参，restore/diff 个数错误时不求值实参（修正新覆盖的副作用差异）
+- **示例/测试**：新增 `examples/cbe/mark_restore_diff.chpp`、`TestCBackendMarkRestoreDiffExample`、`TestAOTParityMarkRestoreDiffCBEExample`；覆盖顶层函数快照计数/恢复、mark 后新增变量与函数、MARK 类型与身份相等、非字符串名称、函数参数与闭包局部环境、恢复不改赋值历史、参数求值顺序
+- **文档**：`docs/BACKEND.md` 第 39 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 同步
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 361.039s，全量命令 400.2s）、`GOOS=js GOARCH=wasm go build` 全绿；`examples/cbe/mark_restore_diff.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 38 轮：withSnapshot 与 Timeline 值快照（CBE）
 
 - **CBE 新增特殊形式**：typed IR 增加 `WithSnapshotExpr`/`TimelineExpr`，lowerer 按解释器语义在变量/函数/内置查找之前拦截 `withSnapshot(...)` 与 `Timeline(...)`，并把实参保留给后端以对齐参数个数错误的「不先求值实参」行为

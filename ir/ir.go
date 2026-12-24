@@ -355,6 +355,47 @@ func (*TimelineExpr) exprNode()        {}
 func (e *TimelineExpr) Line() int      { return e.LineNo }
 func (e *TimelineExpr) ExprType() Type { return e.Typ }
 
+// MarkCreateExpr is the mark([name]) special form: snapshot current runtime
+// environment variables (and top-level function bindings) into a MARK value.
+type MarkCreateExpr struct {
+	Args   []Expr
+	Vars   []*Var
+	Funcs  []string
+	LineNo int
+	Typ    Type
+}
+
+func (*MarkCreateExpr) exprNode()        {}
+func (e *MarkCreateExpr) Line() int      { return e.LineNo }
+func (e *MarkCreateExpr) ExprType() Type { return e.Typ }
+
+// RestoreExpr is the restore(mark) special form: restore snapshot entries into
+// matching variables of the current runtime environment and return the count.
+type RestoreExpr struct {
+	Args   []Expr
+	Vars   []*Var
+	LineNo int
+	Typ    Type
+}
+
+func (*RestoreExpr) exprNode()        {}
+func (e *RestoreExpr) Line() int      { return e.LineNo }
+func (e *RestoreExpr) ExprType() Type { return e.Typ }
+
+// DiffExpr is the diff(mark) special form: return changed/new variable and
+// function names between the mark and the current environment.
+type DiffExpr struct {
+	Args   []Expr
+	Vars   []*Var
+	Funcs  []string
+	LineNo int
+	Typ    Type
+}
+
+func (*DiffExpr) exprNode()        {}
+func (e *DiffExpr) Line() int      { return e.LineNo }
+func (e *DiffExpr) ExprType() Type { return e.Typ }
+
 // FunctionLit is an anonymous function expression. Name is an internal unique
 // identifier used to associate its locals; Captures are outer local variables
 // (including variables of enclosing function literals) accessed by the body,
