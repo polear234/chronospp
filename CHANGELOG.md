@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 49 轮：语句位置 `match` 分支逃逸控制流（CBE）
+
+- **IR**：新增语句节点 `MatchStmt`（`Value`/`Cases`/`Default`/`LineNo`）；`ir/captures.go` 的 `walkStmtRefs` 增加 MatchStmt 遍历，闭包捕获分支中的变量引用
+- **lowerer**：`ExpressionStatement` 的 `match` 改走新 `lowerMatchStmt`（不再作为表达式降低），抽出 `lowerMatchParts` 统一先降低 value 与全部 case conditions 再降低分支体；语句 match 不设置 `matchDepth`/`matchLoopBases`，分支内 `return`/`break`/`continue` 按普通语句规则允许；表达式位置 match 仍在 `lowerMatch` 中拒绝逃逸（解释器返回 ReturnValue/Break/Continue 值对象）
+- **C 后端**：新增 `emitMatchStmt`，以内联 if/else-if 链生成语句 match（value 只求值一次，起始 `_res = nil`，每分支体开始清 `_res`，无匹配保持 nil）；分支内控制流复用现有 C 语句 `return`/`break`/`continue` 与 try/finally flow 实现，支持普通 return、隐式返回、while/for 的 break/continue、嵌套 match、try/finally 穿透
+- **示例/测试**：新增 `examples/match_stmt_escape_demo.chpp`、`TestCBackendMatchStmtEscapeExample`、`TestAOTParityMatchStmtEscape`、`ir/ir_test.go` 的 `TestLowerMatchStatementEscapes`；既有表达式位置 match return/break/continue 拒绝用例保持不变
+- **文档**：`docs/BACKEND.md`（第 49 轮、支持表 match 行、不支持清单、已知限制、测试清单与说明）、`docs/AOT_PARITY.md` 第 49 轮补充、`README.md` 模式匹配行、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：`examples/match_stmt_escape_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 369.665s，全量命令 409.6s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 48 轮：语句级自增/自减糖 `x++` / `x--`
 
 - **语法糖（共享解析器）**：`parser.parseExpressionStatement` 在语句表达式后识别 `++`/`--`，目标为变量、数组下标或非 `super` 属性时，合成 `AssignExpression`（`+= 1` / `-= 1`，Token 行号取运算符行），复用解释器/AOT/CBE 既有复合赋值实现；支持分号可选、循环/方法/字段/字典/float 与字符串 `+=` 既有语义

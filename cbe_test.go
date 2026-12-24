@@ -350,6 +350,12 @@ func TestCBackendIncDecExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "incdec_demo.chpp"))
 }
 
+// TestCBackendMatchStmtEscapeExample 对比语句位置 match 分支内的 return/break/continue：
+// CBE 以语句级 if/else 链内联生成，控制流直接作用于外层函数/循环/ try 上下文。
+func TestCBackendMatchStmtEscapeExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "match_stmt_escape_demo.chpp"))
+}
+
 // TestCBackendAOTImplicitVarDemo CBE 也必须通过已有的 AOT 隐式变量综合示例。
 func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))

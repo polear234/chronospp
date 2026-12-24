@@ -209,7 +209,7 @@ chpp run hello.chpp
 | 🧪 **自研 C 后端** | `chpp cbe` 通过 typed IR 生成 C；Windows 内置 TinyCC，无需安装 C 编译器（不依赖 Go 工具链；支持范围与限制见 [docs/BACKEND.md](docs/BACKEND.md)） |
 | ⛓️ **语法糖** | 管道 `\|>` · 方法链 · 类型标注 · 复合赋值 `+= -= *= /= %=` · 语句自增/自减 `x++` / `x--` |
 | 🎯 **控制流** | `if`/`elif`/`else` · `while` · `for-in` · `break`/`continue` · 循环 `else` |
-| 🧩 **模式匹配** | `match` / `case` / `default` |
+| 🧩 **模式匹配** | `match` / `case` / `default` · 语句位置分支内 `return`/`break`/`continue` |
 | 🛡️ **错误处理** | `try` / `catch` / `finally` / `throw` |
 | 📦 **模块系统** | `import` / `as` · 循环引用检测 · 内置 `os`/`math`/`requests` |
 | 🔗 **FFI** | 调用 `.so`/`.dll`/`.dylib` · `ffi.load`/`lib.call` · 纯 Go 零 cgo |

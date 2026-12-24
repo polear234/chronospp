@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 48 轮）
+## 当前状态（第 49 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 48 轮）
+## 当前支持的子集（第 49 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -61,7 +61,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 全局数组高阶函数 / sort | 调用点形式 `map(arr, fn)` / `filter(arr, fn)` / `forEach(arr, fn)` / `find(arr, fn)` / `reduce(arr, fn[, init])` 与 `sort(arr)` / `sort(arr, fn)`（仅在无同名用户函数/绑定时生效，用户同名声明优先）；高阶函数参数个数/首参数类型/回调非函数错误为可捕获运行时错误，文案对齐解释器（如 `map expects at least 2 arguments (array, function), got 1`、`map: first argument must be array, got INTEGER`）；`filter`/`find` 真值按解释器 `isTruthy`（nil/false 为假，其余为真，经 `bool()` 返回的布尔已修复为规范 TRUE/FALSE）；`sort` 返回新数组不改原数组、稳定排序，默认数字升序（含数字字符串，按解释器 `toFloat`）否则按 `Inspect()` 字符串比较，比较器必须返回数字（错误可捕获），参数个数/首参数/比较器类型错误文案对齐解释器 |
 | 运算 | `+ - * / %`、比较 `< <= > >= == !=`、逻辑 `&& || and or`、一元 `- ! not`（值/错误行为对齐解释器的主要路径） |
 | 控制流 | `if/else`、`while`、`for x in range(1~3 参数)`、`for x in 数组/字符串`、`break`、`continue`、`while/for ... else`（自然结束执行、break 跳过） |
-| match | `match (value) { case cond: { ... } default: { ... } }` 作为表达式/语句/返回值；按 case 顺序惰性比较条件；`objectsEqual` 严格类型比较（int 与 float 不相等）、数组/字典/函数/实例按身份比较；无匹配且无 default 返回 nil；嵌套 match；分支内 `let`/`if`/`for`/`try/catch`/闭包/局部命名函数；分支内的 `break`/`continue` 可作用于分支内部循环 |
+| match | `match (value) { case cond: { ... } default: { ... } }` 作为表达式/语句/返回值；按 case 顺序惰性比较条件；`objectsEqual` 严格类型比较（int 与 float 不相等）、数组/字典/函数/实例按身份比较；无匹配且无 default 返回 nil；嵌套 match；分支内 `let`/`if`/`for`/`try/catch`/闭包/局部命名函数；分支内的 `break`/`continue` 可作用于分支内部循环；**语句位置 match**（第 49 轮）分支内直接 `return`/`break`/`continue` 支持，作用于外层函数/循环并穿透 try/finally 现有控制流；表达式位置 match 分支内逃逸仍编译期拒绝（解释器产出 ReturnValue/Break/Continue 值对象） |
 | 模块（math） | 内置 `import "math"` / `import "math" as m`（默认绑定 math；重复导入同作用域同名时覆盖/复用变量；函数/块内局部导入）；模块值 `type` 为 `MODULE`、`str` 为 `<module math>`、按身份比较；属性访问返回导出函数或常量、缺失返回 nil；模块方法调用/函数值保存后再调用；`math.sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt` 与 `PI/E/inf`；函数的 `type` 为 `BUILTIN`、`str` 为 `builtin function`；数字/数字字符串参数转换、可变参数与错误文案对齐解释器 |
 | 模块（json） | 内置 `import "json"` / `as 别名`；`json.parse(text)`（对象/数组/字符串/数字/bool/null，数字先按 Go `encoding/json` 的 float64 解析后整数值转 INTEGER，`1.0`/`1e2` 也是 INTEGER）、`json.stringify(obj)`（键按 Go map marshal 的字节序排序、紧凑输出）、`json.pretty(obj)`（两空格缩进，空对象/空数组 `{}`/`[]`）、`json.valid(text)`（非字符串返回 false）；精度与边界：Go 风格浮点格式（`1e+21`、`1e-7`、`-0`、`1.2345678901234567`），字符串转义（`\"` `\\` `\n` `\r` `\t`、控制字符 `\u00xx`、`<>&` 与 U+2028/U+2029 转义、代理对解码），NaN/Inf 报错 `json: unsupported value: ...`，非 JSON 值序列化为 null，键来自 `Key.Inspect()` 字符串；常见非法 JSON 的 `JSON 解析失败: ...` 文案对齐解释器；模块/函数 type、str、成员缺失错误一致 |
 | 模块（fs） | 内置 `import "fs"` / `as 别名`；`read(path)`（返回字符串，保留字节）、`write(path, content)`（覆盖写，返回字节数）、`append(path, content)`（追加，返回字节数）、`exists(path)`、`isDir(path)`、`size(path)`、`list(dir)`（排序后的名称数组，不含 `.`/`..`）、`mkdir(path)`（递归创建）、`remove(path, recursive?)`（递归用 `true`，`RemoveAll` 语义）、`rename(old, new)`、`join(...parts)`、`base(path)`、`dir(path)`、`ext(path)`、`abs(path)`；参数个数/类型错误文案、文件操作错误前缀（`fs.X 失败: ...`）、Unicode 文本内容、空目录/嵌套目录/缺失路径语义对齐解释器；路径规则按 Windows/POSIX 平台分隔符对齐 Go `filepath` |
@@ -89,7 +89,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 ### 首版暂不支持（编译期报错并带行号）
 
 `super` 属性赋值、
-match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
+表达式位置 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象；语句位置 match 分支内逃逸已支持）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、
 `start()`/`close()` 并发、隐式给内置/特殊全局名赋值或给顶层函数名赋值（显式 `let` 同名遮蔽仍允许）、
@@ -131,8 +131,9 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   因此若变量只在未执行的分支中声明、随后在 transaction 内被赋值并出错，C 后端会把它恢复为 nil，
   而解释器此时环境里尚无该变量、回滚不会移除它（该分支执行过时两者一致）；未执行分支中的声明本身也是 C 后端静态作用域的既有差异
 - match 分支使用外层环境（与解释器一致不新建 env）：分支内声明的变量会被后续分支/匹配之后的静态解析看到，
-  同一作用域重复声明仍按 C 后端现有规则编译期拒绝（解释器会在运行期覆盖）；分支内直接 `return`/`break`/`continue`
-  会编译期拒绝（解释器语义是返回对应值对象），分支内部循环自己的 `break`/`continue` 正常支持；
+  同一作用域重复声明仍按 C 后端现有规则编译期拒绝（解释器会在运行期覆盖）；语句位置 match 分支内直接
+  `return`/`break`/`continue` 生成真实 C 控制流（第 49 轮支持，`MatchStmt` 内联 if/else 链）；表达式位置 match 分支内
+  直接逃逸仍编译期拒绝（解释器语义是返回对应值对象），分支内部循环自己的 `break`/`continue` 正常支持；
   match 的条件按源码顺序只在前面未匹配时才求值，value 只求值一次
 - 模块支持内置 `math`/`json`、本地模块文件与 `~/.chronos/packages` 第三方包：相对路径基于导入文件所在目录解析，绝对路径/省略扩展名/`index` 文件
   按解释器规则处理；本地文件与内置 math 同名时本地优先。每次 `import` 执行创建独立模块实例（独立 env/闭包/状态），
@@ -198,6 +199,7 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
 - 隐式创建变量（第 46 轮）：`Var.Implicit` + `RtCell.defined`（`rt_cell_new_undefined`/`rt_cell_get_checked`/`rt_cell_is_defined`）；lowerer 在顶层、函数/闭包体与同环境块入口预扫描赋值目标（跳过函数/类/方法体与 for 循环体等独立环境；内置/特殊全局名与顶层函数名不预声明并编译期拒绝），RHS 先降低再登记变量；codegen 对隐式变量使用未定义 cell 初始化、读取/复合赋值/流变量/特殊 cell 属性方法前做 defined 检查；首次 `rt_cell_assign` 不压历史，后续赋值压历史；`rt_cell_set/declare/declare_infer/redefine` 置 defined；mark 快照按 `rt_cell_is_defined` 过滤尚未赋值的隐式变量（restore 计数与 diff 对齐），transaction 记录入口 defined 状态（入口未定义的隐式变量回滚时不覆盖，保留事务内首次赋值，与解释器一致）；完全未声明标识符/调用分别生成 `UnknownIdent` 与动态调用未知 callee，运行时 `identifier not found`（可 catch，AOT 隐式变量综合示例在 CBE 下输出一致）
 - 复合赋值 `%=`（第 47 轮，三端补齐）：词法 `%=` 作为独立 `token.MOD_ASSIGN`（与 `%` 区分），解析器赋予 ASSIGN 优先级/注册 `parseAssignExpression`；解释器 `compoundOperator` 映射 `%`；AOT `aotCompoundHelper` 映射 `aotMod`；CBE lowerer 原有 `"%=" -> "%"` 路径启用；变量/数组下标/哈希下标/实例字段均支持，RHS 先求值再读旧值，整数/float 取模、负整数、除零错误与 `%=` 后的赋值结果对齐解释器/AOT；新增 `TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`、`lexer` 的 `TestLexerModuloAssign`、`parser` 的 `TestParseModuloAssign`、解释器 `TestCompoundModuloAssignment`/`TestCompoundModuloAssignmentByZero`
 - 语句级自增/自减糖 `x++` / `x--`（第 48 轮，三端共享解析器）：`parseExpressionStatement` 在语句表达式后识别 `++`/`--`，目标限于变量、数组下标或属性（排除 `super` 属性）；合成 `AssignExpression`（`+= 1` / `-= 1`，Token 行号取运算符行），复用解释器/AOT/CBE 既有复合赋值路径，无任何后端特判；非法目标（字面量、调用、嵌套表达式、前缀 `++x`、表达式位置 `let y = x++`/`print(x++)`）解析期带行号报错；覆盖变量/数组下标/字典下标/实例字段/方法 `this.n++`、循环、float 与字符串 `+=` 语义；新增 `examples/incdec_demo.chpp`、`TestCBackendIncDecExample`、`TestAOTParityIncDec`、`parser` 的 `TestParseIncDecStatementSugar`/`TestParseIncDecRejectsInvalidForms`、解释器 `TestIncDecStatementSugar`/`TestIncDecSugarPropagatesTargetError`
+- 语句位置 match 分支逃逸控制流（第 49 轮，CBE 对齐 AOT/解释器）：IR 新增 `Stmt` 节点 `MatchStmt`（Value/Cases/Default/LineNo），lowerer 在 `ExpressionStatement` 中区分 `match` 语句与 `lowerExpr` 的表达式路径；`lowerMatchParts` 统一先降低 value 与全部 conditions 再降低分支体（变量可见性保持），`lowerMatchStmt` 不设置 `matchDepth`/`matchLoopBases`，因此分支内 `return`/`break`/`continue` 按普通语句规则通过（`return` 需在函数内，`break`/`continue` 需在循环内），分支内嵌套的表达式 match 仍在 `lowerMatch` 中拒绝逃逸；C 后端 `emitMatchStmt` 以内联 if/else-if 链生成（value 只求值一次，先 `_res = nil`，各分支体开始清 `_res`，无匹配保持 nil），与既有 try/finally flow、循环 `break`/`continue`、函数 `return` 共用控制流实现；不支持的表达式位置 match 逃逸仍编译期报错；`ir/captures.go` 的 `walkStmtRefs` 增加 `MatchStmt` 捕获遍历；新增 `examples/match_stmt_escape_demo.chpp`、`TestCBackendMatchStmtEscapeExample`、`TestAOTParityMatchStmtEscape`、ir 的 `TestLowerMatchStatementEscapes`
 - 前缀/表达式位置 `++`/`--`、带类型注解的变量/函数与隐式返回值在循环/复杂分支末尾的精确语义后续补齐
 - Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
   Linux/macOS 使用系统 gcc/clang/tcc；MSVC 直接编译暂不支持。已知：内置 TinyCC 回退路径在
@@ -221,12 +223,13 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
   `ir/ir_test.go` 的 `TestLowerImplicitVariables`（全局/函数局部隐式 `Var.Implicit`）
 - 第 47 轮 `%=`：`lexer/lexer_test.go` 的 `TestLexerModuloAssign`、`parser/parser_test.go` 的 `TestParseModuloAssign`、`interpreter/compound_mod_test.go` 的 `TestCompoundModuloAssignment`/`TestCompoundModuloAssignmentByZero`、`TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`（`examples/compound_mod_demo.chpp` 三端一致）
 - 第 48 轮 `x++`/`x--`：`parser/parser_test.go` 的 `TestParseIncDecStatementSugar`/`TestParseIncDecRejectsInvalidForms`、`interpreter/incdec_test.go` 的 `TestIncDecStatementSugar`/`TestIncDecSugarPropagatesTargetError`、`TestCBackendIncDecExample`、`TestAOTParityIncDec`（`examples/incdec_demo.chpp` 三端一致）
+- 第 49 轮语句位置 match 逃逸：`TestCBackendMatchStmtEscapeExample`、`TestAOTParityMatchStmtEscape`（`examples/match_stmt_escape_demo.chpp` 三端一致）、`ir/ir_test.go` 的 `TestLowerMatchStatementEscapes`（`MatchStmt` + Return/Break/Continue 节点）；既有 `TestLowerRejectsUnsupportedWithLine` 的表达式位置 match return/break/continue 拒绝用例保持不变
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
 - `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign/named_func_expr/operator_overload/traveller/traveller_arg_order/time_snapshot/mark_restore_diff/const_assign/time_win 解释器 vs C 后端输出对比（`TestCBackendTimeWinExample` 覆盖 `now()/elapsed()` 亚秒精度、`sleep(0.05)` 实际耗时范围与负数/非数字错误；`TestAOTParityTimeWinCBEExample` 锁定三端一致；`TestCBackendTravellerHistoryExample` 覆盖普通/常量/未赋值回滚错误、traveller 属性与方法（含 `.changes()` 哈希数组与 `.changes` 二维数组差异）、闭包共享 cell 历史、traveller 字典代理、普通变量与 traveller 的 100 步上限截断；`TestCBackendTravellerArgOrderExample` 覆盖特殊方法实参不被求值的顺序；`TestAOTParityTravellerCBEExample` 锁定三端一致，并修正 AOT `.changes()` 方法返回哈希数组与解释器一致；`TestCBackendWithSnapshotTimelineExample` 覆盖 withSnapshot 数组截断/字典全量恢复/回调抛错恢复重抛/回调表达式求值抛错不恢复/参数错误文案与 Timeline 类型、身份相等、数组与字典 commit/undo/错误文案；`TestAOTParityWithSnapshotTimelineCBEExample` 锁定三端一致并修正 AOT Timeline 身份相等；`TestCBackendMarkRestoreDiffExample` 覆盖环境变量/顶层函数快照计数与恢复、差异（含 mark 后新增变量与函数）、MARK 类型/str/身份相等、多余/缺失实参求值顺序、函数参数/闭包局部环境、恢复不改历史；`TestAOTParityMarkRestoreDiffCBEExample` 锁定三端一致并修正 AOT 三者参数求值顺序；`TestCBackendConstAssignExample` 覆盖顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、import 覆盖 const 后仍只读；`TestCBackendTimeTravelDemoExample` 与 `TestAOTParityTimeTravelCBEExample` 用既有 `examples/aot_time_travel_demo.chpp` 综合锁定三端一致）；`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注；`TestCBackendOperatorOverloadExample` 覆盖类运算符重载兜底、复合赋值、继承链、==/!= 原生相等、错误文案与运算符参数原始值；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
   未捕获 throw（finally 后终止、退出码非零）；match 表达式（惰性条件、严格类型比较、嵌套、捕获、分支内循环/异常、
-  分支内局部函数）；match 分支逃逸控制流的编译期拒绝；编译器选择（优先系统编译器，回退 TinyCC 时验证解压）
+  分支内局部函数）；表达式位置 match 分支逃逸控制流的编译期拒绝（语句位置已支持，见示例 match_stmt_escape_demo.chpp）；编译器选择（优先系统编译器，回退 TinyCC 时验证解压）
 （stream_module 示例覆盖：未导入 prints/inputs 错误、prints/cout 链、endl/flush、值 Inspect 输出、错误左操作数/
 bad-right/缺失变量、typed let 转换与初值类型检查；crypto_module 示例覆盖：四种哈希空串/UTF-8/多块、HMAC 空/普通/长密钥、base64 padding/换行/二进制往返、
 hex 大小写与错误、参数/限制错误文案、随机长度/type；os_module 示例覆盖：环境变量 setenv/getenv、cwd/chdir、自动建父目录的 writeFile/appendFile、Inspect 参数、

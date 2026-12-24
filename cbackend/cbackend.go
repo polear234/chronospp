@@ -461,6 +461,44 @@ func (g *cgen) matchExpr(x *ir.MatchExpr) string {
 	return b.String()
 }
 
+// emitMatchStmt emits a statement-position match inline (if/else-if chain) so
+// branch bodies can return from the enclosing C function or break/continue the
+// enclosing loop, matching the interpreter for statement-level match.
+func (g *cgen) emitMatchStmt(x *ir.MatchStmt) {
+	g.w("_res = rt_nil();")
+	val := g.newTmp("mval")
+	g.w("RtValue %s = %s;", val, g.expr(x.Value))
+	opened := false
+	for _, c := range x.Cases {
+		cond := g.expr(c.Cond)
+		if !opened {
+			g.w("if (rt_match_values_equal(%s, %s)) {", val, cond)
+		} else {
+			g.w("} else if (rt_match_values_equal(%s, %s)) {", val, cond)
+		}
+		g.indent++
+		g.w("_res = rt_nil();")
+		g.emitStmts(c.Body)
+		g.indent--
+		opened = true
+	}
+	if len(x.Default) > 0 {
+		if opened {
+			g.w("} else {")
+		} else {
+			g.w("{")
+		}
+		g.indent++
+		g.w("_res = rt_nil();")
+		g.emitStmts(x.Default)
+		g.indent--
+		opened = true
+	}
+	if opened {
+		g.w("}")
+	}
+}
+
 func (g *cgen) emitStmt(st ir.Stmt) {
 	if ln := st.Line(); ln > 0 {
 		g.w("rt_line = %d;", ln)
@@ -524,6 +562,8 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 		g.emitForEach(s)
 	case *ir.ReturnStmt:
 		g.emitReturnStmt(s)
+	case *ir.MatchStmt:
+		g.emitMatchStmt(s)
 	case *ir.BreakStmt:
 		g.emitBreakStmt()
 	case *ir.ContinueStmt:

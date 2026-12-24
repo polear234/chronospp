@@ -295,6 +295,66 @@ let c = match (1) { case 1.0: { "float" } default: { "default" } }
 	}
 }
 
+func TestLowerMatchStatementEscapes(t *testing.T) {
+	src := `fn f(x) {
+    match (x) {
+        case 1: { return 10 }
+        default: { return 20 }
+    }
+    return 30
+}
+let i = 0
+while i < 3 {
+    i += 1
+    match (i) {
+        case 1: { continue }
+        case 2: { break }
+    }
+}
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("statement match escapes should lower: %v", err)
+	}
+	fn := prog.Funcs[0]
+	if len(fn.Body) == 0 {
+		t.Fatalf("expected match statement in function body")
+	}
+	ms, ok := fn.Body[0].(*MatchStmt)
+	if !ok {
+		t.Fatalf("function body[0] = %T, want *MatchStmt", fn.Body[0])
+	}
+	if len(ms.Cases) != 1 || len(ms.Default) == 0 {
+		t.Fatalf("expected 1 case + default, got %d/%d", len(ms.Cases), len(ms.Default))
+	}
+	if _, ok := ms.Cases[0].Body[0].(*ReturnStmt); !ok {
+		t.Fatalf("case body[0] = %T, want *ReturnStmt", ms.Cases[0].Body[0])
+	}
+	if _, ok := ms.Default[0].(*ReturnStmt); !ok {
+		t.Fatalf("default body[0] = %T, want *ReturnStmt", ms.Default[0])
+	}
+	// Top-level while body: let-free loop contains ExprStmt(assignment), MatchStmt.
+	w, ok := prog.Stmts[1].(*WhileStmt)
+	if !ok {
+		t.Fatalf("prog.Stmts[1] = %T, want *WhileStmt", prog.Stmts[1])
+	}
+	var loopMatch *MatchStmt
+	for _, st := range w.Body {
+		if m, ok := st.(*MatchStmt); ok {
+			loopMatch = m
+		}
+	}
+	if loopMatch == nil {
+		t.Fatalf("expected MatchStmt in while body, got %#v", w.Body)
+	}
+	if _, ok := loopMatch.Cases[0].Body[0].(*ContinueStmt); !ok {
+		t.Fatalf("loop case body[0] = %T, want *ContinueStmt", loopMatch.Cases[0].Body[0])
+	}
+	if _, ok := loopMatch.Cases[1].Body[0].(*BreakStmt); !ok {
+		t.Fatalf("loop case[1] body[0] = %T, want *BreakStmt", loopMatch.Cases[1].Body[0])
+	}
+}
+
 func TestLowerMatchCapturesThroughClosure(t *testing.T) {
 	src := `fn matcherFor(x) {
     return fn(v) {

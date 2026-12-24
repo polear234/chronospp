@@ -604,6 +604,21 @@ func (*MatchExpr) exprNode()        {}
 func (e *MatchExpr) Line() int      { return e.LineNo }
 func (e *MatchExpr) ExprType() Type { return e.Typ }
 
+// MatchStmt is a match used in statement position. Unlike MatchExpr its bodies
+// are emitted inline, so return/break/continue transfer control to the
+// enclosing function/loop exactly as the interpreter does for a statement-level
+// match. MatchExpr keeps rejecting those escapes because its branch value is
+// produced inside an expression wrapper (the interpreter yields a value object).
+type MatchStmt struct {
+	Value   Expr
+	Cases   []*MatchCase
+	Default []Stmt
+	LineNo  int
+}
+
+func (*MatchStmt) stmtNode()   {}
+func (e *MatchStmt) Line() int { return e.LineNo }
+
 // BuiltinModuleExpr constructs a supported built-in module value (currently
 // only math). The C backend maps it to rt_builtin_module(name).
 type BuiltinModuleExpr struct {

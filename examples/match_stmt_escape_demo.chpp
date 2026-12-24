@@ -1,0 +1,81 @@
+// 语句位置 match 分支内的 return/break/continue（解释器/AOT/CBE 三端一致）。
+fn classify(n) {
+    match (n) {
+        case 1: { return "one" }
+        case 2: { return "two" }
+        default: { return "many" }
+    }
+}
+print("classify:", classify(1), classify(2), classify(7))
+
+fn implicitMatch(n) {
+    match (n) {
+        case 1: { "one" }
+        case 2: { "two" }
+    }
+}
+print("implicit:", implicitMatch(1), implicitMatch(2), implicitMatch(9), type(implicitMatch(9)))
+
+let i = 0
+let out = []
+while i < 6 {
+    i += 1
+    match (i) {
+        case 2: { continue }
+        case 5: { break }
+    }
+    out.push(i)
+}
+print("loop:", i, out)
+
+let seen = []
+for k in range(4) {
+    match (k) {
+        case 1: { continue }
+        case 3: { break }
+        default: { seen.push(k) }
+    }
+    seen.push(100 + k)
+}
+print("for:", seen)
+
+fn nested(x, y) {
+    match (x) {
+        case 1: {
+            match (y) {
+                case 2: { return "inner" }
+                default: { return "outer-default" }
+            }
+        }
+    }
+    return "fallthrough"
+}
+print("nested:", nested(1, 2), nested(1, 9), nested(9, 2))
+
+let trace = []
+for v in [1, 2, 3] {
+    try {
+        match (v) {
+            case 1: { continue }
+            case 2: { break }
+            default: { trace.push("body" + str(v)) }
+        }
+        trace.push("after" + str(v))
+    } finally {
+        trace.push("fin" + str(v))
+    }
+}
+print("try:", trace)
+
+fn retTry() {
+    try {
+        match (1) {
+            case 1: { return "ret" }
+        }
+    } finally {
+        print("ret-fin")
+    }
+}
+print("retTry:", retTry())
+
+print("done")

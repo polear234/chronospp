@@ -469,6 +469,8 @@ func (l *lowerer) lowerStmt(st ast.Statement) (Stmt, error) {
 			return l.lowerClassDecl(e)
 		case *ast.InterfaceLiteral:
 			return l.lowerInterfaceDecl(e)
+		case *ast.MatchExpression:
+			return l.lowerMatchStmt(e)
 		default:
 			x, err := l.lowerExpr(s.Expression)
 			if err != nil {
@@ -1791,36 +1793,71 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	return lit, nil
 }
 
-func (l *lowerer) lowerMatch(x *ast.MatchExpression) (Expr, error) {
+// lowerMatchParts lowers the value and all case conditions before any case
+// body, so declarations in one branch are not visible in later conditions.
+func (l *lowerer) lowerMatchParts(x *ast.MatchExpression) (Expr, []*MatchCase, []*ast.MatchCase, error) {
 	line := lineOfExpr(x)
 	value, err := l.lowerExpr(x.Value)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	m := &MatchExpr{Value: value, LineNo: line, Typ: TypeDyn}
-	// Lower all case conditions before any case body so variables declared in
-	// one branch body are not visible in later conditions (the interpreter only
-	// defines them when that branch actually runs).
-	cases := make([]*ast.MatchCase, 0, len(x.Cases))
+	cases := make([]*MatchCase, 0, len(x.Cases))
+	raw := make([]*ast.MatchCase, 0, len(x.Cases))
 	for _, c := range x.Cases {
 		if c == nil || c.Condition == nil || c.Body == nil {
-			return nil, lowerErr(line, "match case requires a condition or block")
+			return nil, nil, nil, lowerErr(line, "match case requires a condition or block")
 		}
 		cond, cerr := l.lowerExpr(c.Condition)
 		if cerr != nil {
-			return nil, cerr
+			return nil, nil, nil, cerr
 		}
-		m.Cases = append(m.Cases, &MatchCase{Cond: cond})
-		cases = append(cases, c)
+		cases = append(cases, &MatchCase{Cond: cond})
+		raw = append(raw, c)
 	}
+	return value, cases, raw, nil
+}
 
+// lowerMatchStmt lowers a match in statement position; escape statements are
+// allowed and become real C return/break/continue (the interpreter behaves the
+// same for statement-position match without wrapping them in value objects).
+func (l *lowerer) lowerMatchStmt(x *ast.MatchExpression) (Stmt, error) {
+	line := lineOfExpr(x)
+	value, cases, raw, err := l.lowerMatchParts(x)
+	if err != nil {
+		return nil, err
+	}
+	m := &MatchStmt{Value: value, Cases: cases, LineNo: line}
+	for i, c := range raw {
+		body, berr := l.lowerBlockSameScope(c.Body)
+		if berr != nil {
+			return nil, berr
+		}
+		m.Cases[i].Body = body
+	}
+	if x.Default != nil {
+		def, derr := l.lowerBlockSameScope(x.Default)
+		if derr != nil {
+			return nil, derr
+		}
+		m.Default = def
+	}
+	return m, nil
+}
+
+func (l *lowerer) lowerMatch(x *ast.MatchExpression) (Expr, error) {
+	line := lineOfExpr(x)
+	value, cases, raw, err := l.lowerMatchParts(x)
+	if err != nil {
+		return nil, err
+	}
+	m := &MatchExpr{Value: value, Cases: cases, LineNo: line, Typ: TypeDyn}
 	l.matchDepth++
 	l.matchLoopBases = append(l.matchLoopBases, l.loopDepth)
 	defer func() {
 		l.matchDepth--
 		l.matchLoopBases = l.matchLoopBases[:len(l.matchLoopBases)-1]
 	}()
-	for i, c := range cases {
+	for i, c := range raw {
 		body, berr := l.lowerBlockSameScope(c.Body)
 		if berr != nil {
 			return nil, berr

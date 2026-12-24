@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-24（第九十六轮 / 自研后端第 49 轮）语句位置 `match` 分支逃逸控制流（CBE）
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `2acef2c`（远程 `24a82104`、tag `v2.5.1-preview98`，CI 成功 22 资产），`git status` 干净；上一轮 `x++`/`x--` 已完整验证并发布，无未竟项。从 `docs/BACKEND.md` 不支持清单选择“match 分支内直接 return/break/continue”，先完整实现**语句位置**（与现有 AOT `emitMatchStmt` 及解释器语句语义对齐），表达式位置仍显式编译期拒绝。
+- **IR / lowerer**：`ir.go` 新增 `MatchStmt`；`lower.go` 的 `ExpressionStatement` 对 `*ast.MatchExpression` 调用新 `lowerMatchStmt`，抽出 `lowerMatchParts`（先降低 value/全部条件，再降低分支体）共用；语句 match 不进入 `matchDepth`/`matchLoopBases`，所以 `return` 按函数上下文、`break`/`continue` 按外层 `loopDepth` 正常检查；分支内嵌套的表达式 match 走原 `lowerMatch`，仍然拒绝逃逸；`captures.go` 的 `walkStmtRefs` 遍历 MatchStmt 的 value/conditions/分支体。
+- **C 后端**：新增 `emitMatchStmt`，在 `emitStmt` 的 `ReturnStmt` 前分派；直接向主语句流发出 `_res = rt_nil()`、一次 value 求值临时变量和 `if/else if` 链（条件按顺序惰性 `rt_match_values_equal`），每个分支体开始 `_res = rt_nil()` 后 `emitStmts`；无 case 命中且无 default 保持 nil；分支内 `return`/`break`/`continue` 使用与普通 C 语句完全相同的 `emitReturnStmt`/`emitBreakStmt`/`emitContinueStmt`，自然继承 tryStack/finally flow 与循环 else 标志。与表达式 `matchExpr` 的 GNU statement expression + `captureStmts` 路径互不影响。
+- **语义验证**：新增 `examples/match_stmt_escape_demo.chpp` 覆盖普通 return、隐式返回（函数最后是 match，分支值成为隐式返回；无匹配 nil）、while 中 continue/break、for-in 中 continue/break、嵌套语句 match 内层 return、try/finally 中的 continue/break 与 return 穿透 finally 输出；探针运行三端输出逐字节相同。
+- **测试/文档**：新增 `TestCBackendMatchStmtEscapeExample`、`TestAOTParityMatchStmtEscape`、`ir/ir_test.go` 的 `TestLowerMatchStatementEscapes`（断言 `MatchStmt` 及 Return/Break/Continue 节点；既有 `TestLowerMatchExpression`/表达式位置拒绝用例不变）；更新 `docs/BACKEND.md`（支持表 match 行、不支持清单改为表达式位置、已知限制、第 49 轮说明、测试清单）、`docs/AOT_PARITY.md` 顶行与第 49 轮补充、`README.md` 模式匹配行、`cbe.go` 帮助（两处 match 说明与暂不支持清单）、`CHANGELOG.md` 与本日志。
+
+**验证过程**
+
+- `go build -o chpp.exe .` 成功；`go test -run TestLowerMatch ./ir` 通过。
+- 手动三端编译/运行 `examples/match_stmt_escape_demo.chpp`：解释器、AOT 产物、CBE 产物 stdout 逐字节一致（包含 `classify: one two many`、`implicit: one two nil NIL`、`loop: 5 [1, 3, 4]`、`for: [0, 100, 2, 102]`、`nested: inner outer-default fallthrough`、`try: [fin1, fin2]`、`ret-fin`、`retTry: ret`、`done`）。
+- 全量验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 369.665s，全量命令 409.6s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：表达式位置 match 分支逃逸（需引入 ReturnValue/Break/Continue 值对象与函数边界解包，工作量较大）、`start()/close()` 并发任务、剩余内置模块 `requests/server/process/ffi/ui`、`thisMemberHint` 错误提示等。
+
+---
+
 ## 2026-12-24（第九十五轮 / 自研后端第 48 轮）语句级自增/自减糖 `x++` / `x--`
 
 **做了什么**

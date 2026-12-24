@@ -83,6 +83,17 @@ func walkStmtRefs(st Stmt, refs map[*Var]bool) {
 		}
 	case *ReturnStmt:
 		walkExprRefs(s.Value, refs)
+	case *MatchStmt:
+		walkExprRefs(s.Value, refs)
+		for _, c := range s.Cases {
+			walkExprRefs(c.Cond, refs)
+			for _, st := range c.Body {
+				walkStmtRefs(st, refs)
+			}
+		}
+		for _, st := range s.Default {
+			walkStmtRefs(st, refs)
+		}
 	}
 }
 

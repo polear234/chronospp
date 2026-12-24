@@ -908,6 +908,12 @@ func TestAOTParityIncDec(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "incdec_demo.chpp"))
 }
 
+// TestAOTParityMatchStmtEscape 对比语句位置 match 分支内的 return/break/continue：
+// 函数返回、隐式返回、循环控制、嵌套 match、try/finally 穿透（解释器/AOT/CBE 三端一致）。
+func TestAOTParityMatchStmtEscape(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "match_stmt_escape_demo.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {
