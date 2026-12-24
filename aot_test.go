@@ -919,6 +919,12 @@ func TestAOTParityThisMemberHint(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "this_hint.chpp"))
 }
 
+// TestAOTParityUnknownCallEvalOrder 未解析/未知函数名先报 callee 错误（或 this 成员提示）再求值实参；
+// 普通非函数变量调用仍先求值实参再报 not a function。
+func TestAOTParityUnknownCallEvalOrder(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "aot_unknown_call_order_demo.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

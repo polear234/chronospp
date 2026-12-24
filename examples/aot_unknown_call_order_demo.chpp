@@ -1,0 +1,20 @@
+fn side(tag) {
+    print("SIDE-" + tag)
+    return 1
+}
+
+class A {
+    field = 1
+    helper(x) { return x + 10 }
+    run() {
+        try { print("field:", field(side("f"))) } catch (e) { print("field:", e) }
+        try { print("method:", helper(side("m"))) } catch (e) { print("method:", e) }
+        try { print("unknown:", missing(side("u"))) } catch (e) { print("unknown:", e) }
+    }
+}
+
+A().run()
+let num = 7
+try { print("num:", num(side("n"))) } catch (e) { print("num:", e) }
+try { print("var:", x(side("v"))) } catch (e) { print("var:", e) }
+try { print("generic:", nothing()) } catch (e) { print("generic:", e) }

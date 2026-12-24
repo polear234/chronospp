@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 51 轮：未知/未解析函数调用实参求值顺序三端对齐（AOT 补齐）
+
+- **语义**：解释器/CBE 对未知函数名、未解析 callee 已是先报 `identifier not found`（类方法漏写 `this.` 时带 `thisMemberHint` 提示）再求值实参；AOT 此前未知调用会把实参先求值。本轮补齐 AOT：
+- **AOT 运行时**：新增 `aotEnvOverCallChecked(env, name, argsFn)`（先检查当前 env 重载表或 `vars[name]` 普通绑定，解析失败先走 `aotUnknownIdent`，成功后才调用实参 thunk 并进入 `aotEnvOverCall`）与 `aotEnvCallDualChecked(env, name, argsFn)`（先沿 `env.parent` 确认存在普通绑定，再求值实参并调用 `aotEnvCallDual`）
+- **AOT 生成器**：未知调用回退（`aotEnvOverCallChecked`）、`localDefFlags` 局部声明前回退、顶层绑定/变量函数调用带参路径改用 checked 版本；无参调用保持原路径；普通非函数变量调用仍先求值实参再报 `not a function: T`（对齐解释器 `evalCallExpression` 先取 fn 再求值 args、`applyFunction` 判类型）
+- **示例/测试**：新增 `examples/aot_unknown_call_order_demo.chpp`（字段/方法漏写 `this.` 的未知 callee 带副作用实参先报提示不求值实参；`missing(side())`/`x(side())`/`nothing()` 先报错；`num(side())` 先求值实参再报 `not a function: INTEGER`）、`TestAOTParityUnknownCallEvalOrder`、`TestCBackendUnknownCallEvalOrderExample`
+- **文档**：`docs/AOT_PARITY.md`（未定义标识符行更新与第 51 轮补充、第 50 轮备注更新）、`docs/BACKEND.md`（第 51 轮说明与测试清单）、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：`examples/aot_unknown_call_order_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 397.354s，全量命令 440.1s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 50 轮：类方法 `thisMemberHint` 三端对齐
 
 - **IR**：`UnknownIdent` 增加 `ThisVar *Var`（所在方法的 `this`，可为 nil）；`ir/captures.go` 的 `walkExprRefs` 对 `UnknownIdent` 采集 `ThisVar`，使方法内匿名/命名闭包也捕获 `this` cell；lowerer 在未知标识符读取与未知函数调用两处都带入 `l.thisVar`

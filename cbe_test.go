@@ -753,3 +753,9 @@ func TestCBackendCompilerSelection(t *testing.T) {
 func TestCBackendThisMemberHintExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "this_hint.chpp"))
 }
+
+// TestCBackendUnknownCallEvalOrderExample 未知函数名/漏写 this 的方法调用先报 callee 错误、不求值实参；
+// 非函数变量调用的参数先求值，与解释器/AOT 一致。
+func TestCBackendUnknownCallEvalOrderExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_unknown_call_order_demo.chpp"))
+}

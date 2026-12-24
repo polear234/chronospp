@@ -73,6 +73,7 @@ restore/diff 参数个数或类型错误文案对齐且个数错误不求值实�
 class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成员访问、局部类及闭包捕获 this）、
 类方法/闭包漏写 this. 的未知标识符提示（thisMemberHint 对齐解释器：按实例实际类的自身字段/方法提示
 identifier not found: X（类 C 的字段，这里要写 this.X）或 …的方法，这里要写 this.X()）；非成员仍报通用错误）、
+函数调用求值顺序（未知/未解析 callee 先报标识符错误或成员提示再求值实参；普通非函数变量调用先求值实参再报 not a function）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
 interface 声明与 implements 校验（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
 函数/闭包/方法参数与返回类型标注（int/float/string/bool/array/dict/any/void、隐式转换/严格检查、

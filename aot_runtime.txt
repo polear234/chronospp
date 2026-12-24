@@ -5586,6 +5586,42 @@ func aotEnvOverCall(env *aotEnv, name string, args ...any) any {
 	return nil
 }
 
+// aotEnvOverCallChecked 先确认当前 env 能解析 callee（重载表或普通绑定），再求值实参；
+// 对齐解释器 evalCallExpression：未知函数名在实参求值之前就报 identifier not found。
+func aotEnvOverCallChecked(env *aotEnv, name string, argsFn func() []any) any {
+	if env == nil {
+		aotUnknownIdent(env, name)
+		return nil
+	}
+	ok := false
+	if env.overloads != nil && len(env.overloads[name]) > 0 {
+		ok = true
+	}
+	if !ok && env.vars != nil {
+		if p, found := env.vars[name]; found && p != nil {
+			ok = true
+		}
+	}
+	if !ok {
+		aotUnknownIdent(env, name)
+		return nil
+	}
+	return aotEnvOverCall(env, name, argsFn()...)
+}
+
+// aotEnvCallDualChecked 沿 env.parent 先确认存在普通绑定，再求值实参并调用 aotEnvCallDual。
+func aotEnvCallDualChecked(env *aotEnv, name string, argsFn func() []any) any {
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return aotEnvCallDual(env, name, argsFn()...)
+			}
+		}
+	}
+	aotUnknownIdent(env, name)
+	return nil
+}
+
 // ── ui 模块（元素树 + HTML 渲染；渲染函数从 interpreter/builtin_ui.go 移植，类型改为 aotUiElement）──
 
 type aotUiElement struct {

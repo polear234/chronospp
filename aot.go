@@ -4338,7 +4338,7 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			if args == "" {
 				return "aotEnvCallDual(" + g.currentEnv() + ", " + strconv.Quote(name) + ")", nil
 			}
-			return "aotEnvCallDual(" + g.currentEnv() + ", " + strconv.Quote(name) + ", " + args + ")", nil
+			return "aotEnvCallDualChecked(" + g.currentEnv() + ", " + strconv.Quote(name) + ", func() []any { return []any{" + args + "} })", nil
 		}
 	}
 	if goVar, isVar := g.lookupVar(name); isVar {
@@ -4351,17 +4351,18 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			if args == "" {
 				return "aotEnvCallDual(" + owner + ", " + strconv.Quote(name) + ")", nil
 			}
-			return "aotEnvCallDual(" + owner + ", " + strconv.Quote(name) + ", " + args + ")", nil
+			return "aotEnvCallDualChecked(" + owner + ", " + strconv.Quote(name) + ", func() []any { return []any{" + args + "} })", nil
 		}
 		if flag, hasFlag := g.localDefFlags[goVar]; hasFlag {
 			callCode := "aotCall(" + goVar
-			fallback := "aotEnvCallDual(" + g.currentEnv() + ", " + strconv.Quote(name)
 			if args != "" {
 				callCode += ", " + args
-				fallback += ", " + args
 			}
 			callCode += ")"
-			fallback += ")"
+			fallback := "aotEnvCallDual(" + g.currentEnv() + ", " + strconv.Quote(name) + ")"
+			if args != "" {
+				fallback = "aotEnvCallDualChecked(" + g.currentEnv() + ", " + strconv.Quote(name) + ", func() []any { return []any{" + args + "} })"
+			}
 			if _, isBuiltin := aotBuiltinHelpers[name]; isBuiltin && !aotSpecialBuiltins[name] {
 				fallback = "aotCall(aotEnvReadOr(" + g.currentEnv() + ", " + strconv.Quote(name) + ", aotBuiltinValue(" + strconv.Quote(name) + "))"
 				if args != "" {
@@ -4422,7 +4423,7 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 	if args == "" {
 		return "aotEnvOverCall(" + g.currentEnv() + ", " + strconv.Quote(name) + ")", nil
 	}
-	return "aotEnvOverCall(" + g.currentEnv() + ", " + strconv.Quote(name) + ", " + args + ")", nil
+	return "aotEnvOverCallChecked(" + g.currentEnv() + ", " + strconv.Quote(name) + ", func() []any { return []any{" + args + "} })", nil
 }
 
 // emitBlockClosure 把一段语句包成独立 Go 闭包（新 flows/loopDepth，return 只退出该闭包），返回 func 表达式源码。

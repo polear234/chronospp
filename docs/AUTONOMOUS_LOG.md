@@ -6,6 +6,27 @@
 
 ---
 
+## 2026-12-24（第九十八轮 / 自研后端第 51 轮）未知/未解析函数调用实参求值顺序三端对齐（AOT 补齐）
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `c3ba983`（远程 `5864ae22`、tag `v2.5.1-preview100`，CI 成功 22 资产），`git status` 干净；第 50 轮 `thisMemberHint` 已发布，无未竟项。从 `docs/AOT_PARITY.md` 与 `docs/BACKEND.md` 记录的既有差异“未知函数调用带实参时 AOT 先求值实参”推进，解释器/CBE 已有正确顺序作为 oracle。
+- **AOT 运行时**：新增 `aotEnvOverCallChecked(env, name, argsFn)`（检查 `env.overloads[name]` 非空或 `env.vars[name]` 非 nil；不满足先 `aotUnknownIdent` 并返回，满足才 `argsFn()` 求值实参并调用 `aotEnvOverCall`）与 `aotEnvCallDualChecked(env, name, argsFn)`（沿 `env.parent` 找普通绑定，缺失先 `aotUnknownIdent`，存在则求值实参后调用 `aotEnvCallDual`）。
+- **AOT 生成器**：`aot.go` 的未知调用回退、`localDefFlags` 局部声明前回退、顶层普通绑定/变量函数调用带参路径改用 checked 版本（实参包成 `func() []any { return []any{...} }` thunk）；无参调用不变；普通非函数变量调用仍先求值实参再报 `not a function: T`。
+- **探针/测试**：新增 `examples/aot_unknown_call_order_demo.chpp` 覆盖：`field(side("f"))`/`helper(side("m"))` 漏写 `this.` 先报成员提示且不打印 `SIDE-*`；`missing(side("u"))`/`x(side("v"))`/`nothing()` 先报未知 callee；`num(side("n"))`（`num=7`）先打印 `SIDE-n` 再报 `not a function: INTEGER`。修改后解释器/AOT/CBE 三端输出逐字节一致（期望输出：`field: identifier not found: field（类 A 的字段，这里要写 this.field）`、`method: identifier not found: helper（类 A 的方法，这里要写 this.helper()）`、`unknown: identifier not found: missing`、`SIDE-n`、`num: not a function: INTEGER`、`var: identifier not found: x`、`generic: identifier not found: nothing`）。
+- **测试/文档**：新增 `TestAOTParityUnknownCallEvalOrder`、`TestCBackendUnknownCallEvalOrderExample`；更新 `docs/AOT_PARITY.md`（未定义标识符行、第 50 轮备注、第 51 轮补充）、`docs/BACKEND.md`（第 51 轮说明与测试清单）、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`go test -run 'TestAOTParityUnknownCallEvalOrder|TestCBackendUnknownCallEvalOrderExample' .` 通过（ok chronospp 4.775s）。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 397.354s，全量命令 440.1s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：剩余内置模块 `requests/server/process/ffi/ui`（`ui` 可先做，注意解释器/AOT 渲染属性 map 顺序需先确定；本轮实测 `TestAOTParityUIModule -count=3` 出现失败，疑似 map 顺序不稳定）、表达式位置 match 分支逃逸、`start()/close()` 并发。
+
+---
+
 ## 2026-12-24（第九十七轮 / 自研后端第 50 轮）类方法 `thisMemberHint` 三端对齐
 
 **做了什么**
