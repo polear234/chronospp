@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 53 轮：`ui` 模块三端对齐 + 测试 UI 状态重置
+
+- **CBE 运行时**：新增 `RT_UI` 值标签与 `RtUi` 元素结构；`rt_typename` 返回 `UI_ELEMENT`，`rt_repr_string`/`rt_fprint_val` 输出 `<ui tag id=eN>`，`rt_values_equal` 按实例身份相等（`rt_hash_key_of` 仍拒绝作键）；`rt_method` 分派 `update`/`set`/`id`（错误文案 `e1.update 需要一个字符串`、`UI 元素不支持方法 X`）
+- **CBE ui 模块**：`rt_builtin_module("ui")` 导出 `reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html`，`rt_ui_ctor` 按闭包导出名分派；元素 ID（`eN`）与回调 ID（`cb_N`）共用 Seq 并按解释器顺序递增；回调仅接受普通函数（非绑定方法/内置）且只登记 ID；`row`/`card` 不注册元素并返回 nil；`selector`/`list` 子元素不注册 ID
+- **HTML 渲染**：从解释器源码提取内联 CSS/JS 头尾常量逐字节嵌入；`rt_ui_write_el` 实现全部标签、`& < > "` 转义、默认 placeholder `请输入...`、slider/checkbox/progress/select/list/row/column/card 与回调桥，`ui.show() == ui.html()`；`examples/aot_ui_demo.chpp` 三端逐字节一致
+- **lowerer**：CBE 内置模块列表加入 `ui`（错误提示同步列出 `math/json/fs/os/crypto/stream/test/ui`）；`cbe.go` 帮助同步
+- **测试**：新增 `TestCBackendUIModuleExample`（既有 `examples/aot_ui_demo.chpp` 解释器 vs CBE 全量输出对比）；`aotCompareScript`/`cbeCompareScript`/`cbeCompareScriptInput` 在运行解释器前调用 `interpreter.ResetUI()`，修复既有 `TestAOTParityUIModule -count=3` 间歇失败（根因是解释器进程内 UI 全局状态跨测试残留，非属性 map 顺序；`TestAOTParityUIModule -count=3` 实测 28.653s 稳定通过）
+- **文档**：`docs/BACKEND.md`（第 53 轮、模块 ui 行、已知边界、不支持清单/测试清单）、`docs/AOT_PARITY.md`（ui 行更新与第 53 轮补充；纠正第 51 轮日志中 map 顺序猜测）、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：`examples/aot_ui_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 406.755s，全量命令 449.4s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 52 轮：普通内置函数名的隐式遮蔽三端对齐
 
 - **IR**：新增 `ShadowedIdent{Name, Var, LineNo, Typ}` 表达式节点（被隐式变量遮蔽的普通内置名读取/调用）；`walkExprRefs` 采集 `ShadowedIdent.Var`，闭包共享同一隐式 cell

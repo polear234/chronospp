@@ -35,7 +35,7 @@ extern int RT_WINAPI QueryPerformanceFrequency(int64_t *lpFrequency);
 #include <dirent.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -48,6 +48,7 @@ typedef struct RtModule RtModule;
 typedef struct RtRange RtRange;
 typedef struct RtTimeline RtTimeline;
 typedef struct RtMark RtMark;
+typedef struct RtUi RtUi;
 
 typedef struct {
     RtTag tag;
@@ -67,7 +68,26 @@ typedef struct {
     RtRange *rng;
     RtTimeline *timeline;
     RtMark *mark;
+    RtUi *ui;
 } RtValue;
+
+typedef struct {
+    const char *key;
+    char *value;
+} RtUiAttr;
+
+struct RtUi {
+    const char *tag;
+    char *text;
+    char elem_id[32];
+    char cb_id[32];
+    int dirty;
+    RtUiAttr attrs[10];
+    int nattrs;
+    RtUi **children;
+    int nchildren;
+    int child_cap;
+};
 
 struct RtArray {
     int64_t len;
@@ -274,6 +294,7 @@ static const char *rt_typename(RtValue v) {
     case RT_RANGE: return "RANGE";
     case RT_TIMELINE: return "TIMELINE";
     case RT_MARK: return "MARK";
+    case RT_UI: return "UI_ELEMENT";
     }
     return "UNKNOWN";
 }
@@ -1565,6 +1586,13 @@ static RtValue rt_repr_string(RtValue v) {
         free(mb);
         return res;
     }
+    case RT_UI: {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "<ui %s id=%s>",
+                 (v.ui && v.ui->tag) ? v.ui->tag : "",
+                 (v.ui && v.ui->elem_id[0]) ? v.ui->elem_id : "");
+        return rt_cstr(buf);
+    }
     }
     return rt_cstr("");
 }
@@ -1830,7 +1858,8 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_CELL:
     case RT_RANGE:
     case RT_TIMELINE:
-    case RT_MARK: {
+    case RT_MARK:
+    case RT_UI: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -2010,9 +2039,10 @@ static int rt_values_equal(RtValue l, RtValue r) {
     case RT_MODULE: return l.mod == r.mod;
     case RT_CELL: return l.cell == r.cell;
     case RT_RANGE: return l.rng == r.rng;
-    case RT_TIMELINE: return l.timeline == r.timeline;
-    case RT_MARK: return l.mark == r.mark;
-    }
+      case RT_TIMELINE: return l.timeline == r.timeline;
+      case RT_MARK: return l.mark == r.mark;
+      case RT_UI: return l.ui == r.ui;
+      }
     return 0;
 }
 static RtValue rt_eq(RtValue l, RtValue r) { return rt_bool(rt_values_equal(l, r)); }
@@ -3714,7 +3744,10 @@ static RtValue rt_sort_builtin(int argc, RtValue *argv) {
     return out;
 }
 
+static RtValue rt_ui_method(RtValue obj, const char *name, int argc, RtValue *argv);
+
 static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv) {
+    if (obj.tag == RT_UI) return rt_ui_method(obj, name, argc, argv);
     if (obj.tag == RT_TIMELINE) return rt_timeline_method(obj, name, argc, argv);
     if (obj.tag == RT_CLASS) {
         RtValue m = rt_class_find_method(obj, name);
@@ -4057,6 +4090,510 @@ static RtValue rt_test_skip(RtClosure *self, int argc, RtValue *argv) {
     return rt_nil();
 }
 
+
+/* ---- ui 模块：元素树 + HTML 渲染（对齐 interpreter/builtin_ui.go 与 aot_runtime） ---- */
+
+static const char *RT_UI_HTML_HEAD =
+    "<!DOCTYPE html>\n"
+    "<html><head>\n"
+    "<meta charset=\"utf-8\">\n"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
+    "<style>\n"
+    ".chronos-ui * { box-sizing: border-box; margin: 0; padding: 0; }\n"
+    ".chronos-ui { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;\n"
+    "  background: #f5f5f5; color: #333; padding: 16px; max-width: 600px; margin: 0 auto;\n"
+    "  min-height: 100vh; }\n"
+    ".chronos-ui h1 { font-size: 24px; margin-bottom: 16px; }\n"
+    ".chronos-ui p, .chronos-ui .text { margin: 8px 0; line-height: 1.6; }\n"
+    ".chronos-ui button { background: #007AFF; color: #fff; border: none; padding: 12px 24px;\n"
+    "  border-radius: 8px; font-size: 16px; cursor: pointer; margin: 8px 0; }\n"
+    ".chronos-ui button:active { background: #0056CC; }\n"
+    ".chronos-ui input, .chronos-ui select { width: 100%; padding: 12px; border: 1px solid #ddd;\n"
+    "  border-radius: 8px; font-size: 16px; margin: 8px 0; }\n"
+    ".chronos-ui ul { margin: 8px 0; padding-left: 24px; }\n"
+    ".chronos-ui li { margin: 4px 0; }\n"
+    ".chronos-ui .progress-bar { width: 100%; height: 20px; background: #e0e0e0;\n"
+    "  border-radius: 10px; margin: 8px 0; }\n"
+    ".chronos-ui .progress-fill { height: 100%; background: #007AFF; border-radius: 10px;\n"
+    "  transition: width 0.3s; }\n"
+    ".chronos-ui .row { display: flex; gap: 8px; margin: 8px 0; }\n"
+    ".chronos-ui .column { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }\n"
+    ".chronos-ui .card { background: #fff; border-radius: 12px; padding: 16px; margin: 8px 0;\n"
+    "  box-shadow: 0 2px 8px rgba(0,0,0,0.1); }\n"
+    ".chronos-ui .checkbox-label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }\n"
+    ".chronos-ui .checkbox-label input { width: auto; margin: 0; }\n"
+    ".chronos-ui .slider-wrap { display: flex; align-items: center; gap: 12px; margin: 8px 0; }\n"
+    ".chronos-ui .slider { flex: 1; width: auto; margin: 0; height: 6px;\n"
+    "  -webkit-appearance: none; appearance: none; background: #ddd; border-radius: 3px; outline: none; }\n"
+    ".chronos-ui .slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;\n"
+    "  width: 22px; height: 22px; border-radius: 50%; background: #007AFF; cursor: pointer;\n"
+    "  box-shadow: 0 2px 6px rgba(0,122,255,0.4); }\n"
+    ".chronos-ui .slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%;\n"
+    "  background: #007AFF; cursor: pointer; border: none; }\n"
+    ".chronos-ui .slider-val { min-width: 42px; text-align: right; font-weight: 600;\n"
+    "  font-size: 15px; color: #007AFF; font-variant-numeric: tabular-nums; }\n"
+    ".chronos-ui label { font-weight: 500; margin: 4px 0; display: block; }\n"
+    ".chronos-ui img { max-width: 100%; border-radius: 8px; margin: 8px 0; }\n"
+    "</style>\n"
+    "</head><body><div class=\"chronos-ui\">\n";
+
+static const char *RT_UI_HTML_TAIL =
+    "\n"
+    "<script>\n"
+    "function chronosCallback(id, value) {\n"
+    "  // 尝试调用 WASM 桥\n"
+    "  if (typeof Module !== 'undefined' && Module.chronosUICallback) {\n"
+    "    Module.chronosUICallback(id, value);\n"
+    "    return;\n"
+    "  }\n"
+    "  // 尝试调用全局桥\n"
+    "  if (typeof window.chronosUICallback === 'function') {\n"
+    "    window.chronosUICallback(id, value);\n"
+    "    return;\n"
+    "  }\n"
+    "  // HTTP 桥（桌面端 chpp serve）\n"
+    "  fetch('/__ui_callback', {\n"
+    "    method: 'POST',\n"
+    "    headers: {'Content-Type': 'application/json'},\n"
+    "    body: JSON.stringify({id: id, value: value})\n"
+    "  }).catch(function(){});\n"
+    "}\n"
+    "</script>\n"
+    "</div></body></html>";
+
+static RtUi *rt_ui_root[512];
+static int rt_ui_root_len = 0;
+static int rt_ui_seq = 0;
+
+static char *rt_ui_copy_cstr(const char *s, size_t n) {
+    char *d = (char *)malloc(n + 1);
+    if (!d) { fputs("ERROR: out of memory\n", stderr); exit(1); }
+    if (n && s) memcpy(d, s, n);
+    d[n] = '\0';
+    return d;
+}
+
+static char *rt_ui_repr_cstr(RtValue v) {
+    RtValue s = rt_repr_string(v);
+    if (s.tag != RT_STRING) return rt_ui_copy_cstr("", 0);
+    return rt_ui_copy_cstr(s.s ? s.s : "", s.len);
+}
+
+static char *rt_ui_strdup(const char *s) {
+    const char *x = s ? s : "";
+    return rt_ui_copy_cstr(x, strlen(x));
+}
+
+static RtUi *rt_ui_new(const char *tag) {
+    RtUi *e = (RtUi *)calloc(1, sizeof(RtUi));
+    if (!e) { fputs("ERROR: out of memory\n", stderr); exit(1); }
+    e->tag = tag;
+    e->text = rt_ui_strdup("");
+    return e;
+}
+
+static RtValue rt_ui_value(RtUi *e) {
+    RtValue v = rt_nil();
+    v.tag = RT_UI;
+    v.ui = e;
+    return v;
+}
+
+static void rt_ui_set_attr(RtUi *e, const char *key, const char *val) {
+    if (!e || !key) return;
+    if (!val) val = "";
+    for (int i = 0; i < e->nattrs; i++) {
+        if (strcmp(e->attrs[i].key, key) == 0) {
+            e->attrs[i].value = rt_ui_strdup(val);
+            return;
+        }
+    }
+    if (e->nattrs < 10) {
+        e->attrs[e->nattrs].key = key;
+        e->attrs[e->nattrs].value = rt_ui_strdup(val);
+        e->nattrs++;
+    }
+}
+
+static const char *rt_ui_get_attr(RtUi *e, const char *key) {
+    if (e && key) {
+        for (int i = 0; i < e->nattrs; i++) {
+            if (strcmp(e->attrs[i].key, key) == 0 && e->attrs[i].value) return e->attrs[i].value;
+        }
+    }
+    return "";
+}
+
+static void rt_ui_add_child(RtUi *p, RtUi *c) {
+    if (!p || !c) return;
+    if (p->nchildren >= p->child_cap) {
+        int nc = p->child_cap < 4 ? 4 : p->child_cap * 2;
+        RtUi **arr = (RtUi **)realloc(p->children, (size_t)nc * sizeof(RtUi *));
+        if (!arr) { fputs("ERROR: out of memory\n", stderr); exit(1); }
+        p->children = arr;
+        p->child_cap = nc;
+    }
+    p->children[p->nchildren++] = c;
+}
+
+static void rt_ui_register_cb(RtUi *e) {
+    rt_ui_seq++;
+    snprintf(e->cb_id, sizeof(e->cb_id), "cb_%d", rt_ui_seq);
+}
+
+static void rt_ui_register_el(RtUi *e) {
+    rt_ui_seq++;
+    snprintf(e->elem_id, sizeof(e->elem_id), "e%d", rt_ui_seq);
+}
+
+static void rt_ui_append_root(RtUi *e) {
+    if (rt_ui_root_len < 512) rt_ui_root[rt_ui_root_len++] = e;
+}
+
+static int rt_ui_is_plain_fn(RtValue v) {
+    return v.tag == RT_FUNCTION && v.cl != NULL && !v.cl->is_bound && !v.cl->is_builtin;
+}
+
+static void rt_ui_reset(void) {
+    rt_ui_root_len = 0;
+    rt_ui_seq = 0;
+}
+
+static void rt_ui_add(char **p, size_t *len, size_t *cap, const char *s) {
+    if (!s) return;
+    rt_buf_add(p, len, cap, s, strlen(s));
+}
+
+static void rt_ui_addf(char **p, size_t *len, size_t *cap, const char *fmt, ...) {
+    va_list ap, ap2;
+    va_start(ap, fmt);
+    va_copy(ap2, ap);
+    int need = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (need < 0) need = 0;
+    char *tmp = (char *)malloc((size_t)need + 1);
+    if (!tmp) { fputs("ERROR: out of memory\n", stderr); exit(1); }
+    vsnprintf(tmp, (size_t)need + 1, fmt, ap2);
+    va_end(ap2);
+    rt_buf_add(p, len, cap, tmp, (size_t)need);
+    free(tmp);
+}
+
+static void rt_ui_indent(char **p, size_t *len, size_t *cap, int depth) {
+    for (int i = 0; i < depth; i++) rt_buf_add(p, len, cap, "  ", 2);
+}
+
+static void rt_ui_esc(char **p, size_t *len, size_t *cap, const char *s) {
+    if (!s) return;
+    const char *start = s;
+    for (const char *q = s; ; q++) {
+        const char *rep = NULL;
+        size_t rn = 0;
+        if (*q == '&') { rep = "&amp;"; rn = 5; }
+        else if (*q == '<') { rep = "&lt;"; rn = 4; }
+        else if (*q == '>') { rep = "&gt;"; rn = 4; }
+        else if (*q == '"') { rep = "&quot;"; rn = 6; }
+        if (rep || *q == '\0') {
+            if (q > start) rt_buf_add(p, len, cap, start, (size_t)(q - start));
+            if (rep) {
+                rt_buf_add(p, len, cap, rep, rn);
+                start = q + 1;
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+static void rt_ui_write_el(char **p, size_t *len, size_t *cap, RtUi *e, int depth) {
+    if (!e) return;
+    const char *tag = e->tag ? e->tag : "";
+    const char *text = e->text ? e->text : "";
+    const char *eid = e->elem_id;
+    const char *cb = e->cb_id;
+    if (strcmp(tag, "title") == 0) {
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_addf(p, len, cap, "<h1 id='%s'>", eid);
+        rt_ui_esc(p, len, cap, text);
+        rt_ui_add(p, len, cap, "</h1>\n");
+    } else if (strcmp(tag, "text") == 0) {
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_addf(p, len, cap, "<p class='text' id='%s'>", eid);
+        rt_ui_esc(p, len, cap, text);
+        rt_ui_add(p, len, cap, "</p>\n");
+    } else if (strcmp(tag, "button") == 0) {
+        rt_ui_indent(p, len, cap, depth);
+        if (cb[0]) {
+            rt_ui_addf(p, len, cap, "<button id='%s' onclick=\"chronosCallback('%s', this.textContent)\">", eid, cb);
+        } else {
+            rt_ui_addf(p, len, cap, "<button id='%s'>", eid);
+        }
+        rt_ui_esc(p, len, cap, text);
+        rt_ui_add(p, len, cap, "</button>\n");
+    } else if (strcmp(tag, "input") == 0) {
+        const char *label = rt_ui_get_attr(e, "label");
+        if (label[0]) {
+            rt_ui_indent(p, len, cap, depth);
+            rt_ui_add(p, len, cap, "<label>");
+            rt_ui_esc(p, len, cap, label);
+            rt_ui_add(p, len, cap, "</label>\n");
+        }
+        const char *ph = text[0] ? text : "请输入...";
+        const char *typ = rt_ui_get_attr(e, "type");
+        if (!typ[0]) typ = "text";
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_addf(p, len, cap, "<input type=\"%s\" placeholder=\"", typ);
+        rt_ui_esc(p, len, cap, ph);
+        if (cb[0]) {
+            rt_ui_addf(p, len, cap, "\" onchange=\"chronosCallback('%s', this.value)\" />\n", cb);
+        } else {
+            rt_ui_add(p, len, cap, "\" />\n");
+        }
+    } else if (strcmp(tag, "select") == 0) {
+        const char *label = rt_ui_get_attr(e, "label");
+        if (label[0]) {
+            rt_ui_indent(p, len, cap, depth);
+            rt_ui_add(p, len, cap, "<label>");
+            rt_ui_esc(p, len, cap, label);
+            rt_ui_add(p, len, cap, "</label>\n");
+        }
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "<select");
+        if (cb[0]) {
+            rt_ui_addf(p, len, cap, " onchange=\"chronosCallback('%s', this.value)\"", cb);
+        }
+        rt_ui_add(p, len, cap, ">\n");
+        for (int i = 0; i < e->nchildren; i++) {
+            RtUi *ch = e->children[i];
+            const char *ct = (ch && ch->text) ? ch->text : "";
+            rt_ui_indent(p, len, cap, depth);
+            rt_ui_add(p, len, cap, "  <option>");
+            rt_ui_esc(p, len, cap, ct);
+            rt_ui_add(p, len, cap, "</option>\n");
+        }
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "</select>\n");
+    } else if (strcmp(tag, "checkbox") == 0) {
+        const char *checked = strcmp(rt_ui_get_attr(e, "checked"), "true") == 0 ? " checked" : "";
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_addf(p, len, cap, "<div class=\"checkbox-label\"><input type=\"checkbox\" id='%s'%s", eid, checked);
+        if (cb[0]) {
+            rt_ui_addf(p, len, cap, " onchange=\"chronosCallback('%s', this.checked ? '1' : '0')\"", cb);
+        }
+        rt_ui_add(p, len, cap, " /><span>");
+        rt_ui_esc(p, len, cap, text);
+        rt_ui_add(p, len, cap, "</span></div>\n");
+    } else if (strcmp(tag, "slider") == 0) {
+        const char *label = rt_ui_get_attr(e, "label");
+        if (label[0]) {
+            rt_ui_indent(p, len, cap, depth);
+            rt_ui_add(p, len, cap, "<label>");
+            rt_ui_esc(p, len, cap, label);
+            rt_ui_add(p, len, cap, "</label>\n");
+        }
+        const char *minv = rt_ui_get_attr(e, "min");
+        if (!minv[0]) minv = "0";
+        const char *maxv = rt_ui_get_attr(e, "max");
+        if (!maxv[0]) maxv = "100";
+        const char *val = rt_ui_get_attr(e, "value");
+        if (!val[0]) val = "50";
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_addf(p, len, cap, "<div class=\"slider-wrap\"><input type=\"range\" class=\"slider\" id='%s' min=\"%s\" max=\"%s\" value=\"%s\" step=\"1\"", eid, minv, maxv, val);
+        if (cb[0]) {
+            rt_ui_addf(p, len, cap, " oninput=\"(function(el){  var out=el.parentNode.querySelector('.slider-val');  if(out)out.textContent=el.value;  if(window.__csTick)clearTimeout(window.__csTick);  window.__csTick=setTimeout(function(){chronosCallback('%s', el.value)},80);})(this)\"", cb);
+        } else {
+            rt_ui_add(p, len, cap, " oninput=\"(function(el){var out=el.parentNode.querySelector('.slider-val');if(out)out.textContent=el.value})(this)\"");
+        }
+        rt_ui_addf(p, len, cap, " /><span class=\"slider-val\">%s</span></div>\n", val);
+    } else if (strcmp(tag, "list") == 0) {
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "<ul>\n");
+        for (int i = 0; i < e->nchildren; i++) {
+            RtUi *ch = e->children[i];
+            const char *ct = (ch && ch->text) ? ch->text : "";
+            rt_ui_indent(p, len, cap, depth);
+            rt_ui_add(p, len, cap, "  <li>");
+            rt_ui_esc(p, len, cap, ct);
+            rt_ui_add(p, len, cap, "</li>\n");
+        }
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "</ul>\n");
+    } else if (strcmp(tag, "progress") == 0) {
+        const char *val = rt_ui_get_attr(e, "value");
+        if (!val[0]) val = "0";
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_addf(p, len, cap, "<div class=\"progress-bar\" id='%s'><div class=\"progress-fill\" style=\"width:%s%%\"></div></div>\n", eid, val);
+    } else if (strcmp(tag, "image") == 0) {
+        const char *src = rt_ui_get_attr(e, "src");
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_addf(p, len, cap, "<img src=\"%s\" alt=\"", src);
+        rt_ui_esc(p, len, cap, text);
+        rt_ui_add(p, len, cap, "\" />\n");
+    } else if (strcmp(tag, "row") == 0) {
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "<div class='row'>\n");
+        for (int i = 0; i < e->nchildren; i++) rt_ui_write_el(p, len, cap, e->children[i], depth + 1);
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "</div>\n");
+    } else if (strcmp(tag, "column") == 0) {
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "<div class='column'>\n");
+        for (int i = 0; i < e->nchildren; i++) rt_ui_write_el(p, len, cap, e->children[i], depth + 1);
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "</div>\n");
+    } else if (strcmp(tag, "card") == 0) {
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "<div class='card'>\n");
+        for (int i = 0; i < e->nchildren; i++) rt_ui_write_el(p, len, cap, e->children[i], depth + 1);
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "</div>\n");
+    } else {
+        rt_ui_indent(p, len, cap, depth);
+        rt_ui_add(p, len, cap, "<div>");
+        rt_ui_esc(p, len, cap, text);
+        rt_ui_add(p, len, cap, "</div>\n");
+    }
+}
+
+static RtValue rt_ui_html(void) {
+    if (rt_ui_root_len == 0) return rt_cstr("");
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    rt_ui_add(&out, &len, &cap, RT_UI_HTML_HEAD);
+    for (int i = 0; i < rt_ui_root_len; i++) rt_ui_write_el(&out, &len, &cap, rt_ui_root[i], 0);
+    rt_ui_add(&out, &len, &cap, RT_UI_HTML_TAIL);
+    RtValue res = rt_strn(out ? out : "", len);
+    free(out);
+    return res;
+}
+
+static RtValue rt_ui_method(RtValue obj, const char *name, int argc, RtValue *argv) {
+    RtUi *e = obj.ui;
+    if (!e) rt_errorf("UI 元素不支持方法 %s", name ? name : "");
+    if (strcmp(name, "update") == 0 || strcmp(name, "set") == 0) {
+        if (argc < 1) rt_errorf("%s.update 需要一个字符串", e->elem_id);
+        e->text = rt_ui_repr_cstr(argv[0]);
+        e->dirty = 1;
+        return obj;
+    }
+    if (strcmp(name, "id") == 0) return rt_cstr(e->elem_id);
+    rt_errorf("UI 元素不支持方法 %s", name ? name : "");
+    return rt_nil();
+}
+
+static RtValue rt_ui_ctor(RtClosure *self, int argc, RtValue *argv) {
+    const char *name = (self && self->name) ? self->name : "";
+    if (strcmp(name, "reset") == 0) {
+        rt_ui_reset();
+        return rt_nil();
+    }
+    if (strcmp(name, "show") == 0 || strcmp(name, "html") == 0) return rt_ui_html();
+    if (strcmp(name, "title") == 0 || strcmp(name, "text") == 0) {
+        if (argc < 1) rt_errorf("ui.%s 需要文本", name);
+        RtUi *e = rt_ui_new(name);
+        e->text = rt_ui_repr_cstr(argv[0]);
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "button") == 0) {
+        if (argc < 1) rt_errorf("ui.button 需要文本");
+        RtUi *e = rt_ui_new("button");
+        e->text = rt_ui_repr_cstr(argv[0]);
+        if (argc > 1 && rt_ui_is_plain_fn(argv[1])) rt_ui_register_cb(e);
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "input") == 0) {
+        RtUi *e = rt_ui_new("input");
+        rt_ui_set_attr(e, "type", "text");
+        if (argc > 0) e->text = rt_ui_repr_cstr(argv[0]);
+        if (argc > 1 && rt_ui_is_plain_fn(argv[1])) rt_ui_register_cb(e);
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "checkbox") == 0) {
+        RtUi *e = rt_ui_new("checkbox");
+        if (argc > 0) e->text = rt_ui_repr_cstr(argv[0]);
+        if (argc > 1 && argv[1].tag == RT_BOOL && argv[1].b) rt_ui_set_attr(e, "checked", "true");
+        if (argc > 2 && rt_ui_is_plain_fn(argv[2])) rt_ui_register_cb(e);
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "slider") == 0) {
+        RtUi *e = rt_ui_new("slider");
+        rt_ui_set_attr(e, "min", "0");
+        rt_ui_set_attr(e, "max", "100");
+        rt_ui_set_attr(e, "value", "50");
+        if (argc > 0) rt_ui_set_attr(e, "label", rt_ui_repr_cstr(argv[0]));
+        if (argc > 1) rt_ui_set_attr(e, "min", rt_ui_repr_cstr(argv[1]));
+        if (argc > 2) rt_ui_set_attr(e, "max", rt_ui_repr_cstr(argv[2]));
+        if (argc > 3) rt_ui_set_attr(e, "value", rt_ui_repr_cstr(argv[3]));
+        if (argc > 4 && rt_ui_is_plain_fn(argv[4])) rt_ui_register_cb(e);
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "select") == 0) {
+        RtUi *e = rt_ui_new("select");
+        if (argc > 0) rt_ui_set_attr(e, "label", rt_ui_repr_cstr(argv[0]));
+        if (argc > 1 && argv[1].tag == RT_ARRAY && argv[1].arr) {
+            for (int64_t i = 0; i < argv[1].arr->len; i++) {
+                RtUi *ch = rt_ui_new("option");
+                ch->text = rt_ui_repr_cstr(argv[1].arr->items[i]);
+                rt_ui_add_child(e, ch);
+            }
+        }
+        if (argc > 2 && rt_ui_is_plain_fn(argv[2])) rt_ui_register_cb(e);
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "list") == 0) {
+        RtUi *e = rt_ui_new("list");
+        if (argc > 0 && argv[0].tag == RT_ARRAY && argv[0].arr) {
+            for (int64_t i = 0; i < argv[0].arr->len; i++) {
+                RtUi *ch = rt_ui_new("li");
+                ch->text = rt_ui_repr_cstr(argv[0].arr->items[i]);
+                rt_ui_add_child(e, ch);
+            }
+        }
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "progress") == 0) {
+        RtUi *e = rt_ui_new("progress");
+        rt_ui_set_attr(e, "value", "0");
+        if (argc > 0) rt_ui_set_attr(e, "value", rt_ui_repr_cstr(argv[0]));
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "image") == 0) {
+        RtUi *e = rt_ui_new("image");
+        if (argc > 0) rt_ui_set_attr(e, "src", rt_ui_repr_cstr(argv[0]));
+        if (argc > 1) e->text = rt_ui_repr_cstr(argv[1]);
+        rt_ui_register_el(e);
+        rt_ui_append_root(e);
+        return rt_ui_value(e);
+    }
+    if (strcmp(name, "row") == 0 || strcmp(name, "card") == 0) {
+        RtUi *e = rt_ui_new(name);
+        for (int i = 0; i < argc; i++) {
+            if (argv[i].tag == RT_UI && argv[i].ui) rt_ui_add_child(e, argv[i].ui);
+        }
+        rt_ui_append_root(e);
+        return rt_nil();
+    }
+    rt_errorf("unsupported ui function: %s", name);
+    return rt_nil();
+}
+
+
 static RtValue rt_builtin_module(const char *name) {
     if (!name) {
         rt_errorf("unsupported builtin module: %s", name ? name : "");
@@ -4144,6 +4681,22 @@ static RtValue rt_builtin_module(const char *name) {
     } else if (strcmp(name, "test") == 0) {
         rt_module_export(exports, "run", rt_test_run);
         rt_module_export(exports, "skip", rt_test_skip);
+    } else if (strcmp(name, "ui") == 0) {
+        rt_module_export(exports, "reset", rt_ui_ctor);
+        rt_module_export(exports, "title", rt_ui_ctor);
+        rt_module_export(exports, "text", rt_ui_ctor);
+        rt_module_export(exports, "button", rt_ui_ctor);
+        rt_module_export(exports, "input", rt_ui_ctor);
+        rt_module_export(exports, "checkbox", rt_ui_ctor);
+        rt_module_export(exports, "slider", rt_ui_ctor);
+        rt_module_export(exports, "select", rt_ui_ctor);
+        rt_module_export(exports, "list", rt_ui_ctor);
+        rt_module_export(exports, "progress", rt_ui_ctor);
+        rt_module_export(exports, "image", rt_ui_ctor);
+        rt_module_export(exports, "row", rt_ui_ctor);
+        rt_module_export(exports, "card", rt_ui_ctor);
+        rt_module_export(exports, "show", rt_ui_ctor);
+        rt_module_export(exports, "html", rt_ui_ctor);
     } else {
         rt_errorf("unsupported builtin module: %s", name);
         return rt_nil();

@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-24（第一百轮 / 自研后端第 53 轮）`ui` 模块三端对齐 + 测试 UI 状态重置
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `d868298`（远程 `eaa8f472`、tag `v2.5.1-preview102`，CI 成功 22 资产），`git status` 干净；第 52 轮普通内置隐式遮蔽已发布，无未竟项。从 `docs/BACKEND.md` 剩余内置模块缺口中选择 `ui`（纯元素树/HTML 渲染逻辑，不依赖网络/GUI 宿主），实现完整 `ui` 模块。
+- **CBE 值模型/运行时**：`runtime_c.txt` 的 `RtTag` 增加 `RT_UI=16`，`RtValue` 增加 `RtUi *ui`，新增 `RtUiAttr`/`struct RtUi`；`rt_typename` 返回 `UI_ELEMENT`，`rt_repr_string`/`rt_fprint_val` 输出 `<ui tag id=eN>`，`rt_values_equal` 按实例指针比较；`rt_hash_key_of` 默认仍拒绝 UI 元素作键；在 `rt_method` 前向声明并分派 `rt_ui_method`（`update`/`set`/`id` 与错误文案对齐）。
+- **CBE ui 模块实现**：通过 Python 生成器从 `interpreter/builtin_ui.go` 提取 HTML 头尾（内联 CSS/JS，原样逐字节），插入 `rt_ui_ctor`/`rt_ui_html`/`rt_ui_write_el` 等实现到 `runtime_c.txt`（插入点 `rt_builtin_module` 前）；`rt_builtin_module("ui")` 注册 15 个导出，共用 `rt_ui_ctor` 按闭包 name 分派。构造器与 Seq 顺序：title/text 先 registerElement；button/input/checkbox/slider/select 先 registerCallback（仅普通 RT_FUNCTION，排除 bound/builtin）再 registerElement；row/card 不注册且返回 nil；select/列表子元素不注册 ID。HTML 标签、默认值、转义、slider 内联 oninput JS 等按解释器逐段对照实现；lowerer 的 `isBuiltin`/错误提示加入 `ui`，`cbe.go` 帮助同步。
+- **测试基础设施修复**：调查第 51 轮记录的 `TestAOTParityUIModule -count=3` 间歇失败，发现根因是 `aotCompareScript` 在当前进程内直接运行解释器、UI 全局 `uiState` 未重置，重复运行/前面用例的 UI root 与 Seq 残留导致解释器输出多出遗留元素（不是 Attr map 遍历顺序；属性 map 实际上没有输出）。在 `aotCompareScript`、`cbeCompareScript`、`cbeCompareScriptInput` 跑解释器前调用 `interpreter.ResetUI()`；`TestAOTParityUIModule -count=3` 实测稳定通过（28.653s）。
+- **测试/文档**：新增 `TestCBackendUIModuleExample`（`examples/aot_ui_demo.chpp` 解释器/CBE 全量逐字节对比，首轮即通过）；更新 `docs/BACKEND.md`、`docs/AOT_PARITY.md`（含第 51 轮猜测纠正）、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证过程**
+
+- `go build -o chpp.exe .` 成功；手动 `chpp cbe examples/aot_ui_demo.chpp -o ...` 编译执行成功（534522 字节，含完整 HTML 长度一致 5093 字符首行观察）。
+- 定向：`go test -run TestCBackendUIModuleExample .` 通过（ok chronospp 2.491s）；`go test -run '^TestAOTParityUIModule$' -count=3 .` 通过（ok chronospp 28.653s）。
+- 全量验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 406.755s，全量命令 449.4s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续缺口：剩余内置模块 `requests`/`server`/`process`/`ffi`、表达式位置 match 分支逃逸、`start()/close()` 并发、求值器特殊全局名隐式遮蔽与顶层函数名赋值；另可移植 `ui` 到 WASM？非当前主线。
+
+---
+
 ## 2026-12-24（第九十九轮 / 自研后端第 52 轮）普通内置函数名的隐式遮蔽三端对齐
 
 **做了什么**

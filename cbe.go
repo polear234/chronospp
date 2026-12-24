@@ -49,6 +49,8 @@ make 无初始值声明（int→0、float→0、string→""、bool→false、arr
 类型化变量的 =/复合赋值做隐式转换与类型检查（显式 let/make、标量初值推断的无标注 let、带类型标注参数；
 失败报 type mismatch: declared T, got U，可 catch 且不改原值；数组/字典/nil/any 无约束）、
 import "test"（test.run 校验参数后跳过、test.skip；独立运行不在测试收集器上下文）、
+import "ui"（reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html；
+元素 ID 与回调 ID 共用 Seq、元素方法 update/set/id、type UI_ELEMENT/Inspect、完整 HTML 渲染与错误文案对齐；回调只登记 ID）、
 assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格类型相等；assertThrows 捕获 throw/运行时错误）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 const 只读（赋值/复合赋值在运行时抛可 catch 的 cannot reassign to constant: X，检查先于类型转换；import 覆盖已有 const 绑定保留只读标记）、
@@ -98,7 +100,7 @@ sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（P
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
 暂不支持：super 属性赋值/接口继承/表达式位置匹配分支内直接 return/break/continue（解释器返回对应值对象）/
-其他内置模块（当前内置 math/json/fs/os/crypto/stream/test 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
+其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/大数或指针类型标注等（隐式创建变量与普通内置函数名的隐式遮蔽已支持，见上；不支持隐式遮蔽求值器特殊全局名或给顶层函数名赋值）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
@@ -116,7 +118,7 @@ match 分支使用外层环境：分支声明的变量对后续分支/匹配之�
 本地模块优先于内置模块（相对路径基于导入文件目录；绝对路径、省略扩展名、index 文件按解释器规则解析）；
 每次 import 执行创建独立模块实例（独立 env/闭包/状态）；循环 import 编译期拒绝；
 模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获支持，前向引用/互递归局部函数暂不支持）；模块顶层 return 编译期拒绝；
-export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析已支持；其他内置模块暂不支持；
+export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析已支持；其余内置模块暂不支持；
 math.random/randInt 用 C rand 实现（与 Go 随机序列不同，只保证取值范围）；数学函数错误文案与解释器一致；
 json 基于 Go encoding/json 语义：数字先按 float64 解析再转整数值、stringify/pretty 键按字节排序、HTML 字符与
 U+2028/U+2029 转义、非 JSON 值序列化为 null、NaN/Inf 报错文案对齐；极端深层嵌套/非法 UTF-8 与部分畸形 JSON

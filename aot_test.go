@@ -236,6 +236,7 @@ func aotCompareScript(t *testing.T, srcPath string) {
 	}
 	var interpOut bytes.Buffer
 	oldOut := interpreter.SetOutput(&interpOut)
+	interpreter.ResetUI()
 	err := runFile(srcPath, &interpOut)
 	interpreter.SetOutput(oldOut)
 	if err != nil {

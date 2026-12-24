@@ -21,6 +21,7 @@ func cbeCompareScript(t *testing.T, srcPath string) {
 	}
 	var interpOut bytes.Buffer
 	oldOut := interpreter.SetOutput(&interpOut)
+	interpreter.ResetUI()
 	err := runFile(srcPath, &interpOut)
 	interpreter.SetOutput(oldOut)
 	if err != nil {
@@ -54,6 +55,7 @@ func cbeCompareScriptInput(t *testing.T, srcPath string, lines []string) {
 	idx := 0
 	var interpOut bytes.Buffer
 	oldOut := interpreter.SetOutput(&interpOut)
+	interpreter.ResetUI()
 	interpreter.SetInput(func(prompt string) string {
 		if prompt != "" {
 			interpOut.WriteString(prompt)
@@ -764,4 +766,9 @@ func TestCBackendUnknownCallEvalOrderExample(t *testing.T) {
 // 赋值后使用变量值；函数/闭包共享隐式 cell），与解释器/AOT 输出一致。
 func TestCBackendImplicitBuiltinShadowExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_builtin_shadow.chpp"))
+}
+
+// TestCBackendUIModuleExample ui 模块：所有构造函数、Seq 递增、元素方法、完整 HTML 渲染与错误文案。
+func TestCBackendUIModuleExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_ui_demo.chpp"))
 }

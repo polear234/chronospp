@@ -576,7 +576,7 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	if l.baseDir != "" {
 		fullPath, foundLocal = resolveLocalModule(l.baseDir, modPath)
 	}
-	isBuiltin := baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test"
+	isBuiltin := baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test" || baseName == "ui"
 	if !foundLocal && !isBuiltin {
 		if pkgPath, ok := resolvePackageModule(modPath); ok {
 			fullPath, foundLocal = pkgPath, true
@@ -615,7 +615,7 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	} else if isBuiltin {
 		moduleValue = &BuiltinModuleExpr{Name: baseName, LineNo: line, Typ: TypeDyn}
 	} else {
-		return nil, lowerErr(line, "chpp cbe does not support module import: %s (currently supported: local module files, packages in ~/.chronos/packages, and built-in modules math/json/fs/os/crypto/stream/test)", modPath)
+		return nil, lowerErr(line, "chpp cbe does not support module import: %s (currently supported: local module files, packages in ~/.chronos/packages, and built-in modules math/json/fs/os/crypto/stream/test/ui)", modPath)
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {
