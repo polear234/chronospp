@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 47 轮：三端补齐复合赋值 %=，词法/解析/解释器/AOT/CBE 对齐）
+最后更新：2026-12-24（自研后端第 48 轮：语句级自增/自减糖 x++ / x-- 三端共享解析器）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -173,3 +173,5 @@
 > 自研后端第 46 轮补充：CBE 支持未声明直接赋值隐式创建变量（当前运行时环境内创建、首次赋值前读取/复合赋值可 catch 的运行时 identifier not found、首次赋值不记历史、显式 let 复用绑定）；完全未声明的标识符读取与函数调用也改为运行时 identifier not found（`UnknownIdent`）；mark 快照按运行时 defined 状态过滤尚未赋值的隐式变量，restore 计数/恢复与 diff 对齐；transaction 回滚不覆盖进入时未定义的隐式变量；AOT 既有隐式变量综合示例 `examples/aot_implicit_var_demo.chpp` 在 CBE 下输出一致；测试 `TestCBackendImplicitVarsExample`、`TestCBackendAOTImplicitVarDemo`、`TestAOTParityImplicitVarsCBEExample`、`TestCBackendRejectsImplicitShadowing`、`TestLowerImplicitVariables`。
 >
 > 自研后端第 47 轮补充：三端补齐复合赋值 `%=`（`token.MOD_ASSIGN`、lexer `%=`、parser 赋值表达式、解释器 compoundOperator `%`、AOT `aotMod`、CBE lowerer `%=` 路径）；覆盖变量/数组下标/字典下标/实例字段、RHS 先求值、负整数与 float 取模、除零错误可捕获；测试 `TestLexerModuloAssign`、`TestParseModuloAssign`、`TestCompoundModuloAssignment`、`TestCompoundModuloAssignmentByZero`、`TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`（`examples/compound_mod_demo.chpp` 三端逐字节一致）。
+>
+> 自研后端第 48 轮补充：语句级自增/自减糖 `x++` / `x--` 在共享解析器 `parseExpressionStatement` 合成为 `x += 1` / `x -= 1` 的 `AssignExpression`（目标限变量、数组下标、属性；非 `super`），解释器/AOT/CBE 复用既有复合赋值语义（变量/数组/字典下标/实例字段、`this.n++`、循环、float、字符串 `+=`）；前缀 `++x` 与表达式位置（`let y = x++`、`f(x++)`）以及非法目标在解析期带行号报错；测试 `TestParseIncDecStatementSugar`、`TestParseIncDecRejectsInvalidForms`、`TestIncDecStatementSugar`、`TestIncDecSugarPropagatesTargetError`、`TestCBackendIncDecExample`、`TestAOTParityIncDec`（`examples/incdec_demo.chpp` 三端逐字节一致）。

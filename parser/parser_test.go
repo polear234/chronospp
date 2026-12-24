@@ -392,3 +392,70 @@ func TestParseModuloAssign(t *testing.T) {
 		t.Fatalf("statement 1 expression = %T, want *ast.CallExpression", callStmt.Expression)
 	}
 }
+
+func TestParseIncDecStatementSugar(t *testing.T) {
+	input := `let x = 1
+x++
+arr[0]--
+obj.n++
+x--;
+`
+	p := New(lexer.New(input))
+	prog := p.ParseProgram()
+	checkParserErrors(t, p)
+	wantOps := []string{"+=", "-=", "+=", "-="}
+	if len(prog.Statements) != 5 {
+		t.Fatalf("expected 5 statements, got %d", len(prog.Statements))
+	}
+	wantTargets := []string{"*ast.Identifier", "*ast.IndexExpression", "*ast.PropertyExpression", "*ast.Identifier"}
+	for i, wantOp := range wantOps {
+		es, ok := prog.Statements[i+1].(*ast.ExpressionStatement)
+		if !ok {
+			t.Fatalf("statement %d = %T, want *ast.ExpressionStatement", i+1, prog.Statements[i+1])
+		}
+		assign, ok := es.Expression.(*ast.AssignExpression)
+		if !ok {
+			t.Fatalf("statement %d expr = %T, want *ast.AssignExpression", i+1, es.Expression)
+		}
+		if assign.Token.Literal != wantOp {
+			t.Errorf("statement %d op = %q, want %q", i+1, assign.Token.Literal, wantOp)
+		}
+		if got := typeName(assign.Left); got != wantTargets[i] {
+			t.Errorf("statement %d target = %s, want %s", i+1, got, wantTargets[i])
+		}
+		one, ok := assign.Value.(*ast.IntegerLiteral)
+		if !ok || one.Value != 1 {
+			t.Errorf("statement %d RHS = %#v, want integer literal 1", i+1, assign.Value)
+		}
+	}
+}
+
+func typeName(e ast.Expression) string {
+	switch e.(type) {
+	case *ast.Identifier:
+		return "*ast.Identifier"
+	case *ast.IndexExpression:
+		return "*ast.IndexExpression"
+	case *ast.PropertyExpression:
+		return "*ast.PropertyExpression"
+	}
+	return "other"
+}
+
+func TestParseIncDecRejectsInvalidForms(t *testing.T) {
+	invalid := []string{
+		"1++",
+		"f()++",
+		"++x",
+		"let y = x++",
+		"print(x++)",
+		"super.x++",
+	}
+	for _, src := range invalid {
+		p := New(lexer.New(src))
+		p.ParseProgram()
+		if len(p.Errors()) == 0 {
+			t.Errorf("expected parse error for %q", src)
+		}
+	}
+}

@@ -31,6 +31,7 @@ const cbeUsage = `chpp cbe —— 编译为原生可执行文件
 if/else、while、for x in range(...)/数组/字符串、break/continue、顶层函数与递归、return、export 语句、
 局部命名函数（语句位置、自递归、闭包捕获、for 每轮绑定、catch/块内、遮蔽顶层函数）、
 while/for ... else、复合赋值 += -= *= /= %=（变量/数组下标/字段）、
+语句级自增/自减糖 x++ / x--（等价 x += 1 / x -= 1；仅变量/下标/字段的语句形式）、
 match 表达式（按顺序惰性比较、default/无匹配返回 nil、嵌套、分支内 let/for/try/闭包/局部函数）、
 import（本地模块文件相对/绝对路径与 .chpp/.px/index 解析、每次 import 独立实例、嵌套导入、实时导出绑定、
 循环 import 编译期检测；内置 math/json 的默认/别名绑定、属性/函数调用、type/str、参数转换与错误文案；

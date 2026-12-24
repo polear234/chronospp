@@ -344,6 +344,12 @@ func TestCBackendCompoundModExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "compound_mod_demo.chpp"))
 }
 
+// TestCBackendIncDecExample 对比语句级 x++ / x-- 糖：与 += 1 / -= 1 相同语义，
+// 变量、数组/字典下标、实例字段、方法 this.n++、循环、float、字符串拼接场景。
+func TestCBackendIncDecExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "incdec_demo.chpp"))
+}
+
 // TestCBackendAOTImplicitVarDemo CBE 也必须通过已有的 AOT 隐式变量综合示例。
 func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))

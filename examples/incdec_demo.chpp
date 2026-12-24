@@ -1,0 +1,47 @@
+// 语句级自增/自减糖：x++ / x--（等价 x += 1 / x -= 1），覆盖变量、下标、字典与实例字段。
+let x = 1
+x++
+x++
+print("x:", x)
+
+let y = 10
+y--
+y--
+print("y:", y)
+
+let arr = [1, 2, 3]
+arr[0]++
+arr[2]--
+print("arr:", arr)
+
+let d = {"k": 5, "m": 8}
+d["k"]++
+d["m"]--
+print("dict:", d["k"], d["m"])
+
+class Counter {
+    n = 3
+    fn bump() {
+        this.n++
+        return this.n
+    }
+}
+let c = new Counter()
+c.n++
+print("prop:", c.n, c.bump())
+
+let f = 1.5
+f++
+print("float:", f, type(f))
+
+let i = 0
+while i < 3 {
+    print("loop:", i)
+    i++
+}
+
+let s = "a"
+s++
+print("sugar:", s)
+
+print("done")

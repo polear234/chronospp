@@ -503,8 +503,54 @@ func (p *Parser) parseReturnStatement() *ast.ReturnStatement {
 func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 	stmt := &ast.ExpressionStatement{Token: p.curToken}
 	stmt.Expression = p.parseExpression(LOWEST)
+
+	// 语句级自增/自减糖：x++ 等价 x += 1，x-- 等价 x -= 1。
+	// 前缀 ++x 和表达式位置（let y = x++、f(x++)）仍走正常语法错误路径，
+	// 保持解释器 / AOT / CBE 共享同一解析语义。
+	if p.peekTokenIs(token.INCREMENT) || p.peekTokenIs(token.DECREMENT) {
+		opTok := p.peekToken
+		if !isIncDecTarget(stmt.Expression) {
+			p.errors = append(p.errors, fmt.Sprintf("line %d: %s 只能用于变量、数组下标或属性", opTok.Line, opTok.Literal))
+			p.nextToken()
+			p.consumeSemicolon()
+			return stmt
+		}
+		p.nextToken()
+		var assignType token.TokenType = token.PLUS_ASSIGN
+		assignLit := "+="
+		if opTok.Type == token.DECREMENT {
+			assignType = token.MINUS_ASSIGN
+			assignLit = "-="
+		}
+		assignTok := token.Token{Type: assignType, Literal: assignLit, Line: opTok.Line}
+		valueTok := token.Token{Type: token.INT, Literal: "1", Line: opTok.Line}
+		assign := &ast.AssignExpression{
+			Token: assignTok,
+			Left:  stmt.Expression,
+			Value: &ast.IntegerLiteral{Token: valueTok, Value: 1},
+		}
+		p.consumeSemicolon()
+		return &ast.ExpressionStatement{Token: assignTok, Expression: assign}
+	}
 	p.consumeSemicolon()
 	return stmt
+}
+
+// isIncDecTarget 只接受语句自增/自减可写的目标：变量、下标、实例属性。
+func isIncDecTarget(expr ast.Expression) bool {
+	switch x := expr.(type) {
+	case *ast.Identifier:
+		return true
+	case *ast.IndexExpression:
+		return true
+	case *ast.PropertyExpression:
+		if _, isSuper := x.Object.(*ast.SuperExpression); isSuper {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 // isDerefAssign 判断当前位置是否是 "*变量 = " 形式的解引用赋值

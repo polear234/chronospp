@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 48 轮：语句级自增/自减糖 `x++` / `x--`
+
+- **语法糖（共享解析器）**：`parser.parseExpressionStatement` 在语句表达式后识别 `++`/`--`，目标为变量、数组下标或非 `super` 属性时，合成 `AssignExpression`（`+= 1` / `-= 1`，Token 行号取运算符行），复用解释器/AOT/CBE 既有复合赋值实现；支持分号可选、循环/方法/字段/字典/float 与字符串 `+=` 既有语义
+- **明确拒绝（解析期带行号）**：字面量/调用/运算结果上的 `++`/`--`、`super.x++`、前缀 `++x`/`--x`、表达式位置 `let y = x++`、`print(x++)`；三端共享解析错误，不静默降级
+- **示例/测试**：新增 `examples/incdec_demo.chpp`、`TestCBackendIncDecExample`、`TestAOTParityIncDec`、`parser` 的 `TestParseIncDecStatementSugar`/`TestParseIncDecRejectsInvalidForms`、解释器 `interpreter/incdec_test.go` 的 `TestIncDecStatementSugar`/`TestIncDecSugarPropagatesTargetError`
+- **文档**：`docs/BACKEND.md`（第 48 轮、赋值行、不支持清单改为前缀/表达式位置、测试清单）、`docs/AOT_PARITY.md` 第 48 轮补充、`README.md` 语法糖行、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`、本文件
+
+验证：三端 `examples/incdec_demo.chpp` 输出逐字节一致；全量 `go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 370.121s，全量命令 410.5s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 47 轮：三端补齐复合赋值 `%=` 
 
 - **词法/解析**：新增 `token.MOD_ASSIGN`（`%=`），lexer 先判 `%=` 再回落 `%`（`%` 取模不变）；parser 给 `%=` 赋 ASSIGN 优先级并注册 `parseAssignExpression`，生成 `AssignExpression`（token.Literal `%=`）

@@ -902,6 +902,12 @@ func TestAOTParityCompoundMod(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "compound_mod_demo.chpp"))
 }
 
+// TestAOTParityIncDec 对比语句级自增/自减糖 x++ / x--：解析为 += 1 / -= 1，
+// 覆盖变量、数组/字典下标、实例字段、方法内 this.n++、循环、float 与字符串（+= 1）语义。
+func TestAOTParityIncDec(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "incdec_demo.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

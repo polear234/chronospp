@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-24（第九十五轮 / 自研后端第 48 轮）语句级自增/自减糖 `x++` / `x--`
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `99497aa`（远程 `fa37d82e`、tag `v2.5.1-preview97`，CI 成功 22 资产），`git status` 干净；上一轮 `%=` 已完整验证并发布，无未竟项。从 `docs/BACKEND.md` 不支持清单选择 `++`/`--`，做成小而完整的三端特性。
+- **解析策略**：`++`/`--` 已在 lexer/token 中存在但未接入 parser。为避免解释器支持表达式而 AOT 不支持表达式赋值造成三端不一致，先实现**语句级糖**：`parseExpressionStatement` 在语句表达式解析后若 peek 为 `INCREMENT`/`DECREMENT` 且目标为 `Identifier`/`IndexExpression`/`PropertyExpression`（排除 `super` 属性），消费运算符并合成 `AssignExpression{Token: PLUS_ASSIGN/MINUS_ASSIGN, Left: 原表达式, Value: IntegerLiteral 1}`（Token 行号取运算符行）；代码生成/求值完全复用现有 `+= 1` / `-= 1` 路径，解释器/AOT/CBE 无需后端特判。
+- **拒绝路径**：字面量/调用/普通表达式/前缀 `++x`/表达式位置 `let y = x++`、`print(x++)`/`super.x++` 解析报错（非法目标给出带行号消息）；三端共享同一 parser，保持编译期显式拒绝。
+- **示例/测试**：新增 `examples/incdec_demo.chpp`（变量、数组下标、字典下标、实例字段、方法 `this.n++`、while 循环、float 1.5→2.5、字符串 `s++` 走 `+= 1` 拼接 `"a1"`）、`TestCBackendIncDecExample`、`TestAOTParityIncDec`、`parser` 的 `TestParseIncDecStatementSugar`/`TestParseIncDecRejectsInvalidForms`、解释器 `interpreter/incdec_test.go` 的 `TestIncDecStatementSugar`/`TestIncDecSugarPropagatesTargetError`（下标越界错误传播）。
+- **文档**：`docs/BACKEND.md`（第 48 轮、赋值行、不支持清单改为“前缀或表达式位置 `++`/`--`”、测试清单）、`docs/AOT_PARITY.md` 第 48 轮补充、`README.md` 语法糖行、`cbe.go` 帮助、`CHANGELOG.md`、本日志。
+
+**验证过程**
+
+- `go build -o chpp.exe .` 成功；`go test -run TestParseIncDec ./parser`、`go test -run TestIncDec ./interpreter` 通过。
+- 手动三端编译/运行 `examples/incdec_demo.chpp`：解释器、AOT 产物、CBE 产物 stdout 逐字节一致（输出 `x: 3`、`y: 8`、`arr: [2, 2, 2]`、`dict: 6 7`、`prop: 4 5`、`float: 2.5 FLOAT`、循环 `0/1/2`、`sugar: a1`、`done`）。
+- 全量验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 370.121s，全量命令 410.5s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：前缀/表达式位置 `++`/`--`（需同步 AOT 表达式赋值能力）、`start()/close()` 并发任务、剩余内置模块 `requests/server/process/ffi/ui`、match 分支逃逸控制流；或在确认 AOT 表达式赋值方案后补齐表达式位置自增/自减。
+
+---
+
 ## 2026-12-24（第九十四轮 / 自研后端第 47 轮）复合赋值 `%=` 三端补齐
 
 **做了什么**
