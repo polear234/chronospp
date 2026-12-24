@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-12-24（第八十三轮 / 自研后端第 36 轮）类运算符重载（CBE）
+
+**做了什么**
+
+- **未竟项检查**：本轮开始时工作区干净，HEAD `fff9522`（远程 `f2cb1ab`，tag `v2.5.1-preview85`），
+  `git status` 无未提交改动；直接推进下一缺口。
+- `cbackend/runtime_c.txt`：新增 `rt_try_operator(op, left, right, out)`——左操作数为实例时在类继承链查找
+  `operator<op>` 方法，绑定 `this=left` 后以右操作数直接调用方法闭包体（不做参数强制转换/返回类型检查，
+  对齐解释器 `tryOperatorOverload`）；`rt_add`/`rt_sub`/`rt_mul`/`rt_div`/`rt_mod` 及 `RT_CMP_BODY`（`< <= > >=`）
+  在原生类型分支未命中、最终 `type mismatch` 之前调用该 helper；`==`/`!=`/`&&`/`||` 保持原生语义不触发重载。
+- 语义覆盖：子类覆盖/继承链方法与父类 `operator-`、`operator==` 被原生相等忽略、复合赋值 `v += x` / `v *= x`、
+  无方法时 `type mismatch: INSTANCE + INTEGER`、左操作数非实例（`INTEGER * INSTANCE`）、运算符方法返回类型标注不检查、
+  类型标注运算符参数以原始值传入（`TypedOp + 2.7` 返回 `3.7 FLOAT` 等）。
+- 测试/示例：新增 `examples/cbe/operator_overload.chpp`、`TestCBackendOperatorOverloadExample`、
+  `TestAOTParityOperatorOverloadCBEExample`；既有 `TestAOTParityOperatorOverload` 继续通过。
+- 文档：`docs/BACKEND.md` 第 36 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 运算符重载行、
+  `CHANGELOG.md` 与本日志同步。
+
+**验证**
+
+- 定向：`TestCBackendOperatorOverloadExample`、`TestAOTParityOperatorOverload`、
+  `TestAOTParityOperatorOverloadCBEExample` 全部 PASS；`examples/cbe/operator_overload.chpp` 解释器/AOT/CBE
+  三端 stdout 实测逐字节一致（含 `compound`、`noop`、`leftnum`、`bad result`、`typed err` 各段）。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`go test ./...` 均绿
+  （root 295.108s，全量命令 321.9s）。
+
+**下轮建议**
+
+- 继续自研后端小缺口：`super` 属性赋值、traveller/时间旅行、`start()`/`close()` 并发、其余内置模块
+  （requests/server/process/ffi/ui）等；保持三端对比测试与文档同步。
+- 已知限制：运算符重载仅覆盖左操作数为实例与上述 9 个二元运算符；一元运算符、`operator==`/`operator!=`、
+  `operator**` 不支持；运算符方法不做参数数量/类型检查（与解释器一致），多于一个参数时只填首参。
+
+---
+
 ## 2026-12-24（第八十二轮 / 自研后端第 35 轮）表达式位置命名函数（CBE）
 
 **做了什么**

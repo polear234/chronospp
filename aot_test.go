@@ -828,6 +828,12 @@ func TestAOTParityOperatorOverload(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_operator_overload_demo.chpp"))
 }
 
+// TestAOTParityOperatorOverloadCBEExample 用 CBE 新增的运算符重载示例锁定三端一致：
+// 复合赋值 +=/*=、左右操作数非实例错误、返回类型不检查、类型标注运算符参数原始值传入。
+func TestAOTParityOperatorOverloadCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "operator_overload.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

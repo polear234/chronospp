@@ -1,0 +1,81 @@
+// 类运算符重载：operator+ - * / % < <= > >= 作为二元运算兜底（this=左操作数、首参=右操作数），
+// 继承链查找与子类覆盖、复合赋值、无方法时 type mismatch 报错、实例方法返回类型不再检查、
+// ==/!= 走原生相等（不触发 operator==）、运算符方法参数不强制类型转换（与解释器 tryOperatorOverload 一致）。
+
+class Vec {
+    int x
+    int y
+    fn init(int x, int y) { this.x = x; this.y = y }
+    fn operator+(other) { return new Vec(this.x + other.x, this.y + other.y) }
+    fn operator-(other) { return new Vec(this.x - other.x, this.y - other.y) }
+    fn operator*(k) { return new Vec(this.x * k, this.y * k) }
+    fn operator/(k) { return new Vec(this.x / k, this.y / k) }
+    fn operator%(k) { return new Vec(this.x % k, this.y % k) }
+    fn operator<(other) { return this.x < other.x }
+    fn operator<=(other) { return this.x <= other.x }
+    fn operator>(other) { return this.x > other.x }
+    fn operator>=(other) { return this.x >= other.x }
+    fn operator==(other) { return true }
+    fn str() { return "Vec(" + str(this.x) + "," + str(this.y) + ")" }
+}
+let a = new Vec(2, 4)
+let b = new Vec(3, 5)
+let c = a + b
+print(c.x, c.y, type(c))
+let d = b - a
+print(d.x, d.y)
+let e = a * 3
+print(e.x, e.y)
+let f = b / 2
+print(f.x, f.y)
+let g = b % 2
+print(g.x, g.y)
+print(a < b, a <= b, a > b, a >= b)
+print(a == b, a != b, a == a)
+
+let v = new Vec(1, 2)
+v += new Vec(3, 4)
+print("compound:", v.x, v.y)
+v *= 2
+print("compound2:", v.x, v.y)
+
+class SubVec extends Vec {
+    fn operator+(other) { return "sub" }
+}
+let s = new SubVec(1, 1)
+print(s + a, s < a, s - a)
+
+class NoOp {
+    int z
+    fn init() { this.z = 1 }
+}
+try { let q1 = new NoOp() + 1 } catch (x) { print("noop:", x) }
+try { let q2 = 3 * a } catch (x) { print("leftnum:", x) }
+
+class Money {
+    int v
+    fn init(int v) { this.v = v }
+    int operator+(other) { return this.v + other.v }
+    void operator*(k) { print("money mul", k) }
+}
+print(new Money(1) + new Money(2))
+print(type(new Money(2) * 5))
+
+class Bad {
+    int v
+    fn init() { this.v = 0 }
+    int operator+(other) { return "oops" }
+}
+try { let q3 = new Bad() + 1 } catch (x) { print("badop:", x) }
+let badRes = new Bad() + 1
+print("bad result:", badRes, type(badRes))
+
+class TypedOp {
+    int v
+    fn init() { this.v = 1 }
+    fn operator+(int k) { return this.v + k }
+    fn operator*(float k) { return this.v * k }
+}
+let t = new TypedOp()
+print(t + 2.7, type(t + 2.7), t * 3)
+try { print(t + [1]) } catch (e) { print("typed err:", e) }

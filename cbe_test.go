@@ -263,6 +263,13 @@ func TestCBackendAOTNamedFuncExprExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_named_func_expr_demo.chpp"))
 }
 
+// TestCBackendOperatorOverloadExample 对比类运算符重载：operator+ - * / % < <= > >=
+// 左实例兜底调用、继承链查找/覆盖、复合赋值、==/!= 原生相等、无方法与左操作数非实例错误、
+// 运算符方法参数不强制转换与返回类型检查。
+func TestCBackendOperatorOverloadExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "operator_overload.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

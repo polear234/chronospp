@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-24（自研后端第 35 轮：CBE 表达式位置命名函数，与既有 AOT 能力三端对齐）
+最后更新：2026-12-24（自研后端第 36 轮：CBE 类运算符重载，与既有 AOT 能力三端对齐）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -35,7 +35,7 @@
 | 逻辑 `&& \|\| and or !`、一元 `-` | ✅ | 不短路、真值规则对齐解释器 |
 | 流运算符 `<<`（`prints <<` / `cout <<`，链式、`endl`、`flush`，需先 `import "stream"`；未导入/左操作数非法/形式错误的文案对齐） | ✅ | `TestAOTParityTestStream` |
 | 流运算符 `>>`（`inputs >> 变量`，需先 `import "stream"`；运行时按 `env` 中变量类型约束读取一行：int（TrimSpace 后 ParseInt，错误 `期望整数，收到 ...`）/ float（`期望小数`）/ bool（true/1/yes）/ 其余按原始字符串；`let` 无标注时按运行时初值推断类型（int/float/string/bool），`any`/array 无类型；未导入 / 右操作数非变量 / 未声明 / 无类型 / 解析失败的文案逐条对齐；输入走共享的按行读取器） | ✅ | `TestAOTParityStreamInput`（含 stdin 注入、推断类型、函数内变量、未导入与无类型报错） |
-| 运算符重载（类方法 `fn operator+(other)` 等：+ - * / % < <= > >=；左操作数为实例且方法存在时在二元运算兜底分支调用，this=左操作数、首参=右操作数，不做参数个数/类型检查与隐式转换，继承链查找；匹配解释器行为：实例方法返回类型标注不强制执行，`==`/`!=`/`&&`/`||` 走原生相等/逻辑，不触发重载；`**` 方法名解析器不支持） | ✅ | `TestAOTParityOperatorOverload` |
+| 运算符重载（类方法 `fn operator+(other)` 等：+ - * / % < <= > >=；左操作数为实例且方法存在时在二元运算兜底分支调用，this=左操作数、首参=右操作数，不做参数个数/类型检查与隐式转换，继承链查找；匹配解释器行为：实例方法返回类型标注不强制执行，`==`/`!=`/`&&`/`||` 走原生相等/逻辑，不触发重载；`**` 方法名解析器不支持） | ✅ | `TestAOTParityOperatorOverload`；CBE 第 36 轮已支持（`examples/cbe/operator_overload.chpp`、`TestCBackendOperatorOverloadExample`、`TestAOTParityOperatorOverloadCBEExample`） |
 | `if/else if/else` | ✅ | |
 | `while` | ✅ | 含 `else` 分支 |
 | `for x in range(...)` | ✅ | 快照语义对齐 |

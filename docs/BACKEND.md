@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 35 轮）
+## 当前状态（第 36 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 35 轮）
+## 当前支持的子集（第 36 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -75,6 +75,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 继承 | `class B extends A`；方法/`init` 沿父类链查找；`super.method(...)` 与 `super.method` 绑定到当前实例（从当前方法所属类的父类开始查找）；`super.property` 读取直接父类声明的默认属性；多级继承与嵌套闭包中的 `super`；父子类字段默认值语义、继承方法绑定、`super` 错误文案对齐解释器（父类字段默认值不自动复制到子类实例、类成员访问只查自身） |
 | 接口 | `interface Name { fn method(params)... }` 声明（顶层或函数/闭包内局部）；`class C implements I, J` 在类声明时按名称校验：接口对象存在、类型为接口、类（含继承链）具备接口要求的全部方法名；接口对象 `type`/`str` 为 `INTERFACE`/`<interface Name>`；错误文案对齐解释器（接口不存在/不是接口/缺少方法，均可被 try/catch 捕获）；与解释器一致不校验方法参数签名 |
 | 泛型类 | `class Box<T, U>` 声明；`new Box<int, string>(...)` 特化（每次 new 创建特化类，名称如 `GB<int>`）；类型实参个数/非泛型带类型参数错误文案与解释器一致；`new GB(...)` 缺少类型参数报错；方法参数/返回类型中的类型参数替换为实参类型；按解释器规则从自身 `init` 参数名与类型替换推断字段类型约束，并在字段赋值时转换/检查；泛型类继承/`super`、实例 `str`/`type`；直接 `G(...)` 调用不特化（与解释器一致） |
+| 运算符重载 | 类方法 `operator+ - * / % < <= > >=`：二元运算在原生类型分支都未命中后，若左操作数为实例且类继承链上有对应 `operator<op>` 方法，则以 `this=左操作数`、首参=右操作数调用；支持子类覆盖、继承方法、复合赋值（`v += x` / `v *= x` 走 `rt_add`/`rt_mul`）与 `str()`；运算符方法以原始右操作数直接调用（不强制参数转换/返回类型检查，对齐解释器 `tryOperatorOverload`）；`==`/`!=` 始终走原生相等，`&&`/`||` 走原生逻辑，不触发重载 |
 | 异常 | `throw`（字符串按原文、其它值按 Inspect 文本作为消息）；`try/catch/finally`；`catch (e)` 绑定错误消息字符串，catch 有独立环境（闭包可捕获 catch 变量/局部变量，每次 catch 执行独立 cell）；运行时错误（除零、下标、函数值调用错误等）可被捕获；`finally` 总是执行（含 `return`/`break`/`continue` 与异常路径），finally 自身的 `return`/`break`/`continue` 结果按解释器语义忽略；未捕获异常输出 `ERROR` 并以退出码 1 结束 |
 | 事务 | `transaction { ... }` 语句：入口快照当前运行时环境可见的非 const 变量值（浅快照：仅变量绑定，数组内容/实例属性等对象内部变更不撤销）；体内 `throw` 或运行时错误时恢复这些变量并把原错误（含原行号）重新抛出；成功不回滚；`return`/`break`/`continue` 不回滚，并按外层 try/循环语义传播；嵌套 transaction 逐层回滚（内层回滚后重新抛给外层，外层再回滚并继续抛）；体内新声明的变量不在入口快照内，回滚后仍保留；外层环境（全局/外层函数/闭包捕获的变量）不属于当前环境快照，不回滚；const 变量不恢复（对齐 `SnapshotMark`/`RestoreMark`） |
 | 内置函数 | `print`/`println`/`str`/`string`/`int`/`float`/`bool`/`type`/`len`/`abs`/`min`/`max`/`push`/`pop`/`shift`/`unshift`/`keys`/`values`/`unique`/`flatten`/`zip`/`enumerate`/`sum`/`product`/`floor`/`ceil`/`round`/`sqrt`/`pow`/`random`/`sleep`/`now`/`elapsed`/`input`/`inputInt`/`inputFloat`/`range`/`assert`/`assertEq`/`assertThrows`；`min`/`max` 支持可变参数与单个数组参数（数字字符串按 `toFloat`）；`shift`/`unshift` 原地修改数组并返回首元素/数组，`keys`/`values` 返回字典键/值数组（顺序为 C 后端插入序，解释器 Go map 顺序不确定），`unique` 按严格 objectsEqual 去重保序（int 1 与 float 1.0 不同），`flatten` 展平一层，`zip` 按最短长度组合二维数组，`enumerate` 生成 `[[下标,值],...]`（第二参数为整数时作起点，否则忽略），`sum`/`product` 仅接受数字（全整数返回 INTEGER，否则 FLOAT）；`floor`/`ceil`/`round` 返回 INTEGER（参数须为数字/数字字符串，错误 `floor expects 1 number` 等），`sqrt` 返回 FLOAT（负数报 `sqrt 不能对负数开方`），`pow` 返回 FLOAT（错误 `pow expects 2 arguments`/`pow 需要两个数字`），`random()` 返回 `[0,1)` FLOAT、`random(n)` 返回 `[0,n)` INTEGER、`random(a,b)` 返回 `[a,b)` INTEGER（错误 `random(n) 需要正数`/`random(a, b) 需要 b > a`/`random 最多接受 2 个参数`），`sleep(秒)` 只接受 INT/FLOAT 并单线程阻塞（错误 `sleep expects a number, got T`/`sleep: 秒数不能为负`），`now()` 忽略参数返回 Unix 秒 FLOAT，`elapsed(start)` 返回 FLOAT（错误 `elapsed expects a number, got T`）；`input([prompt...])` 先输出第一个参数的 Inspect 作为提示（无换行），再读一行去掉 `\r\n`（EOF 返回 `""`），多余参数忽略；`inputInt`/`inputFloat` 对 TrimSpace 后的内容解析并返回 INTEGER/FLOAT，失败报 `inputInt: 无法解析整数 "..."` / `inputFloat: 无法解析浮点数 "..."`（可 catch）；`range([start,] end[, step])` 返回惰性 RANGE 对象（参数须为整数，step 不能为 0，错误文案对齐解释器），`type` 为 RANGE、`len`/`for`（含循环变量持有 Range）/`str`/打印可用（元素数 > 1000 时打印 `<range: N items>`），不可下标/调用数组方法；错误文案对齐解释器；**内置函数值**：`let f = print` / 作为参数、返回值、数组或字典元素、数组高阶方法回调、间接调用；`type` 为 `BUILTIN`、`str`/打印为 `builtin function`；同一内置名在运行时为单例闭包（`print == print` 为真、不同内置名不等）；通过函数值调用时参数个数/类型错误为运行时可捕获错误，文案对齐解释器（如 `len expects 1 argument, got 0`、`push expects 2 arguments, got 1`） |
@@ -86,7 +87,7 @@ struct/类重定义/表达式位置 `class` 或 `interface`、`super` 属性赋�
 match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 ReturnValue/Break/Continue 值对象）、
 其他内置模块（`server`/`requests`/`process`/`ffi`/`ui`；
 当前内置 `math`/`json`/`fs`/`os`/`crypto`/`stream`/`test` 可用，本地模块文件与 `~/.chronos/packages` 第三方包（`chm.json`/`manifest.json`）已支持）、traveller/时间旅行、
-`start()`/`close()` 并发、运算符重载、隐式创建变量、
+`start()`/`close()` 并发、隐式创建变量、
 `%=`（解析器未支持）、`++`/`--` 等。**不支持的构造不会被静默降级。**
 
 ### 已知限制（首版）
@@ -164,6 +165,8 @@ match 分支内直接使用 `return`/`break`/`continue`（解释器会返回 Ret
   父类字段默认值不复制到子类实例；`super.property` 只读直接父类声明的默认属性；`C.member` 只查自身成员（与解释器一致）
 - 接口目前仅在类声明时按名称校验（与解释器一致）：不检查方法参数个数/类型，不支持接口继承、运行时接口类型标注或鸭子类型；
   接口对象不可调用、不可访问属性；重复声明接口在编译期拒绝
+- 运算符重载仅支持左操作数为实例、方法名 `operator+ - * / % < <= > >=` 的路径；不支持一元运算符重载、`operator==`/`operator!=`、`operator**`（解析器不支持）；运算符方法不做参数个数/类型检查与返回类型检查（对齐解释器），
+  方法多于一个参数时只用右操作数填首参（其余 nil），参数类型标注不强制转换；仅查类继承链，不查实例字段上的函数
 - 类型标注限制：`big int`/`big big int`/`long`/`long long`/`big float`/`long double` 与指针类型标注编译期明确拒绝；
   变量类型标注支持带初值的 `let int/float/bool/string/any/array/dict` 与无初始值的 `make`（`make int/float/string/bool/array/dict` 取对应零值，`make any x` / 无类型 `make x` 为 nil；`big`/指针等类型标注仍拒绝）；
   不带标注的 let 用字面量初值静态推断流输入类型，其它初值使用运行时推断；标量初值的无标注 let 同时按运行时值推断类型约束
@@ -193,7 +196,7 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 测试示例：
 
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
-- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign/named_func_expr 解释器 vs C 后端输出对比（`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注）；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
+- `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/crypto_module/stream_module/test_module/slice_assign/named_func_expr/operator_overload 解释器 vs C 后端输出对比（`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注；`TestCBackendOperatorOverloadExample` 覆盖类运算符重载兜底、复合赋值、继承链、==/!= 原生相等、错误文案与运算符参数原始值）；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；
   函数值错误测试（匿名函数/函数引用的参数个数错误、调用非函数）；局部命名函数显示名/捕获/尝试捕获参数错误；
   未捕获 throw（finally 后终止、退出码非零）；match 表达式（惰性条件、严格类型比较、嵌套、捕获、分支内循环/异常、

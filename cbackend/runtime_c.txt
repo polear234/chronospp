@@ -1559,6 +1559,25 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     }
 }
 
+// rt_try_operator 对齐解释器 tryOperatorOverload：左操作数为实例且类继承链上有
+// operator<op> 方法时，以 this=左操作数、首参=右操作数调用；返回 1 表示已处理。
+// 直接调用方法闭包体，跳过普通调用的参数转换/返回类型检查（与解释器一致）。
+static int rt_try_operator(const char *op, RtValue left, RtValue right, RtValue *out) {
+    if (left.tag != RT_INSTANCE) return 0;
+    char mname[64];
+    int n = snprintf(mname, sizeof(mname), "operator%s", op);
+    if (n <= 0 || (size_t)n >= sizeof(mname)) return 0;
+    RtValue cv = rt_nil();
+    cv.tag = RT_CLASS;
+    cv.clazz = left.inst->cls;
+    RtValue method = rt_class_find_method_chain(cv, mname);
+    if (method.tag != RT_FUNCTION) return 0;
+    RtValue bound = rt_bind_method(method, left);
+    RtValue arg = right;
+    *out = bound.cl->fn(bound.cl, 1, &arg);
+    return 1;
+}
+
 static RtValue rt_add(RtValue l, RtValue r) {
     if (l.tag == RT_INT && r.tag == RT_INT) {
         return rt_int((int64_t)((uint64_t)l.i + (uint64_t)r.i));
@@ -1581,6 +1600,8 @@ static RtValue rt_add(RtValue l, RtValue r) {
     if (l.tag == RT_ARRAY && r.tag == RT_ARRAY) {
         return rt_array_concat(l, r);
     }
+    RtValue out;
+    if (rt_try_operator("+", l, r, &out)) return out;
     rt_errorf("type mismatch: %s + %s", rt_typename(l), rt_typename(r));
     return rt_nil();
 }
@@ -1592,6 +1613,8 @@ static RtValue rt_sub(RtValue l, RtValue r) {
     if (rt_is_num(l) && rt_is_num(r)) {
         return rt_float(rt_num(l) - rt_num(r));
     }
+    RtValue out;
+    if (rt_try_operator("-", l, r, &out)) return out;
     rt_errorf("type mismatch: %s - %s", rt_typename(l), rt_typename(r));
     return rt_nil();
 }
@@ -1627,6 +1650,8 @@ static RtValue rt_mul(RtValue l, RtValue r) {
     if (l.tag == RT_BOOL && r.tag == RT_BOOL) {
         return rt_int((int64_t)l.b * (int64_t)r.b);
     }
+    RtValue out;
+    if (rt_try_operator("*", l, r, &out)) return out;
     rt_errorf("type mismatch: %s * %s", rt_typename(l), rt_typename(r));
     return rt_nil();
 }
@@ -1641,6 +1666,8 @@ static RtValue rt_div(RtValue l, RtValue r) {
         if (rv == 0) rt_errorf("division by zero");
         return rt_float(rt_num(l) / rv);
     }
+    RtValue out;
+    if (rt_try_operator("/", l, r, &out)) return out;
     rt_errorf("type mismatch: %s / %s", rt_typename(l), rt_typename(r));
     return rt_nil();
 }
@@ -1656,6 +1683,8 @@ static RtValue rt_mod(RtValue l, RtValue r) {
         if (ri == 0) rt_errorf("modulo by zero");
         return rt_float((double)(li % ri));
     }
+    RtValue out;
+    if (rt_try_operator("%", l, r, &out)) return out;
     rt_errorf("type mismatch: %s %% %s", rt_typename(l), rt_typename(r));
     return rt_nil();
 }
@@ -1673,6 +1702,8 @@ static int rt_str_cmp(RtValue a, RtValue b) {
 static RtValue NAME(RtValue l, RtValue r) { \
     if (rt_is_num(l) && rt_is_num(r)) return rt_bool(rt_num(l) OP rt_num(r)); \
     if (l.tag == RT_STRING && r.tag == RT_STRING) return rt_bool(rt_str_cmp(l, r) OP 0); \
+    RtValue out; \
+    if (rt_try_operator(#OP, l, r, &out)) return out; \
     rt_errorf("type mismatch: %s " #OP " %s", rt_typename(l), rt_typename(r)); \
     return rt_nil(); \
 }

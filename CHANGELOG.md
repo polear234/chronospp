@@ -1,5 +1,21 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 36 轮：类运算符重载（CBE）
+
+- **CBE 类运算符重载**：支持类方法 `operator+ - * / % < <= > >=`；二元运算在原生类型分支未命中后，若左操作数为实例且
+  类继承链上有对应方法，则以 `this=左操作数`、首参=右操作数直接调用（保留子类覆盖、继承方法、`super` 语义）；
+  复合赋值 `v += x` / `v *= x` 同样触发重载；`==`/`!=` 走原生相等，`&&`/`||` 走原生逻辑，不触发重载
+- **运行时**：新增 `rt_try_operator`；`rt_add` / `rt_sub` / `rt_mul` / `rt_div` / `rt_mod` 与比较宏在最终类型错误前尝试重载；
+  运算符方法以原始右操作数直接调用闭包体，不做参数强制转换与返回类型检查（对齐解释器 `tryOperatorOverload`）
+- **测试/示例**：新增 `examples/cbe/operator_overload.chpp`、`TestCBackendOperatorOverloadExample`、
+  `TestAOTParityOperatorOverloadCBEExample`；覆盖四则/比较/继承覆盖/复合赋值/`str()`、无方法与左操作数非实例错误、
+  返回类型不检查、类型标注运算符参数原始值传入；既有 AOT 运算符重载测试保持通过
+- **文档**：`docs/BACKEND.md` 第 36 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、
+  `docs/AUTONOMOUS_LOG.md` 同步
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`、`GOOS=js GOARCH=wasm go build` 全绿；
+`examples/cbe/operator_overload.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 35 轮：表达式位置命名函数（CBE）
 
 - **CBE 表达式位置命名函数**：支持 `let f = fn g(...) {...}` 以及命名函数表达式出现在参数、返回值、调用、print 值等位置；
