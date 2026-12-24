@@ -1,0 +1,16 @@
+print("type now:", type(now()))
+let fracSeen = false
+for i in range(0, 20) {
+    let f = now() - floor(now())
+    if f { fracSeen = true }
+}
+print("now subsecond:", fracSeen)
+let a = now()
+sleep(0.05)
+let d = elapsed(a)
+print("elapsed >= 0.03:", d >= 0.03)
+print("elapsed < 5:", d < 5)
+print("elapsed type:", type(d))
+try { sleep(-1) } catch (e) { print("neg:", e) }
+try { sleep("1") } catch (e) { print("str:", e) }
+print("done")

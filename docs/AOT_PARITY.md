@@ -101,7 +101,7 @@
 |---|---|
 | `print` `println` `str` `string` `int` `float` `bool` `type` `len` `abs` `min` `max` `floor` `ceil` `round` `sqrt` `pow` `push` `pop` `shift` `unshift` `range` `keys` `values` | ✅ |
 | `unique` `flatten` `zip` `enumerate` `sum` `product` | ✅ `TestAOTParityBuiltinsSlicesLoops` |
-| `random` `sleep` `now` `elapsed` | ✅ `TestAOTParityBuiltinsSlicesLoops` |
+| `random` `sleep` `now` `elapsed` | ✅ `TestAOTParityBuiltinsSlicesLoops`、`TestAOTParityTimeWinCBEExample`（CBE Windows `now()` 亚秒、`sleep` 真正挂起） |
 | `input` `inputInt` `inputFloat` | ✅ `TestAOTInputBuiltins`（提示语、读行、类型） |
 | `sort(arr)` 单参数（数字升序，其它按 Inspect 字符串比较） | ✅ `TestAOTParityBuiltinsSlicesLoops` |
 | `sort(arr, cmp)` 比较器 | ✅ `TestAOTParityClosures` |

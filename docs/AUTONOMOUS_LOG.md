@@ -6,6 +6,27 @@
 
 ---
 
+## 2026-12-24（第八十八轮 / 自研后端第 41 轮）Windows 时间内置亚秒精度与真实挂起（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `3da94cb`（远程 `83c2bdd8`、tag `v2.5.1-preview90`，CI 成功 22 资产、正文含 changelog），`git status` 干净；从 `docs/BACKEND.md` 已知限制选「Windows `now()` 整秒 + `sleep` 忙等」。
+- **运行时**：`rt_now_seconds()` 在 `_WIN32` 下调用 `GetSystemTimeAsFileTime` 取 100ns 刻度并换算 Unix 秒；`rt_bsleep()` 在 `_WIN32` 下整毫秒调用 `Sleep`，余数用 `QueryPerformanceCounter/Frequency` 自旋到余量结束；POSIX 路径保持原 `clock_gettime`/`nanosleep`。先尝试 `#include <windows.h>` 遇到其 `RT_*` 资源宏与 `RtTag` 枚举名（`RT_STRING`/`RT_ARRAY`/`RT_FUNCTION`…）冲突，改为运行时最小 Win32 原型声明（`RT_WINAPI` 按 x86/x64 区分）。
+- **三端对比**：解释器、AOT、CBE 对 `examples/cbe/time_win.chpp` 输出逐字节一致（`now subsecond: true`、`elapsed >= 0.03: true`、`elapsed < 5: true`、负数/非数字错误原文）；修复前 CBE Windows 的 `now() - floor(now())` 恒为 0（整秒），`elapsed` 亚秒恒 0；`sleep(0.05)` 全程忙等。
+- **示例/测试**：新增 `examples/cbe/time_win.chpp`、`TestCBackendTimeWinExample`、`TestAOTParityTimeWinCBEExample`；测试覆盖 `type(now())`、分数秒存在、sleep 后 elapsed 范围与错误文案。
+- **文档**：`docs/BACKEND.md`（顶部状态第 41 轮、已知限制 Windows 时间条目改写、测试清单加 time_win）、`docs/AOT_PARITY.md` 时间内置行、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`chpp run` / `chpp aot` 产物 / `chpp cbe` 产物运行 `examples/cbe/time_win.chpp` 三端 stdout 逐字节一致（CBE Windows 编译产物 443830 字节，运行约 0.09s）。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 380.951s，全量命令 422.2s）、`GOOS=js GOARCH=wasm go build` 全绿；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 缺口：`start()/close()` 并发任务、隐式创建变量、剩余内置模块 `requests/server/process/ffi/ui`；或补 AOT traveller 特殊方法实参求值顺序。
+
+---
+
 ## 2026-12-24（第八十七轮 / 自研后端第 40 轮）const 只读运行时错误（CBE）
 
 **做了什么**

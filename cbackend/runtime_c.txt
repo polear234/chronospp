@@ -18,6 +18,18 @@
 #include <io.h>
 #include <fcntl.h>
 #include <direct.h>
+/* Minimal Win32 declarations for timing: avoid <windows.h> because some of its
+ * RT_* resource macros collide with the RtTag enumerators below. */
+#if defined(__i386__) || defined(_M_IX86)
+#define RT_WINAPI __stdcall
+#else
+#define RT_WINAPI
+#endif
+typedef struct { uint32_t dwLowDateTime; uint32_t dwHighDateTime; } RtWinFileTime;
+extern void RT_WINAPI Sleep(uint32_t dwMilliseconds);
+extern void RT_WINAPI GetSystemTimeAsFileTime(RtWinFileTime *lpSystemTimeAsFileTime);
+extern int RT_WINAPI QueryPerformanceCounter(int64_t *lpPerformanceCount);
+extern int RT_WINAPI QueryPerformanceFrequency(int64_t *lpFrequency);
 #else
 #include <unistd.h>
 #include <dirent.h>
@@ -2486,7 +2498,13 @@ static RtValue rt_brandom(int argc, RtValue *argv) {
 
 static double rt_now_seconds(void) {
 #ifdef _WIN32
-    return (double)time(NULL);
+    /* GetSystemTimeAsFileTime returns 100ns ticks since 1601-01-01 UTC;
+     * convert to Unix seconds while keeping sub-second precision. */
+    RtWinFileTime ft;
+    uint64_t ticks;
+    GetSystemTimeAsFileTime(&ft);
+    ticks = (uint64_t)ft.dwLowDateTime | ((uint64_t)ft.dwHighDateTime << 32);
+    return (double)ticks / 1e7 - 11644473600.0;
 #else
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) == 0) return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
@@ -2506,9 +2524,18 @@ static RtValue rt_bsleep(int argc, RtValue *argv) {
     if (sec < 0) rt_errorf("sleep: 秒数不能为负");
     if (sec > 0) {
 #ifdef _WIN32
-        clock_t start = clock();
-        double ticks = sec * (double)CLOCKS_PER_SEC;
-        while ((double)(clock() - start) < ticks) { }
+        double msd = sec * 1000.0;
+        uint32_t whole = (uint32_t)msd;
+        if (whole > 0) Sleep(whole);
+        double rem = (msd - (double)whole) / 1000.0;
+        if (rem > 0) {
+            int64_t freq, start, now;
+            QueryPerformanceFrequency(&freq);
+            QueryPerformanceCounter(&start);
+            do {
+                QueryPerformanceCounter(&now);
+            } while (freq > 0 && (double)(now - start) / (double)freq < rem);
+        }
 #else
         struct timespec ts;
         ts.tv_sec = (time_t)sec;

@@ -309,6 +309,12 @@ func TestCBackendTimeTravelDemoExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_time_travel_demo.chpp"))
 }
 
+// TestCBackendTimeWinExample 验证 Windows 上 now()/elapsed() 的亚秒精度与 sleep 的真实挂起
+// 对齐解释器/AOT（文件时间 100ns 换算 Unix 秒；Sleep 挂起整毫秒 + QPC 忙等余数）。
+func TestCBackendTimeWinExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "time_win.chpp"))
+}
+
 func TestCBackendPackageImportChmJSON(t *testing.T) {
 	home := t.TempDir()
 	pkgDir := filepath.Join(home, ".chronos", "packages", "demo_mod")

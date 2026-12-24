@@ -83,7 +83,8 @@ range([start,] end[, step]) 返回惰性 RANGE 对象（type RANGE、len/for/str
 高阶方法回调，调用时参数个数/类型错误为可捕获运行时错误）；min/max 支持数组参数。
 全局形式数组高阶函数 map/filter/forEach/find/reduce(arr, fn...) 与 sort(arr[, fn])（稳定排序返回新数组；
 无同名用户函数/绑定时生效；参数/回调/比较器错误可捕获且文案对齐解释器）；min/max 支持数字字符串比较。
-now 在 Windows 上为整秒精度（Linux/macOS 亚秒）；sleep 在 Windows 上以 clock() 忙等模拟；random 序列与解释器不同。
+now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 100ns 换算 Unix 秒，Linux/macOS 用 clock_gettime）；
+sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
 暂不支持：struct/类重定义/表达式位置 class 或 interface/super 属性赋值/接口继承/匹配分支内直接 return/break/continue（解释器返回对应值对象）/

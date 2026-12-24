@@ -864,6 +864,11 @@ func TestAOTParityTimeTravelCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_time_travel_demo.chpp"))
 }
 
+// TestAOTParityTimeWinCBEExample 锁定 now()/elapsed() 亚秒精度与 sleep 亚秒挂起三端一致。
+func TestAOTParityTimeWinCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "time_win.chpp"))
+}
+
 // TestAOTParityReturnTypes 对比 C 风格带返回类型标注的函数（int/float/string/void/any）：
 // 参数隐式转换、返回值隐式转换与类型检查、void 检查、显式/隐式/循环/try-catch-finally 出口。
 func TestAOTParityReturnTypes(t *testing.T) {

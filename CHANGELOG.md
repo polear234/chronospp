@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 41 轮：Windows 时间内置亚秒精度与真实挂起（CBE）
+
+- **`now()`/`elapsed()` 亚秒精度**：C 运行时在 Windows 改用 `GetSystemTimeAsFileTime` 读取 100ns 文件时间并换算 Unix 纪元秒（`- 11644473600`），不再用 `time(NULL)` 整秒；Linux/macOS 保持 `clock_gettime`
+- **`sleep()` 真实挂起**：Windows 用 `Sleep(整毫秒)` 挂起并用 `QueryPerformanceCounter/Frequency` 仅忙等不足 1ms 的余数，去掉原来的 `clock()` 全程忙等；POSIX 保持 `nanosleep`；负数与非数字错误文案不变
+- **Win32 声明**：不引入 `<windows.h>`（其 `RT_*` 资源宏会与 `RtTag` 枚举名冲突），改为运行时最小原型声明（`RT_WINAPI` 在 x86 为 `__stdcall`、x64 为空）；`GetSystemTimeAsFileTime`/`QPC`/`Sleep` 由系统库直接解析
+- **示例/测试**：`examples/cbe/time_win.chpp`、`TestCBackendTimeWinExample`、`TestAOTParityTimeWinCBEExample`；验证 `now()` 小数部分、`sleep(0.05)` 后 `elapsed >= 0.03` 且 `< 5`、错误文案，解释器/AOT/CBE 三端 stdout 逐字节一致
+- **文档**：`docs/BACKEND.md`（第 41 轮、已知限制、测试清单）、`docs/AOT_PARITY.md` 时间内置行、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`go test ./...`（root 380.951s，全量命令 422.2s）、`GOOS=js GOARCH=wasm go build` 全绿；`examples/cbe/time_win.chpp` 三端逐字节一致。
+
 ## 未发布 —— 自研后端第 40 轮：const 只读改为运行时错误（CBE）
 
 - **CBE const 只读对齐解释器/AOT**：`RtCell` 增加 `is_const`/`const_name`，新增 `rt_cell_mark_const(cell, name)`；`LetStmt` 初始化常量后标记；`rt_cell_assign` 在任何类型转换/类型检查与写历史之前检查并抛出可被 `try/catch` 捕获的 `cannot reassign to constant: X`（顶层、局部、函数/闭包内 const、复合赋值与跨作用域赋值统一生效）
