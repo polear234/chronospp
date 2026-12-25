@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 61 轮：CBE 局部命名函数前向引用与互递归
+
+- **语句位置局部命名函数前向引用/互递归**：IR lowerer 在作用域入口预声明同环境语句位置局部命名函数为未定义隐式 cell（`predeclareLocalFuncs` / `scanLocalFuncStmt` / `scanLocalFuncExpr`），先创建的闭包捕获该 cell；声明执行前读取/调用仍报可捕获的 `identifier not found`，声明执行后同一 cell 可用。覆盖函数体与 else、嵌套 if/while/try/match/transaction、模块顶层；`for` 循环体每轮独立环境在其块降低时扫描
+- **不预声明的情况**：`let`/`const` 与表达式位置命名函数仍在求值时定义；闭包内给未声明名字赋值且外层同名 `let`/`const` 在闭包之后声明的静态解析限制保持（已写入文档）
+- **模块顶层**：模块入口在语句循环前预声明顶层语句位置局部函数，模块函数间前向引用与互递归可用；模块顶层 `let`/`const` 变量在闭包之后声明的前向可见性仍为限制
+- **运行时无需改动**：复用已有 `rt_cell_new_undefined` / `rt_cell_get_checked` / `rt_cell_redefine`（声明前读取检查、声明时置 defined 并清历史、隐式赋值后声明覆盖语义与解释器一致）
+- **示例/测试**：新增 `examples/cbe/local_forward_refs.chpp`（互递归、闭包前向引用、遮蔽顶层函数、声明前读取/调用错误、声明前赋值、if/loop/try/match、重复声明等）与 `examples/cbe/module_forward_refs/{main,lib}.chpp`；`TestCBackendLocalForwardRefsExample`、`TestCBackendModuleForwardRefsExample`、`TestAOTParityLocalForwardRefsCBEExample`、`TestAOTParityModuleForwardRefsCBEExample`、`TestLowerLocalForwardFunctionRefs`
+- **文档**：`docs/BACKEND.md` 第 61 轮支持表/已知限制/模块说明、`docs/AOT_PARITY.md` 第 60/61 轮补充、`cbe.go` 帮助（同时修正 os.run/os.exec 已实现的旧文案）、`CHANGELOG.md`、`docs/AUTONOMOUS_LOG.md`
+
+验证：本地 Windows `gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 全量通过（chronospp 475.545s、cmd/chmm 0.522s、interpreter 2.265s、ir 0.309s、lexer 0.262s、parser 0.097s）。
+
 ## 未发布 —— 自研后端第 60 轮：CBE 补齐 os.run/os.exec 进程执行
 
 - **`os.run(name, args...)`**：CBE 实现直接执行程序（不经 shell），全部参数按 Inspect 转字符串，分别捕获 stdout/stderr，返回 `{code, out, err}` 哈希；非零退出码保留；缺参报 `os.run 需要命令名`；找不到命令（ENOENT）文案对齐解释器 `os.run: exec: "name": executable file not found in %PATH%`（Windows）/`$PATH`（POSIX）

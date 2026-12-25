@@ -117,7 +117,8 @@ start()/close() 并发/大数或指针类型标注等（隐式创建变量、普
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；给带参数类型标注的顶层函数名赋值仍编译期拒绝）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
-闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；
+局部命名函数前向引用与互递归（第 61 轮：同环境语句位置局部命名函数在作用域入口预声明为未定义隐式 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 identifier not found，声明执行后可用；含嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；let/const 与表达式位置命名函数不预声明）；
+闭包与局部命名函数只能捕获其声明之前已声明的外层局部 let/const 变量（let/const 声明前向可见性仍为限制）；
 表达式位置命名函数（let f = fn g... / 调用实参）求值时定义并返回闭包，覆盖已有变量时清除类型约束；
 表达式位置 class/interface（let x = class C {...} / return interface I {...} 等）求值时定义名字
 （覆盖绑定清类型约束）并返回类/接口对象，属性/接口先于新名字绑定求值；
@@ -132,7 +133,7 @@ goto，分支内 try/finally/transaction 以 flow 4/5/6 穿透 finally；函数�
 不解包；嵌套函数体重置 match 上下文；顶层 match 逃逸同样产出值对象）；
 本地模块优先于内置模块（相对路径基于导入文件目录；绝对路径、省略扩展名、index 文件按解释器规则解析）；
 每次 import 执行创建独立模块实例（独立 env/闭包/状态）；循环 import 编译期拒绝；
-模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获支持，前向引用/互递归局部函数暂不支持）；模块顶层 return 编译期拒绝；
+模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获/第 61 轮前向引用与互递归支持）；模块顶层 return 编译期拒绝；
 export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析已支持；其余内置模块暂不支持；
 math.random/randInt 用 C rand 实现（与 Go 随机序列不同，只保证取值范围）；数学函数错误文案与解释器一致；
 json 基于 Go encoding/json 语义：数字先按 float64 解析再转整数值、stringify/pretty 键按字节排序、HTML 字符与
@@ -143,7 +144,7 @@ Go 风格前缀（fs.X 失败: op path），但具体 OS 错误文案与 Go 可�
 符号链接/权限/rename 覆盖已存在目标等边界可能与 Go 不一致；
 os 参数按 Inspect 转字符串（数字/布尔等也可作路径或内容），writeFile/appendFile/writeBinary 自动建父目录，
 writeBinary 字节按低 8 位回绕，readBinary 返回 0-255 整数数组；错误前缀 os.X: 对齐但 OS 文本可能不同；
-os.run/os.exec 仅导出显式报“尚未实现”的 BUILTIN 桩；环境变量/工作目录修改只影响当前进程；
+os.run/os.exec 已支持（第 60 轮：直接执行/经 shell、返回 {code,out,err} 或 stdout/stderr 字符串，缺参/ENOENT 文案对齐）；环境变量/工作目录修改只影响当前进程；
 crypto 哈希/HMAC/base64/hex 为纯 C 标准算法实现；base64 解码忽略 CR/LF、常见非法输入报错位置对齐；
 randomBytes 在 POSIX 读 /dev/urandom，Windows 使用时间种子 rand()（非密码学安全，仅保证长度/十六进制格式）；
 stream 检测运行时名为 stream 的 MODULE 变量（别名导入不算，未导入/错左操作数是可被 catch 的运行时错误）；

@@ -176,6 +176,14 @@ func TestCBackendOsRunExecExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "os_run_exec.chpp"))
 }
 
+func TestCBackendLocalForwardRefsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "local_forward_refs.chpp"))
+}
+
+func TestCBackendModuleForwardRefsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "module_forward_refs", "main.chpp"))
+}
+
 func TestCBackendCryptoModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "crypto_module.chpp"))
 }

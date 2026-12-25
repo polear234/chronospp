@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 60 轮）
+## 当前状态（第 61 轮）
 
 **已有骨架（实验性）**：
 
@@ -46,7 +46,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - TinyCC 以 LGPL-2.1+ 发布，归档来源 <https://bellard.org/tcc/>；许可证全文随包放在
   `cbackend/TCC-LICENSE.txt`
 
-## 当前支持的子集（第 60 轮）
+## 当前支持的子集（第 61 轮）
 
 | 类别 | 支持 |
 |---|---|
@@ -70,9 +70,9 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 模块（stream） | 内置 `import "stream"`；模块 type/str、导出 `__stream_loaded__ = true`；`prints <<` / `cout <<` 链式输出（左结合，逐值 `Inspect()` 不换行不加分隔）、右侧 `endl` 输出换行、`flush` 刷新 stdout（不把它们当变量求值）；`inputs >> 变量` 按行从 stdin 读取（ReadInput 语义：去掉行尾 `\r\n`，字符串保留其它空白/空格）：显式 `int/float/bool/string/any/array/dict` 或未标注 let 按初值推断 int/float/string/bool；int/float 按 TrimSpace 后解析，失败报 `inputs >> NAME：期望整数，收到 "原始行"` / `期望小数，收到 "原始行"`（先消费该行）；bool 仅 `true/1/yes` 为真，其它为假；default/any 直接按原行字符串存入；未导入（错误提示先给出 import 写法）、右侧非变量、未声明变量、无类型变量（数组/哈希/函数/参数或无类型元数据）分别对齐解释器错误文案；运行时仅把名为 `stream` 的 MODULE 视为已导入（别名不算） |
 | 模块（test） | 内置 `import "test"` / `as 别名`；导出 `run`/`skip`（`type` 为 BUILTIN、`str` 为 `builtin function`，模块 type/str 与 `math` 等一致）；独立运行（`chpp cbe` 产物）不在 `chpp test` 运行器上下文里：`test.run(name, fn)` 校验 2 个参数、名称必须是字符串、第二参数必须是普通函数（非绑定方法/内置函数）后直接返回 nil，不执行测试函数；`test.skip(...)` 任意参数返回 nil；参数错误文案对齐解释器（`test.run 需要 2 个参数（名称, 测试函数）` / `第一个参数必须是测试名称（字符串）` / `第二个参数必须是函数`）。另提供内置 `assert(cond[, msg])`、`assertEq(actual, expected[, msg])`、`assertThrows(fn)`：失败时以运行时错误抛出，可被 `try/catch` 捕获；`assert` 用逻辑真值（0/0.0 为假）、自定义提示仅接受字符串、默认提示 `期望为真，实际 <Inspect>`；`assertEq` 用严格类型比较（与解释器 `objectsEqual` 一致，int 1 与 float 1.0 不相等）、提示格式 `期望 <期望>，实际 <实际>`、第三参数字符串时加 `提示：` 前缀；`assertThrows` 捕获函数内任何 throw/运行时错误，要求参数为普通函数，未抛错报 `期望抛出错误，但没有`；三者参数个数错误为运行时可捕获错误（对齐解释器，不做编译期 arity 拒绝） |
 | 模块（ui） | 内置 `import "ui"` / `as 别名`（第 53 轮）；导出 `reset`/`title`/`text`/`button`/`input`/`checkbox`/`slider`/`select`/`list`/`progress`/`image`/`row`/`card`/`show`/`html`（`type` BUILTIN、`str` builtin function，模块 type/str 与其他内置模块一致）；元素 ID（`eN`）与回调 ID（`cb_N`）共用 Seq，按解释器顺序递增（title/text 先 registerElement；button/input/checkbox/slider/select 先 registerCallback 再 registerElement；row/card 不注册且返回 nil）；回调只接受普通函数（非绑定方法/内置），仅登记 ID 不执行；元素 type `UI_ELEMENT`、Inspect `<ui tag id=eN>`、按实例身份比较、不可作哈希键；元素方法 `update(text)`/`set(text)`（设置 Inspect 文本、置 dirty、返回元素）与 `id()`；参数/方法错误文案对齐解释器（`ui.title 需要文本`、`ui.button 需要文本`、`e1.update 需要一个字符串`、`UI 元素不支持方法 X`）；HTML 渲染逐字节对齐解释器/AOT（内联 CSS/JS、转义 `& < > "`、默认 placeholder `请输入...`、slider/checkbox/progress/select/list/row/card 等全部标签与回调桥）；`ui.show() == ui.html()`；独立进程启动时 UI 状态为初始空状态，`reset()` 清空 root/Seq；宿主点击/输入回调不是 CLI 能力（同解释器/AOT） |
-| 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获） |
+| 模块（本地文件） | `import "path"`/`as 别名`/函数或块内导入；按解释器规则相对导入文件目录或绝对路径解析 `path`、`path.chpp`、`path.px`、`path/index.chpp`、`path/index.px`；本地文件优先于内置 math/json；编译期缓存模块入口，**每次 import 执行创建独立模块实例**（独立 env/闭包/状态），嵌套导入同样独立；模块根环境全部绑定通过活 cell 导出（函数修改模块变量后成员读取同步；`export` 关键字不筛选导出）；模块对象 `type`/`str` 按 `filepath.Base(import 写法)`；模块成员缺失/调用错误文案对齐；循环 import 编译期检测并明确报错；模块顶层函数按语句顺序作为局部闭包 lower（支持自递归/闭包捕获；第 61 轮起支持同环境前向引用与互递归） |
 | 赋值 | `=`、复合赋值 `+= -= *= /= %=`（变量、数组/哈希下标、切片赋值）、语句级自增/自减糖 `x++` / `x--`（解析为 `x += 1` / `x -= 1`，仅变量/下标/属性的语句形式；前缀与表达式位置不支持）、`const` 只读检查（运行时 `RtCell.is_const` 标记；赋值/复合赋值抛可 catch 的 `cannot reassign to constant: X`，检查先于类型约束转换；`import` 覆盖已有 const 绑定走 `rt_cell_redefine`，保留 const 标记、清类型约束，后续赋值仍报只读；`inputs >>` 对 const 不更新）；**未声明直接赋值**（第 46 轮）：在当前词法/运行时环境隐式创建变量，lowerer 预扫描同环境（含嵌套 if/while/try/match 与 for-else）的赋值目标，先在作用域入口建未定义 cell（`rt_cell_new_undefined`，`Var.Implicit`），首次赋值前读取/复合赋值报运行时 `identifier not found: X`（可 catch；`rt_cell_get_checked`），首次赋值不记历史、后续赋值记历史，显式 let/const 复用同一 cell 并置 defined；闭包/闭包重定义、for 每轮环境与 catch 环境各自独立，if/while 共享外层；RHS 先于目标创建求值；普通内置函数名的隐式遮蔽（第 52 轮）：赋值前读取/调用回退到内置函数值（`ShadowedIdent` + `rt_cell_get_or_builtin`），首次赋值后使用 cell 值，闭包/函数捕获同一隐式 cell，非函数调用先求值实参再报 `not a function: T`；特殊全局名的隐式赋值（第 55 轮）：`mark`/`restore`/`diff`/`withSnapshot`/`Timeline` 与 `prints` 可隐式赋值/读取（时间旅行 API 的命名调用仍按解释器无条件特殊拦截；独立 CLI 中 `prints` 调用按普通变量），AOT 同步修正 `withSnapshot`/`Timeline` 在变量绑定后的调用；隐式赋值 `start`/`close`/`startTime`/`inputs` 与 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 自第 59 轮起支持（HOF 名调用在绑定未定义时回退特殊形式，首次赋值后调用绑定值；赋值前读取报 `identifier not found`）；仅给带参数类型标注的顶层函数名赋值仍编译期带行号拒绝（无类型顶层函数名赋值自第 56 轮起支持）；**类型化变量赋值**（显式 `let int/float/bool/string/array/dict/any`、`make`、标量初值推断类型的无标注 let、带类型标注的函数/闭包/方法参数）先按解释器 `coerceToType` 隐式转换再做 `checkVarType`，失败报 `type mismatch: declared T, got U`（可被 `try/catch` 捕获，失败时不改原值；数值字符串→int/float、float→int、int→float 等转换一致）；数组/字典/nil 初值的无标注变量与 `any` 变量不受约束；全局变量、闭包捕获变量按 cell 共享同一类型约束；`inputs >>` 按已声明类型解析后直接写入；事务回滚恢复旧值不重新检查；**切片赋值** `a[low:upper] = v` / `a[low:upper] += v` 按解释器 `evalAssignTarget` 语义取 `low` 作普通下标，`upper` 忽略且不求值，无下界为 nil 下标并报 `array index must be integer`；赋值目标下标要求数组整数、负下标/越界 `index out of bounds`，哈希键错误 `unusable as hash key`，字符串/非数组 `index assignment not supported on T`；复合赋值旧值读取走 `rt_index_get_assign` 对齐这些错误 |
-| 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；**顶层函数声明前调用（第 57/58 轮）**：无类型函数名在全局活绑定 cell，带参数类型标注的顶层函数保持静态/重载路径但带独立声明门控 cell（`$fn_gate_<name>`，声明点 `Define` true）；声明执行前读取/调用/闭包提前调用运行期 `identifier not found`（可 catch，门控先于实参求值），声明后可用；无类型函数可按当前绑定读取、调用、赋值；带参数类型标注的顶层函数赋值仍编译期拒绝；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析；**函数 `else` 分支**（`fn f(...) { ... } else { ... }`：函数体执行完后运行——正常结束、提前 `return`、函数体抛错都会运行；与函数共享环境，可读参数/体内局部变量/`this`；else 的返回值、`return`/`break`/`continue` 与错误均被忽略；函数返回值仍是函数体结果或提前 `return` 值；顶层函数、闭包、局部命名函数、方法、`init` 均支持） |
+| 函数 | 顶层 `fn`、参数、递归、`return`、末尾表达式作为隐式返回值（部分控制流情形）；**顶层函数声明前调用（第 57/58 轮）**：无类型函数名在全局活绑定 cell，带参数类型标注的顶层函数保持静态/重载路径但带独立声明门控 cell（`$fn_gate_<name>`，声明点 `Define` true）；声明执行前读取/调用/闭包提前调用运行期 `identifier not found`（可 catch，门控先于实参求值），声明后可用；无类型函数可按当前绑定读取、调用、赋值；带参数类型标注的顶层函数赋值仍编译期拒绝；函数值：顶层函数引用、匿名函数 `fn(...) { ... }`、闭包（按引用捕获外层局部变量/参数/`for` 循环变量，捕获会传递到外层闭包）、函数作为参数/返回值/数组或字典元素、间接调用；`type(f) == "FUNCTION"`、打印形式与 `==` 身份语义对齐解释器；**局部命名函数**（语句位置、自递归、闭包捕获、`for` 每轮独立绑定、`catch`/`if` 块内、顶层 `if` 中定义全局函数、遮蔽同名顶层函数、给局部函数名重新赋值；**第 61 轮：局部前向引用与互递归**——同环境语句位置局部命名函数在作用域入口预声明为未定义隐式 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 `identifier not found`，声明执行后可用；覆盖嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；`let` 与表达式位置命名函数不预声明，仍在求值时定义）；**`export` 语句**：顶层/局部 `export fn`、`export expr`（作为语句结果参与隐式返回）、`export {names}`（无操作，结果为 nil）；变量/局部函数调用优先于同名顶层函数/内置函数解析；**函数 `else` 分支**（`fn f(...) { ... } else { ... }`：函数体执行完后运行——正常结束、提前 `return`、函数体抛错都会运行；与函数共享环境，可读参数/体内局部变量/`this`；else 的返回值、`return`/`break`/`continue` 与错误均被忽略；函数返回值仍是函数体结果或提前 `return` 值；顶层函数、闭包、局部命名函数、方法、`init` 均支持） |
 | 表达式位置命名函数 | `let f = fn g(...) {...}`、作为参数/返回值/调用/print 值；求值时在当前环境定义/覆盖绑定并返回函数值，覆盖已有绑定时清除其类型约束（`rt_cell_redefine`，对齐解释器 `Environment.Define`）；支持自递归、后续按名调用、局部遮蔽外层、函数/闭包内定义、类型标注、共享外层变量；同名重定义复用当前绑定 |
 | 表达式位置 class/interface | `let c = class C {...}`、`return interface I {...}` 等表达式位置求值时定义名字（覆盖绑定清类型约束，`rt_cell_redefine`）并返回类/接口对象；属性/接口先于新名字绑定求值（与 `evalClassLiteral` 一致），支持方法/泛型/继承/implements/后续 `new` 与 `type`/`str`；第 45 轮 AOT 同步修复表达式扫描（`scanNamedFuncLits` 识别 ClassLiteral/InterfaceLiteral 并扫描父类与属性） |
 | 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致）；**带初始值的 `let int/float/bool/string/any/array/dict` 变量类型标注**：初值按 Go 规则转换（字符串数字→int/float、float→int、int→float），不匹配报 `type mismatch: declared T, got U`；无标注 let 的字面量初值推断类型元数据（供 `inputs >>`），其他初值运行时按值推断；未标注变量其余行为仍动态 |
@@ -112,14 +112,14 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - 字符串 `upper`/`lower` 目前只映射 ASCII 大小写（`é` 等非 ASCII 字母暂不转换；解释器用 Go strings.ToUpper/ToLower）；
   `trim` 已按 Unicode White_Space 对齐；其余字符串方法按 UTF-8 rune 处理。字典/切片赋值/数组高阶方法后续补齐
 - 内存使用 `malloc` 且不释放（短程序/原型阶段）；GC/所有权模型后续实现
-- 闭包与局部命名函数只能捕获其声明之前已经声明的外层局部变量；前向引用的局部闭包/局部命名函数、互递归尚未支持
-  （顶层全局变量不受此限制，顶层函数体在全部全局变量解析后 lowering）；语句位置局部命名函数在同一作用域重复声明
+- 闭包与局部命名函数只能捕获其声明之前已经声明的外层局部 `let`/`const` 变量；语句位置局部命名函数已在第 61 轮支持同环境前向引用与互递归
+  （作用域入口预声明未定义 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 `identifier not found`；含嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；表达式位置命名函数与 `let`/`const` 不预声明）。顶层全局变量不受此限制，顶层函数体在全部全局变量解析后 lowering；语句位置局部命名函数在同一作用域重复声明
   复用当前绑定并清空历史（第 43 轮对齐解释器）；表达式位置命名函数允许重定义并复用当前绑定（对齐 `Environment.Define`，
   覆盖时清除运行时类型约束），类型标注命名函数表达式仅按普通函数绑定（不支持多个同名重载）；`export` 不会产生任何跨文件可见性，
   `export {names}` 不校验名字是否存在
 - 隐式变量（第 46 轮）依赖 lowerer 预扫描：读取/复合赋值在首次赋值前运行时 `identifier not found`，完全未声明的标识符读取与调用也
-  改为运行时错误（按语句级行号）；`thisMemberHint` 已于第 50 轮对齐（含方法内闭包/嵌套函数、动态新增字段、同名隐式局部；按实例实际层的自身字段/方法判定）；闭包内给未声明名字赋值时，如果外层同名变量在闭包之后才声明，
-  CBE 会静态按闭包本地隐式变量处理（解释器运行期会更新外层变量），与上面的前向引用限制一致；隐式变量可被 mark 快照的 defined 过滤
+  改为运行时错误（按语句级行号）；`thisMemberHint` 已于第 50 轮对齐（含方法内闭包/嵌套函数、动态新增字段、同名隐式局部；按实例实际层的自身字段/方法判定）；闭包内给未声明名字赋值时，如果外层同名 `let`/`const` 变量在闭包之后才声明，
+  CBE 会静态按闭包本地隐式变量处理（解释器运行期会更新外层变量），这是 `let`/`const` 声明的前向可见性限制（语句位置局部命名函数已支持前向引用）；隐式变量可被 mark 快照的 defined 过滤
   排除（尚未赋值时），restore/transaction 不覆盖进入时未定义的隐式变量（新赋值保留，与解释器一致）
 - 变量按解释器环境分组为 cell：主环境、每次函数/闭包调用、每个 `for` 迭代独立；`while`/`if` 共享所在环境。
   顶层 `for` 循环体里的 `let` 是循环环境局部变量（不再是全局变量），闭包按每轮独立 cell 捕获
@@ -143,8 +143,9 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
   编译期只缓存模块入口；嵌套导入也各自独立。模块根环境的绑定用活 cell 导出，函数修改模块变量后成员读取同步；
   `export` 关键字不影响导出集合（根环境全部绑定可访问）；模块对象名称是 `filepath.Base(import 写法)`；
   循环 import 在编译期检测并报 `circular import detected`（解释器是运行期检测，因此不可达分支中的环也会被拒绝）；
-  模块顶层函数按语句顺序 lower 为局部闭包，自递归/闭包捕获可用，但函数与变量之间的前向引用、互递归不支持
-  （与局部命名函数限制一致）；模块顶层 `return` 编译期拒绝；其余内置模块暂不支持；
+  模块顶层函数按语句顺序 lower 为局部闭包，自递归/闭包捕获可用；第 61 轮起模块顶层同环境局部命名函数前向引用与互递归支持
+  （作用域入口预声明未定义 cell，声明前读取/调用报可捕获 `identifier not found`）；模块顶层 `let`/`const` 变量在闭包之后声明的前向可见性仍按静态解析限制；
+  模块顶层 `return` 编译期拒绝；其余内置模块暂不支持；
   命名导入 `import { ... } from "..."` 按解释器现有语义忽略名字列表；`math.random`/`randInt` 使用 C `rand()`
   实现（按时间种子），与 Go `math/rand` 的具体随机序列不同，仅保证范围/类型；`math.randInt` 的极端跨度分布
   与 Go `Int63n` 并非逐位一致

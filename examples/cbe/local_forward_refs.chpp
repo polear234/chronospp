@@ -1,0 +1,91 @@
+// 局部命名函数的前向引用与互递归（CBE 第 61 轮）
+// 同环境里先创建的闭包捕获后声明的局部函数 cell；声明执行前读取/调用仍报
+// identifier not found（可 catch）。
+
+fn topG() { return 1 }
+
+fn shadow() {
+    let f = fn() { return topG() }
+    fn topG() { return 2 }
+    return f()
+}
+
+fn even(n) {
+    if n == 0 { return true }
+    return odd(n - 1)
+}
+
+fn odd(n) {
+    if n == 0 { return false }
+    return even(n - 1)
+}
+
+fn closureForward() {
+    let f = fn() { return later() }
+    fn later() { return 42 }
+    return f()
+}
+
+fn readBefore() {
+    let f = fn() { return later() }
+    let x = later
+    fn later() { return 3 }
+    return x
+}
+
+fn callBefore() {
+    let f = fn() { return later() }
+    let a = f()
+    fn later() { return 4 }
+    return a
+}
+
+fn assignBefore() {
+    let f = fn() { return g() }
+    g = 5
+    fn g() { return 6 }
+    return [f(), g]
+}
+
+fn ifForward(flag) {
+    let f = fn() { return inner() }
+    if flag { fn inner() { return 10 } }
+    return f()
+}
+
+fn loopBody() {
+    let out = []
+    for i in range(1) {
+        let f = fn() { return h() }
+        fn h() { return 5 }
+        out = out + [f()]
+    }
+    return out
+}
+
+fn tryForward() {
+    let f = fn() { return fin() }
+    try { fn fin() { return 11 } } catch (e) { print("caught", e) }
+    return f()
+}
+
+fn matchForward(v) {
+    let f = fn() { return branch() }
+    match (v) {
+        case 1: { fn branch() { return 12 } }
+        default: { fn branch() { return 13 } }
+    }
+    return f()
+}
+
+print("shadow:", shadow())
+print("mutual:", even(4), odd(3))
+print("fwd:", closureForward())
+try { print("readBefore:", readBefore()) } catch (e) { print("readBefore err:", e) }
+try { print("callBefore:", callBefore()) } catch (e) { print("callBefore err:", e) }
+print("assignBefore:", assignBefore())
+print("ifT:", ifForward(true))
+try { print("ifF:", ifForward(false)) } catch (e) { print("ifF err:", e) }
+print("loop:", loopBody())
+print("try:", tryForward())
+print("match:", matchForward(1), matchForward(2))

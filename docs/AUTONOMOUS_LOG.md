@@ -6,6 +6,52 @@
 
 ---
 
+## 2026-12-25（第一百零八轮 / 自研后端第 61 轮）CBE 局部命名函数前向引用与互递归
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `9101f49`（远程 `3f26d0e`、tag `v2.5.1-preview112`，CI 成功 22 资产），
+  工作区干净；基线 `go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、
+  `go test ./...` 全绿（518.8s），直接推进下一缺口。
+- **缺口探针**：解释器与 AOT 支持局部命名函数前向引用/互递归（`even`/`odd`、先创建的闭包引用后声明的函数），
+  CBE 能编译但运行时报 `identifier not found: b`（闭包按 lowering 时已存在的变量捕获，后声明的局部函数 cell 未进入闭包）；
+  模块顶层同样失败。另确认接口继承与前缀/表达式位置 `++`/`--` 在共享解析器就拒绝（非 CBE 单独缺口）；
+  AOT 的 `fn f(){...} else {...}` 在 else 内错误被忽略的路径与解释器有差异（探针发现，未纳入本轮示例，留待后续）。
+- **实现**：`ir/lower.go` 新增 `predeclareLocalFuncs` / `addLocalFuncCandidate` / `scanLocalFuncBlock` /
+  `scanLocalFuncStmt` / `scanLocalFuncExpr`：在作用域入口扫描同环境语句位置局部命名函数（含 `export fn`），
+  用 `newImplicitVar` 建立未定义 cell；递归进入 if/while/try/match/transaction 与函数调用 else 的同环境块，
+  停在函数字面量/类/接口（独立环境）与 `for` 循环体（每轮独立环境，降低该块时再扫描）。
+  调用点：顶层函数体（body+else 一起）、`lowerModuleEntry`、`lowerBlockSameScope`、`lowerFunctionLit`（body+else 一起）。
+  已有闭包捕获收集与运行时 `rt_cell_new_undefined` / `rt_cell_get_checked` / `rt_cell_redefine` 完成其余语义；
+  本轮未改动运行时。
+- **语义验证**（三端逐字节一致）：互递归、闭包前向引用、遮蔽同名顶层函数、声明前读取/调用报
+  `identifier not found`（可 catch）、声明前隐式赋值再声明覆盖、if 条件分支未执行时读取报错、
+  try 块与 match 分支内声明后外部闭包可见、for 循环体内前向引用、重复声明、模块顶层函数互递归/前向引用。
+- **示例/测试**：`examples/cbe/local_forward_refs.chpp`、`examples/cbe/module_forward_refs/{main,lib}.chpp`；
+  `TestCBackendLocalForwardRefsExample`、`TestCBackendModuleForwardRefsExample`、
+  `TestAOTParityLocalForwardRefsCBEExample`、`TestAOTParityModuleForwardRefsCBEExample`；
+  `TestLowerLocalForwardFunctionRefs`（断言 g/a/b 预声明为隐式 cell 且先创建的闭包捕获 g）。
+- **文档**：`docs/BACKEND.md` 第 61 轮支持表/已知限制/模块说明、`docs/AOT_PARITY.md` 第 60/61 轮补充、
+  `cbe.go` 帮助（同时修正第 60 轮遗留的 os.run/os.exec 旧文案）、`CHANGELOG.md`、本日志。
+
+**验证**
+
+- 定向：`TestCBackendLocalForwardRefsExample`、`TestCBackendModuleForwardRefsExample`、
+  `TestAOTParityLocalForwardRefsCBEExample`、`TestAOTParityModuleForwardRefsCBEExample`、
+  `TestCBackendLocalNamedFunctionErrors`、`TestCBackendLocalModulesExample`、`TestAOTParityLocalModules`
+  全部 PASS；`TestLowerLocalForwardFunctionRefs`、`TestLowerLocalNamedFunctionCapturesSelf` PASS。
+- 全量（提交前，523.6s）：`gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、
+  `GOOS=js GOARCH=wasm go build` 全部退出 0；`go test ./...` 全部 PASS（chronospp 475.545s、cmd/chmm 0.522s、
+  interpreter 2.265s、ir 0.309s、lexer 0.262s、parser 0.097s）。
+
+**下轮建议**
+
+- 继续 CBE 剩余能力：`start()/close()` 并发、`process`/`server`/`requests`/`ffi` 内置模块、
+  泛型接口/泛型方法；并处理 AOT 已知差异（声明前带类型顶层函数实参求值顺序、函数 else 内错误忽略路径）
+  以及 `let`/`const` 声明前向可见性。
+
+---
+
 ## 2026-12-25（第一百零七轮 / 自研后端第 60 轮）CBE 补齐 os.run/os.exec 进程执行
 
 **做了什么**

@@ -129,6 +129,14 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 			l.envID = oldEnv
 			continue
 		}
+		if alt := l.fnAltAST[fn]; alt != nil {
+			all := make([]ast.Statement, 0, len(body.Statements)+len(alt.Statements))
+			all = append(all, body.Statements...)
+			all = append(all, alt.Statements...)
+			l.predeclareLocalFuncs(all)
+		} else {
+			l.predeclareLocalFuncs(body.Statements)
+		}
 		l.predeclareImplicits(body.Statements)
 		if alt := l.fnAltAST[fn]; alt != nil {
 			l.predeclareImplicits(alt.Statements)
@@ -466,6 +474,136 @@ func (l *lowerer) scanImplicitExpr(e ast.Expression) {
 		l.scanImplicitExpr(x.SuperClass)
 	case *ast.FunctionLiteral:
 		// Separate environment; its body gets its own pre-scan when lowered.
+	}
+}
+
+// predeclareLocalFuncs creates undefined cells for statement-position named
+// function declarations in the current runtime environment before the block is
+// lowered. Closures lowered earlier in the same environment then capture the
+// live cell, so local forward references and mutual recursion behave like the
+// interpreter's environment lookup instead of failing with "identifier not
+// found". The cell stays undefined until the declaration executes, preserving
+// the catchable identifier-not-found error for reads before the declaration.
+func (l *lowerer) predeclareLocalFuncs(stmts []ast.Statement) {
+	for _, st := range stmts {
+		l.scanLocalFuncStmt(st)
+	}
+}
+
+func (l *lowerer) addLocalFuncCandidate(name string) {
+	if name == "" || l.scope.vars[name] != nil {
+		return
+	}
+	l.newImplicitVar(name)
+}
+
+func (l *lowerer) scanLocalFuncBlock(block *ast.BlockStatement) {
+	if block == nil {
+		return
+	}
+	l.predeclareLocalFuncs(block.Statements)
+}
+
+func (l *lowerer) scanLocalFuncStmt(st ast.Statement) {
+	if st == nil {
+		return
+	}
+	if fl := topLevelFuncDecl(st); fl != nil {
+		l.addLocalFuncCandidate(fl.Name)
+		return
+	}
+	switch s := st.(type) {
+	case *ast.ExpressionStatement:
+		l.scanLocalFuncExpr(s.Expression)
+	case *ast.LetStatement:
+		l.scanLocalFuncExpr(s.Value)
+	case *ast.ConstStatement:
+		l.scanLocalFuncExpr(s.Value)
+	case *ast.ReturnStatement:
+		l.scanLocalFuncExpr(s.ReturnValue)
+	case *ast.ThrowStatement:
+		l.scanLocalFuncExpr(s.Value)
+	case *ast.ExportStatement:
+		l.scanLocalFuncExpr(s.Value)
+	case *ast.TryStatement:
+		// catch 有独立环境，由 lowerBlockSameScope 在降低 catch 时扫描。
+		l.scanLocalFuncBlock(s.Body)
+		l.scanLocalFuncBlock(s.FinallyBody)
+	case *ast.TransactionStatement:
+		l.scanLocalFuncBlock(s.Body)
+	}
+}
+
+func (l *lowerer) scanLocalFuncExpr(e ast.Expression) {
+	if e == nil {
+		return
+	}
+	switch x := e.(type) {
+	case *ast.AssignExpression:
+		l.scanLocalFuncExpr(x.Left)
+		l.scanLocalFuncExpr(x.Value)
+	case *ast.CallExpression:
+		l.scanLocalFuncExpr(x.Function)
+		for _, a := range x.Arguments {
+			l.scanLocalFuncExpr(a)
+		}
+		l.scanLocalFuncBlock(x.Alternative)
+	case *ast.InfixExpression:
+		l.scanLocalFuncExpr(x.Left)
+		l.scanLocalFuncExpr(x.Right)
+	case *ast.PrefixExpression:
+		l.scanLocalFuncExpr(x.Right)
+	case *ast.IndexExpression:
+		l.scanLocalFuncExpr(x.Left)
+		l.scanLocalFuncExpr(x.Index)
+		l.scanLocalFuncExpr(x.Upper)
+	case *ast.PropertyExpression:
+		l.scanLocalFuncExpr(x.Object)
+	case *ast.MethodCallExpression:
+		l.scanLocalFuncExpr(x.Object)
+		for _, a := range x.Arguments {
+			l.scanLocalFuncExpr(a)
+		}
+	case *ast.ArrayLiteral:
+		for _, el := range x.Elements {
+			l.scanLocalFuncExpr(el)
+		}
+	case *ast.HashLiteral:
+		for k, v := range x.Pairs {
+			l.scanLocalFuncExpr(k)
+			l.scanLocalFuncExpr(v)
+		}
+	case *ast.IfExpression:
+		l.scanLocalFuncExpr(x.Condition)
+		l.scanLocalFuncBlock(x.Consequence)
+		l.scanLocalFuncBlock(x.Alternative)
+	case *ast.WhileExpression:
+		l.scanLocalFuncExpr(x.Condition)
+		l.scanLocalFuncBlock(x.Body)
+		l.scanLocalFuncBlock(x.Alternative)
+	case *ast.ForExpression:
+		// 循环体每轮有独立环境；lowerBlockSameScope 在降低循环体时扫描。
+		l.scanLocalFuncExpr(x.Iterable)
+		l.scanLocalFuncBlock(x.Alternative)
+	case *ast.MatchExpression:
+		l.scanLocalFuncExpr(x.Value)
+		for _, c := range x.Cases {
+			if c != nil {
+				l.scanLocalFuncExpr(c.Condition)
+				l.scanLocalFuncBlock(c.Body)
+			}
+		}
+		l.scanLocalFuncBlock(x.Default)
+	case *ast.NewExpression:
+		l.scanLocalFuncExpr(x.Class)
+		for _, a := range x.Arguments {
+			l.scanLocalFuncExpr(a)
+		}
+	case *ast.FunctionLiteral:
+		// 函数体有独立环境，降低该函数时再扫描。
+	case *ast.ClassLiteral:
+		// 类方法有独立环境；表达式位置 class 不产生当前环境的函数名。
+	case *ast.InterfaceLiteral:
 	}
 }
 
@@ -833,6 +971,7 @@ func (l *lowerer) lowerModuleEntry(p *ast.Program, absPath, displayName string, 
 	l.thisVar = nil
 	l.superVar = nil
 
+	l.predeclareLocalFuncs(p.Statements)
 	for _, st := range p.Statements {
 		s, err := l.lowerStmt(st)
 		if err != nil {
@@ -1017,6 +1156,7 @@ func (l *lowerer) lowerBlockSameScope(block *ast.BlockStatement) ([]Stmt, error)
 	if block == nil {
 		return nil, nil
 	}
+	l.predeclareLocalFuncs(block.Statements)
 	l.predeclareImplicits(block.Statements)
 	var out []Stmt
 	for _, st := range block.Statements {
@@ -1825,6 +1965,14 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 		l.scope.vars[p.Value] = pv
 	}
 	if x.Body != nil {
+		if x.Alternative != nil {
+			all := make([]ast.Statement, 0, len(x.Body.Statements)+len(x.Alternative.Statements))
+			all = append(all, x.Body.Statements...)
+			all = append(all, x.Alternative.Statements...)
+			l.predeclareLocalFuncs(all)
+		} else {
+			l.predeclareLocalFuncs(x.Body.Statements)
+		}
 		l.predeclareImplicits(x.Body.Statements)
 		for _, st := range x.Body.Statements {
 			s, err := l.lowerStmt(st)

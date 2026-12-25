@@ -179,6 +179,50 @@ func TestLowerLocalNamedFunctionCapturesSelf(t *testing.T) {
 	}
 }
 
+func TestLowerLocalForwardFunctionRefs(t *testing.T) {
+	src := `fn outer() {
+    let f = fn() { return g() }
+    fn g() { return 1 }
+    return f()
+}
+fn mutual() {
+    fn a(n) { if n <= 0 { return 0 }; return b(n - 1) }
+    fn b(n) { if n <= 0 { return 1 }; return a(n - 1) }
+    return a(4)
+}`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	implicit := map[string]*Var{}
+	for _, v := range prog.Vars {
+		if v.Implicit {
+			implicit[v.Name] = v
+		}
+	}
+	for _, name := range []string{"g", "a", "b"} {
+		if implicit[name] == nil {
+			t.Fatalf("%s should be predeclared as an implicit local function cell", name)
+		}
+	}
+	if len(prog.Lits) != 4 {
+		t.Fatalf("expected closures for f/g/a/b, got %d literals", len(prog.Lits))
+	}
+	first := prog.Lits[0]
+	if first.ClosureName != "" {
+		t.Fatalf("first literal should be the anonymous closure f, got name %q", first.ClosureName)
+	}
+	capturedG := false
+	for _, c := range first.Captures {
+		if c == implicit["g"] {
+			capturedG = true
+		}
+	}
+	if !capturedG {
+		t.Fatalf("closure f should capture the forward-declared g cell, got %+v", first.Captures)
+	}
+}
+
 func TestLowerNamedFuncExpr(t *testing.T) {
 	src := `let gv = 1
 let a = fn gv() { return gv }

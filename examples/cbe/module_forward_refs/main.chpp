@@ -1,0 +1,3 @@
+import "./lib" as lib
+
+print("main:", lib.even(4), lib.odd(3), lib.makeClosure())

@@ -1078,3 +1078,11 @@ func TestAOTParityHofLetShadowCBEExample(t *testing.T) {
 func TestAOTParityOsRunExecCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "os_run_exec.chpp"))
 }
+
+func TestAOTParityLocalForwardRefsCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "local_forward_refs.chpp"))
+}
+
+func TestAOTParityModuleForwardRefsCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "module_forward_refs", "main.chpp"))
+}
