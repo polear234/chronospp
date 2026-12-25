@@ -59,7 +59,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"assign-special", "start = 1\n", "implicitly shadowing"},
 		{"assign-typed-function", "fn foo(int x) { return x }\nfoo = 2\n", "assigning to a function"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
@@ -2018,5 +2017,49 @@ func TestLowerFunctionAssignmentBinding(t *testing.T) {
 	chGate, ok := phGate.Args[0].(*Call)
 	if !ok || chGate.Fn == nil || chGate.Fn.Name != "h" || chGate.Callee != nil || chGate.Gate != gateVar {
 		t.Fatalf("typed h() should stay a direct static call guarded by the gate, got %#v", phGate.Args[0])
+	}
+}
+
+func TestLowerImplicitSpecialGlobalsAndHofFallback(t *testing.T) {
+	src := `map = 5
+start = 1
+close = 2
+startTime = 3
+inputs = 4
+let r = map([1, 2], fn(x) { return x })
+let s = filter([1, 2], fn(x) { return x > 1 })`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	implicit := map[string]*Var{}
+	for _, v := range prog.Vars {
+		if v.Implicit {
+			implicit[v.Name] = v
+		}
+	}
+	for _, name := range []string{"map", "start", "close", "startTime", "inputs"} {
+		if implicit[name] == nil {
+			t.Fatalf("%s should be predeclared as an implicit var", name)
+		}
+	}
+	if len(prog.Stmts) != 7 {
+		t.Fatalf("expected 7 statements, got %d", len(prog.Stmts))
+	}
+	letR, ok := prog.Stmts[5].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 5 not LetStmt: %T", prog.Stmts[5])
+	}
+	callR, ok := letR.Value.(*Call)
+	if !ok || callR.Name != "map" || callR.HofVar != implicit["map"] || callR.Callee == nil {
+		t.Fatalf("let r should call map through its implicit cell with HOF fallback, got %#v", letR.Value)
+	}
+	letS, ok := prog.Stmts[6].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 6 not LetStmt: %T", prog.Stmts[6])
+	}
+	callS, ok := letS.Value.(*Call)
+	if !ok || callS.Name != "filter" || callS.HofVar != nil || callS.Callee != nil {
+		t.Fatalf("let s should remain a direct global HOF call, got %#v", letS.Value)
 	}
 }

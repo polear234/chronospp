@@ -1060,3 +1060,15 @@ print(requests.quote("a b&c=d/中文"))
 		t.Errorf("download/readBinary verification missing in output:\n%s", interpOut.String())
 	}
 }
+
+// TestAOTParityImplicitSpecialGlobalsCBEExample 隐式赋值给 start/close/startTime/
+// inputs 与全局数组高阶函数名，三端对比（CBE 与 AOT 均应回退到 HOF 并在赋值后
+// 调用绑定值，读取未赋值前报 identifier not found）。
+func TestAOTParityImplicitSpecialGlobalsCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "implicit_special_globals.chpp"))
+}
+
+// TestAOTParityHofLetShadowCBEExample 顶层/局部 let 同名遮蔽 HOF 的声明前后调用。
+func TestAOTParityHofLetShadowCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "hof_let_shadow.chpp"))
+}

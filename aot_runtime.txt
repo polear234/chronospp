@@ -6167,6 +6167,20 @@ func aotEnvReadOr(env *aotEnv, name string, fallback any) any {
 	return fallback
 }
 
+// aotEnvHas reports whether a normal binding with this name exists in the
+// scope chain. Global array HOF calls use it to fall back to the special form
+// before an implicit variable (or a let declaration) first defines the name.
+func aotEnvHas(env *aotEnv, name string) bool {
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // aotTopDefined 检查简单顶层函数的定义标志：在执行定义语句之前调用/读取报 identifier not found。
 func aotTopDefined(flag bool, name string) {
 	if !flag {

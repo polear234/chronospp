@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 59 轮：特殊全局名隐式赋值补齐与 HOF 回退（CBE + AOT）
+
+- **隐式赋值补齐**：移除 lowerer 的 `implicitShadowReserved`，`start`/`close`/`startTime`/`inputs` 与全局数组高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 可被未声明直接赋值预声明为隐式 cell；赋值前读取/复合赋值运行期报可 catch 的 `identifier not found`，赋值后读取同名变量；`start()`/`close()` 并发调用语义与带参数类型标注的顶层函数名赋值仍不支持
+- **HOF 回退（CBE）**：IR `Call` 新增 `HofVar *Var`；lowerer 对隐式变量遮蔽全局 HOF 名的调用生成带 `HofVar` 的动态调用；CBE `hofFallbackCallExpr` 先求值实参一次，再以 `rt_cell_is_defined` 分派：已定义则 `rt_call(rt_cell_get(cell), ...)`，未定义则调用 `rt_global_map/filter/foreach/reduce/find` 或 `rt_sort_builtin`；赋值后非函数调用先求值实参再报 `not a function: T`，闭包共享同一 cell
+- **HOF 回退（AOT 修复）**：新增运行时 `aotEnvHas`，在顶层/隐式局部与 `localDefFlags` 分支为 HOF 名生成条件回退到 `aotBMap/aotBFilter/aotBForEach/aotBReduce/aotBFind/aotBSort`；修复隐式赋值或显式 `let` 同名遮蔽时声明/赋值前调用错误报 `identifier not found` 的差异
+- **示例/测试**：新增 `examples/cbe/implicit_special_globals.chpp`、`examples/cbe/hof_let_shadow.chpp`、`TestCBackendImplicitSpecialGlobalsExample`、`TestCBackendHofLetShadowExample`、`TestAOTParityImplicitSpecialGlobalsCBEExample`、`TestAOTParityHofLetShadowCBEExample`、`ir` 的 `TestLowerImplicitSpecialGlobalsAndHofFallback`；`TestCBackendRejectsImplicitShadowing` 改名 `TestCBackendRejectsTypedFunctionAssignment` 并只保留带类型顶层函数赋值拒绝；`ir` 拒绝表移除 `assign-special`
+- **文档**：`docs/BACKEND.md` 第 59 轮支持表/不支持/实现/测试清单、`docs/AOT_PARITY.md` 第 59 轮补充、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 与本日志；在线文档站 `/doc/cbe/` 同步更新
+
+验证：定向测试（IR + CBE + AOT 三端对比）通过；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；全量 `go test ./...` 通过（root 394.702s，全量命令 438s）；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 58 轮：带参数类型标注顶层函数声明前调用三端对齐
 
 - **声明门控**：带参数类型标注的顶层函数保持原有静态/重载调用路径与赋值编译期拒绝，但为每个函数建立独立的全局隐式声明门控 `$fn_gate_<name>`（`typedGates map[*Function]*Var`，不进入作用域/用户变量/快照）；声明语句在源码位置生成 `Assign{Define:true, BoolLit(true)}` 点亮门控；IR `Call`/`FuncRef` 增加 `Gate *Var`

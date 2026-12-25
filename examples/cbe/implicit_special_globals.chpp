@@ -1,0 +1,43 @@
+fn side(n) {
+    print("side", n)
+    return n
+}
+
+try { print(map) } catch (e) { print("read-map:", e) }
+try { print(startTime) } catch (e) { print("read-startTime:", e) }
+try { print(inputs) } catch (e) { print("read-inputs:", e) }
+
+print("map-before:", map([1, 2, 3], fn(x) { return x * 10 }))
+print("filter-before:", filter([1, 2, 3, 4], fn(x) { return x % 2 == 0 }))
+print("forEach-before:")
+forEach([1, 2], fn(x) { print("v", x) })
+print("find-before:", find([1, 2, 3], fn(x) { return x > 1 }))
+print("reduce-before:", reduce([1, 2, 3], fn(a, b) { return a + b }, 0))
+print("sort-before:", sort([3, 1, 2]))
+
+let captured = fn() { return map([4, 5], fn(x) { return x + 1 }) }
+print("captured-before:", captured())
+
+map = 5
+print("map:", map)
+try { map(side(1), side(2)) } catch (e) { print("call-map:", e) }
+try { print(captured()) } catch (e) { print("captured-after:", e) }
+
+map = fn(a, b) { return "custom" }
+print("custom:", map(1, 2))
+
+filter = 6
+forEach = 7
+reduce = 8
+find = 9
+sort = 10
+print("others:", filter, forEach, reduce, find, sort)
+
+start = 11
+close = 12
+startTime = 13
+inputs = 14
+print("special:", start, close, startTime, inputs)
+
+let getmap = fn() { return map }
+print("closure-type:", type(getmap()))

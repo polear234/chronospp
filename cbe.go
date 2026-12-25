@@ -73,7 +73,7 @@ break/continue 不回滚；浅快照；嵌套逐层回滚；外层环境变量�
 defined 状态处理尚未赋值的隐式变量；普通内置函数名的隐式遮蔽已支持（赋值前读取/调用回退内置函数值，首次赋值后使用
   变量值，闭包共享同一 cell；第 52 轮）；求值器特殊全局名中 mark/restore/diff/withSnapshot/Timeline 与 prints 的
   隐式赋值已支持（第 55 轮；读取走同名变量，时间旅行 API 调用仍特殊拦截）；start/close/startTime/inputs 与全局高阶
-  函数名 map/filter/forEach/reduce/find/sort 的隐式赋值仍编译期拒绝；无类型顶层函数名赋值已支持，带参数类型标注的
+  函数名 map/filter/forEach/reduce/find/sort 的隐式赋值已支持（第 59 轮；HOF 调用在绑定未定义时回退特殊形式，首次赋值后调用绑定值）；无类型顶层函数名赋值已支持，带参数类型标注的
   顶层函数名赋值仍编译期拒绝）、
 完全未声明的标识符读取/函数调用在当前语句运行时报 identifier not found（可 catch）、
 变量历史与 traveller（每次成功赋值在当前 cell 记录旧值，上限 100 步，声明清空历史；普通变量 x.rollback()；

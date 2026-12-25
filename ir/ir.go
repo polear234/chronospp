@@ -329,6 +329,7 @@ type Call struct {
 	Fn     *Function // nil for a builtin
 	Gate   *Var      // typed top-level function declaration gate (nil if always available)
 	Callee Expr      // non-nil for a dynamic call (function value)
+	HofVar *Var      // implicit variable shadowing a global array HOF: call it when defined, else fall back to the HOF
 	Args   []Expr
 	LineNo int
 	Typ    Type

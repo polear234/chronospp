@@ -369,16 +369,15 @@ func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
 }
 
-// TestCBackendRejectsImplicitShadowing 隐式创建不支持遮蔽特殊全局名或给带参数类型标注的
-// 顶层函数（重载表语义）名字赋值，必须在编译期带行号拒绝而不是静默产生不同语义。
-func TestCBackendRejectsImplicitShadowing(t *testing.T) {
+// TestCBackendRejectsTypedFunctionAssignment 给带参数类型标注的顶层函数
+// （重载表语义）名字赋值必须在编译期带行号拒绝而不是静默产生不同语义。
+func TestCBackendRejectsTypedFunctionAssignment(t *testing.T) {
 	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
 	cases := []struct {
 		name string
 		src  string
 		want string
 	}{
-		{"special", "start = 1\n", "implicitly shadowing a special global: start (line 1)"},
 		{"typed-function", "fn foo(int x) { return x }\nfoo = 2\n", "assigning to a function: foo (line 2)"},
 	}
 	for _, tc := range cases {
@@ -779,6 +778,19 @@ func TestCBackendImplicitBuiltinShadowExample(t *testing.T) {
 // 仍走特殊形式（与解释器一致），含函数内读写与函数值调用。
 func TestCBackendImplicitSpecialShadowExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_special_shadow.chpp"))
+}
+
+// TestCBackendImplicitSpecialGlobalsExample 隐式赋值给 start/close/startTime/inputs 与
+// 全局数组高阶函数名：赋值前读取报 identifier not found，HOF 调用在绑定未定义时
+// 回退到特殊形式，赋值后调用绑定本身；闭包捕获同一 cell。
+func TestCBackendImplicitSpecialGlobalsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "implicit_special_globals.chpp"))
+}
+
+// TestCBackendHofLetShadowExample 顶层与函数内 let 同名遮蔽全局数组高阶函数：
+// 声明执行前调用回退到 HOF，声明执行后调用绑定值。
+func TestCBackendHofLetShadowExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "hof_let_shadow.chpp"))
 }
 
 // TestCBackendFunctionAssignExample 顶层函数名赋值：声明前后赋值、覆盖为闭包/非函数、

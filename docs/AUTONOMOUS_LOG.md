@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-25（第一百零六轮 / 自研后端第 59 轮）特殊全局名隐式赋值补齐与 HOF 回退（CBE + AOT 修复）
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `a21797a`（远程 `41142057acf2b5d26eaac9b543707ffc0b9047d0`、tag `v2.5.1-preview109`，Release CI 成功 22 资产，工作区干净）；基线 `go build -o chpp.exe .`、`go vet ./...` 通过，直接推进下一缺口。
+- **探针与缺口确认**：解释器与 AOT 均允许 `start = 11`、`close = 12`、`startTime = 13`、`inputs = 14`、`map = 5`、`filter = 6` 等隐式赋值（赋值前读取报 `identifier not found`，赋值后读同名变量）；CBE 旧版在 lowering 报 `does not support implicitly shadowing a special global: ...`。同时发现 AOT 对全局数组高阶函数名在隐式赋值或显式 `let` 声明前调用（`map(...)`）错误报 `identifier not found`，而解释器/CBE 此时回退 HOF 特殊形式；`++`/`--` 前缀/表达式位置三端解析期均拒绝（非 CBE 缺口）。
+- **CBE 实现**：移除 `implicitShadowReserved` 及预扫描/赋值拒绝调用；新增 `isGlobalHofName`；IR `Call` 增加 `HofVar *Var`，lowerer 对隐式变量遮蔽 HOF 名的调用返回带 `HofVar` 的动态 `Call`；`cbackend.callExpr` 优先走 `hofFallbackCallExpr`，先求值实参一次（保持副作用顺序），再用 `rt_cell_is_defined` 分派：已定义调用 `rt_call(rt_cell_get(cell), n, argv)`，未定义调用 `rt_global_map/filter/foreach/reduce/find` 或 `rt_sort_builtin`；赋值前读取走既有 `cellReadExpr` 的 `rt_cell_get_checked`；`start`/`close`/`startTime`/`inputs` 按普通隐式变量处理。
+- **AOT 修复**：新增 `aotGlobalHOF` 与运行时 `aotEnvHas(env, name)`（沿 env 链检查普通绑定是否存在）；在顶层/隐式局部变量分支和 `localDefFlags` 分支，HOF 名在绑定期调用时用 `aotEnvCallDual/aotEnvCallDualChecked`，无绑定时回退 `aotBMap/aotBFilter/aotBForEach/aotBReduce/aotBFind/aotBSort`；修复显式 `let` 与隐式赋值同名遮蔽的声明前调用差异，保持 HOF 参数/错误语义。
+- **测试/示例**：新增 `examples/cbe/implicit_special_globals.chpp`（赋值前 `map/startTime/inputs` 读取 catch、六个 HOF 赋值前调用、闭包捕获 map 在赋值前后、map 赋值 5 后带副作用实参调用、map 覆盖为自定义函数、filter/forEach/reduce/find/sort 与 start/close/startTime/inputs 赋值读取）、`examples/cbe/hof_let_shadow.chpp`（顶层/函数内 `let` 同名 HOF 声明前后调用）、`TestCBackendImplicitSpecialGlobalsExample`、`TestCBackendHofLetShadowExample`、`TestAOTParityImplicitSpecialGlobalsCBEExample`、`TestAOTParityHofLetShadowCBEExample`、`ir` 的 `TestLowerImplicitSpecialGlobalsAndHofFallback`（隐式 `Var`、`Call.HofVar` 与直接 HOF 调用）；`TestCBackendRejectsImplicitShadowing` 改名 `TestCBackendRejectsTypedFunctionAssignment` 并只保留带类型顶层函数赋值拒绝，`ir` 拒绝表移除 `assign-special`。
+- **文档**：`docs/BACKEND.md` 第 59 轮支持表/不支持/实现/测试、`docs/AOT_PARITY.md` 第 59 轮补充、`cbe.go` 帮助、`CHANGELOG.md`、本日志；在线文档站 `/doc/cbe/` 同步更新。
+
+**验证**
+
+- 定向：`go test ./ir -run 'TestLowerImplicitSpecialGlobalsAndHofFallback|TestLowerImplicitSpecialShadow|TestLowerRejectsUnsupportedWithLine' -count=1` 通过（ok chronospp/ir 0.080s）；根包 `TestCBackendImplicitSpecialGlobalsExample|TestCBackendHofLetShadowExample|TestCBackendRejectsTypedFunctionAssignment|TestAOTParityImplicitSpecialGlobalsCBEExample|TestAOTParityHofLetShadowCBEExample` 通过（ok chronospp 8.563s）。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿（`chpp version` = `Chronospp 2.5.1`）；`go test ./...` 全绿（root 394.702s，全量命令 438s）；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 剩余能力：`start()/close()` 并发、`server/requests/process/ffi` 内置模块、接口继承/泛型接口/泛型方法、局部闭包前向引用与互递归、AOT 第 58 轮记录的声明前带类型顶层函数实参求值顺序差异。
+
+---
+
 ## 2026-12-25（第一百零五轮 / 自研后端第 58 轮）带参数类型标注顶层函数声明前调用三端对齐（CBE）
 
 **做了什么**

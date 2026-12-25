@@ -318,18 +318,6 @@ func (l *lowerer) newImplicitVar(name string) *Var {
 	return v
 }
 
-// implicitShadowReserved reports names whose implicit creation is not supported:
-// builtins and interpreter special call forms. Explicit `let`/`const` still
-// shadow them as before; only assignment-to-undeclared is rejected.
-func implicitShadowReserved(name string) bool {
-	switch name {
-	case "map", "filter", "forEach", "reduce", "find", "sort",
-		"start", "close", "startTime", "inputs":
-		return true
-	}
-	return false
-}
-
 // isCBuiltinName reports whether name is a regular global builtin (not a
 // special form intercepted by the evaluator). Regular builtins can be shadowed
 // by an implicit assignment; reads/calls fall back to the builtin until the
@@ -337,6 +325,18 @@ func implicitShadowReserved(name string) bool {
 func isCBuiltinName(name string) bool {
 	_, ok := cBuiltins[name]
 	return ok
+}
+
+// isGlobalHofName reports whether name is one of the evaluator's global array
+// higher-order function special forms. They are not builtin values: a call
+// falls back to the special form while no binding with that name exists, and
+// calls the binding once an implicit assignment (or let) defines it.
+func isGlobalHofName(name string) bool {
+	switch name {
+	case "map", "filter", "forEach", "reduce", "find", "sort":
+		return true
+	}
+	return false
 }
 
 // predeclareImplicits scans a same-environment block (and nested if/while/try/
@@ -355,9 +355,6 @@ func (l *lowerer) addImplicitCandidate(name string) {
 		return
 	}
 	if _, isFn := l.funcs[name]; isFn {
-		return
-	}
-	if implicitShadowReserved(name) {
 		return
 	}
 	l.newImplicitVar(name)
@@ -1452,6 +1449,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				if v.Implicit && isCBuiltinName(name) {
 					return &Call{Name: "", Callee: &ShadowedIdent{Name: name, Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
 				}
+				if v.Implicit && isGlobalHofName(name) {
+					return &Call{Name: name, Callee: &Ident{Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, HofVar: v, Args: args, LineNo: line, Typ: TypeDyn}, nil
+				}
 				return &Call{Name: name, Callee: &Ident{Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			if fn, ok := l.funcs[name]; ok {
@@ -1471,7 +1471,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			// 解释器的全局数组高阶函数与 sort 是调用点拦截的特殊形式（不是 builtins 表成员），
 			// 只有在没有同名用户绑定/函数时才生效；参数个数/类型错误在运行时检查并可被 catch。
-			if name == "map" || name == "filter" || name == "forEach" || name == "reduce" || name == "find" || name == "sort" {
+			if isGlobalHofName(name) {
 				return &Call{Name: name, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			// 解释器在运行期对未知函数名报 identifier not found（可 catch）。
@@ -1506,9 +1506,6 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			if v == nil {
 				if _, isFn := l.funcs[target.Value]; isFn {
 					return nil, lowerErr(line, "chpp cbe does not support assigning to a function: %s", target.Value)
-				}
-				if implicitShadowReserved(target.Value) {
-					return nil, lowerErr(line, "chpp cbe does not support implicitly shadowing a special global: %s", target.Value)
 				}
 				// 解释器先求值右侧再查找/创建目标；先降低 RHS，使 `len = len([1])`
 				// 里的 len 仍解析为内置函数，然后才登记隐式变量。

@@ -105,6 +105,18 @@ var aotSpecialBuiltins = map[string]bool{
 	"prints": true,
 }
 
+// aotGlobalHOF reports whether name is one of the evaluator's global array
+// higher-order function special forms. Their calls fall back to the special
+// form while no runtime binding with that name exists, and use the binding
+// once an implicit assignment or let declaration defines it.
+func aotGlobalHOF(name string) bool {
+	switch name {
+	case "sort", "map", "filter", "forEach", "reduce", "find":
+		return true
+	}
+	return false
+}
+
 // aotRegularBuiltin reports whether name is a normal builtin (has a direct
 // helper and a first-class builtin value) rather than an evaluator special
 // form. Regular builtins can be shadowed by implicit assignments; reads and
@@ -4395,6 +4407,14 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			if g.implicitGo[goVar] && !g.isTopGlobalVar(name, goVar) {
 				owner = g.envOwner(name)
 			}
+			if aotGlobalHOF(name) {
+				hof := aotBuiltinHelpers[name] + "(" + args + ")"
+				call := "aotEnvCallDual(" + owner + ", " + strconv.Quote(name) + ")"
+				if args != "" {
+					call = "aotEnvCallDualChecked(" + owner + ", " + strconv.Quote(name) + ", func() []any { return []any{" + args + "} })"
+				}
+				return "func() any { if aotEnvHas(" + owner + ", " + strconv.Quote(name) + ") { return " + call + " }; return " + hof + " }()", nil
+			}
 			if aotRegularBuiltin(name) {
 				call := "aotCall(aotEnvReadOr(" + owner + ", " + strconv.Quote(name) + ", aotBuiltinValue(" + strconv.Quote(name) + "))"
 				if args != "" {
@@ -4423,6 +4443,9 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 					fallback += ", " + args
 				}
 				fallback += ")"
+			}
+			if aotGlobalHOF(name) {
+				fallback = aotBuiltinHelpers[name] + "(" + args + ")"
 			}
 			// 局部 let/const/import 声明执行前调用：走作用域链找外层函数（或报错）；执行后走快路径
 			return "func() any { if " + flag + " { return " + callCode + " }; return " + fallback + " }()", nil

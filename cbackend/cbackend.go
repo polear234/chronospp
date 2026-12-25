@@ -1656,6 +1656,54 @@ func (g *cgen) dynamicCallExpr(x *ir.Call) string {
 	return b.String()
 }
 
+// hofFallbackCallExpr emits a call to a global array HOF name that also has an
+// implicit variable binding. The interpreter intercepts map/filter/... only
+// while no binding exists; once the implicit variable receives its first value
+// (or is assigned nil/another type) the call uses that binding. Arguments are
+// evaluated once before the dispatch, matching the interpreter's evaluation
+// order for both the HOF special form and a non-function binding error.
+func (g *cgen) hofFallbackCallExpr(x *ir.Call) string {
+	var hof string
+	switch x.Name {
+	case "map":
+		hof = "rt_global_map"
+	case "filter":
+		hof = "rt_global_filter"
+	case "forEach":
+		hof = "rt_global_foreach"
+	case "reduce":
+		hof = "rt_global_reduce"
+	case "find":
+		hof = "rt_global_find"
+	case "sort":
+		hof = "rt_sort_builtin"
+	}
+	if hof == "" {
+		return g.dynamicCallExpr(x)
+	}
+	cell := cVar(x.HofVar)
+	var b strings.Builder
+	b.WriteString("({ ")
+	if len(x.Args) == 0 {
+		fmt.Fprintf(&b, "rt_cell_is_defined(%s) ? rt_call(rt_cell_get(%s), 0, NULL) : %s(0, NULL); })", cell, cell, hof)
+		return b.String()
+	}
+	args := make([]string, 0, len(x.Args))
+	for _, a := range x.Args {
+		args = append(args, g.expr(a))
+	}
+	tmps := make([]string, len(args))
+	for i, a := range args {
+		t := g.newTmp("a")
+		tmps[i] = t
+		fmt.Fprintf(&b, "RtValue %s = %s; ", t, a)
+	}
+	arr := g.newTmp("argv")
+	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; rt_cell_is_defined(%s) ? rt_call(rt_cell_get(%s), %d, %s) : %s(%d, %s); })",
+		arr, len(args), strings.Join(tmps, ", "), cell, cell, len(args), arr, hof, len(args), arr)
+	return b.String()
+}
+
 func arithFunc(op string) string {
 	switch op {
 	case "+":
@@ -1674,6 +1722,9 @@ func arithFunc(op string) string {
 
 func (g *cgen) callExpr(x *ir.Call) string {
 	if x.Callee != nil {
+		if x.HofVar != nil {
+			return g.hofFallbackCallExpr(x)
+		}
 		return g.dynamicCallExpr(x)
 	}
 	gateCheck := ""
