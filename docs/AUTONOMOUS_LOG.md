@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-25（文档收尾）按 readme-skill 重写并发布中英文 README
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `f9ddf32`（远程 `feda10e6`、tag `v2.5.1-preview110`，两边 tree 同为 `5878da2`），
+  工作区仅有用户前两轮要求的 `README.md` / `README.en.md` 未提交改动（已写入并通过文档检查，但未发布）；
+  没有未收尾的 CBE 代码、测试或文档。按“先完成未竟任务、本轮只做一轮”的规则，本次唤醒只完成 README 收尾并停止，
+  不推进新的 CBE 里程碑；下个唤醒继续自研后端第 60 轮。
+- **技能变更**：删除 `C:\Users\Administrator\.dsh\skills\readme-writer`；从
+  <https://github.com/loveranmar/readme-skill> 安装 `readme-skill` 到
+  `C:\Users\Administrator\.dsh\skills\readme-skill\`（`SKILL.md`、`references/example.md`、
+  `references/public/og-image.png`、`LICENSE` 四个文件与上游 blob SHA 一致，技能目录已刷新并可加载）。
+- **README 重写**：按 readme-skill 的居中 Hero、无徽章墙、无 emoji 标题、具体可验证文案规范重写
+  `README.md` 与 `README.en.md`（各 344 行，中英文结构对应）：项目名/标语/在线文档链接/`docs/logo.png`，
+  随后为“是什么、功能特性、技术栈、安装、使用示例、时间旅行与快照、语言要点、原生编译、包管理与内置模块、
+  命令行参考、文档与资源、许可证”，文末居中维护者署名。
+- **实测**：9 段 `chronos` 示例全部用本地 `chpp.exe run` 实跑通过且输出与注释一致；12 个本地链接全部存在，
+  12 个外部 URL 全部 HTTP 200；`chpp run`、`chpp aot`、`chpp cbe` 用 hello 脚本实测通过（AOT 与 CBE 产物输出与解释器一致）。
+
+**验证**
+
+- 基线（本轮无 Go 代码改动）：`go build -o chpp.exe .` 通过（`Chronospp 2.5.1`）；`go vet ./...` 通过；
+  `GOOS=js GOARCH=wasm go build` 通过；`go test ./...` 全绿（总 479s，root 432.919s、cmd/chmm 3.584s、
+  interpreter 2.496s、ir 0.296s、lexer 0.105s、parser 0.086s）。
+- 本轮发布内容仅为 README 与日志/CHANGELOG 文档更新，不改变 `chpp`/`chpp aot`/`chpp cbe` 行为。
+
+**下轮建议**
+
+- 继续自研后端第 60 轮：`start()/close()` 并发、`server`/`requests`/`process`/`ffi` 内置模块、
+  接口继承/泛型接口/泛型方法、局部闭包前向引用与互递归，以及 AOT 已知的声明前带类型顶层函数实参求值顺序差异。
+
+---
+
 ## 2026-12-25（第一百零六轮 / 自研后端第 59 轮）特殊全局名隐式赋值补齐与 HOF 回退（CBE + AOT 修复）
 
 **做了什么**

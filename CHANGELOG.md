@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布 —— README 文档收尾（readme-skill）
+
+- 按新安装的 [readme-skill](https://github.com/loveranmar/readme-skill) 重写 `README.md` 与 `README.en.md`（各 344 行，中英文结构对应）：居中 Hero、`docs/logo.png`、在线文档链接；移除徽章墙与 emoji 标题；覆盖是什么、功能特性、技术栈、安装、使用示例、时间旅行与快照、语言要点、原生编译、包管理与内置模块、CLI 参考、文档资源、许可证
+- 9 段 `chronos` 示例均以本地 `chpp.exe` 实跑通过且输出与注释一致；12 个本地链接存在，12 个外部链接 HTTP 200；`chpp run`/`chpp aot`/`chpp cbe` 命令已用 hello 脚本实测
+- 技能变更：删除旧 `readme-writer`，安装 `readme-skill`（`SKILL.md`、`references/example.md`、`references/public/og-image.png`、`LICENSE` 与上游 blob 校验一致）
+- 本次唤醒只收尾未提交 README 文档，不推进 CBE 新里程碑；下个唤醒继续自研后端第 60 轮
+
+验证：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`go test ./...`（479s）全绿；本轮未改 Go 代码。
+
 ## 未发布 —— 自研后端第 59 轮：特殊全局名隐式赋值补齐与 HOF 回退（CBE + AOT）
 
 - **隐式赋值补齐**：移除 lowerer 的 `implicitShadowReserved`，`start`/`close`/`startTime`/`inputs` 与全局数组高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 可被未声明直接赋值预声明为隐式 cell；赋值前读取/复合赋值运行期报可 catch 的 `identifier not found`，赋值后读取同名变量；`start()`/`close()` 并发调用语义与带参数类型标注的顶层函数名赋值仍不支持
