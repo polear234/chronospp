@@ -31,7 +31,8 @@ const cbeUsage = `chpp cbe —— 编译为原生可执行文件
 if/else、while、for x in range(...)/数组/字符串、break/continue、顶层函数与递归、return、export 语句、
 局部命名函数（语句位置、自递归、闭包捕获、for 每轮绑定、catch/块内、遮蔽顶层函数）、
 while/for ... else、复合赋值 += -= *= /= %=（变量/数组下标/字段）、
-语句级自增/自减糖 x++ / x--（等价 x += 1 / x -= 1；仅变量/下标/字段的语句形式）、
+表达式位置自增/自减（后缀 x++ / x-- 返回旧值、前缀 ++x / --x 返回新值；目标限变量/数组下标/属性，
+排除 super 属性；整条语句 x++ / x-- 仍保持原语句级糖，等价 x += 1 / x -= 1）、
 match 表达式（按顺序惰性比较、default/无匹配返回 nil、嵌套、分支内 let/for/try/闭包/局部函数）、
 语句位置 match 分支内 return/break/continue（作用于外层函数/循环，支持 try/finally 穿透）、
 表达式位置 match 分支内 return/break/continue（产出 RETURN_VALUE/BREAK/CONTINUE 值对象，分支立即结束；

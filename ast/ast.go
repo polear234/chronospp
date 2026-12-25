@@ -385,6 +385,24 @@ func (pe *PrefixExpression) String() string {
 	return out.String()
 }
 
+// PostfixExpression 后缀表达式（x++、x--）；求值返回修改前的旧值。
+type PostfixExpression struct {
+	Token    token.Token
+	Operator string
+	Operand  Expression
+}
+
+func (pe *PostfixExpression) expressionNode()      {}
+func (pe *PostfixExpression) TokenLiteral() string { return pe.Token.Literal }
+func (pe *PostfixExpression) String() string {
+	var out bytes.Buffer
+	out.WriteString("(")
+	out.WriteString(pe.Operand.String())
+	out.WriteString(pe.Operator)
+	out.WriteString(")")
+	return out.String()
+}
+
 // InfixExpression 中缀表达式 (x + y, x == y)
 type InfixExpression struct {
 	Token    token.Token

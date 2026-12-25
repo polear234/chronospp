@@ -1,0 +1,102 @@
+// 表达式位置 ++ / -- 示例：
+//   x++ / x-- 返回修改前的旧值；++x / --x 返回修改后的新值。
+//   整条语句为 x++ / x-- 时仍保持原有语句级糖（等价 x += 1 / x -= 1，结果为新值）。
+let x = 5
+let a = x++
+print("post-inc", a, x)
+let b = ++x
+print("pre-inc", b, x)
+let c = x--
+print("post-dec", c, x)
+let d = --x
+print("pre-dec", d, x)
+
+let arr = [10, 20]
+let p = arr[0]++
+let q = ++arr[1]
+print("index", p, q, arr)
+
+let h = {"k": 3}
+let r = h["k"]--
+let s = ++h["k"]
+print("dict", r, s, h["k"])
+
+class Box {
+  n = 4
+}
+let o = new Box()
+let u = o.n++
+let v = --o.n
+print("property", u, v, o.n)
+
+let f = 1.5
+let w = f++
+print("float", w, f)
+
+let st = "a"
+let y = st++
+print("string", y, st)
+
+let i = 0
+let out = []
+while i++ < 3 { out.push(i) }
+print("loop", out)
+
+let z = 2
+let r2 = z++ + ++z
+print("precedence", r2, z)
+
+fn implicitReturn() {
+  let n = 1
+  n++
+}
+print("statement-sugar", implicitReturn())
+
+fn localInc() {
+  let x = 1
+  let y = x++
+  let z = ++x
+  return [x, y, z]
+}
+print("local", localInc())
+
+fn loopInc() {
+  let i = 0
+  let out = []
+  while i++ < 3 { out.push(i) }
+  return out
+}
+print("fn-loop", loopInc())
+
+fn makeCounter() {
+  let n = 10
+  return fn() { let old = n++; return [old, n] }
+}
+let counter = makeCounter()
+print("closure", counter(), counter())
+
+implicitInc = 4
+let ii = implicitInc++
+print("implicit", ii, implicitInc)
+
+class Counter {
+  n = 1
+  fn bump() {
+    let old = this.n++
+    return [old, this.n]
+  }
+}
+let cc = new Counter()
+print("this", cc.bump())
+
+try {
+  let m = missing++
+} catch (e) {
+  print("missing", e)
+}
+const k = 1
+try {
+  let m = k++
+} catch (e) {
+  print("const", e)
+}

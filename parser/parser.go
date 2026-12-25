@@ -504,18 +504,11 @@ func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 	stmt := &ast.ExpressionStatement{Token: p.curToken}
 	stmt.Expression = p.parseExpression(LOWEST)
 
-	// 语句级自增/自减糖：x++ 等价 x += 1，x-- 等价 x -= 1。
-	// 前缀 ++x 和表达式位置（let y = x++、f(x++)）仍走正常语法错误路径，
-	// 保持解释器 / AOT / CBE 共享同一解析语义。
-	if p.peekTokenIs(token.INCREMENT) || p.peekTokenIs(token.DECREMENT) {
-		opTok := p.peekToken
-		if !isIncDecTarget(stmt.Expression) {
-			p.errors = append(p.errors, fmt.Sprintf("line %d: %s 只能用于变量、数组下标或属性", opTok.Line, opTok.Literal))
-			p.nextToken()
-			p.consumeSemicolon()
-			return stmt
-		}
-		p.nextToken()
+	// 语句级自增/自减糖：整条语句是 x++ / x-- 时仍等价 x += 1 / x -= 1，
+	// 保留原有语句结果（新值）与 AST 形状；表达式位置由 PostfixExpression
+	// 表示并返回旧值，前缀 ++x / --x 由 PrefixExpression 表示并返回新值。
+	if post, ok := stmt.Expression.(*ast.PostfixExpression); ok {
+		opTok := post.Token
 		var assignType token.TokenType = token.PLUS_ASSIGN
 		assignLit := "+="
 		if opTok.Type == token.DECREMENT {
@@ -526,7 +519,7 @@ func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 		valueTok := token.Token{Type: token.INT, Literal: "1", Line: opTok.Line}
 		assign := &ast.AssignExpression{
 			Token: assignTok,
-			Left:  stmt.Expression,
+			Left:  post.Operand,
 			Value: &ast.IntegerLiteral{Token: valueTok, Value: 1},
 		}
 		p.consumeSemicolon()
@@ -603,6 +596,7 @@ const (
 	PREFIX      // 8  -x !x not x
 	CALL        // 9  fn() obj.m()
 	INDEX       // 10 arr[i]
+	POSTFIX     // 11 x++ x--
 )
 
 var precedences = map[token.TokenType]int{
@@ -635,6 +629,8 @@ var precedences = map[token.TokenType]int{
 	token.LPAREN:       CALL,
 	token.LBRACKET:     INDEX,
 	token.DOT:          CALL,
+	token.INCREMENT:    POSTFIX,
+	token.DECREMENT:    POSTFIX,
 }
 
 func (p *Parser) peekPrecedence() int {
@@ -914,6 +910,34 @@ func (p *Parser) parsePrefixExpression() ast.Expression {
 	p.nextToken()
 	exp.Right = p.parseExpression(PREFIX)
 	return exp
+}
+
+// parseIncDecPrefixExpression 解析前缀 ++x / --x：返回自增/自减后的新值。
+// 目标必须是变量、数组下标或实例属性（与语句级糖一致，排除 super 属性）。
+func (p *Parser) parseIncDecPrefixExpression() ast.Expression {
+	tok := p.curToken
+	p.nextToken()
+	operand := p.parseExpression(PREFIX)
+	if operand == nil {
+		return nil
+	}
+	if !isIncDecTarget(operand) {
+		p.errors = append(p.errors, fmt.Sprintf("line %d: %s 只能用于变量、数组下标或属性", tok.Line, tok.Literal))
+		return operand
+	}
+	return &ast.PrefixExpression{Token: tok, Operator: tok.Literal, Right: operand}
+}
+
+// parsePostfixExpression 解析后缀 x++ / x--：返回修改前的旧值。
+// 这里不推进当前 token（操作符即表达式最后一个 token），让外层 Pratt
+// 循环继续用 peekToken 连接后续中缀运算符（如 x++ + 1、x++[0]）。
+func (p *Parser) parsePostfixExpression(left ast.Expression) ast.Expression {
+	tok := p.curToken
+	if !isIncDecTarget(left) {
+		p.errors = append(p.errors, fmt.Sprintf("line %d: %s 只能用于变量、数组下标或属性", tok.Line, tok.Literal))
+		return left
+	}
+	return &ast.PostfixExpression{Token: tok, Operator: tok.Literal, Operand: left}
 }
 
 func (p *Parser) parseGroupedExpression() ast.Expression {
@@ -2220,6 +2244,8 @@ func (p *Parser) registerPrefixFns() {
 		token.THIS:            p.parseThisExpression,
 		token.SUPER:           p.parseSuperExpression,
 		token.MATCH:           p.parseMatchExpression,
+		token.INCREMENT:       p.parseIncDecPrefixExpression,
+		token.DECREMENT:       p.parseIncDecPrefixExpression,
 	}
 }
 
@@ -2255,5 +2281,7 @@ func (p *Parser) registerInfixFns() {
 		token.LBRACKET:     p.parseIndexExpression,
 		token.DOT:          p.parseDotExpression,
 		token.PIPE:         p.parsePipeExpression,
+		token.INCREMENT:    p.parsePostfixExpression,
+		token.DECREMENT:    p.parsePostfixExpression,
 	}
 }

@@ -151,6 +151,8 @@ func nodeLine(node ast.Node) int {
 		return n.Token.Line
 	case *ast.PrefixExpression:
 		return n.Token.Line
+	case *ast.PostfixExpression:
+		return n.Token.Line
 	case *ast.Identifier:
 		return n.Token.Line
 	case *ast.IntegerLiteral:
@@ -236,6 +238,9 @@ func evalInner(node ast.Node, env *object.Environment) object.Object {
 	case *ast.NilLiteral:
 		return NIL
 	case *ast.PrefixExpression:
+		if node.Operator == "++" || node.Operator == "--" {
+			return evalIncDecExpression(node.Right, node.Operator, true, env)
+		}
 		// &x：取地址，右侧必须是变量名（不求值）
 		if node.Operator == "&" {
 			ident, ok := node.Right.(*ast.Identifier)
@@ -268,6 +273,8 @@ func evalInner(node ast.Node, env *object.Environment) object.Object {
 			return right
 		}
 		return evalPrefixExpression(node.Operator, right)
+	case *ast.PostfixExpression:
+		return evalIncDecExpression(node.Operand, node.Operator, false, env)
 	case *ast.InfixExpression:
 		// C++ 风格数据流单独处理：
 		//   prints << expr   → 输出
@@ -2014,6 +2021,33 @@ func evalAssignExpression(ae *ast.AssignExpression, env *object.Environment) obj
 	}
 
 	return evalAssignTarget(ae.Left, env, value)
+}
+
+// evalIncDecExpression 求值 ++x / --x（prefix=true 返回新值）或 x++ / x--
+// （prefix=false 返回旧值）。与复合赋值 x += 1 / x -= 1 共用读写路径：
+// 先读旧值、按 + / - 计算、再写回；写入失败（const、类型不匹配等）时返回错误，
+// 后缀形式也不返回旧值。
+func evalIncDecExpression(target ast.Expression, op string, prefix bool, env *object.Environment) object.Object {
+	old := evalAssignTarget(target, env)
+	if isError(old) {
+		return old
+	}
+	arith := "+"
+	if op == "--" {
+		arith = "-"
+	}
+	newVal := evalInfixExpression(arith, old, &object.Integer{Value: 1})
+	if isError(newVal) {
+		return newVal
+	}
+	result := evalAssignTarget(target, env, newVal)
+	if isError(result) {
+		return result
+	}
+	if prefix {
+		return result
+	}
+	return old
 }
 
 // compoundOperator 将复合赋值 token 转换为对应中缀运算符

@@ -366,6 +366,12 @@ func TestCBackendIncDecExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "incdec_demo.chpp"))
 }
 
+// TestCBackendIncDecExprExample 对比表达式位置 ++/--：后缀返回旧值、前缀返回新值；
+// 与 TestAOTParityIncDecExpr 共用示例锁定解释器/AOT/CBE 三端一致。
+func TestCBackendIncDecExprExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "incdec_expr_demo.chpp"))
+}
+
 // TestCBackendMatchStmtEscapeExample 对比语句位置 match 分支内的 return/break/continue：
 // CBE 以语句级 if/else 链内联生成，控制流直接作用于外层函数/循环/ try 上下文。
 func TestCBackendMatchStmtEscapeExample(t *testing.T) {

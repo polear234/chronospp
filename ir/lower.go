@@ -11,6 +11,7 @@ import (
 	"chronospp/ast"
 	"chronospp/lexer"
 	"chronospp/parser"
+	"chronospp/token"
 )
 
 // Lower converts the parser AST into the typed IR subset supported by the
@@ -258,6 +259,9 @@ type lowerer struct {
 	// lowered; mark() must not snapshot a binding that does not exist yet in
 	// the interpreter (eval RHS happens before env.Set).
 	declaring []*Var
+	// postfixPending 仅供 lowerExpr(PostfixExpression) 构造合成 AssignExpression
+	// 时传递后缀语义；AssignExpression 分支入口立即取走并清零，避免嵌套赋值误继承。
+	postfixPending bool
 }
 
 func (l *lowerer) newEnvID() int {
@@ -431,6 +435,8 @@ func (l *lowerer) scanImplicitExpr(e ast.Expression) {
 		l.scanImplicitExpr(x.Right)
 	case *ast.PrefixExpression:
 		l.scanImplicitExpr(x.Right)
+	case *ast.PostfixExpression:
+		l.scanImplicitExpr(x.Operand)
 	case *ast.IndexExpression:
 		l.scanImplicitExpr(x.Left)
 		l.scanImplicitExpr(x.Index)
@@ -561,6 +567,8 @@ func (l *lowerer) scanLocalFuncExpr(e ast.Expression) {
 		l.scanLocalFuncExpr(x.Right)
 	case *ast.PrefixExpression:
 		l.scanLocalFuncExpr(x.Right)
+	case *ast.PostfixExpression:
+		l.scanLocalFuncExpr(x.Operand)
 	case *ast.IndexExpression:
 		l.scanLocalFuncExpr(x.Left)
 		l.scanLocalFuncExpr(x.Index)
@@ -1156,6 +1164,11 @@ func inferStaticType(e ast.Expression) string {
 		if x.Operator == "-" || x.Operator == "+" {
 			return inferStaticType(x.Right)
 		}
+		if x.Operator == "++" || x.Operator == "--" {
+			return inferStaticType(x.Right)
+		}
+	case *ast.PostfixExpression:
+		return inferStaticType(x.Operand)
 	}
 	return ""
 }
@@ -1492,6 +1505,29 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	return st, nil
 }
 
+// lowerIncDecExpr 将 ++x / --x / x++ / x-- 降为既有复合赋值节点（+ / - 1）；
+// 后缀形式通过 Postfix 标记在运行时写入后返回旧值，前缀和语句级糖返回新值。
+func (l *lowerer) lowerIncDecExpr(target ast.Expression, op string, postfix bool, line int) (Expr, error) {
+	var tokType token.TokenType = token.PLUS_ASSIGN
+	lit := "+="
+	if op == "--" {
+		tokType = token.MINUS_ASSIGN
+		lit = "-="
+	}
+	syn := &ast.AssignExpression{
+		Token: token.Token{Type: tokType, Literal: lit, Line: line},
+		Left:  target,
+		Value: &ast.IntegerLiteral{Token: token.Token{Type: token.INT, Literal: "1", Line: line}, Value: 1},
+	}
+	if !postfix {
+		return l.lowerExpr(syn)
+	}
+	l.postfixPending = true
+	e, err := l.lowerExpr(syn)
+	l.postfixPending = false
+	return e, err
+}
+
 func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	line := lineOfExpr(e)
 	switch x := e.(type) {
@@ -1524,6 +1560,9 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Ident{Var: v, LineNo: line, Typ: typ}, nil
 	case *ast.PrefixExpression:
+		if x.Operator == "++" || x.Operator == "--" {
+			return l.lowerIncDecExpr(x.Right, x.Operator, false, line)
+		}
 		if x.Operator != "-" && x.Operator != "!" && x.Operator != "not" {
 			return nil, lowerErr(line, "chpp cbe does not support prefix operator: %s", x.Operator)
 		}
@@ -1541,6 +1580,8 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 		}
 		return &Unary{Op: x.Operator, X: right, LineNo: line, Typ: typ}, nil
+	case *ast.PostfixExpression:
+		return l.lowerIncDecExpr(x.Operand, x.Operator, true, line)
 	case *ast.InfixExpression:
 		if x.Operator == "<<" || x.Operator == ">>" {
 			return l.lowerStreamExpr(x, line)
@@ -1642,6 +1683,8 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Call{Name: "", Callee: fnExpr, Args: args, LineNo: line, Typ: TypeDyn}, nil
 	case *ast.AssignExpression:
+		postfix := l.postfixPending
+		l.postfixPending = false
 		compound := ""
 		switch x.Token.Literal {
 		case "=":
@@ -1676,7 +1719,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				v = l.newImplicitVar(target.Value)
 			}
 			if compound != "" {
-				return &CompoundAssign{Var: v, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
+				return &CompoundAssign{Var: v, Op: compound, Value: val, LineNo: line, Typ: TypeDyn, Postfix: postfix}, nil
 			}
 			return &Assign{Var: v, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.IndexExpression:
@@ -1700,7 +1743,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			if compound != "" {
-				return &IndexCompoundAssign{Left: base, Index: idx, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
+				return &IndexCompoundAssign{Left: base, Index: idx, Op: compound, Value: val, LineNo: line, Typ: TypeDyn, Postfix: postfix}, nil
 			}
 			return &IndexAssign{Left: base, Index: idx, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.PropertyExpression:
@@ -1716,7 +1759,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			if compound != "" {
-				return &PropertyCompoundAssign{Obj: obj, Name: target.Property, Op: compound, Value: val, LineNo: line, Typ: TypeDyn}, nil
+				return &PropertyCompoundAssign{Obj: obj, Name: target.Property, Op: compound, Value: val, LineNo: line, Typ: TypeDyn, Postfix: postfix}, nil
 			}
 			return &PropertyAssign{Obj: obj, Name: target.Property, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		default:
@@ -2479,6 +2522,8 @@ func lineOfExpr(e ast.Expression) int {
 	case *ast.NilLiteral:
 		return x.Token.Line
 	case *ast.PrefixExpression:
+		return x.Token.Line
+	case *ast.PostfixExpression:
 		return x.Token.Line
 	case *ast.InfixExpression:
 		if x.Token.Line > 0 {

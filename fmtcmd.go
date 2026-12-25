@@ -405,6 +405,10 @@ func (f *formatter) formatExpression(expr ast.Expression) {
 		f.write(e.Operator)
 		f.formatExpression(e.Right)
 
+	case *ast.PostfixExpression:
+		f.formatExpression(e.Operand)
+		f.write(e.Operator)
+
 	case *ast.AssignExpression:
 		f.formatExpression(e.Left)
 		f.write(" = ")

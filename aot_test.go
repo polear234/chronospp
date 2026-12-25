@@ -915,6 +915,12 @@ func TestAOTParityIncDec(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "incdec_demo.chpp"))
 }
 
+// TestAOTParityIncDecExpr 对比表达式位置 ++/--：后缀返回旧值、前缀返回新值；
+// 覆盖变量、数组/字典下标、实例属性、循环条件、优先级、字符串/浮点与错误路径。
+func TestAOTParityIncDecExpr(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "incdec_expr_demo.chpp"))
+}
+
 // TestAOTParityMatchStmtEscape 对比语句位置 match 分支内的 return/break/continue：
 // 函数返回、隐式返回、循环控制、嵌套 match、try/finally 穿透（解释器/AOT/CBE 三端一致）。
 func TestAOTParityMatchStmtEscape(t *testing.T) {

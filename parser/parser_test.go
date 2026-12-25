@@ -446,10 +446,10 @@ func TestParseIncDecRejectsInvalidForms(t *testing.T) {
 	invalid := []string{
 		"1++",
 		"f()++",
-		"++x",
-		"let y = x++",
-		"print(x++)",
+		"++1",
+		"++f()",
 		"super.x++",
+		"++super.x",
 	}
 	for _, src := range invalid {
 		p := New(lexer.New(src))
@@ -457,6 +457,102 @@ func TestParseIncDecRejectsInvalidForms(t *testing.T) {
 		if len(p.Errors()) == 0 {
 			t.Errorf("expected parse error for %q", src)
 		}
+	}
+}
+
+func TestParseIncDecExpressions(t *testing.T) {
+	input := `let a = x++
+let b = ++y
+print(z--)
+let c = arr[i]--
+let d = --obj.m
+let e = x++ + 1
+let f = ++arr[0]
+let g = obj.n++`
+	p := New(lexer.New(input))
+	prog := p.ParseProgram()
+	checkParserErrors(t, p)
+	if len(prog.Statements) != 8 {
+		t.Fatalf("expected 8 statements, got %d", len(prog.Statements))
+	}
+	letVal := func(i int) ast.Expression {
+		t.Helper()
+		ls, ok := prog.Statements[i].(*ast.LetStatement)
+		if !ok {
+			t.Fatalf("statement %d = %T, want *ast.LetStatement", i, prog.Statements[i])
+		}
+		return ls.Value
+	}
+	// let a = x++
+	post, ok := letVal(0).(*ast.PostfixExpression)
+	if !ok || post.Operator != "++" {
+		t.Fatalf("stmt 0 = %#v, want PostfixExpression ++", letVal(0))
+	}
+	if id, ok := post.Operand.(*ast.Identifier); !ok || id.Value != "x" {
+		t.Errorf("stmt 0 operand = %#v, want Identifier x", post.Operand)
+	}
+	// let b = ++y
+	pre, ok := letVal(1).(*ast.PrefixExpression)
+	if !ok || pre.Operator != "++" {
+		t.Fatalf("stmt 1 = %#v, want PrefixExpression ++", letVal(1))
+	}
+	if id, ok := pre.Right.(*ast.Identifier); !ok || id.Value != "y" {
+		t.Errorf("stmt 1 operand = %#v, want Identifier y", pre.Right)
+	}
+	// print(z--)
+	es, ok := prog.Statements[2].(*ast.ExpressionStatement)
+	if !ok {
+		t.Fatalf("stmt 2 = %T, want *ast.ExpressionStatement", prog.Statements[2])
+	}
+	call, ok := es.Expression.(*ast.CallExpression)
+	if !ok || len(call.Arguments) != 1 {
+		t.Fatalf("stmt 2 = %#v, want print(z--)", es.Expression)
+	}
+	argPost, ok := call.Arguments[0].(*ast.PostfixExpression)
+	if !ok || argPost.Operator != "--" {
+		t.Errorf("stmt 2 arg = %#v, want PostfixExpression --", call.Arguments[0])
+	}
+	// let c = arr[i]--
+	post, ok = letVal(3).(*ast.PostfixExpression)
+	if !ok || post.Operator != "--" {
+		t.Fatalf("stmt 3 = %#v, want PostfixExpression --", letVal(3))
+	}
+	if idx, ok := post.Operand.(*ast.IndexExpression); !ok {
+		t.Errorf("stmt 3 operand = %T, want *ast.IndexExpression", post.Operand)
+	} else if id, ok := idx.Left.(*ast.Identifier); !ok || id.Value != "arr" {
+		t.Errorf("stmt 3 index base = %#v, want arr", idx.Left)
+	}
+	// let d = --obj.m
+	pre, ok = letVal(4).(*ast.PrefixExpression)
+	if !ok || pre.Operator != "--" {
+		t.Fatalf("stmt 4 = %#v, want PrefixExpression --", letVal(4))
+	}
+	if prop, ok := pre.Right.(*ast.PropertyExpression); !ok || prop.Property != "m" {
+		t.Errorf("stmt 4 operand = %#v, want PropertyExpression obj.m", pre.Right)
+	}
+	// let e = x++ + 1
+	inf, ok := letVal(5).(*ast.InfixExpression)
+	if !ok || inf.Operator != "+" {
+		t.Fatalf("stmt 5 = %#v, want InfixExpression +", letVal(5))
+	}
+	if _, ok := inf.Left.(*ast.PostfixExpression); !ok {
+		t.Errorf("stmt 5 left = %T, want *ast.PostfixExpression", inf.Left)
+	}
+	// let f = ++arr[0]
+	pre, ok = letVal(6).(*ast.PrefixExpression)
+	if !ok || pre.Operator != "++" {
+		t.Fatalf("stmt 6 = %#v, want PrefixExpression ++", letVal(6))
+	}
+	if _, ok := pre.Right.(*ast.IndexExpression); !ok {
+		t.Errorf("stmt 6 operand = %T, want *ast.IndexExpression", pre.Right)
+	}
+	// let g = obj.n++
+	post, ok = letVal(7).(*ast.PostfixExpression)
+	if !ok || post.Operator != "++" {
+		t.Fatalf("stmt 7 = %#v, want PostfixExpression ++", letVal(7))
+	}
+	if prop, ok := post.Operand.(*ast.PropertyExpression); !ok || prop.Property != "n" {
+		t.Errorf("stmt 7 operand = %#v, want PropertyExpression obj.n", post.Operand)
 	}
 }
 

@@ -292,6 +292,8 @@ func bodyFingerprint(block *ast.BlockStatement) string {
 			sb.WriteString("OP:" + x.Operator + ";")
 		case *ast.PrefixExpression:
 			sb.WriteString("PRE:" + x.Operator + ";")
+		case *ast.PostfixExpression:
+			sb.WriteString("POST:" + x.Operator + ";")
 		}
 		return true
 	})

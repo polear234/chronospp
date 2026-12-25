@@ -1,6 +1,8 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-25（自研后端第 60 轮：CBE 补齐 os.run/os.exec 进程执行；AOT/解释器行为作为对照）
+最后更新：2026-12-26（自研后端第 65 轮：表达式位置 `++`/`--` 三端对齐）
+
+> 自研后端第 65 轮补充：三端支持表达式位置 `++`/`--`。解析器新增 `PostfixExpression`，前缀 `++x`/`--x` 为 `PrefixExpression`（返回新值），后缀 `x++`/`x--` 返回旧值；目标限变量、数组下标或实例属性（排除 `super` 属性），非法目标解析期带行号报错；整条语句 `x++`/`x--` 仍保持原语句级糖（`+= 1`/`-= 1`，结果为新值）。解释器复用 `evalAssignTarget`；IR 复合赋值节点增加 `Postfix` 标志；CBE 写入新值后返回旧值；AOT 以纯 Go IIFE 生成（可安全用于每次重新求值的 `while` 条件，覆盖顶层/局部声明门控/隐式变量/闭包/traveller/函数名绑定与下标/属性目标）。测试 `TestParseIncDecExpressions`、`TestParseIncDecRejectsInvalidForms`、`TestIncDecExpressionForms`、`TestIncDecExpressionErrors`、`TestLowerIncDecExpressions`、`TestCBackendIncDecExprExample`、`TestAOTParityIncDecExpr`（`examples/incdec_expr_demo.chpp` 三端逐字节一致）。
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -178,7 +180,7 @@
 >
 > 自研后端第 47 轮补充：三端补齐复合赋值 `%=`（`token.MOD_ASSIGN`、lexer `%=`、parser 赋值表达式、解释器 compoundOperator `%`、AOT `aotMod`、CBE lowerer `%=` 路径）；覆盖变量/数组下标/字典下标/实例字段、RHS 先求值、负整数与 float 取模、除零错误可捕获；测试 `TestLexerModuloAssign`、`TestParseModuloAssign`、`TestCompoundModuloAssignment`、`TestCompoundModuloAssignmentByZero`、`TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`（`examples/compound_mod_demo.chpp` 三端逐字节一致）。
 >
-> 自研后端第 48 轮补充：语句级自增/自减糖 `x++` / `x--` 在共享解析器 `parseExpressionStatement` 合成为 `x += 1` / `x -= 1` 的 `AssignExpression`（目标限变量、数组下标、属性；非 `super`），解释器/AOT/CBE 复用既有复合赋值语义（变量/数组/字典下标/实例字段、`this.n++`、循环、float、字符串 `+=`）；前缀 `++x` 与表达式位置（`let y = x++`、`f(x++)`）以及非法目标在解析期带行号报错；测试 `TestParseIncDecStatementSugar`、`TestParseIncDecRejectsInvalidForms`、`TestIncDecStatementSugar`、`TestIncDecSugarPropagatesTargetError`、`TestCBackendIncDecExample`、`TestAOTParityIncDec`（`examples/incdec_demo.chpp` 三端逐字节一致）。
+> 自研后端第 48 轮补充：语句级自增/自减糖 `x++` / `x--` 在共享解析器 `parseExpressionStatement` 合成为 `x += 1` / `x -= 1` 的 `AssignExpression`（目标限变量、数组下标、属性；非 `super`），解释器/AOT/CBE 复用既有复合赋值语义（变量/数组/字典下标/实例字段、`this.n++`、循环、float、字符串 `+=`）；非法目标在解析期带行号报错（第 65 轮起前缀与表达式位置已支持，见顶部第 65 轮补充）；测试 `TestParseIncDecStatementSugar`、`TestParseIncDecRejectsInvalidForms`、`TestIncDecStatementSugar`、`TestIncDecSugarPropagatesTargetError`、`TestCBackendIncDecExample`、`TestAOTParityIncDec`（`examples/incdec_demo.chpp` 三端逐字节一致）。
 >
 > 自研后端第 49 轮补充：CBE 支持语句位置 `match` 分支内 `return`/`break`/`continue`（IR `MatchStmt` + C 后端内联 if/else 链；return 作用于外层函数、break/continue 作用于外层循环并穿透 try/finally flow，value 只求值一次，分支体隐式返回值保持）；表达式位置 match 逃逸仍编译期拒绝（解释器产出 ReturnValue/Break/Continue 值对象）；`walkStmtRefs` 覆盖 MatchStmt；测试 `TestCBackendMatchStmtEscapeExample`、`TestAOTParityMatchStmtEscape`（`examples/match_stmt_escape_demo.chpp` 三端逐字节一致，覆盖普通 return/隐式返回、while/for break/continue、嵌套 match、try/finally 穿透）、`TestLowerMatchStatementEscapes`。
 >

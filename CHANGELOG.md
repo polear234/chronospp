@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 65 轮：表达式位置 `++`/`--` 三端对齐
+
+- **解析器/AST**：新增 `ast.PostfixExpression`（`String()` 输出 `(x++)`）；`PrefixExpression` 支持 `++`/`--` 前缀；新增 `POSTFIX` 优先级（高于索引/调用/前缀）；目标校验沿用变量、数组下标、实例属性（排除 `super` 属性），非法目标解析期带行号报错；整条语句 `x++`/`x--` 仍转换为 `x += 1`/`x -= 1` 的 `AssignExpression`，保留原有语句结果（新值）与 AST 形状
+- **语义**：后缀 `x++`/`x--` 返回修改前旧值，前缀 `++x`/`--x` 返回修改后新值；读写复用既有复合赋值路径（类型转换/检查、const 只读、traveller 历史、隐式变量、闭包/局部声明门控、数组/字典下标与实例属性）；写入失败（const、越界、类型不匹配）时后缀也返回错误，不返回旧值
+- **解释器**：`Eval` 处理前缀 `++`/`--` 与 `PostfixExpression`，`evalIncDecExpression` 读旧值→`+/- 1`→写回；错误对象/行号路径沿用既有赋值
+- **IR/CBE**：`CompoundAssign`、`IndexCompoundAssign`、`PropertyCompoundAssign` 增加 `Postfix` 标志；lowerer 新增 `lowerIncDecExpr` 合成复合赋值（`PostfixExpression` 标记后缀，前缀与语句级糖返回新值；入口取走并清零标志，嵌套赋值不继承）；CBE 三个代码生成分支在写入后追加返回旧值；`ir` 扫描/捕获/行号/静态类型推断与 AOT AST 扫描补齐 `PostfixExpression`
+- **AOT**：新增 `emitIncDec` 以纯 Go IIFE 生成（可安全用于 `while` 条件等每次重新求值的上下文），覆盖顶层/局部声明门控/隐式变量/闭包/traveller/函数名绑定与下标/属性目标；`collectAssignedFuncs` 识别 `++`/`--` 目标函数名，`scanNamedFuncLits`/`aotNodeLine` 支持新节点
+- **示例/测试**：新增 `examples/incdec_expr_demo.chpp`（变量/数组下标/字典下标/实例属性、前缀/后缀、循环条件、优先级、float/字符串、局部变量、闭包、隐式变量、方法内 `this.n++`、语句级糖保持、缺失变量与 const 错误）；新增 `TestCBackendIncDecExprExample`、`TestAOTParityIncDecExpr`、`parser` 的 `TestParseIncDecExpressions`、`interpreter` 的 `TestIncDecExpressionForms`/`TestIncDecExpressionErrors`、`ir` 的 `TestLowerIncDecExpressions`；更新 `TestParseIncDecRejectsInvalidForms` 为真正非法形式
+- **文档**：`docs/BACKEND.md`（第 65 轮支持表/不支持清单/已知限制/测试清单）、`docs/AOT_PARITY.md` 第 65 轮补充与历史第 48 轮说明、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+
+验证：本地 Windows `gofmt` 干净；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 与 `go test ./...` 全部通过（总 526.4s：chronospp 476.962s、cmd/chmm 2.421s、interpreter 2.939s、ir 0.202s、lexer 0.287s、parser 0.115s）；`examples/incdec_expr_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致（含 `while i++ < 3`、闭包、隐式变量与 `this.n++`）。
+
 ## 未发布 —— 自研后端第 64 轮：接口继承 `interface B extends A`（三端对齐）
 
 - **解析器/AST**：`InterfaceLiteral` 增加 `Extends *Identifier`，`parseInterfaceLiteral` 接受单父接口 `interface B extends A { ... }`（`extends` 后必须跟标识符）；`String()` 输出 `interface Child extends Base { b }`；多父接口/缺少父接口名/非标识符父级解析期带行号报错

@@ -908,6 +908,8 @@ func (g *aotGen) scanNamedFuncLits(e ast.Expression, add func(name string) error
 		return g.scanNamedFuncLits(x.Right, add)
 	case *ast.PrefixExpression:
 		return g.scanNamedFuncLits(x.Right, add)
+	case *ast.PostfixExpression:
+		return g.scanNamedFuncLits(x.Operand, add)
 	case *ast.IndexExpression:
 		if err := g.scanNamedFuncLits(x.Left, add); err != nil {
 			return err
@@ -1099,6 +1101,16 @@ func collectAssignedValue(v reflect.Value, funcs map[string]*ast.FunctionLiteral
 					if funcs[id.Value] != nil {
 						out[id.Value] = true
 					}
+				}
+			}
+			if pe, ok := v.Interface().(*ast.PostfixExpression); ok {
+				if id, ok := pe.Operand.(*ast.Identifier); ok && funcs[id.Value] != nil {
+					out[id.Value] = true
+				}
+			}
+			if pe, ok := v.Interface().(*ast.PrefixExpression); ok && (pe.Operator == "++" || pe.Operator == "--") {
+				if id, ok := pe.Right.(*ast.Identifier); ok && funcs[id.Value] != nil {
+					out[id.Value] = true
 				}
 			}
 		}
@@ -3953,6 +3965,162 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 	}
 }
 
+// emitIncDec 生成 ++x / --x（wantOld=false，返回新值）或 x++ / x--（wantOld=true，返回旧值）。
+// 变量目标复用 emitAssign 的复合赋值路径（覆盖顶层活绑定、局部声明门控、隐式变量、
+// traveller 与函数名绑定），保存并恢复 _res 以免表达式求值泄漏函数结果；下标/属性目标
+// 按 AOT 复合赋值的顺序求值一次对象/下标，写入后返回新值或旧值。
+func (g *aotGen) emitIncDec(target ast.Expression, op string, wantOld bool) (string, error) {
+	fn := "aotAdd"
+	if op == "--" {
+		fn = "aotSub"
+	}
+	closure := func(body, retVar string) string {
+		return "func() any {\n" + body + "\treturn " + retVar + "\n}()"
+	}
+	switch t := target.(type) {
+	case *ast.Identifier:
+		goVar, ok := g.lookupVar(t.Value)
+		var b strings.Builder
+		add := func(format string, args ...any) {
+			fmt.Fprintf(&b, "\t"+format+"\n", args...)
+		}
+		if !ok {
+			if g.funcs[t.Value] != nil {
+				cur := g.currentEnv()
+				oldVar := g.newName("__old")
+				newVar := g.newName("__new")
+				resVar := g.newName("__res")
+				add("%s := aotEnvReadDual(%s, %q)", oldVar, cur, t.Value)
+				add("_ = %s", oldVar)
+				add("%s := %s(%s, int64(1))", newVar, fn, oldVar)
+				add("_ = %s", newVar)
+				add("%s := aotEnvAssignName(%s, %q, %s)", resVar, cur, t.Value, newVar)
+				add("_ = %s", resVar)
+				ret := oldVar
+				if !wantOld {
+					ret = resVar
+				}
+				return closure(b.String(), ret), nil
+			}
+			return fmt.Sprintf("func() any { aotFail(%q); return nil }()", "identifier not found: "+t.Value), nil
+		}
+		trav := g.isTrav(t.Value)
+		owner := g.envOwner(t.Value)
+		cur := g.currentEnv()
+		if !trav {
+			if flag, hasFlag := g.localDefFlags[goVar]; hasFlag {
+				oldVar := g.newName("__old")
+				newVar := g.newName("__new")
+				resVar := g.newName("__res")
+				add("var %s any", oldVar)
+				add("if %s {", flag)
+				add("\t%s = %s", oldVar, goVar)
+				add("} else {")
+				add("\t%s = aotEnvReadDual(%s, %q)", oldVar, cur, t.Value)
+				add("}")
+				add("_ = %s", oldVar)
+				add("%s := %s(%s, int64(1))", newVar, fn, oldVar)
+				add("_ = %s", newVar)
+				add("%s := aotEnvAssignLocal(%s, %s, %q, &%s, &%s, %s)", resVar, owner, cur, t.Value, goVar, flag, newVar)
+				add("_ = %s", resVar)
+				ret := oldVar
+				if !wantOld {
+					ret = resVar
+				}
+				return closure(b.String(), ret), nil
+			}
+		}
+		oldVar := g.newName("__old")
+		newVar := g.newName("__new")
+		if trav {
+			add("%s := %s", oldVar, goVar)
+			add("_ = %s", oldVar)
+			add("aotTravSet(&%s, %s(%s, int64(1)))", goVar, fn, oldVar)
+			add("_ = %s", goVar)
+			ret := oldVar
+			if !wantOld {
+				ret = goVar
+			}
+			return closure(b.String(), ret), nil
+		}
+		if g.implicitGo[goVar] {
+			add("%s := aotEnvReadDual(%s, %q)", oldVar, owner, t.Value)
+			add("_ = %s", oldVar)
+			add("%s := %s(%s, int64(1))", newVar, fn, oldVar)
+			add("_ = %s", newVar)
+			add("aotEnvAssignAuto(%s, %s, %q, &%s, %s)", owner, cur, t.Value, goVar, newVar)
+			add("_ = %s", goVar)
+			ret := oldVar
+			if !wantOld {
+				ret = goVar
+			}
+			return closure(b.String(), ret), nil
+		}
+		add("%s := %s", oldVar, goVar)
+		add("_ = %s", oldVar)
+		add("aotEnvAssign(%s, %q, &%s, %s(%s, int64(1)))", owner, t.Value, goVar, fn, oldVar)
+		add("_ = %s", goVar)
+		ret := oldVar
+		if !wantOld {
+			ret = goVar
+		}
+		return closure(b.String(), ret), nil
+	case *ast.IndexExpression:
+		obj, err := g.emitExpr(t.Left)
+		if err != nil {
+			return "", err
+		}
+		idx := "nil"
+		if t.Index != nil {
+			idx, err = g.emitExpr(t.Index)
+			if err != nil {
+				return "", err
+			}
+		}
+		var b strings.Builder
+		objVar := g.newName("__obj")
+		idxVar := g.newName("__idx")
+		oldVar := g.newName("__old")
+		newVar := g.newName("__new")
+		fmt.Fprintf(&b, "\tvar %s any = %s\n", objVar, obj)
+		fmt.Fprintf(&b, "\tvar %s any = %s\n", idxVar, idx)
+		fmt.Fprintf(&b, "\t%s := aotIndexGetAssign(%s, %s)\n", oldVar, objVar, idxVar)
+		fmt.Fprintf(&b, "\t_ = %s\n", oldVar)
+		fmt.Fprintf(&b, "\t%s := %s(%s, int64(1))\n", newVar, fn, oldVar)
+		fmt.Fprintf(&b, "\t_ = %s\n", newVar)
+		fmt.Fprintf(&b, "\taotIndexSet(%s, %s, %s)\n", objVar, idxVar, newVar)
+		ret := oldVar
+		if !wantOld {
+			ret = newVar
+		}
+		return closure(b.String(), ret), nil
+	case *ast.PropertyExpression:
+		if _, isSuper := t.Object.(*ast.SuperExpression); isSuper {
+			return "", &aotError{line: aotNodeLine(t), msg: "AOT 暂不支持给 super 属性赋值"}
+		}
+		objExpr, err := g.emitExpr(t.Object)
+		if err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		objVar := g.newName("__obj")
+		oldVar := g.newName("__old")
+		newVar := g.newName("__new")
+		fmt.Fprintf(&b, "\t%s := %s\n", objVar, objExpr)
+		fmt.Fprintf(&b, "\t%s := aotFieldGet(%s, %q)\n", oldVar, objVar, t.Property)
+		fmt.Fprintf(&b, "\t_ = %s\n", oldVar)
+		fmt.Fprintf(&b, "\t%s := %s(%s, int64(1))\n", newVar, fn, oldVar)
+		fmt.Fprintf(&b, "\t_ = %s\n", newVar)
+		fmt.Fprintf(&b, "\taotFieldSet(%s, %q, %s)\n", objVar, t.Property, newVar)
+		ret := oldVar
+		if !wantOld {
+			ret = newVar
+		}
+		return closure(b.String(), ret), nil
+	}
+	return "", &aotError{line: aotNodeLine(target), msg: "AOT 的 ++/-- 只支持变量、数组下标或属性"}
+}
+
 func aotCompoundHelper(t token.TokenType) string {
 	switch t {
 	case token.PLUS_ASSIGN:
@@ -4030,6 +4198,9 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		// （对齐解释器 evalIdentifier；可被 try/catch 捕获，也能看到动态创建的绑定）。
 		return "aotEnvReadDual(" + g.currentEnv() + ", " + strconv.Quote(x.Value) + ")", nil
 	case *ast.PrefixExpression:
+		if x.Operator == "++" || x.Operator == "--" {
+			return g.emitIncDec(x.Right, x.Operator, false)
+		}
 		right, err := g.emitExpr(x.Right)
 		if err != nil {
 			return "", err
@@ -4041,6 +4212,8 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 			return "aotNot(" + right + ")", nil
 		}
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持的前缀运算符: " + x.Operator}
+	case *ast.PostfixExpression:
+		return g.emitIncDec(x.Operand, x.Operator, true)
 	case *ast.InfixExpression:
 		if x.Operator == "<<" || x.Operator == ">>" {
 			return g.emitStreamExpr(x)
@@ -4683,6 +4856,8 @@ func aotNodeLine(n ast.Node) int {
 	case *ast.NilLiteral:
 		return x.Token.Line
 	case *ast.PrefixExpression:
+		return x.Token.Line
+	case *ast.PostfixExpression:
 		return x.Token.Line
 	case *ast.InfixExpression:
 		return x.Token.Line

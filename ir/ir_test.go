@@ -2224,3 +2224,47 @@ let s = filter([1, 2], fn(x) { return x > 1 })`
 		t.Fatalf("let s should remain a direct global HOF call, got %#v", letS.Value)
 	}
 }
+
+func TestLowerIncDecExpressions(t *testing.T) {
+	src := `let x = 1
+let a = x++
+let b = ++x
+let arr = [1]
+let c = arr[0]++
+let d = arr[0]--
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) != 6 {
+		t.Fatalf("expected 6 top-level statements, got %d", len(prog.Stmts))
+	}
+	letVal := func(i int) Expr {
+		t.Helper()
+		ls, ok := prog.Stmts[i].(*LetStmt)
+		if !ok {
+			t.Fatalf("stmt %d = %T, want *LetStmt", i, prog.Stmts[i])
+		}
+		return ls.Value
+	}
+	postInc, ok := letVal(1).(*CompoundAssign)
+	if !ok || !postInc.Postfix || postInc.Op != "+" || postInc.Var.Name != "x" {
+		t.Fatalf("a = %#v, want postfix CompoundAssign + on x", letVal(1))
+	}
+	if one, ok := postInc.Value.(*IntLit); !ok || one.Value != 1 {
+		t.Errorf("a RHS = %#v, want IntLit 1", postInc.Value)
+	}
+	preInc, ok := letVal(2).(*CompoundAssign)
+	if !ok || preInc.Postfix || preInc.Op != "+" || preInc.Var.Name != "x" {
+		t.Fatalf("b = %#v, want prefix CompoundAssign + on x", letVal(2))
+	}
+	postIdx, ok := letVal(4).(*IndexCompoundAssign)
+	if !ok || !postIdx.Postfix || postIdx.Op != "+" {
+		t.Fatalf("c = %#v, want postfix IndexCompoundAssign +", letVal(4))
+	}
+	postDec, ok := letVal(5).(*IndexCompoundAssign)
+	if !ok || !postDec.Postfix || postDec.Op != "-" {
+		t.Fatalf("d = %#v, want postfix IndexCompoundAssign -", letVal(5))
+	}
+}

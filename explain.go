@@ -25,9 +25,9 @@ package main
 
 import (
 	"fmt"
-	"reflect"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 
 	"chronospp/ast"
@@ -37,10 +37,10 @@ import (
 
 // explainer 把 AST 翻译成人话
 type explainer struct {
-	w        io.Writer
-	indent   int
-	src      []string
-	warnings []explainWarning
+	w         io.Writer
+	indent    int
+	src       []string
+	warnings  []explainWarning
 	functions map[string]*ast.FunctionLiteral
 }
 
@@ -500,6 +500,8 @@ func exprDesc(expr ast.Expression) string {
 		return v.Value
 	case *ast.PrefixExpression:
 		return v.Operator + exprDesc(v.Right)
+	case *ast.PostfixExpression:
+		return exprDesc(v.Operand) + v.Operator
 	case *ast.InfixExpression:
 		return exprDesc(v.Left) + " " + v.Operator + " " + exprDesc(v.Right)
 	case *ast.CallExpression:
@@ -638,6 +640,8 @@ func inspectNode(node ast.Node, fn func(ast.Node) bool) {
 		inspectNode(n.Right, fn)
 	case *ast.PrefixExpression:
 		inspectNode(n.Right, fn)
+	case *ast.PostfixExpression:
+		inspectNode(n.Operand, fn)
 	case *ast.IndexExpression:
 		inspectNode(n.Left, fn)
 		inspectNode(n.Index, fn)

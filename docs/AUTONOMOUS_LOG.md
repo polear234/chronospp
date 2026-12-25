@@ -6,6 +6,59 @@
 
 ---
 
+## 2026-12-26（第一百一十二轮 / 自研后端第 65 轮）表达式位置 `++`/`--`（三端对齐）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `13d3aed`（远程 `97f12508`、tag `v2.5.1-preview116`，CI 14 作业成功、22 资产），
+  `git status` 干净；第 64 轮接口继承已完整发布，无未竟项。按流程先跑基线：
+  `go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；
+  `go test ./...` 全量通过（总 602.5s：chronospp 545.365s、cmd/chmm 0.741s、interpreter 2.034s、
+  ir 0.241s、lexer 0.105s、parser 0.149s）。`gofmt -l .` 只报告仓库既有未格式化文件，本轮触碰文件另行检查。
+- **缺口选择**：`docs/BACKEND.md` 明确记录前缀/表达式位置 `++`/`--` 尚未支持；这是三端共享解析器的
+  小而完整语言里程碑（解析器/AST + 解释器 + IR/CBE + AOT + 测试/文档）。
+- **解析器/AST**：新增 `ast.PostfixExpression{Token, Operator, Operand}`；`PrefixExpression` 支持 `++`/`--`；
+  `POSTFIX` 优先级高于 `INDEX`/`CALL`/`PREFIX`；前缀/后缀解析校验 `isIncDecTarget`（变量、数组下标、实例属性，
+  排除 `super` 属性），非法目标带行号报错。语句位置 `x++`/`x--` 仍转换为 `x += 1`/`x -= 1` 的
+  `AssignExpression`（保留原有语句结果与 AST 形状），表达式位置/前缀不再报解析错误。
+- **解释器**：`Eval` 处理 `PrefixExpression` 的 `++`/`--` 与 `PostfixExpression`；新增
+  `evalIncDecExpression`：`evalAssignTarget` 读旧值 → `evalInfixExpression("+"/"-", old, 1)` → 写回；
+  后缀返回旧值、前缀返回写入结果（含类型转换后的值）；读取/写入错误原样返回。
+- **IR/CBE**：三个复合赋值 IR 节点增加 `Postfix`；lowerer 新增 `lowerIncDecExpr` 构造合成复合赋值，
+  `postfixPending` 在 `AssignExpression` 分支入口取走并清零避免嵌套污染；CBE `CompoundAssign`/
+  `IndexCompoundAssign`/`PropertyCompoundAssign` 代码生成在后缀时写入新值后追加返回旧值；扫描/捕获/
+  行号/静态类型推断与 AOT AST 扫描补齐 `PostfixExpression`（`diff.go`/`fmtcmd.go`/`explain.go` 同步）。
+- **AOT**：新增 `emitIncDec`，以纯 Go IIFE 表达式生成（修复首版直接 `g.line` 导致 `while i++ < 3` 条件只求值一次、
+  无限循环 OOM 的问题）；变量目标按 `emitAssign` 的存储分支生成（顶层活绑定/局部声明门控/隐式变量/
+  traveller/函数名），下标/属性目标按 `aotIndexGetAssign`/`aotIndexSet`、`aotFieldGet`/`aotFieldSet` 生成；
+  `collectAssignedFuncs` 识别 `++`/`--` 目标函数名，`scanNamedFuncLits`/`aotNodeLine` 支持新节点。
+- **示例/测试**：新增 `examples/incdec_expr_demo.chpp`（变量、数组/字典下标、实例属性、循环条件、优先级、
+  float/字符串、函数局部变量、闭包、隐式变量、方法内 `this.n++`、语句级糖保持、缺失变量/const 错误）；
+  `TestCBackendIncDecExprExample`、`TestAOTParityIncDecExpr`、`parser` 的
+  `TestParseIncDecExpressions`/更新 `TestParseIncDecRejectsInvalidForms`、`interpreter` 的
+  `TestIncDecExpressionForms`/`TestIncDecExpressionErrors`、`ir` 的 `TestLowerIncDecExpressions`。
+- **文档**：`docs/BACKEND.md` 第 65 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 第 65 轮补充
+  与第 48 轮历史说明、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 探针/示例：`examples/incdec_expr_demo.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致；
+  首版 AOT 在 `while i++ < 3` 上出现条件只求值一次的 OOM，已通过纯 IIFE 生成修复并重新三端对比。
+- 定向：`go test ./parser ./interpreter ./ir` 通过；`TestAOTParityIncDec`、`TestAOTParityIncDecExpr`、
+  `TestCBackendIncDecExample`、`TestCBackendIncDecExprExample` 全部通过（root 定向测试 7.710s）。
+- 全量：`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；
+  `go test ./...` 通过（总 526.4s：chronospp 476.962s、cmd/chmm 2.421s、interpreter 2.939s、ir 0.202s、
+  lexer 0.287s、parser 0.115s）；本轮触碰 Go 文件 `gofmt -l` 无输出。
+
+**下轮建议**
+
+- 继续 CBE 剩余缺口：`start()/close()` 并发、`server`/`requests`/`process`/`ffi` 内置模块、
+  同名带参数类型标注顶层函数重载、带类型注解变量/函数与隐式返回值在循环/复杂分支末尾的精确语义。
+- 可考虑统一三端下标/属性复合赋值（含 `++`/`--`）的操作数求值次数与顺序（当前解释器读/写各求值一次，
+  AOT/CBE 求值一次，属既有复合赋值限制）。
+
+---
+
 ## 2026-12-26（第一百一十一轮 / 自研后端第 64 轮）接口继承 `interface B extends A`（三端对齐）
 
 **做了什么**

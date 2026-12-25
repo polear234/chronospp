@@ -1174,8 +1174,12 @@ func (g *cgen) expr(e ir.Expr) string {
 		old := g.newTmp("old")
 		nv := g.newTmp("new")
 		v := cVar(x.Var)
-		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s(%s, %s); rt_cell_assign(%s, %s); })",
-			rhs, g.expr(x.Value), old, cellReadExpr(x.Var), nv, fn, old, rhs, v, nv)
+		tail := ""
+		if x.Postfix {
+			tail = old + "; "
+		}
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s(%s, %s); rt_cell_assign(%s, %s); %s})",
+			rhs, g.expr(x.Value), old, cellReadExpr(x.Var), nv, fn, old, rhs, v, nv, tail)
 	case *ir.IndexCompoundAssign:
 		fn := arithFunc(x.Op)
 		tRhs := g.newTmp("rhs")
@@ -1183,9 +1187,13 @@ func (g *cgen) expr(e ir.Expr) string {
 		tIdx := g.newTmp("idx")
 		tOld := g.newTmp("old")
 		tNew := g.newTmp("new")
-		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_index_get_assign(%s, %s); RtValue %s = %s(%s, %s); rt_index_set(%s, %s, %s); })",
+		tail := ""
+		if x.Postfix {
+			tail = tOld + "; "
+		}
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_index_get_assign(%s, %s); RtValue %s = %s(%s, %s); rt_index_set(%s, %s, %s); %s})",
 			tRhs, g.expr(x.Value), tObj, g.expr(x.Left), tIdx, g.expr(x.Index),
-			tOld, tObj, tIdx, tNew, fn, tOld, tRhs, tObj, tIdx, tNew)
+			tOld, tObj, tIdx, tNew, fn, tOld, tRhs, tObj, tIdx, tNew, tail)
 	case *ir.CellProperty:
 		cell := cVar(x.Var)
 		var out string
@@ -1637,8 +1645,12 @@ func (g *cgen) propCompoundAssignExpr(x *ir.PropertyCompoundAssign) string {
 	to := g.newTmp("pobj")
 	told := g.newTmp("pold")
 	tnew := g.newTmp("pnew")
-	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_prop_get(%s, %s); RtValue %s = %s(%s, %s); rt_prop_set(%s, %s, %s); })",
-		tr, g.expr(x.Value), to, g.expr(x.Obj), told, to, cQuoteBytes(x.Name), tnew, fn, told, tr, to, cQuoteBytes(x.Name), tnew)
+	tail := ""
+	if x.Postfix {
+		tail = told + "; "
+	}
+	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_prop_get(%s, %s); RtValue %s = %s(%s, %s); rt_prop_set(%s, %s, %s); %s})",
+		tr, g.expr(x.Value), to, g.expr(x.Obj), told, to, cQuoteBytes(x.Name), tnew, fn, told, tr, to, cQuoteBytes(x.Name), tnew, tail)
 }
 
 func (g *cgen) dynamicCallExpr(x *ir.Call) string {

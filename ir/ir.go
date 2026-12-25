@@ -583,6 +583,8 @@ type PropertyCompoundAssign struct {
 	Value  Expr
 	LineNo int
 	Typ    Type
+	// Postfix 为 true 表示后缀 x++ / x--：写入新值后返回旧值；前缀和 += 返回新值。
+	Postfix bool
 }
 
 func (*PropertyCompoundAssign) exprNode()        {}
@@ -814,11 +816,12 @@ func (e *IndexAssign) Line() int      { return e.LineNo }
 func (e *IndexAssign) ExprType() Type { return e.Typ }
 
 type CompoundAssign struct {
-	Var    *Var
-	Op     string
-	Value  Expr
-	LineNo int
-	Typ    Type
+	Var     *Var
+	Op      string
+	Value   Expr
+	LineNo  int
+	Typ     Type
+	Postfix bool
 }
 
 func (*CompoundAssign) exprNode()        {}
@@ -826,12 +829,13 @@ func (e *CompoundAssign) Line() int      { return e.LineNo }
 func (e *CompoundAssign) ExprType() Type { return e.Typ }
 
 type IndexCompoundAssign struct {
-	Left   Expr
-	Index  Expr
-	Op     string
-	Value  Expr
-	LineNo int
-	Typ    Type
+	Left    Expr
+	Index   Expr
+	Op      string
+	Value   Expr
+	LineNo  int
+	Typ     Type
+	Postfix bool
 }
 
 func (*IndexCompoundAssign) exprNode()        {}
