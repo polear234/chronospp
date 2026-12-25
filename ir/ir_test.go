@@ -1574,9 +1574,9 @@ func TestLowerTypedFunctionsAndMethods(t *testing.T) {
 	if !litFound {
 		t.Fatal("typed closure literal not found")
 	}
-	let, ok := prog.Stmts[2].(*LetStmt)
+	let, ok := prog.Stmts[4].(*LetStmt)
 	if !ok {
-		t.Fatalf("stmt 2 not class T LetStmt: %T", prog.Stmts[2])
+		t.Fatalf("stmt 4 not class T LetStmt: %T", prog.Stmts[4])
 	}
 	cls, ok := let.Value.(*ClassLit)
 	if !ok {
@@ -1973,7 +1973,8 @@ func TestLowerFunctionAssignmentBinding(t *testing.T) {
 	}
 
 	// Typed-parameter top-level functions remain in the interpreter overload
-	// table: no live binding, declaration skipped, static direct call.
+	// table: no live binding, a declaration gate variable, static direct call
+	// guarded by that gate.
 	prog3, err := Lower(parseForIR(t, "fn h(int x) { return x + 1 }\nprint(h(1))\n"))
 	if err != nil {
 		t.Fatalf("lower typed: %v", err)
@@ -1983,19 +1984,39 @@ func TestLowerFunctionAssignmentBinding(t *testing.T) {
 			t.Fatalf("typed top-level function h should not get a live binding: %#v", v)
 		}
 	}
-	if len(prog3.Stmts) != 1 {
-		t.Fatalf("expected 1 stmt (print) for typed function, got %d", len(prog3.Stmts))
+	var gateVar *Var
+	for _, v := range prog3.Vars {
+		if v.Name == "$fn_gate_h" {
+			gateVar = v
+		}
 	}
-	sh, ok := prog3.Stmts[0].(*ExprStmt)
+	if gateVar == nil || !gateVar.Global || !gateVar.Implicit {
+		t.Fatalf("typed top-level function h should have a global implicit declaration gate, got %#v", gateVar)
+	}
+	if len(prog3.Stmts) != 2 {
+		t.Fatalf("expected 2 stmts (gate init, print) for typed function, got %d", len(prog3.Stmts))
+	}
+	sgGate, ok := prog3.Stmts[0].(*ExprStmt)
 	if !ok {
 		t.Fatalf("typed stmt 0 not ExprStmt: %T", prog3.Stmts[0])
 	}
-	ph, ok := sh.X.(*Call)
-	if !ok || ph.Name != "print" || len(ph.Args) != 1 {
-		t.Fatalf("typed stmt 0 should be print(h(1)), got %#v", sh.X)
+	gGate, ok := sgGate.X.(*Assign)
+	if !ok || gGate.Var != gateVar || !gGate.Define || gGate.Value == nil {
+		t.Fatalf("typed stmt 0 should initialize h's declaration gate, got %#v", sgGate.X)
 	}
-	ch, ok := ph.Args[0].(*Call)
-	if !ok || ch.Fn == nil || ch.Fn.Name != "h" || ch.Callee != nil {
-		t.Fatalf("typed h() should stay a direct static call, got %#v", ph.Args[0])
+	if bl, ok := gGate.Value.(*BoolLit); !ok || !bl.Value {
+		t.Fatalf("typed stmt 0 gate value should be BoolLit(true), got %#v", gGate.Value)
+	}
+	shGate, ok := prog3.Stmts[1].(*ExprStmt)
+	if !ok {
+		t.Fatalf("typed stmt 1 not ExprStmt: %T", prog3.Stmts[1])
+	}
+	phGate, ok := shGate.X.(*Call)
+	if !ok || phGate.Name != "print" || len(phGate.Args) != 1 {
+		t.Fatalf("typed stmt 1 should be print(h(1)), got %#v", shGate.X)
+	}
+	chGate, ok := phGate.Args[0].(*Call)
+	if !ok || chGate.Fn == nil || chGate.Fn.Name != "h" || chGate.Callee != nil || chGate.Gate != gateVar {
+		t.Fatalf("typed h() should stay a direct static call guarded by the gate, got %#v", phGate.Args[0])
 	}
 }

@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 58 轮：带参数类型标注顶层函数声明前调用三端对齐
+
+- **声明门控**：带参数类型标注的顶层函数保持原有静态/重载调用路径与赋值编译期拒绝，但为每个函数建立独立的全局隐式声明门控 `$fn_gate_<name>`（`typedGates map[*Function]*Var`，不进入作用域/用户变量/快照）；声明语句在源码位置生成 `Assign{Define:true, BoolLit(true)}` 点亮门控；IR `Call`/`FuncRef` 增加 `Gate *Var`
+- **运行期语义**：C 后端在求值实参（调用）或返回函数值（引用）之前先 `rt_cell_get_checked(gate, name)`，因此声明前直接调用、值读取、声明前创建的闭包提前调用均报可 catch 的 `identifier not found: <name>`（先报错再求值实参，对齐解释器）；声明后静态调用、函数值、别名和间接调用正常；`implements` 引用带类型函数也带门控
+- **保留与已知差异**：带参数类型标注的顶层函数名赋值仍编译期带行号拒绝；AOT 对声明前调用带副作用实参仍会先求值实参再报错（解释器与 CBE 不求值实参），已记录为已知 AOT 差异
+- **示例/测试**：新增 `examples/cbe/typed_predecl_call.chpp`、`TestCBackendTypedPredeclCallExample`、`TestAOTParityTypedPredeclCallCBEExample`；`ir/ir_test.go` 更新 `TestLowerFunctionAssignmentBinding`（`$fn_gate_h`、BoolLit(true) 初始化、带门控静态调用）与 `TestLowerTypedFunctionsAndMethods`（门控初始化语句导致 class 下标变化）
+- **文档**：`docs/BACKEND.md` 第 58 轮支持/限制/实现/测试、`docs/AOT_PARITY.md` 第 58 轮补充与已知 AOT 差异、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 与本日志；在线文档站 `/doc/cbe/` 状态同步更新
+
+验证：定向测试（IR + CBE + AOT 三端对比）通过；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；全量 `go test ./...` 通过（root 460.164s，全量命令 507.2s）；`gofmt -w` 后 `gofmt -l` 无输出（格式化只调整 `ir/lower.go` 结构体字段对齐）。
+
 ## 未发布 —— 自研后端第 57 轮：无类型顶层函数声明前调用三端对齐
 
 - **统一为全局活绑定**：CBE 不再只给会被赋值的无类型顶层函数建 `fnVars`（删除 `collectAssignTargets`），所有无类型顶层函数名在全局预声明为隐式 cell，声明语句在源码位置生成 `Assign{Define:true, FuncRef}`；声明执行前直接调用、读取函数值或提前调用声明前创建的闭包都运行期报可 catch 的 `identifier not found: <name>`，声明执行后同一 cell 可读取/调用/赋值/经绑定递归；函数体内调用未来声明的顶层函数按调用时声明状态解析；`let ref = target` 保存旧函数值、重新赋值 target 后 ref 仍调用旧函数，三端一致

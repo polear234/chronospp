@@ -793,6 +793,12 @@ func TestCBackendPredeclCallExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "predecl_call.chpp"))
 }
 
+// TestCBackendTypedPredeclCallExample 带参数类型标注的顶层函数声明前调用/引用/
+// 闭包提前调用运行期 identifier not found，声明后静态调用与函数值可用。
+func TestCBackendTypedPredeclCallExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "typed_predecl_call.chpp"))
+}
+
 // TestCBackendUIModuleExample ui 模块：所有构造函数、Seq 递增、元素方法、完整 HTML 渲染与错误文案。
 func TestCBackendUIModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_ui_demo.chpp"))

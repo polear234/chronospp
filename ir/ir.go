@@ -327,6 +327,7 @@ func (e *Binary) ExprType() Type { return e.Typ }
 type Call struct {
 	Name   string
 	Fn     *Function // nil for a builtin
+	Gate   *Var      // typed top-level function declaration gate (nil if always available)
 	Callee Expr      // non-nil for a dynamic call (function value)
 	Args   []Expr
 	LineNo int
@@ -457,6 +458,7 @@ func (*FunctionLit) ExprType() Type { return TypeDyn }
 // FuncRef references a top-level named function as a first-class value.
 type FuncRef struct {
 	Func   *Function
+	Gate   *Var // typed top-level function declaration gate (nil if always available)
 	LineNo int
 }
 

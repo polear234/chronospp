@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-25（第一百零五轮 / 自研后端第 58 轮）带参数类型标注顶层函数声明前调用三端对齐（CBE）
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `dec0f41`（远程 `3ec2df93660ebe38be53e08756897c601760ae6c`、tag `v2.5.1-preview108`，CI 成功 22 资产，工作区干净），上一轮已完整发布，无未竟改动。按上轮建议选择“带参数类型标注的顶层函数声明前调用/引用”；上一轮无类型顶层函数已通过活绑定实现同样语义。
+- **语义探针（解释器 / AOT / CBE 旧版）**：`try { tf(1) } catch`、`try { print(tf) }`、声明前创建并提前调用的闭包 `early()` 均在 `fn tf(int x)` 之前报 `identifier not found: tf`，声明后 `tf(3)`/`early()`/`type(tf)`/别名/经函数值调用成功；带副作用实参 `tf(note())` 的解释器结果不先执行 `note()`，AOT 会先打印 `side`（AOT 差异，已记录），CBE 旧版则在编译期报 `calling a function before its definition`。
+- **实现**：保留带类型顶层函数的静态/重载路径（不建普通活绑定，不改变赋值编译期拒绝），新增 `lowerer.typedGates map[*Function]*Var`。为每个带参数类型标注的顶层函数创建一个全局隐式门控变量 `$fn_gate_<name>`（`newVar(... global=true)` + `Implicit=true`，不注册到 scope，因此不参与用户变量、mark/restore/transaction 快照）；声明语句在源码位置生成 `Assign{Var: gate, Value:&BoolLit{true}, Define:true}`。IR 的 `Call` 与 `FuncRef` 增加 `Gate *Var`；`lowerExpr` 的函数引用、`emitCall` 的静态函数调用和 `implements` 解析出的函数引用都带上门控（未类型化函数使用第 57 轮活绑定，不带门控）。C 后端 `emitExpr` 对带门控 `FuncRef` 生成 `({ rt_cell_get_checked(gate,name); fnVal; })`，`callExpr` 对带门控静态调用在求值实参前先执行 `rt_cell_get_checked(gate,name)`，再调用原 `staticFnCallExpr`；`rt_cell_get_checked` 未定义时报可 catch 的 `identifier not found`。
+- **语义与回归确认**：声明前直接调用/引用、提前调用声明前闭包运行期报错；声明后静态调用/函数值/别名/`gettf()(4)` 间接调用正常；参数类型错误文案保持 `tf 的第 1 个参数 x 声明为 int，收到 STRING`；带类型顶层函数赋值仍编译期拒绝；三端示例 stdout 逐字节一致（新增示例避开了 AOT 副作用实参差异，该差异另行记录）。
+- **测试/示例**：新增 `examples/cbe/typed_predecl_call.chpp`（tf(int) 声明前调用/值读取/闭包提前调用、声明后与类型错误、half(float) 声明前调用与声明后调用）、`TestCBackendTypedPredeclCallExample`、`TestAOTParityTypedPredeclCallCBEExample`；`ir/ir_test.go` 的 `TestLowerFunctionAssignmentBinding` 更新为断言 `$fn_gate_h` 全局隐式门控变量、声明点 BoolLit(true) 初始化和带 `Gate` 的静态调用；`TestLowerTypedFunctionsAndMethods` 的 class 语句下标更新为 4（新增 typed add/typed 的初始化语句）。
+- **文档**：`docs/BACKEND.md` 第 58 轮支持表/限制/实现/测试清单、`docs/AOT_PARITY.md` 最后更新、第 58 轮补充与已知 AOT 差异、`cbe.go` 帮助、`CHANGELOG.md`、本日志；在线文档站 `/doc/cbe/` 状态同步更新。
+
+**验证**
+
+- 定向：`go test ./ir -count=1` 通过（ok chronospp/ir 0.093s）；根包定向 `TestCBackendTypedPredeclCallExample|TestAOTParityTypedPredeclCallCBEExample|TestCBackendPredeclCallExample|TestAOTParityPredeclCallCBEExample|TestCBackendRejectsUnsupported` 通过（ok chronospp 9.147s）；`examples/cbe/typed_predecl_call.chpp` 解释器/AOT/CBE 手动输出逐字节一致；带副作用实参探针确认解释器/CBE 不先求值而 AOT 先求值（记录为 AOT 已知差异）。
+- 全量：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿（`chpp version` = `Chronospp 2.5.1`）；`go test ./...` 全绿（root 460.164s，全量命令 507.2s）；全量运行后 `gofmt -l` 曾提示 `ir/lower.go`，已 `gofmt -w` 格式化并重新 build/vet 通过，最终 `gofmt -l` 无输出。
+
+**下轮建议**
+
+- 修复 AOT 对声明前调用带类型参数顶层函数且实参有副作用时会先求值实参的差异（解释器/CBE 先报错不求值）；随后处理隐式给求值器特殊全局名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 赋值、`start()`/`close()` 并发及剩余内置模块 `server`/`requests`/`process`/`ffi`。
+
+---
+
 ## 2026-12-25（第一百零四轮 / 自研后端第 57 轮）无类型顶层函数声明前调用三端对齐（CBE）
 
 **做了什么**

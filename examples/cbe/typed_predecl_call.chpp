@@ -1,0 +1,14 @@
+try { print("precall:", tf(1)) } catch (e) { print("pc:", e) }
+try { print("preval:", tf) } catch (e) { print("pv:", e) }
+let early = fn() { return tf(2) }
+try { print("early:", early()) } catch (e) { print("e:", e) }
+fn tf(int x) { return x + 10 }
+print("late:", tf(3), "closure:", early(), "type:", type(tf))
+fn gettf() { return tf }
+print("valuecall:", gettf()(4))
+let g = tf
+print("g:", g(5))
+try { print("tferr:", tf("x")) } catch (e) { print("tferr:", e) }
+try { print("halfpre:", half(2)) } catch (e) { print("halfpre:", e) }
+float half(float x) { return x / 2 }
+print("half:", half(5), type(half))

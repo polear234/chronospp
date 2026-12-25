@@ -35,6 +35,7 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		fnAltAST:     map[*Function]*ast.BlockStatement{},
 		definedFuncs: map[string]bool{},
 		fnVars:       map[string]*Var{},
+		typedGates:   map[*Function]*Var{},
 		baseDir:      baseDir,
 		moduleCache:  map[string]*FunctionLit{},
 		importChain:  map[string]bool{},
@@ -63,6 +64,9 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	// 绑定而调用走重载表，本轮仍显式拒绝，并保留静态调用路径。
 	for _, fn := range l.fnOrder {
 		if topFuncHasTypedParams(fn) {
+			gate := l.newVar("$fn_gate_"+fn.Name, false, true, "", TypeBool)
+			gate.Implicit = true
+			l.typedGates[fn] = gate
 			continue
 		}
 		l.fnVars[fn.Name] = l.newImplicitVar(fn.Name)
@@ -78,6 +82,18 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 						X: &Assign{
 							Var: v, Value: &FuncRef{Func: fn, LineNo: line},
 							LineNo: line, Typ: TypeDyn, Define: true,
+						},
+						LineNo: line,
+					})
+				}
+			}
+			if fn := l.funcs[fl.Name]; fn != nil {
+				if gate := l.typedGates[fn]; gate != nil {
+					line := lineOfExpr(fl)
+					l.prog.Stmts = append(l.prog.Stmts, &ExprStmt{
+						X: &Assign{
+							Var: gate, Value: &BoolLit{Value: true, LineNo: line},
+							LineNo: line, Typ: TypeBool, Define: true,
 						},
 						LineNo: line,
 					})
@@ -195,7 +211,8 @@ func (s *scope) lookup(name string) *Var {
 type lowerer struct {
 	prog         *Program
 	funcs        map[string]*Function
-	fnVars       map[string]*Var // untyped top-level function names -> live global bindings
+	fnVars       map[string]*Var    // untyped top-level function names -> live global bindings
+	typedGates   map[*Function]*Var // typed top-level function declaration gates
 	fnAST        map[*Function]*ast.BlockStatement
 	fnAltAST     map[*Function]*ast.BlockStatement
 	fnOrder      []*Function
@@ -1349,10 +1366,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		v := l.scope.lookup(x.Value)
 		if v == nil {
 			if fn, ok := l.funcs[x.Value]; ok {
-				if l.inTop && !l.definedFuncs[x.Value] {
-					return nil, lowerErr(line, "chpp cbe does not support referencing a function before its definition: %s", x.Value)
-				}
-				return &FuncRef{Func: fn, LineNo: line}, nil
+				return &FuncRef{Func: fn, LineNo: line, Gate: l.typedGates[fn]}, nil
 			}
 			if _, ok := cBuiltins[x.Value]; ok {
 				return &BuiltinRef{Name: x.Value, LineNo: line}, nil
@@ -1441,10 +1455,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 				return &Call{Name: name, Callee: &Ident{Var: v, LineNo: lineOfExpr(callee), Typ: v.Typ}, Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			if fn, ok := l.funcs[name]; ok {
-				if l.inTop && !l.definedFuncs[name] {
-					return nil, lowerErr(line, "chpp cbe does not support calling a function before its definition: %s", name)
-				}
-				return &Call{Name: name, Fn: fn, Args: args, LineNo: line, Typ: TypeDyn}, nil
+				return &Call{Name: name, Fn: fn, Gate: l.typedGates[fn], Args: args, LineNo: line, Typ: TypeDyn}, nil
 			}
 			if sig, ok := cBuiltins[name]; ok {
 				if len(args) < sig.min || (sig.max >= 0 && len(args) > sig.max) {
@@ -1983,8 +1994,8 @@ func (l *lowerer) lowerClassDecl(cl *ast.ClassLiteral) (Stmt, error) {
 		ref := InterfaceRef{Name: id.Value}
 		if v := l.scope.lookup(id.Value); v != nil {
 			ref.Value = &Ident{Var: v, LineNo: id.Token.Line, Typ: v.Typ}
-		} else if fn, ok := l.funcs[id.Value]; ok && !(l.inTop && !l.definedFuncs[id.Value]) {
-			ref.Value = &FuncRef{Func: fn, LineNo: id.Token.Line}
+		} else if fn, ok := l.funcs[id.Value]; ok {
+			ref.Value = &FuncRef{Func: fn, LineNo: id.Token.Line, Gate: l.typedGates[fn]}
 		}
 		ifaces = append(ifaces, ref)
 	}

@@ -1034,6 +1034,9 @@ func (g *cgen) expr(e ir.Expr) string {
 	case *ir.FunctionLit:
 		return g.closureExpr(x)
 	case *ir.FuncRef:
+		if x.Gate != nil {
+			return fmt.Sprintf("({ rt_cell_get_checked(%s, %s); %s; })", cVar(x.Gate), cQuoteBytes(x.Func.Name), g.fnValName(x.Func))
+		}
 		return g.fnValName(x.Func)
 	case *ir.BuiltinRef:
 		return fmt.Sprintf("rt_builtin_value(%s)", cQuoteBytes(x.Name))
@@ -1673,12 +1676,20 @@ func (g *cgen) callExpr(x *ir.Call) string {
 	if x.Callee != nil {
 		return g.dynamicCallExpr(x)
 	}
+	gateCheck := ""
+	if x.Gate != nil {
+		gateCheck = fmt.Sprintf("rt_cell_get_checked(%s, %s); ", cVar(x.Gate), cQuoteBytes(x.Name))
+	}
 	args := make([]string, 0, len(x.Args))
 	for _, a := range x.Args {
 		args = append(args, g.expr(a))
 	}
 	if x.Fn != nil {
-		return g.staticFnCallExpr(x.Fn, args)
+		call := g.staticFnCallExpr(x.Fn, args)
+		if gateCheck != "" {
+			return "({ " + gateCheck + call + "; })"
+		}
+		return call
 	}
 	switch x.Name {
 	case "print", "println":

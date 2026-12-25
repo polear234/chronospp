@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-25（自研后端第 57 轮：所有无类型顶层函数名统一为运行期活绑定，声明前调用/引用与闭包提前调用三端一致地报 identifier not found）
+最后更新：2026-12-25（自研后端第 58 轮：带参数类型标注顶层函数的声明前调用/引用运行期化，CBE 经声明门控与解释器一致）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -195,3 +195,4 @@
 >
 > 自研后端第 56 轮补充：无类型顶层函数名赋值三端对齐。CBE lowerer 用 `collectAssignTargets` 扫描被赋值的顶层函数名并建立全局隐式 cell（`fnVars`），声明语句在源码位置生成 `Assign{Define:true, FuncRef}`（`rt_cell_redefine`），赋值/读取/调用走当前绑定（动态 `rt_call`）；函数内赋值更新全局，递归经绑定，`currentEnvFuncs` 排除已有 cell 的函数名避免 mark/restore 双计；未赋值函数保持原静态直调。带参数类型标注的顶层函数（解释器 overloads 语义）赋值仍编译期带行号拒绝。AOT 该功能已有 `TestAOTParityTopLevelFunctionAssignment`；新增 CBE 三端示例 `examples/cbe/function_assign.chpp`、`TestCBackendFunctionAssignExample`、`TestAOTParityFunctionAssignCBEExample`、IR 测试 `TestLowerFunctionAssignmentBinding`，并将拒绝表改为带类型参数顶层函数赋值。
 > 自研后端第 57 轮补充：所有无类型顶层函数名统一为全局活绑定（不再只给被赋值的函数建 cell；`collectAssignTargets` 删除）。声明执行前直接调用/值读取/闭包提前调用按 `rt_cell_get_checked`/动态调用报可 catch 的 `identifier not found`，声明点 `Assign{Define:true, FuncRef}` 执行后同一 cell 可用、可赋值、可经绑定递归；函数体内调用未来声明的顶层函数按调用时声明状态解析；带参数类型标注的顶层函数保持静态/重载路径，声明前顶层调用/引用与赋值仍编译期拒绝。新增 `examples/cbe/predecl_call.chpp`、`TestCBackendPredeclCallExample`、`TestAOTParityPredeclCallCBEExample`；IR 测试已更新为所有无类型顶层函数均为活绑定并断言带类型参数函数保持静态。
+> 自研后端第 58 轮补充：带参数类型标注的顶层函数声明前调用/引用三端对齐（CBE）。保留静态/重载路径与赋值编译期拒绝，新增独立全局隐式声明门控 `$fn_gate_<name>`（`typedGates map[*Function]*Var`，不进入作用域/快照）；声明点 `Assign{Define:true, BoolLit(true)}` 点亮；IR `Call`/`FuncRef` 增加 `Gate *Var`，C 代码在求值实参前/返回函数值前先 `rt_cell_get_checked`，声明前调用、值读取、声明前创建的闭包提前调用均报可 catch 的 `identifier not found`；声明后函数值/别名/间接调用正常；`implements` 引用带类型函数也带门控。新增 `examples/cbe/typed_predecl_call.chpp`、`TestCBackendTypedPredeclCallExample`、`TestAOTParityTypedPredeclCallCBEExample`；`TestLowerFunctionAssignmentBinding`/`TestLowerTypedFunctionsAndMethods` 随门控初始化语句更新。已知 AOT 差异：声明前调用带参数类型标注顶层函数且实参有副作用时，AOT 会先求值实参再报 `identifier not found`（解释器与 CBE 先报错不求值），未纳入三端示例，留待后续修复。
