@@ -1092,3 +1092,9 @@ func TestAOTParityLocalForwardRefsCBEExample(t *testing.T) {
 func TestAOTParityModuleForwardRefsCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "module_forward_refs", "main.chpp"))
 }
+
+// TestAOTParityFunctionElseErrorsCBEExample 函数 else 的返回值/throw/运行时错误被忽略，
+// 函数体错误原样保留且 else 仍运行；三端逐字节一致。
+func TestAOTParityFunctionElseErrorsCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "function_else_errors.chpp"))
+}

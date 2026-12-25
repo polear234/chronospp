@@ -1,0 +1,46 @@
+// 函数 else 分支的返回值、throw/运行时错误与控制信号全部被忽略；
+// 函数体自身错误仍原样传播，且 else 仍会在错误之后运行。
+fn f() { print("body f"); return 1 } else { throw "elseerr" }
+print("f:", f())
+
+fn g() { print("body g"); return 2 } else { print([1] - [2]) }
+print("g:", g())
+
+fn h() { throw "bodyerr" } else { throw "elseerr" }
+try { h() } catch (e) { print("caught h:", e) }
+
+fn k() { throw "bodyerr2" } else { print("else ran") }
+try { k() } catch (e) { print("caught k:", e) }
+
+fn early(flag) {
+    if flag { return 3 }
+    return 4
+} else { throw "else2" }
+print("early:", early(true), early(false))
+
+fn typed(int x) { return x + 1 } else { throw "else3" }
+print("typed:", typed(1))
+
+fn retInElse() { print("body retelse"); return 4 } else { return 99 }
+print("retelse:", retInElse())
+
+let c = fn() { print("body closure"); return 5 } else { throw "celse" }
+print("closure:", c())
+
+class C {
+    fn init() { print("body init") } else { throw "ielse" }
+    fn m() { print("body method"); return 6 } else { throw "melse" }
+}
+let inst = new C()
+print("method:", inst.m())
+
+fn bodyErrElseThrow() { throw "orig" } else { throw "else_after_err" }
+try { bodyErrElseThrow() } catch (e) { print("caught orig:", e) }
+
+fn bodyErrElseRuntime() { throw "orig2" } else { print([1] - [2]) }
+try { bodyErrElseRuntime() } catch (e) { print("caught orig2:", e) }
+
+fn elseRuntimeThenThrow() { return 7 } else { print([1] - [2]); throw "after" }
+print("elseRuntimeThenThrow:", elseRuntimeThenThrow())
+
+print("done")

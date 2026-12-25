@@ -1795,11 +1795,40 @@ func (g *aotGen) emitFuncAlternative(fl *ast.FunctionLiteral) error {
 	if fl.Alternative == nil {
 		return nil
 	}
+	orig := g.newName("__elseOrig")
+	had := g.newName("__elseHad")
 	g.line("defer func() {")
 	g.indent++
+	// 解释器函数 else 的返回值、throw/运行时错误与控制信号都被忽略；函数体自身的错误必须原样保留。
+	// 外层 defer 先接住函数体的 panic，内层 defer 吞掉 else 的 aotThrown，最后重新抛出原始 panic。
+	g.line("%s := recover()", orig)
+	g.line("%s := %s != nil", had, orig)
+	g.line("_ = %s", had)
+	g.line("func() {")
+	g.indent++
+	g.line("defer func() {")
+	g.indent++
+	g.line("if r := recover(); r != nil {")
+	g.indent++
+	g.line("if _, ok := r.(aotThrown); !ok {")
+	g.indent++
+	g.line("panic(r)")
+	g.indent--
+	g.line("}")
+	g.indent--
+	g.line("}")
+	g.indent--
+	g.line("}()")
 	g.flows = append(g.flows, &aotFlow{kind: "finally", loopBase: g.loopDepth})
 	err := g.emitStmts(fl.Alternative.Statements, true, false)
 	g.flows = g.flows[:len(g.flows)-1]
+	g.indent--
+	g.line("}()")
+	g.line("if %s {", had)
+	g.indent++
+	g.line("panic(%s)", orig)
+	g.indent--
+	g.line("}")
 	g.indent--
 	g.line("}()")
 	return err

@@ -100,8 +100,10 @@ Go 工具链查找顺序：
   「X 需要 N 个参数，收到 M 个」对齐 `checkFunctionArgs`）；内置函数当值时是 `*aotBuiltinFn`（type=BUILTIN，
   Inspect=builtin function）。闭包按 Go 词法捕获变量：外层变量按引用共享（与解释器环境引用一致），
   循环体内的局部变量每轮重新声明（对应解释器每轮新建 loopEnv），顶层函数另有 `aotFnValN` 函数值包装。
-- 函数 `else` 分支用 `defer` 在函数结束时运行（含提前 return）；else 里的 `return` 只中止 else 本身
-  （对齐解释器对 else 求值结果的忽略）。`match` 表达式分支内若含匿名函数，里面的 return 属于该函数自身，不受限制。
+- 函数 `else` 分支用 `defer` 在函数结束时运行（含提前 return 与函数体抛错）；else 的 `return`/`throw`/
+  运行时错误/控制信号全部被忽略：外层先 `recover()` 函数体原始错误，else 在独立恢复帧内运行（只吞掉
+  `aotThrown`），随后重新抛出原始错误（对齐解释器对 else 求值结果与错误的忽略）。
+  `match` 表达式分支内若含匿名函数，里面的 return 属于该函数自身，不受限制。
 
 ## 限制（v1 已知差异）
 

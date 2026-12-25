@@ -49,7 +49,7 @@
 | 匿名函数 / 嵌套命名函数 / 闭包（含闭包捕获、变量递归） | ✅ | `TestAOTParityClosures`（examples/aot_closures_demo.chpp）；按 Go 词法捕获，循环体内的闭包每轮独立 |
 | 表达式位置的命名函数（`let f = fn g(n) {...}`、`print(fn g(){...})`、调用实参）：求值时生成闭包、把 g 绑定到当前 env（`aotEnvDefine`）并返回闭包；支持递归（闭包捕获 Go 变量 g，调用时取最新绑定，对齐解释器动态查找）、后续按 g 引用、参数类型标注与错误文案、函数内局部定义、共享外层变量；单签名 typed 命名函数表达式行为与解释器一致（多同名嵌套重载仍见顶层重载行说明） | ✅ | `TestAOTParityNamedFuncExpr`；CBE 第 35 轮已支持（`examples/cbe/named_func_expr.chpp`、`TestCBackendNamedFuncExprExample`、`TestCBackendAOTNamedFuncExprExample`） |
 | 函数隐式返回值（最后一条为表达式语句 / if / try / match / transaction / 赋值时返回其值；while/for 结束一律 `_res = nil`，自然结束且有 else 时返回 else 分支最后值；break 也返回 nil；顶层与函数内一致） | ✅ | `TestAOTParityImplicitReturns` |
-| 函数 `else` 分支（`fn f() {...} else {...}`） | ✅ | `TestAOTParityClosures`（函数体执行完后运行，含提前 return；返回值不受影响） |
+| 函数 `else` 分支（`fn f() {...} else {...}`） | ✅ | `TestAOTParityClosures`、`TestAOTParityFunctionElseErrorsCBEExample`（函数体执行完后运行，含提前 return 与函数体抛错；返回值不受影响；else 的 return/throw/运行时错误/控制信号全部被忽略，函数体原始错误原样保留） |
 | 类方法的参数类型提示（`fn m(int a)` / `fn init(T v)`，隐式转换；实例方法调用不检查个数/类型、`C.m` 调用检查，对齐解释器） | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp） |
 | 普通函数 / 闭包的参数类型标注（`fn f(int a, string s)`：隐式转换 + 类型检查，错误文案对齐 `checkFunctionArgs`；`C.m` 与函数直接调用检查，实例方法调用不检查） | ✅ | `TestAOTParityTypedTransaction` |
 | 函数返回类型标注、C 风格 typed 函数（`int add(int a, int b) { ... }`：返回出口 `aotFuncResultCheck` 隐式转换 + 类型检查，`void` 不允许非 nil 返回值，`any` 跳过检查；显式 return / try 内 return / 循环内 return / 末尾隐式返回值均覆盖，错误文案对齐 `applyFunction`） | ✅ | `TestAOTParityReturnTypes` |

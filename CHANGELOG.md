@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 63 轮：AOT 函数 else 分支错误与控制流对齐
+
+- **AOT 函数 `else` 语义**：`fn f() {...} else {...}` 的 else 分支现在对齐解释器/CBE：else 的返回值、`return`/`break`/`continue` 控制信号、`throw` 与运行时错误全部被忽略；函数体正常结束、提前 `return` 或抛错时 else 都会运行；函数体自身的错误原样保留并继续传播
+- **实现**：`emitFuncAlternative` 外层 `defer` 先 `recover()` 函数体的 `aotThrown`，在独立嵌套函数/恢复帧中运行 else（`aotThrown` 被吞掉，非语言 panic 原样重抛），最后重新抛出函数体原始错误；else 内的局部声明/闭包捕获仍作用于函数环境，方法/init/闭包/类型标注函数统一生效
+- **示例/测试**：新增 `examples/cbe/function_else_errors.chpp`（正常体+else throw、正常体+else 运行时错误、体 throw+else throw、体 throw+else 正常、提前 return、类型标注、else 内 return、闭包、方法、init、体错误后 else 仍运行等）；`TestCBackendFunctionElseErrorsExample`、`TestAOTParityFunctionElseErrorsCBEExample`；三端 stdout 逐字节一致
+- **文档**：`docs/AOT_PARITY.md` 函数 else 行、`docs/AOT.md` 实现说明、`docs/AUTONOMOUS_LOG.md`、`CHANGELOG.md`
+
+验证：本地 Windows `gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 全量通过（chronospp 479.036s、cmd/chmm 1.674s、interpreter 2.448s、ir 0.792s、lexer 0.175s、parser 0.096s；总 527.6s）；定向测试 `TestCBackendFunctionElseErrorsExample`、`TestAOTParityFunctionElseErrorsCBEExample`、`TestAOTParityClosures`、`TestAOTParityStartTasks`、`TestAOTParityTimeTravel` 全部通过，三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 62 轮：带参数类型标注顶层函数名赋值（CBE/AOT 三端对齐）
 
 - **CBE 带类型顶层函数活绑定**：`fn f(int x)` 现在同时拥有全局隐式活绑定 cell（`fnVars`）与声明门控（`typedGates`）；声明点先点亮门控，再 `Assign{DefineIfUndefined:true}` 写入函数值（`rt_cell_define_if_undefined`，仅未定义时写入，不覆盖已有赋值/let）；赋值/复合赋值只改普通绑定，重载表保留；值读取/别名走普通绑定

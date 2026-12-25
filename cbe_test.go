@@ -835,3 +835,9 @@ func TestCBackendTypedPredeclCallExample(t *testing.T) {
 func TestCBackendUIModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_ui_demo.chpp"))
 }
+
+// TestCBackendFunctionElseErrorsExample 函数 else 的返回值/throw/运行时错误被忽略，
+// 函数体错误保留且 else 仍运行（含闭包、方法、init、类型标注函数）。
+func TestCBackendFunctionElseErrorsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "function_else_errors.chpp"))
+}

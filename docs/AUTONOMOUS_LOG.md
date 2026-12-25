@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-12-26（第一百一十轮 / 自研后端第 63 轮）AOT 函数 else 分支错误与控制流对齐
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `cdd6001`（远程 `6f586f44`、tag `v2.5.1-preview114`，CI 14 作业成功、
+  22 资产），工作区干净；第 62 轮已完整发布，推进上一轮探针留下的缺口。
+- **缺口探针**：解释器/CBE 中 `fn f() { return 1 } else { throw "elseerr" }` 返回 1 并忽略 else 错误；
+  函数体抛错时 else 仍运行且函数体原始错误保留。AOT 之前会把 else 的 `throw`/运行时错误向外传播，
+  并在函数体已抛错时用 else 错误覆盖原错误（`fe_a.exe` 输出 `ERROR: elseerr`）。
+- **AOT 实现**：`aot.go` 的 `emitFuncAlternative` 重写：外层 `defer` 首先 `recover()` 函数体的 panic 并记录
+  `__elseOrig`/`__elseHad`；else 在独立嵌套函数中运行，内层 `defer` 只吞掉 `aotThrown`（非语言 panic 原样重抛）；
+  嵌套函数结束后若原函数体有错误则 `panic(__elseOrig)` 恢复原始错误。else 内 `return`/`break`/`continue`
+  因 `finally` flow 只退出嵌套函数，不影响外层结果；函数体正常、提前 return、抛错三种路径都运行 else。
+- **示例/测试**：新增 `examples/cbe/function_else_errors.chpp`，覆盖正常体+else throw、正常体+else 运行时错误、
+  体 throw+else throw、体 throw+else 正常、提前 return、类型标注函数、else 内 return、闭包 else、方法 else、
+  init else、体错误后 else 仍运行；新增 `TestCBackendFunctionElseErrorsExample`、
+  `TestAOTParityFunctionElseErrorsCBEExample`。定向测试全部通过，探针三端 stdout 逐字节一致。
+- **文档**：`docs/AOT_PARITY.md` 函数 else 行、`docs/AOT.md` 实现说明、`CHANGELOG.md`、本日志。
+
+**验证**
+
+- 定向：`TestCBackendFunctionElseErrorsExample`、`TestAOTParityFunctionElseErrorsCBEExample`、
+  `TestAOTParityClosures`、`TestAOTParityStartTasks`、`TestAOTParityTimeTravel` 全部通过。
+- 全量（提交前，527.6s）：`gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、
+  `GOOS=js GOARCH=wasm go build` 全部退出 0；`go test ./...` 全部 PASS（chronospp 479.036s、cmd/chmm 1.674s、
+  interpreter 2.448s、ir 0.792s、lexer 0.175s、parser 0.096s）。
+
+**下轮建议**
+
+- 继续对齐 CBE 剩余缺口（`start()/close()`、其他内置模块等）；或处理 AOT traveller 特殊方法实参求值顺序
+  （`hp.at(0, note())`、`hp.rollback(note())` 目前 AOT 会先求值 `note()`，解释器/CBE 不会）。
+
+---
+
 ## 2026-12-26（第一百零九轮 / 自研后端第 62 轮）带参数类型标注顶层函数名赋值（CBE/AOT 三端对齐）
 
 **做了什么**
