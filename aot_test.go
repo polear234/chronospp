@@ -921,6 +921,12 @@ func TestAOTParityIncDecExpr(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "incdec_expr_demo.chpp"))
 }
 
+// TestAOTParityAssignmentOrderCBEExample 对比赋值表达式与操作数求值顺序：
+// AOT 支持赋值表达式（IIFE 返回新值），简单/复合赋值均先 RHS 再求值目标对象与下标一次。
+func TestAOTParityAssignmentOrderCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "assignment_order_demo.chpp"))
+}
+
 // TestAOTParityMatchStmtEscape 对比语句位置 match 分支内的 return/break/continue：
 // 函数返回、隐式返回、循环控制、嵌套 match、try/finally 穿透（解释器/AOT/CBE 三端一致）。
 func TestAOTParityMatchStmtEscape(t *testing.T) {

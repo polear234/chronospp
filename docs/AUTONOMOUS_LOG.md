@@ -6,6 +6,49 @@
 
 ---
 
+## 2026-12-26（第一百一十三轮 / 自研后端第 66 轮）赋值表达式与操作数求值顺序三端对齐
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `920ec7d`（远程 `44c16c79`、tag `v2.5.1-preview117`，CI 成功、22 资产），
+  `git status` 干净；第 65 轮表达式位置 `++`/`--` 已完整发布。上一轮全量测试已通过（526.4s），本轮直接推进下一缺口。
+- **发现三个既有不一致**：探针显示解释器复合赋值/自增对目标对象与下标读写各求值一次（`rhs, obj, idx, obj, idx`），
+  AOT 下标简单/复合赋值先求值目标再求值 RHS（`obj, idx, rhs`），CBE 简单下标赋值先目标后 RHS 而复合赋值 RHS 先行；
+  另外 AOT 直接拒绝赋值表达式（`AOT 不支持在表达式里使用赋值`），解释器/CBE 均支持。
+- **解释器**：新增 `assignTargetRef`/`evalAssignTargetRef`，缓存环境变量、实例字段、数组/字典下标、指针目标；
+  `evalAssignExpression` 复合赋值与 `evalIncDecExpression` 用 ref 读取旧值并写回，目标对象与下标只求值一次；
+  简单赋值路径不变（RHS 先求值，目标一次）；保留 const/类型约束/字段类型/越界/哈希键错误文案，数组写入重新检查边界。
+- **AOT**：新增 `emitAssignExpr`（保存/恢复当前输出，临时切换到独立 builder，生成 `func() any { var _res any = nil; ...; return _res }()`），
+  在 `emitExpr` 的 `*ast.AssignExpression` 分支调用；`emitAssign` 下标分支改为先 `tmp := rhs` 再求值 `obj`/`idx`，
+  标识符复合赋值先把 RHS 存入 `__rhs` 再读旧值（覆盖 traveller/隐式变量/普通变量；函数名与局部声明门控分支原本已 RHS 先行）；
+  属性赋值维持 RHS 先行。
+- **CBE**：`IndexAssign` 不再用 `ordered3(rt_index_set, left, index, value)`，改为 `val`→`obj`→`idx` 求值后写入，
+  返回写入值；其他赋值形式原本顺序正确。
+- **示例/测试**：新增 `examples/assignment_order_demo.chpp`，覆盖下标/属性简单与复合赋值副作用顺序、下标后缀自增、
+  标识符 `x += bump()`（RHS 修改 x）、赋值表达式值、嵌套 `(x = (x += 3))`、函数内局部赋值表达式、隐式变量赋值表达式、
+  `if (x = 7)` 与 `print("arg", (x = 9))`；新增 `TestCBackendAssignmentOrderExample`、
+  `TestAOTParityAssignmentOrderCBEExample`；三端 stdout 逐字节一致。
+- **文档**：`docs/BACKEND.md`（第 66 轮、赋值行、已知限制、测试清单）、`docs/AOT_PARITY.md`（第 66 轮补充与下标行）、
+  `docs/AOT.md`（赋值表达式行与切片行）、`cbe.go` 帮助、`CHANGELOG.md`、本日志。
+
+**验证**
+
+- 三端探针/示例：`examples/assignment_order_demo.chpp` 解释器、AOT、CBE stdout 逐字节一致；
+  定向 `TestCBackendAssignmentOrderExample`、`TestAOTParityAssignmentOrderCBEExample` 与既有
+  `TestAOTParityIncDec`、`TestAOTParityIncDecExpr`、`TestCBackendIncDecExample`、`TestCBackendIncDecExprExample`
+  全部通过（root 定向测试 14.840s）。
+- 全量：`gofmt -l` 触碰文件无输出；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、
+  `GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 通过（总 556.5s：chronospp 504.693s、
+  cmd/chmm 0.539s、interpreter 2.116s、ir 0.195s、lexer 0.183s、parser 0.158s）。
+
+**下轮建议**
+
+- 继续 CBE 剩余缺口：`start()/close()` 并发、`server`/`requests`/`process`/`ffi` 内置模块、
+  同名带参数类型标注顶层函数重载、带类型注解变量/函数与隐式返回值在循环/复杂分支末尾的精确语义。
+- 可继续检查其他表达式形式的求值顺序（如逻辑短路、函数实参、数组/字典字面量）三端是否还有差异。
+
+---
+
 ## 2026-12-26（第一百一十二轮 / 自研后端第 65 轮）表达式位置 `++`/`--`（三端对齐）
 
 **做了什么**

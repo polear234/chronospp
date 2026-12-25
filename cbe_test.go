@@ -372,6 +372,13 @@ func TestCBackendIncDecExprExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "incdec_expr_demo.chpp"))
 }
 
+// TestCBackendAssignmentOrderExample 对比赋值表达式与操作数求值顺序：
+// 简单/复合赋值先求值 RHS 再求值目标对象与下标（各一次）；赋值表达式返回新值；
+// 覆盖变量、数组下标、实例属性、嵌套/局部/隐式赋值表达式与 if 条件。
+func TestCBackendAssignmentOrderExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "assignment_order_demo.chpp"))
+}
+
 // TestCBackendMatchStmtEscapeExample 对比语句位置 match 分支内的 return/break/continue：
 // CBE 以语句级 if/else 链内联生成，控制流直接作用于外层函数/循环/ try 上下文。
 func TestCBackendMatchStmtEscapeExample(t *testing.T) {

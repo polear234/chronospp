@@ -1,0 +1,60 @@
+// 赋值表达式与操作数求值顺序示例（解释器/AOT/CBE 三端一致）
+// 目标：简单赋值与复合赋值均先求值 RHS，再求值目标对象/下标（各一次）；
+// 赋值表达式返回新值；目标支持变量、数组/字典下标与实例属性。
+
+class Box {
+  p = 1
+}
+let arr = [10]
+let box = new Box()
+
+fn arrObj() { print("arrObj"); return arr }
+fn arrIdx() { print("arrIdx"); return 0 }
+fn rhs5() { print("rhs5"); return 5 }
+fn boxObj() { print("boxObj"); return box }
+fn rhs4() { print("rhs4"); return 4 }
+
+print("-- index simple --")
+arrObj()[arrIdx()] = rhs5()
+print("arr", arr)
+
+print("-- index compound --")
+arrObj()[arrIdx()] += rhs5()
+print("arr", arr)
+
+print("-- index postfix --")
+let post = arrObj()[arrIdx()]++
+print("post", post, "arr", arr)
+
+print("-- property simple/compound --")
+boxObj().p = rhs4()
+print("box", box.p)
+boxObj().p += rhs4()
+print("box", box.p)
+
+print("-- identifier rhs first --")
+let x = 1
+fn bump() { print("bump"); x = x + 10; return 2 }
+x += bump()
+print("x", x)
+
+print("-- assignment expressions --")
+let a = (x = 5)
+let b = (arr[0] += 2)
+let c = (box.p = 9)
+print("values", a, b, c, x, arr[0], box.p)
+let nested = (x = (x += 3))
+print("nested", nested, x)
+
+fn localAssign() {
+  let v = 1
+  let a = (v = 5)
+  let b = (v += 2)
+  return [v, a, b]
+}
+print("local", localAssign())
+
+let imp = (brandnew = 8)
+print("implicit", imp, brandnew)
+if (x = 7) { print("if", x) }
+print("arg", (x = 9))

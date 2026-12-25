@@ -3889,12 +3889,17 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		if op == "" {
 			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
 		}
+		// 解释器复合赋值先求值 RHS，再读取旧值；先把 RHS 存入临时变量，避免在
+		// aotAdd(goVar, rhs) 这类 Go 调用参数中先读 goVar 再求值 rhs。
+		tmp := g.newName("__rhs")
+		g.line("%s := %s", tmp, rhs)
+		g.line("_ = %s", tmp)
 		if trav {
-			g.line("aotTravSet(&%s, %s(%s, %s))", goVar, op, goVar, rhs)
+			g.line("aotTravSet(&%s, %s(%s, %s))", goVar, op, goVar, tmp)
 		} else if g.implicitGo[goVar] {
-			g.line("aotEnvAssignAuto(%s, %s, %q, &%s, %s(aotEnvReadDual(%s, %q), %s))", owner, cur, target.Value, goVar, op, owner, target.Value, rhs)
+			g.line("aotEnvAssignAuto(%s, %s, %q, &%s, %s(aotEnvReadDual(%s, %q), %s))", owner, cur, target.Value, goVar, op, owner, target.Value, tmp)
 		} else {
-			g.line("aotEnvAssign(%s, %q, &%s, %s(%s, %s))", owner, target.Value, goVar, op, goVar, rhs)
+			g.line("aotEnvAssign(%s, %q, &%s, %s(%s, %s))", owner, target.Value, goVar, op, goVar, tmp)
 		}
 		g.line("_res = %s", goVar)
 		return nil
@@ -3916,10 +3921,12 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		}
 		objVar := g.newName("__obj")
 		idxVar := g.newName("__idx")
-		g.line("var %s any = %s", objVar, obj)
-		g.line("var %s any = %s", idxVar, idx)
 		tmp := g.newName("__as")
 		g.line("%s := %s", tmp, rhs)
+		g.line("_ = %s", tmp)
+		// 对齐解释器：先求值 RHS，再求值目标对象与下标（各一次）。
+		g.line("var %s any = %s", objVar, obj)
+		g.line("var %s any = %s", idxVar, idx)
 		if ae.Token.Type == token.ASSIGN {
 			g.line("aotIndexSet(%s, %s, %s)", objVar, idxVar, tmp)
 			g.line("_res = %s", tmp)
@@ -3963,6 +3970,25 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 	default:
 		return &aotError{line: aotNodeLine(ae), msg: "AOT 只支持给变量、属性或下标赋值"}
 	}
+}
+
+// emitAssignExpr 把赋值表达式（含复合赋值）生成为纯 Go IIFE 表达式：
+// 对齐解释器/CBE 的表达式赋值值（新值），并保持 RHS 先求值、目标子表达式一次求值。
+func (g *aotGen) emitAssignExpr(ae *ast.AssignExpression) (string, error) {
+	prevOut := g.out.String()
+	prevIndent := g.indent
+	g.out.Reset()
+	g.indent = 1
+	g.line("var _res any = nil")
+	err := g.emitAssign(ae)
+	body := g.out.String()
+	g.out.Reset()
+	g.out.WriteString(prevOut)
+	g.indent = prevIndent
+	if err != nil {
+		return "", err
+	}
+	return "func() any {\n" + body + "\treturn _res\n}()", nil
 }
 
 // emitIncDec 生成 ++x / --x（wantOld=false，返回新值）或 x++ / x--（wantOld=true，返回旧值）。
@@ -4289,7 +4315,7 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 	case *ast.ForExpression:
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 只支持把 for 当语句使用"}
 	case *ast.AssignExpression:
-		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持在表达式里使用赋值"}
+		return g.emitAssignExpr(x)
 	case *ast.FunctionLiteral:
 		if x.Name == "" {
 			return g.emitClosureExpr(x)

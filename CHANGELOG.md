@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 66 轮：赋值表达式与操作数求值顺序三端对齐
+
+- **解释器**：`evalAssignExpression` 复合赋值与 `evalIncDecExpression` 改用 `evalAssignTargetRef` 缓存目标（环境变量、实例字段、数组/字典下标、指针），目标对象与下标只求值一次，读取旧值→运算→写回共用同一目标；简单赋值保持 RHS 先求值再求值目标（原本如此）；数组写入时重新检查边界，字典键/数组索引校验与错误文案沿用既有语义
+- **AOT**：新增 `emitAssignExpr`，支持赋值表达式（含复合赋值）并返回新值：生成纯 Go IIFE（局部 `_res`，复用 `emitAssign`），可用于 `let` 初始化、条件、调用实参、嵌套赋值、局部/隐式变量、下标/属性目标；下标简单/复合赋值改为先求值 RHS，再求值目标对象与下标（各一次）；标识符复合赋值先把 RHS 存入临时变量再读旧值（函数名绑定与局部声明门控分支此前已如此）；属性赋值保持 RHS 先行
+- **CBE**：`IndexAssign` 改为先求值 RHS，再求值对象与下标（各一次）；属性/标识符/复合赋值原本即 RHS 先行；与解释器/AOT 三端求值顺序一致
+- **示例/测试**：新增 `examples/assignment_order_demo.chpp`（简单/复合赋值与自增的副作用求值顺序、属性赋值、标识符 RHS 副作用、赋值表达式新值、嵌套/局部/隐式赋值表达式、if 条件与调用实参）；新增 `TestCBackendAssignmentOrderExample`、`TestAOTParityAssignmentOrderCBEExample`
+- **文档**：`docs/BACKEND.md` 第 66 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 第 66 轮补充与下标复合赋值行、`docs/AOT.md` 赋值表达式行、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+
+验证：`examples/assignment_order_demo.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；本地 `gofmt` 干净，`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`go test ./...` 全部通过（总 556.5s：chronospp 504.693s、cmd/chmm 0.539s、interpreter 2.116s、ir 0.195s、lexer 0.183s、parser 0.158s）。
+
 ## 未发布 —— 自研后端第 65 轮：表达式位置 `++`/`--` 三端对齐
 
 - **解析器/AST**：新增 `ast.PostfixExpression`（`String()` 输出 `(x++)`）；`PrefixExpression` 支持 `++`/`--` 前缀；新增 `POSTFIX` 优先级（高于索引/调用/前缀）；目标校验沿用变量、数组下标、实例属性（排除 `super` 属性），非法目标解析期带行号报错；整条语句 `x++`/`x--` 仍转换为 `x += 1`/`x -= 1` 的 `AssignExpression`，保留原有语句结果（新值）与 AST 形状

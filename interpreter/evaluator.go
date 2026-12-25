@@ -2007,9 +2007,14 @@ func evalAssignExpression(ae *ast.AssignExpression, env *object.Environment) obj
 		return value
 	}
 
-	// 复合赋值（+= -= *= /=）需要先读取旧值
+	// 复合赋值（+= -= *= /= %=）需要先读取旧值。目标子表达式只求值一次：
+	// 解释器此前读、写各求值一次（与 AOT/CBE 不一致），这里缓存目标引用。
 	if ae.Token.Type != token.ASSIGN {
-		old := evalAssignTarget(ae.Left, env)
+		ref, errObj := evalAssignTargetRef(ae.Left, env)
+		if errObj != nil {
+			return errObj
+		}
+		old := ref.read()
 		if isError(old) {
 			return old
 		}
@@ -2018,6 +2023,7 @@ func evalAssignExpression(ae *ast.AssignExpression, env *object.Environment) obj
 		if isError(value) {
 			return value
 		}
+		return ref.write(value)
 	}
 
 	return evalAssignTarget(ae.Left, env, value)
@@ -2028,7 +2034,11 @@ func evalAssignExpression(ae *ast.AssignExpression, env *object.Environment) obj
 // 先读旧值、按 + / - 计算、再写回；写入失败（const、类型不匹配等）时返回错误，
 // 后缀形式也不返回旧值。
 func evalIncDecExpression(target ast.Expression, op string, prefix bool, env *object.Environment) object.Object {
-	old := evalAssignTarget(target, env)
+	ref, errObj := evalAssignTargetRef(target, env)
+	if errObj != nil {
+		return errObj
+	}
+	old := ref.read()
 	if isError(old) {
 		return old
 	}
@@ -2040,7 +2050,7 @@ func evalIncDecExpression(target ast.Expression, op string, prefix bool, env *ob
 	if isError(newVal) {
 		return newVal
 	}
-	result := evalAssignTarget(target, env, newVal)
+	result := ref.write(newVal)
 	if isError(result) {
 		return result
 	}
@@ -2048,6 +2058,196 @@ func evalIncDecExpression(target ast.Expression, op string, prefix bool, env *ob
 		return result
 	}
 	return old
+}
+
+// assignTargetRef 缓存复合赋值/自增自减的目标（环境变量、实例字段、数组/字典下标或指针），
+// 使目标子表达式只求值一次，并在读取旧值与写回新值之间复用同一目标。
+type assignTargetRef struct {
+	kind      int
+	env       *object.Environment
+	name      string
+	inst      *object.Instance
+	prop      string
+	arr       *object.Array
+	arrIdx    int64
+	hash      *object.Hash
+	hashKey   object.HashKey
+	hashIndex object.Object
+	ptr       *object.Pointer
+}
+
+const (
+	refIdentifier = iota
+	refProperty
+	refIndexArray
+	refIndexHash
+	refPointer
+)
+
+func evalAssignTargetRef(left ast.Expression, env *object.Environment) (*assignTargetRef, object.Object) {
+	switch l := left.(type) {
+	case *ast.PrefixExpression:
+		if l.Operator != "*" {
+			return nil, newError("不支持对 %s 赋值", l.Operator)
+		}
+		ptrVal := Eval(l.Right, env)
+		if isError(ptrVal) {
+			return nil, ptrVal
+		}
+		ptr, ok := ptrVal.(*object.Pointer)
+		if !ok {
+			return nil, newError("* 左边只能是指针，收到 %s", ptrVal.Type())
+		}
+		return &assignTargetRef{kind: refPointer, ptr: ptr}, nil
+	case *ast.Identifier:
+		return &assignTargetRef{kind: refIdentifier, env: env, name: l.Value}, nil
+	case *ast.PropertyExpression:
+		obj := Eval(l.Object, env)
+		if isError(obj) {
+			return nil, obj
+		}
+		inst, ok := obj.(*object.Instance)
+		if !ok {
+			return nil, newError("cannot access property of %s", obj.Type())
+		}
+		return &assignTargetRef{kind: refProperty, inst: inst, prop: l.Property}, nil
+	case *ast.IndexExpression:
+		obj := Eval(l.Left, env)
+		if isError(obj) {
+			return nil, obj
+		}
+		var index object.Object = NIL
+		if l.Index != nil {
+			index = Eval(l.Index, env)
+			if isError(index) {
+				return nil, index
+			}
+		}
+		switch o := obj.(type) {
+		case *object.Array:
+			idx, ok := index.(*object.Integer)
+			if !ok {
+				return nil, newError("array index must be integer")
+			}
+			if idx.Value < 0 || idx.Value >= int64(len(o.Elements)) {
+				return nil, newError("index out of bounds")
+			}
+			return &assignTargetRef{kind: refIndexArray, arr: o, arrIdx: idx.Value}, nil
+		case *object.Hash:
+			key, ok := index.(object.Hashable)
+			if !ok {
+				return nil, newError("unusable as hash key")
+			}
+			return &assignTargetRef{kind: refIndexHash, hash: o, hashKey: key.HashKey(), hashIndex: index}, nil
+		default:
+			return nil, newError("index assignment not supported on %s", obj.Type())
+		}
+	default:
+		return nil, newError("invalid assignment target")
+	}
+}
+
+func (r *assignTargetRef) read() object.Object {
+	switch r.kind {
+	case refIdentifier:
+		if val, ok := r.env.Get(r.name); ok {
+			if trav, isTrav := val.(*object.Traveller); isTrav {
+				return trav.Current
+			}
+			return val
+		}
+		return newError("identifier not found: %s", r.name)
+	case refProperty:
+		if val, ok := r.inst.Fields[r.prop]; ok {
+			return val
+		}
+		return NIL
+	case refIndexArray:
+		r.arr.RLock()
+		if r.arrIdx < 0 || r.arrIdx >= int64(len(r.arr.Elements)) {
+			r.arr.RUnlock()
+			return newError("index out of bounds")
+		}
+		val := r.arr.Elements[r.arrIdx]
+		r.arr.RUnlock()
+		return val
+	case refIndexHash:
+		r.hash.RLock()
+		pair, ok := r.hash.Pairs[r.hashKey]
+		r.hash.RUnlock()
+		if ok {
+			return pair.Value
+		}
+		return NIL
+	case refPointer:
+		target, ok := r.ptr.Deref()
+		if !ok {
+			return newError("指针指向的变量 %s 已不存在", r.ptr.Name)
+		}
+		return target
+	}
+	return NIL
+}
+
+func (r *assignTargetRef) write(newVal object.Object) object.Object {
+	switch r.kind {
+	case refIdentifier:
+		existing, varType, found := r.env.LookupVar(r.name)
+		if found {
+			if varType != "" {
+				newVal = coerceToType(newVal, varType)
+				if err := checkVarType(varType, newVal); err != nil {
+					return err
+				}
+			}
+			if trav, isTrav := existing.(*object.Traveller); isTrav {
+				trav.Set(newVal)
+				return newVal
+			}
+			if _, _, err := r.env.SetChecked(r.name, newVal); err != nil {
+				return err
+			}
+			return newVal
+		}
+		r.env.Set(r.name, newVal)
+		return newVal
+	case refProperty:
+		if ft := r.inst.FieldTypes[r.prop]; ft != "" && ft != "any" {
+			converted := coerceToType(newVal, ft)
+			if err := checkVarType(ft, converted); err != nil {
+				return newError("字段 %s 声明为 %s，收到 %s", r.prop, ft, newVal.Type())
+			}
+			newVal = converted
+		}
+		r.inst.Fields[r.prop] = newVal
+		return newVal
+	case refIndexArray:
+		r.arr.Lock()
+		if r.arrIdx < 0 || r.arrIdx >= int64(len(r.arr.Elements)) {
+			r.arr.Unlock()
+			return newError("index out of bounds")
+		}
+		r.arr.Elements[r.arrIdx] = newVal
+		r.arr.Unlock()
+		return newVal
+	case refIndexHash:
+		r.hash.Lock()
+		r.hash.Pairs[r.hashKey] = object.HashPair{Key: r.hashIndex, Value: newVal}
+		r.hash.Unlock()
+		return newVal
+	case refPointer:
+		if varType := r.ptr.Env.GetVarType(r.ptr.Name); varType != "" {
+			newVal = coerceToType(newVal, varType)
+			if err := checkVarType(varType, newVal); err != nil {
+				return err
+			}
+		}
+		if result := r.ptr.Env.Set(r.ptr.Name, newVal); isError(result) {
+			return result
+		}
+		return newVal
+	}
+	return NIL
 }
 
 // compoundOperator 将复合赋值 token 转换为对应中缀运算符

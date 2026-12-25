@@ -1167,7 +1167,12 @@ func (g *cgen) expr(e ir.Expr) string {
 		}
 		return g.ordered2("rt_index_get", g.expr(x.Left), g.expr(x.Index))
 	case *ir.IndexAssign:
-		return g.ordered3("rt_index_set", g.expr(x.Left), g.expr(x.Index), g.expr(x.Value))
+		// 对齐解释器：简单赋值也是先求值 RHS，再求值目标对象与下标（各一次）。
+		tVal := g.newTmp("val")
+		tObj := g.newTmp("obj")
+		tIdx := g.newTmp("idx")
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = %s; rt_index_set(%s, %s, %s); })",
+			tVal, g.expr(x.Value), tObj, g.expr(x.Left), tIdx, g.expr(x.Index), tObj, tIdx, tVal)
 	case *ir.CompoundAssign:
 		fn := arithFunc(x.Op)
 		rhs := g.newTmp("rhs")

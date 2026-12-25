@@ -1,6 +1,8 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-26（自研后端第 65 轮：表达式位置 `++`/`--` 三端对齐）
+最后更新：2026-12-26（自研后端第 66 轮：赋值表达式与操作数求值顺序三端对齐）
+
+> 自研后端第 66 轮补充：三端统一赋值表达式与求值顺序。解释器复合赋值/自增自减使用 `evalAssignTargetRef` 缓存目标（环境变量/实例字段/数组或字典下标/指针），目标对象与下标只求值一次；AOT 新增 `emitAssignExpr`（纯 Go IIFE，复用 `emitAssign`，表达式返回新值；支持嵌套/条件/调用实参/局部/隐式/下标/属性/复合赋值），下标简单/复合赋值改为先求值 RHS 再求值对象与下标，标识符复合赋值先求值 RHS 再读旧值；CBE `IndexAssign` 改为先求值 RHS 再求值对象与下标；属性简单/复合赋值三端均 RHS 先行。测试 `TestCBackendAssignmentOrderExample`、`TestAOTParityAssignmentOrderCBEExample`（`examples/assignment_order_demo.chpp` 三端逐字节一致）。
 
 > 自研后端第 65 轮补充：三端支持表达式位置 `++`/`--`。解析器新增 `PostfixExpression`，前缀 `++x`/`--x` 为 `PrefixExpression`（返回新值），后缀 `x++`/`x--` 返回旧值；目标限变量、数组下标或实例属性（排除 `super` 属性），非法目标解析期带行号报错；整条语句 `x++`/`x--` 仍保持原语句级糖（`+= 1`/`-= 1`，结果为新值）。解释器复用 `evalAssignTarget`；IR 复合赋值节点增加 `Postfix` 标志；CBE 写入新值后返回旧值；AOT 以纯 Go IIFE 生成（可安全用于每次重新求值的 `while` 条件，覆盖顶层/局部声明门控/隐式变量/闭包/traveller/函数名绑定与下标/属性目标）。测试 `TestParseIncDecExpressions`、`TestParseIncDecRejectsInvalidForms`、`TestIncDecExpressionForms`、`TestIncDecExpressionErrors`、`TestLowerIncDecExpressions`、`TestCBackendIncDecExprExample`、`TestAOTParityIncDecExpr`（`examples/incdec_expr_demo.chpp` 三端逐字节一致）。
 
@@ -77,7 +79,7 @@
 | 第三方包 import（`~/.chronos/packages`：`<modPath>` 原路径、目录 `index.chpp`/`index.px`、`manifest.json` 的 `main`、子路径 `mypkg/sub`（`+.chpp`）；导入优先级 本地文件 → 内置模块 → 第三方包；`as` 别名；包模块对象语义同本地模块） | ✅ | `TestAOTParityPackageModules`（示例 `examples/aot_package_cases/`，测试把 `packages/` 复制到临时 HOME 下） |
 | 数组：下标读（含负索引）、下标写、长度 | ✅ | 越界读返回 nil、越界写报错，与解释器一致 |
 | 数组/字符串切片表达式 `a[low:upper]` | ✅ | `TestAOTParityBuiltinsSlicesLoops`（负索引、缺省边界、越界收敛）。切片赋值按解释器语义：`a[low:upper] = v` 按低界当普通下标赋值（上界忽略且不求值）、`a[:] = v` / `a[:] += v` 报 `array index must be integer`；`TestAOTParitySliceAssignSemantics` |
-| 下标复合赋值（`a[0] += 5` / `-=` / `*=` / `/=` / `%=`、`h["k"] += 4`、切片下界复合赋值；对象与下标各求值一次，读取旧值→运算→写回；旧值读取改用 `aotIndexGetAssign` 对齐 `evalAssignTarget`：数组要求整数、负下标/越界 `index out of bounds`、哈希键错误 `unusable as hash key`（无类型后缀）、字符串/非数组 `index assignment not supported on T`；`aotIndexSet` 哈希键错误同步去掉类型后缀） | ✅ | `TestAOTParityLooseTypesAndIndexAssign`、`TestAOTParitySliceAssignSemantics` |
+| 下标复合赋值（`a[0] += 5` / `-=` / `*=` / `/=` / `%=`、`h["k"] += 4`、切片下界复合赋值；对象与下标各求值一次（先求值 RHS，再求值目标对象与下标，第 66 轮统一），读取旧值→运算→写回；旧值读取改用 `aotIndexGetAssign` 对齐 `evalAssignTarget`：数组要求整数、负下标/越界 `index out of bounds`、哈希键错误 `unusable as hash key`（无类型后缀）、字符串/非数组 `index assignment not supported on T`；`aotIndexSet` 哈希键错误同步去掉类型后缀） | ✅ | `TestAOTParityLooseTypesAndIndexAssign`、`TestAOTParitySliceAssignSemantics` |
 | 局部变量/参数/循环变量/catch 变量/嵌套函数声明与用户顶层函数同名（遮蔽函数名；标识符解析优先当前作用域变量，调用走 `aotCall`；函数内 let 局部、参数、for 变量、catch 变量、嵌套函数同名、闭包内局部均对齐） | ✅ | `TestAOTParityFuncNameShadow` |
 | 顶层 `let`/`const` 变量与用户顶层函数同名（含带类型标注的重载）：普通绑定与重载表分离，共用全局变量槽与顶层 env 活绑定；带类型标注的顶层函数语句注册进 `env.overloads` 且仅在无普通绑定时绑定函数值（`aotEnvDefOverload`），无类型定义无条件覆盖普通绑定为该次定义的闭包；顶层重载调用走运行时 `env.overloads` 分派（精确 > 可隐式转换 > any > 普通绑定，`aotEnvOverCall`），值读取/未命中调用走当前普通绑定（`aotEnvReadDual`/`aotEnvCallDual`）；函数/闭包/循环内部环境只看普通绑定；声明顺序任意（let 先/后、多类型重载 + 变量、let + 重载 + 无类型定义、const 同名均对齐） | ✅ | `TestAOTParityTopLetFnShadow`、`TestAOTParityTopFunctionBindings`（examples/aot_top_binding_demo.chpp） |
 | 顶层函数普通绑定按执行顺序生效 / 重复定义中间调用 / 值读取当前定义（无类型定义覆盖普通绑定；类型重载表保留并优先；`fn f(int x)` 后 `fn f(z)` 混合顺序下值与调用均对齐） | ✅ | `TestAOTParityTopFunctionBindings`（demo 第 5、6 节） |
