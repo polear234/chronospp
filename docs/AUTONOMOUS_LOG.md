@@ -6,6 +6,57 @@
 
 ---
 
+## 2026-12-26（第一百零九轮 / 自研后端第 62 轮）带参数类型标注顶层函数名赋值（CBE/AOT 三端对齐）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `bf41f0d`（远程 `649dcbae`、tag `v2.5.1-preview113`，CI 成功 22 资产），
+  工作区干净；第 61 轮已完整发布，直接推进下一缺口。
+- **缺口探针**：解释器/AOT 支持 `fn foo(int x) {...}; foo = 5`（重载表保留、普通绑定可变；赋值前/后调用、
+  函数/闭包/for/catch 子环境只走普通绑定、let 前后遮蔽、nil 与 arity 回退、复合赋值错误），CBE 目前
+  `assigning to a function: foo (line N)` 编译期拒绝；探针同时发现 AOT 重载回退只求值一次实参而解释器会
+  第二次求值（`SIDE` 只打印一次），以及 CBE 在 `let z = 10; fn z(int x) {...}; z(3)` 场景因普通绑定覆盖
+  调用解析而与解释器不一致（随本轮活绑定+重载分派一并修复）。
+- **CBE 实现**：`ir/lower.go` 为带类型顶层函数创建全局隐式活绑定（`fnVars`）；顶层声明点先点亮门控，
+  再生成 `Assign{DefineIfUndefined:true}` 写入 `FuncRef`（不覆盖已有赋值/let）；IR `Assign` 增加
+  `DefineIfUndefined`、`Call` 增加 `OverloadVar`；顶层环境调用带类型函数生成重载分派（门控未声明先解析
+  普通绑定再求值实参；已声明时先求值一次实参，按精确签名/可隐式转换/any 匹配，未匹配时解析普通绑定并
+  第二次求值实参），函数/闭包/方法/for/catch 子环境走普通绑定动态调用。
+- **C 运行时/后端**：新增 `rt_cell_define_if_undefined`、`rt_over_arg_name`、`rt_over_can_convert`、
+  `rt_over_sig_exact`、`rt_overload_matches`；`cbackend.overloadCallExpr` 生成上述三路分支；
+  `rt_overload_matches` 对齐 `Environment.LookupOverload` 的精确签名、可隐式转换（严格 canConvertTo）与 any。
+- **AOT 修复**：`aot_runtime.txt` 抽出 `aotOverTryCall`、新增 `aotEnvLookupVar` 与 `aotEnvOverCallLazy`
+  （顶层与嵌套局部重载调用均改用 lazy 版本，未匹配时第二次求值实参）；`aotEnvOverCall` /
+  `aotEnvOverCallChecked` 的回退查找沿 `env.parent` 链；`examples/aot_nested_overload_demo.chpp` 增补
+  `outerFallback`（嵌套重载回退实参二次求值）。
+- **示例/测试**：新增 `examples/cbe/typed_function_assign.chpp`（覆盖探针全部语义）；更新
+  `examples/cbe/function_assign.chpp` 注释、`examples/aot_nested_overload_demo.chpp`；新增
+  `TestCBackendTypedFunctionAssignExample`、`TestAOTParityTypedFunctionAssignCBEExample`；原
+  `TestCBackendRejectsTypedFunctionAssignment` 改为 `TestCBackendRejectsFunctionOverload`（同名带类型
+  顶层函数重载仍编译期拒绝）；`ir` 的 `TestLowerFunctionAssignmentBinding` 更新并新增活绑定/重载调用断言；
+  `TestLowerRejectsUnsupportedWithLine` 改用重载拒绝；`TestLowerTypedFunctionsAndMethods` 更新语句索引。
+- **文档**：`docs/BACKEND.md` 第 62 轮支持表/不支持清单/已知限制/历史/测试、`docs/AOT_PARITY.md` 第 62 轮
+  补充与相关行、`cbe.go` 帮助、`CHANGELOG.md`、本日志。
+
+**验证**
+
+- 定向：`TestCBackendTypedFunctionAssignExample`、`TestAOTParityTypedFunctionAssignCBEExample`、
+  `TestCBackendRejectsFunctionOverload`、`TestLowerFunctionAssignmentBinding`、`TestCBackendTypedPredeclCallExample`、
+  `TestAOTParityTypedPredeclCallCBEExample`、`TestAOTParityFunctionAssignCBEExample`、`TestAOTParityNestedOverloads`
+  通过；`go test ./ir` 通过；新示例解释器/AOT/CBE stdout 逐字节一致。
+- 全量（提交前，523s）：`gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、
+  `GOOS=js GOARCH=wasm go build` 全部退出 0；`go test ./...` 全部 PASS（chronospp 470.306s、cmd/chmm 0.610s、
+  interpreter 2.230s、ir 0.389s、lexer 0.303s、parser 0.075s）。
+
+**下轮建议**
+
+- 第 63 轮：修复 AOT 函数 `else` 分支错误未被忽略的差异（解释器/CBE 忽略 else 内错误；探针确认 AOT 会把
+  else 错误传播甚至覆盖函数体错误），补三端测试与文档。
+- 之后继续 CBE 剩余能力：`start()/close()` 并发、`process`/`server`/`requests`/`ffi` 模块、同名带类型
+  顶层函数重载等。
+
+---
+
 ## 2026-12-25（第一百零八轮 / 自研后端第 61 轮）CBE 局部命名函数前向引用与互递归
 
 **做了什么**

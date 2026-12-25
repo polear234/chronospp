@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 62 轮：带参数类型标注顶层函数名赋值（CBE/AOT 三端对齐）
+
+- **CBE 带类型顶层函数活绑定**：`fn f(int x)` 现在同时拥有全局隐式活绑定 cell（`fnVars`）与声明门控（`typedGates`）；声明点先点亮门控，再 `Assign{DefineIfUndefined:true}` 写入函数值（`rt_cell_define_if_undefined`，仅未定义时写入，不覆盖已有赋值/let）；赋值/复合赋值只改普通绑定，重载表保留；值读取/别名走普通绑定
+- **顶层重载分派**：IR `Call` 新增 `OverloadVar *Var`；顶层环境调用带类型函数由 `overloadCallExpr` 生成：门控未声明时先解析普通绑定再求值实参一次；门控已声明时先求值实参一次，运行时 `rt_overload_matches` 按精确签名 > 可隐式转换 > any 匹配（对齐 `Environment.LookupOverload`），未匹配则解析普通绑定并第二次求值实参后调用（对齐解释器回退路径的实参二次求值）；函数/闭包/方法/for/catch 子环境看不到顶层重载表，只走普通绑定动态调用
+- **IR**：`Assign.DefineIfUndefined`、`Call.OverloadVar`；`lower.go` 为带类型顶层函数建立活绑定并在顶层调用点生成重载分派；`currentEnvFuncs` 不再把已有 cell 的带类型函数重复计入快照
+- **AOT 修复**：重载回退实参求值顺序三端对齐——新增 `aotEnvOverCallLazy`（顶层与嵌套局部重载调用），重载未匹配时先解析普通绑定、第二次求值实参再调用；`aotEnvOverCall` 回退查找改为沿 `env.parent` 链（`aotEnvLookupVar`），`aotEnvOverCallChecked` 同步；`examples/aot_nested_overload_demo.chpp` 增补嵌套重载回退副作用用例
+- **示例/测试**：新增 `examples/cbe/typed_function_assign.chpp`（声明前赋值/调用、声明不覆盖已有绑定、赋值后值读取、顶层重载命中与回退副作用、子环境只走普通绑定、let 前后遮蔽、混合 typed/any、float 转换、nil 与 arity 回退、复合赋值错误）；`TestCBackendTypedFunctionAssignExample`、`TestAOTParityTypedFunctionAssignCBEExample`；`TestCBackendRejectsFunctionOverload`（同名带类型顶层函数重载仍编译期拒绝）；IR `TestLowerFunctionAssignmentBinding` 更新并新增断言；`TestLowerRejectsUnsupportedWithLine` 用例改为重载拒绝；`TestLowerTypedFunctionsAndMethods` 更新语句索引
+- **文档**：`docs/BACKEND.md` 第 62 轮、`docs/AOT_PARITY.md` 第 62 轮补充、`cbe.go` 帮助、`CHANGELOG.md`、`docs/AUTONOMOUS_LOG.md`
+- **已知限制**：同名带参数类型标注顶层函数重载仍不支持（`collectFunc` 编译期拒绝）；`let`/`const` 声明前向可见性、`start()/close()`、其他内置模块等仍未实现
+
+验证：本地 Windows `gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 全量通过（chronospp 470.306s、cmd/chmm 0.610s、interpreter 2.230s、ir 0.389s、lexer 0.303s、parser 0.075s；总 523s）。
+
 ## 未发布 —— 自研后端第 61 轮：CBE 局部命名函数前向引用与互递归
 
 - **语句位置局部命名函数前向引用/互递归**：IR lowerer 在作用域入口预声明同环境语句位置局部命名函数为未定义隐式 cell（`predeclareLocalFuncs` / `scanLocalFuncStmt` / `scanLocalFuncExpr`），先创建的闭包捕获该 cell；声明执行前读取/调用仍报可捕获的 `identifier not found`，声明执行后同一 cell 可用。覆盖函数体与 else、嵌套 if/while/try/match/transaction、模块顶层；`for` 循环体每轮独立环境在其块降低时扫描

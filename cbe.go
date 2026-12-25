@@ -63,9 +63,9 @@ const 只读（赋值/复合赋值在运行时抛可 catch 的 cannot reassign t
 顶层函数引用、匿名函数 fn(...) {...}、闭包捕获（按引用捕获外层局部变量）、函数作为参数/返回值/数组或字典元素、
 无类型顶层函数名统一为全局活绑定（第 57 轮：声明执行前读取/调用/闭包提前调用运行期报可捕获的 identifier not found，
 声明点在当前 cell 写入函数闭包后可用；可声明前/后赋值、覆盖为闭包/非函数、嵌套函数更新全局、经绑定递归、声明点重定义；
-读取/调用用当前绑定，mark/restore 按变量 cell 单次快照；带参数类型标注的顶层函数名赋值仍编译期拒绝；
-带参数类型标注的顶层函数保持静态调用并带声明门控（第 58 轮：声明前调用/引用/闭包提前调用运行期报可捕获的
-identifier not found，门控检查先于实参求值；声明后静态调用与函数值可用）、
+读取/调用用当前绑定，mark/restore 按变量 cell 单次快照；
+带参数类型标注的顶层函数（第 62 轮）：同样有全局隐式活绑定 + 声明门控；声明先点亮门控，再仅在普通绑定未定义时写入函数值（不覆盖已有赋值/let）；
+赋值只改普通绑定；顶层调用按实参类型查重载表（精确/可隐式转换/any）后回退普通绑定并第二次求值实参，函数/闭包/for/catch 子环境只走普通绑定；同名带参数类型标注顶层函数重载仍编译期拒绝；
 try/catch/finally/throw（catch 绑定错误消息字符串，运行时错误可捕获；catch 环境独立、finally 总是执行）、
 transaction { ... } 事务块（入口快照当前环境非 const 变量，throw/运行时错误时回滚并原样重抛；成功/return/
 break/continue 不回滚；浅快照；嵌套逐层回滚；外层环境变量不回滚）、
@@ -114,7 +114,7 @@ else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结�
 暂不支持：super 属性赋值/接口继承/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/大数或指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
-Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；给带参数类型标注的顶层函数名赋值仍编译期拒绝）；
+Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层函数重载仍编译期拒绝，单个带类型函数名赋值第 62 轮已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 局部命名函数前向引用与互递归（第 61 轮：同环境语句位置局部命名函数在作用域入口预声明为未定义隐式 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 identifier not found，声明执行后可用；含嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；let/const 与表达式位置命名函数不预声明）；

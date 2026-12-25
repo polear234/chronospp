@@ -1,0 +1,90 @@
+// CBE 第 62 轮：带参数类型标注的顶层函数名赋值。
+// 解释器里带参数类型标注的顶层函数同时注册 overloads 表和普通绑定：
+// 赋值只改普通绑定（重载表保留）；顶层调用先按实参类型查重载表，未匹配时回退普通绑定
+// 并重新求值实参；函数/闭包/for/catch 子环境看不到顶层 overloads 表，只走普通绑定。
+
+fn foo(int x) { return x + 1 }
+print("foo before:", foo)
+foo = 5
+print("foo after:", foo)
+try { print("foo int:", foo(2)) } catch (e) { print("foo int err:", e) }
+try { print("foo str:", foo("abc")) } catch (e) { print("foo str err:", e) }
+foo = fn(y) { return "fb:" + str(y) }
+print("foo closure:", foo)
+print("foo int2:", foo(3))
+print("foo str2:", foo("z"))
+
+bar = 5
+try { print("bar pre call:", bar(1)) } catch (e) { print("bar pre call err:", e) }
+fn bar(int x) { return x + 100 }
+print("bar value:", bar)
+print("bar call:", bar(1))
+try { print("bar str:", bar("x")) } catch (e) { print("bar str err:", e) }
+
+baz = fn(x) { return "pre:" + str(x) }
+print("baz pre:", baz(7))
+fn baz(int x) { return x + 2 }
+print("baz call:", baz(7))
+print("baz str:", baz("q"))
+
+fn typed(int x) { return x + 1 }
+fn callIt() { return typed(2) }
+let closure = fn() { return typed(3) }
+print("callIt:", callIt(), "closure:", closure())
+typed = 5
+print("typed top:", typed(2))
+try { print("callIt after:", callIt()) } catch (e) { print("callIt after err:", e) }
+try { print("closure after:", closure()) } catch (e) { print("closure after err:", e) }
+
+let z = 10
+fn z(int x) { return x * 2 }
+print("z value:", z, "z call:", z(3))
+fn w(int x) { return x + 5 }
+let w = 7
+print("w value:", w, "w call:", w(1))
+
+fn loopFn(int x) { return x + 1 }
+loopFn = fn(y) { return "fb:" + str(y) }
+for i in range(1) { print("loop:", loopFn(2), loopFn("q")) }
+if true { print("if:", loopFn(3), loopFn("i")) }
+try { print("try:", loopFn(4)) } catch (e) { print("try err:", e) }
+match (1) { case 1: { print("match:", loopFn(5)) } }
+transaction { print("tx:", loopFn(6)) }
+
+fn setT() { typed = 9; print("in setT:", typed) }
+setT()
+print("after setT value:", typed, "top match:", typed(7))
+try { print("after setT fallback:", typed("z")) } catch (e) { print("after setT fallback err:", e) }
+
+fn m(int x, y) { return str(x) + ":" + str(y) }
+print("mixed ok:", m(1, "a"))
+try { print("mixed bad:", m("bad", 1)) } catch (e) { print("mixed bad err:", e) }
+
+fn half(float x) { return x / 2 }
+print("half:", half(5))
+half = 10
+print("half val:", half, "half call:", half(7))
+
+fn nilFn(int x) { return 42 }
+print("nil:", nilFn(nil))
+try { print("arity:", nilFn(1, 2)) } catch (e) { print("arity err:", e) }
+
+fn side() { print("SIDE"); return "s" }
+print("side fallback:", foo(side()))
+
+fn cf(int x) { return x + 1 }
+try { cf += 1 } catch (e) { print("cf compound err:", e) }
+print("cf:", cf, cf(2))
+
+try { print("prelate:", late) } catch (e) { print("prelate err:", e) }
+try { print("precall:", later()) } catch (e) { print("precall err:", e) }
+late = 11
+print("late:", late)
+fn late(int x) { return x + 12 }
+print("late call:", late(1))
+try { print("late fallback:", late("x")) } catch (e) { print("late fallback err:", e) }
+later = fn(x) { return "L:" + str(x) }
+print("later pre:", later("p"))
+fn later(int x) { return x + 4 }
+print("later call:", later(1), "later str:", later("s"))
+print("done")

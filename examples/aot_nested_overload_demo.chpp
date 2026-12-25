@@ -55,3 +55,10 @@ fn shadow() {
     return v
 }
 print(shadow())
+fn outerFallback() {
+    fn fb(int a) { return "typed" }
+    fb = fn(x) { return "closure:" + str(x) }
+    fn side() { print("NSIDE"); return "s" }
+    return fb(side())
+}
+print(outerFallback())

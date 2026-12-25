@@ -5533,55 +5533,91 @@ func aotEnvDefOverload(env *aotEnv, name, sig string, fnv any, hints []string, s
 	}
 }
 
-// aotEnvOverCall 在当前 env 有 name 的重载表时按「精确 > 可隐式转换 > 全 any」分派，
-// 没匹配上或没有重载表时调用普通绑定（env.vars[name]）；都没有则 identifier not found。
-func aotEnvOverCall(env *aotEnv, name string, args ...any) any {
-	if env != nil && env.overloads != nil {
-		if ov := env.overloads[name]; len(ov) > 0 {
-			exact := make([]string, len(args))
-			for i, a := range args {
-				exact[i] = aotOverArgName(a)
+// aotOverTryCall 在重载表中按「精确 > 可隐式转换 > 全 any」尝试分派。
+func aotOverTryCall(ov map[string]*aotOverEntry, args []any) (any, bool) {
+	if len(ov) == 0 {
+		return nil, false
+	}
+	exact := make([]string, len(args))
+	for i, a := range args {
+		exact[i] = aotOverArgName(a)
+	}
+	if e, ok := ov[strings.Join(exact, ",")]; ok && e != nil && e.fn != nil {
+		return aotCall(e.fn, args...), true
+	}
+	keys := make([]string, 0, len(ov))
+	for k := range ov {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		e := ov[k]
+		if e == nil || e.fn == nil || len(e.hints) != len(args) {
+			continue
+		}
+		ok := true
+		for i, h := range e.hints {
+			if h == "" || h == "any" {
+				continue
 			}
-			if e, ok := ov[strings.Join(exact, ",")]; ok && e != nil && e.fn != nil {
-				return aotCall(e.fn, args...)
+			if !aotOverCanConvert(args[i], h) {
+				ok = false
+				break
 			}
-			keys := make([]string, 0, len(ov))
-			for k := range ov {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				e := ov[k]
-				if e == nil || e.fn == nil || len(e.hints) != len(args) {
-					continue
-				}
-				ok := true
-				for i, h := range e.hints {
-					if h == "" || h == "any" {
-						continue
-					}
-					if !aotOverCanConvert(args[i], h) {
-						ok = false
-						break
-					}
-				}
-				if ok {
-					return aotCall(e.fn, args...)
-				}
-			}
-			anySig := make([]string, len(args))
-			for i := range anySig {
-				anySig[i] = "any"
-			}
-			if e, ok := ov[strings.Join(anySig, ",")]; ok && e != nil && e.fn != nil {
-				return aotCall(e.fn, args...)
+		}
+		if ok {
+			return aotCall(e.fn, args...), true
+		}
+	}
+	anySig := make([]string, len(args))
+	for i := range anySig {
+		anySig[i] = "any"
+	}
+	if e, ok := ov[strings.Join(anySig, ",")]; ok && e != nil && e.fn != nil {
+		return aotCall(e.fn, args...), true
+	}
+	return nil, false
+}
+
+// aotEnvLookupVar 沿 env.parent 查找普通绑定，对齐解释器 Environment.Get。
+func aotEnvLookupVar(env *aotEnv, name string) (*any, bool) {
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return p, true
 			}
 		}
 	}
-	if env != nil {
-		if p, ok := env.vars[name]; ok && p != nil {
-			return aotCall(*p, args...)
+	return nil, false
+}
+
+// aotEnvOverCall 在当前 env 有 name 的重载表时按「精确 > 可隐式转换 > 全 any」分派，
+// 没匹配上或没有重载表时调用普通绑定（沿 env.parent 查找）；都没有则 identifier not found。
+func aotEnvOverCall(env *aotEnv, name string, args ...any) any {
+	if env != nil && env.overloads != nil {
+		if result, ok := aotOverTryCall(env.overloads[name], args); ok {
+			return result
 		}
+	}
+	if p, ok := aotEnvLookupVar(env, name); ok {
+		return aotCall(*p, args...)
+	}
+	aotUnknownIdent(env, name)
+	return nil
+}
+
+// aotEnvOverCallLazy 对齐解释器 evalCallExpression 的重载回退路径：
+// 有重载表时先求值一次实参并尝试分派；未匹配时回到普通调用路径，先解析普通绑定，
+// 再第二次求值实参并调用。实参表达式可能含副作用，必须按此顺序重复求值。
+func aotEnvOverCallLazy(env *aotEnv, name string, argsFn func() []any) any {
+	if env != nil && env.overloads != nil && len(env.overloads[name]) > 0 {
+		args := argsFn()
+		if result, ok := aotOverTryCall(env.overloads[name], args); ok {
+			return result
+		}
+	}
+	if p, ok := aotEnvLookupVar(env, name); ok {
+		return aotCall(*p, argsFn()...)
 	}
 	aotUnknownIdent(env, name)
 	return nil
@@ -5598,8 +5634,8 @@ func aotEnvOverCallChecked(env *aotEnv, name string, argsFn func() []any) any {
 	if env.overloads != nil && len(env.overloads[name]) > 0 {
 		ok = true
 	}
-	if !ok && env.vars != nil {
-		if p, found := env.vars[name]; found && p != nil {
+	if !ok {
+		if _, found := aotEnvLookupVar(env, name); found {
 			ok = true
 		}
 	}

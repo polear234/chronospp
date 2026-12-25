@@ -4368,7 +4368,7 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 			if args == "" {
 				return "aotEnvOverCall(" + lo.env + ", " + strconv.Quote(name) + ")", nil
 			}
-			return "aotEnvOverCall(" + lo.env + ", " + strconv.Quote(name) + ", " + args + ")", nil
+			return "aotEnvOverCallLazy(" + lo.env + ", " + strconv.Quote(name) + ", func() []any { return []any{" + args + "} })", nil
 		}
 	}
 	if _, isTopFn := g.funcs[name]; isTopFn {
@@ -4392,7 +4392,10 @@ func (g *aotGen) emitCall(ce *ast.CallExpression) (string, error) {
 				return g.topFast[name] + "(" + args + ")", nil
 			}
 			if len(g.envStack) == 1 && len(g.overloads[name]) > 0 {
-				return "aotEnvOverCall(" + g.mainEnv + ", " + strconv.Quote(name) + ", " + args + ")", nil
+				if args == "" {
+					return "aotEnvOverCall(" + g.mainEnv + ", " + strconv.Quote(name) + ")", nil
+				}
+				return "aotEnvOverCallLazy(" + g.mainEnv + ", " + strconv.Quote(name) + ", func() []any { return []any{" + args + "} })", nil
 			}
 			if args == "" {
 				return "aotEnvCallDual(" + g.currentEnv() + ", " + strconv.Quote(name) + ")", nil

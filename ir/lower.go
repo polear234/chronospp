@@ -60,13 +60,14 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	// earlier sees it once the declaration has executed.
 	l.scope = l.global
 	l.inTop = true
-	// 带参数类型标注的顶层函数在解释器里另有 overloads 表，赋值仍只改普通
-	// 绑定而调用走重载表，本轮仍显式拒绝，并保留静态调用路径。
+	// 带参数类型标注的顶层函数在解释器里另有 overloads 表：声明同时建立普通绑定
+	// （仅首次、未存在时）并注册重载，赋值只改普通绑定，顶层调用走重载表后回退普通绑定。
 	for _, fn := range l.fnOrder {
 		if topFuncHasTypedParams(fn) {
 			gate := l.newVar("$fn_gate_"+fn.Name, false, true, "", TypeBool)
 			gate.Implicit = true
 			l.typedGates[fn] = gate
+			l.fnVars[fn.Name] = l.newImplicitVar(fn.Name)
 			continue
 		}
 		l.fnVars[fn.Name] = l.newImplicitVar(fn.Name)
@@ -75,25 +76,32 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	for _, st := range p.Statements {
 		if fl := topLevelFuncDecl(st); fl != nil {
 			l.definedFuncs[fl.Name] = true
-			if v := l.fnVars[fl.Name]; v != nil {
-				if fn := l.funcs[fl.Name]; fn != nil {
-					line := lineOfExpr(fl)
-					l.prog.Stmts = append(l.prog.Stmts, &ExprStmt{
-						X: &Assign{
-							Var: v, Value: &FuncRef{Func: fn, LineNo: line},
-							LineNo: line, Typ: TypeDyn, Define: true,
-						},
-						LineNo: line,
-					})
-				}
-			}
 			if fn := l.funcs[fl.Name]; fn != nil {
+				line := lineOfExpr(fl)
 				if gate := l.typedGates[fn]; gate != nil {
-					line := lineOfExpr(fl)
+					// 解释器 evalFunctionLiteral：先 DefineOverload（门控点亮），
+					// 再在普通绑定不存在时 Define 函数值（不覆盖已有赋值/let）。
 					l.prog.Stmts = append(l.prog.Stmts, &ExprStmt{
 						X: &Assign{
 							Var: gate, Value: &BoolLit{Value: true, LineNo: line},
 							LineNo: line, Typ: TypeBool, Define: true,
+						},
+						LineNo: line,
+					})
+					if v := l.fnVars[fl.Name]; v != nil {
+						l.prog.Stmts = append(l.prog.Stmts, &ExprStmt{
+							X: &Assign{
+								Var: v, Value: &FuncRef{Func: fn, LineNo: line},
+								LineNo: line, Typ: TypeDyn, DefineIfUndefined: true,
+							},
+							LineNo: line,
+						})
+					}
+				} else if v := l.fnVars[fl.Name]; v != nil {
+					l.prog.Stmts = append(l.prog.Stmts, &ExprStmt{
+						X: &Assign{
+							Var: v, Value: &FuncRef{Func: fn, LineNo: line},
+							LineNo: line, Typ: TypeDyn, Define: true,
 						},
 						LineNo: line,
 					})
@@ -1581,6 +1589,16 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			}
 			if name == "diff" {
 				return &DiffExpr{Args: args, Vars: l.currentEnvVars(), Funcs: l.currentEnvFuncs(), LineNo: line, Typ: TypeDyn}, nil
+			}
+			// 顶层带参数类型标注函数：解释器在当前 env 的 overloads 表中按实参类型
+			// 分派，未匹配时回退普通绑定（赋值只改普通绑定，重载表保留）。函数/闭包/
+			// for/catch 等子环境看不到顶层 overloads 表，走下面的普通动态调用。
+			if fn, ok := l.funcs[name]; ok && l.curFn == nil && l.scope == l.global {
+				if gate := l.typedGates[fn]; gate != nil {
+					if v := l.fnVars[name]; v != nil {
+						return &Call{Name: name, Fn: fn, Gate: gate, OverloadVar: v, Args: args, LineNo: line, Typ: TypeDyn}, nil
+					}
+				}
 			}
 			// Variables (including local named functions) shadow top-level
 			// function declarations, matching the interpreter's environment

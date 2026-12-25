@@ -59,7 +59,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"assign-typed-function", "fn foo(int x) { return x }\nfoo = 2\n", "assigning to a function"},
+		{"typed-overload", "fn foo(int x) { return x }\nfn foo(string x) { return x }\n", "function overloading/redefinition"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let big int x = 1\n", "type annotations"},
@@ -1617,9 +1617,9 @@ func TestLowerTypedFunctionsAndMethods(t *testing.T) {
 	if !litFound {
 		t.Fatal("typed closure literal not found")
 	}
-	let, ok := prog.Stmts[4].(*LetStmt)
+	let, ok := prog.Stmts[6].(*LetStmt)
 	if !ok {
-		t.Fatalf("stmt 4 not class T LetStmt: %T", prog.Stmts[4])
+		t.Fatalf("stmt 6 not class T LetStmt: %T", prog.Stmts[6])
 	}
 	cls, ok := let.Value.(*ClassLit)
 	if !ok {
@@ -2015,17 +2015,25 @@ func TestLowerFunctionAssignmentBinding(t *testing.T) {
 		t.Fatalf("g() callee should be Ident(g), got %#v", cg.Callee)
 	}
 
-	// Typed-parameter top-level functions remain in the interpreter overload
-	// table: no live binding, a declaration gate variable, static direct call
-	// guarded by that gate.
+	// Typed-parameter top-level functions get both an ordinary live binding and
+	// a declaration gate: the declaration initializes the binding only when it is
+	// still undefined, assignments update the binding, and top-level calls use
+	// overload dispatch with fallback to the binding.
 	prog3, err := Lower(parseForIR(t, "fn h(int x) { return x + 1 }\nprint(h(1))\n"))
 	if err != nil {
 		t.Fatalf("lower typed: %v", err)
 	}
+	var hVar *Var
 	for _, v := range prog3.Vars {
 		if v.Name == "h" {
-			t.Fatalf("typed top-level function h should not get a live binding: %#v", v)
+			if hVar != nil {
+				t.Fatalf("expected a single binding for h, got vars %d and %d", hVar.ID, v.ID)
+			}
+			hVar = v
 		}
+	}
+	if hVar == nil || !hVar.Global || !hVar.Implicit {
+		t.Fatalf("typed top-level function h should have a global implicit live binding, got %#v", hVar)
 	}
 	var gateVar *Var
 	for _, v := range prog3.Vars {
@@ -2036,8 +2044,8 @@ func TestLowerFunctionAssignmentBinding(t *testing.T) {
 	if gateVar == nil || !gateVar.Global || !gateVar.Implicit {
 		t.Fatalf("typed top-level function h should have a global implicit declaration gate, got %#v", gateVar)
 	}
-	if len(prog3.Stmts) != 2 {
-		t.Fatalf("expected 2 stmts (gate init, print) for typed function, got %d", len(prog3.Stmts))
+	if len(prog3.Stmts) != 3 {
+		t.Fatalf("expected 3 stmts (gate init, binding init, print) for typed function, got %d", len(prog3.Stmts))
 	}
 	sgGate, ok := prog3.Stmts[0].(*ExprStmt)
 	if !ok {
@@ -2050,17 +2058,64 @@ func TestLowerFunctionAssignmentBinding(t *testing.T) {
 	if bl, ok := gGate.Value.(*BoolLit); !ok || !bl.Value {
 		t.Fatalf("typed stmt 0 gate value should be BoolLit(true), got %#v", gGate.Value)
 	}
-	shGate, ok := prog3.Stmts[1].(*ExprStmt)
+	sgDef, ok := prog3.Stmts[1].(*ExprStmt)
 	if !ok {
 		t.Fatalf("typed stmt 1 not ExprStmt: %T", prog3.Stmts[1])
 	}
+	hDef, ok := sgDef.X.(*Assign)
+	if !ok || hDef.Var != hVar || !hDef.DefineIfUndefined || hDef.Define {
+		t.Fatalf("typed stmt 1 should define-if-undefined h's live binding, got %#v", sgDef.X)
+	}
+	if hr, ok := hDef.Value.(*FuncRef); !ok || hr.Func == nil || hr.Func.Name != "h" {
+		t.Fatalf("typed stmt 1 value should be FuncRef(h), got %#v", hDef.Value)
+	}
+	shGate, ok := prog3.Stmts[2].(*ExprStmt)
+	if !ok {
+		t.Fatalf("typed stmt 2 not ExprStmt: %T", prog3.Stmts[2])
+	}
 	phGate, ok := shGate.X.(*Call)
 	if !ok || phGate.Name != "print" || len(phGate.Args) != 1 {
-		t.Fatalf("typed stmt 1 should be print(h(1)), got %#v", shGate.X)
+		t.Fatalf("typed stmt 2 should be print(h(1)), got %#v", shGate.X)
 	}
 	chGate, ok := phGate.Args[0].(*Call)
-	if !ok || chGate.Fn == nil || chGate.Fn.Name != "h" || chGate.Callee != nil || chGate.Gate != gateVar {
-		t.Fatalf("typed h() should stay a direct static call guarded by the gate, got %#v", phGate.Args[0])
+	if !ok || chGate.Fn == nil || chGate.Fn.Name != "h" || chGate.Callee != nil || chGate.Gate != gateVar || chGate.OverloadVar != hVar {
+		t.Fatalf("typed h() should be an overload call guarded by the gate with ordinary binding fallback, got %#v", phGate.Args[0])
+	}
+
+	// Typed top-level function assignment lowers as an ordinary binding update
+	// (no compile-time rejection) while top-level calls keep overload dispatch.
+	prog4, err := Lower(parseForIR(t, "fn k(int x) { return x }\nk = 5\nk = fn(y) { return y }\nprint(k(1))\n"))
+	if err != nil {
+		t.Fatalf("lower typed assignment: %v", err)
+	}
+	var kVar *Var
+	for _, v := range prog4.Vars {
+		if v.Name == "k" {
+			kVar = v
+		}
+	}
+	if kVar == nil || !kVar.Global || !kVar.Implicit {
+		t.Fatalf("typed top-level function k should have a global implicit live binding, got %#v", kVar)
+	}
+	assignCount := 0
+	for _, st := range prog4.Stmts {
+		es, ok := st.(*ExprStmt)
+		if !ok {
+			continue
+		}
+		if as, ok := es.X.(*Assign); ok && as.Var == kVar {
+			assignCount++
+		}
+		if c, ok := es.X.(*Call); ok && c.Name == "print" && len(c.Args) == 1 {
+			if kc, ok := c.Args[0].(*Call); ok {
+				if kc.OverloadVar != kVar || kc.Gate == nil || kc.Fn == nil || kc.Fn.Name != "k" {
+					t.Fatalf("top-level k(1) should remain an overload call, got %#v", kc)
+				}
+			}
+		}
+	}
+	if assignCount != 3 {
+		t.Fatalf("expected declaration define-if-undefined plus two assignments to k, got %d", assignCount)
 	}
 }
 

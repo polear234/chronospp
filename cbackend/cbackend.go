@@ -1117,6 +1117,9 @@ func (g *cgen) expr(e ir.Expr) string {
 		t2 := g.newTmp("r")
 		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s(%s, %s); })", t1, l, t2, r, fn, t1, t2)
 	case *ir.Assign:
+		if x.DefineIfUndefined {
+			return fmt.Sprintf("rt_cell_define_if_undefined(%s, %s)", cVar(x.Var), g.expr(x.Value))
+		}
 		if x.Define {
 			return fmt.Sprintf("rt_cell_redefine(%s, %s)", cVar(x.Var), g.expr(x.Value))
 		}
@@ -1656,6 +1659,59 @@ func (g *cgen) dynamicCallExpr(x *ir.Call) string {
 	return b.String()
 }
 
+// overloadCallExpr emits a top-level call to a typed top-level function.
+// It mirrors evalCallExpression: once the declaration gate is set, arguments are
+// evaluated once and the typed overload is selected by strict signature matching;
+// if no overload matches, the ordinary binding is resolved and the arguments are
+// evaluated a second time (interpreter fallback path). Before the declaration the
+// ordinary binding is resolved first, then arguments are evaluated once.
+func (g *cgen) overloadCallExpr(x *ir.Call) string {
+	fnVal := g.fnValName(x.Fn)
+	gate := cVar(x.Gate)
+	binding := cVar(x.OverloadVar)
+	name := cQuoteBytes(x.Name)
+	sigParts := make([]string, 0, len(x.Fn.Params))
+	for _, p := range x.Fn.Params {
+		if p.TypeHint != "" {
+			sigParts = append(sigParts, p.TypeHint)
+		} else {
+			sigParts = append(sigParts, "any")
+		}
+	}
+	sig := cQuoteBytes(strings.Join(sigParts, ","))
+	var b strings.Builder
+	res := g.newTmp("ores")
+	active := g.newTmp("oactive")
+	fmt.Fprintf(&b, "({ RtValue %s = rt_nil(); int %s = rt_cell_is_defined(%s); ", res, active, gate)
+	writeArgs := func() string {
+		if len(x.Args) == 0 {
+			return "NULL"
+		}
+		names := make([]string, 0, len(x.Args))
+		for _, a := range x.Args {
+			t := g.newTmp("oa")
+			names = append(names, t)
+			fmt.Fprintf(&b, "RtValue %s = %s; ", t, g.expr(a))
+		}
+		arr := g.newTmp("oargv")
+		fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; ", arr, len(names), strings.Join(names, ", "))
+		return arr
+	}
+	fmt.Fprintf(&b, "if (%s) { ", active)
+	argv1 := writeArgs()
+	fmt.Fprintf(&b, "if (rt_overload_matches(%s, %s, %d, %s)) { %s = rt_call(%s, %d, %s); } else { ",
+		fnVal, sig, len(x.Args), argv1, res, fnVal, len(x.Args), argv1)
+	callee1 := g.newTmp("ocallee")
+	fmt.Fprintf(&b, "RtValue %s = rt_cell_get_checked(%s, %s); ", callee1, binding, name)
+	argv2 := writeArgs()
+	fmt.Fprintf(&b, "%s = rt_call(%s, %d, %s); } } else { ", res, callee1, len(x.Args), argv2)
+	callee2 := g.newTmp("ocallee")
+	fmt.Fprintf(&b, "RtValue %s = rt_cell_get_checked(%s, %s); ", callee2, binding, name)
+	argv3 := writeArgs()
+	fmt.Fprintf(&b, "%s = rt_call(%s, %d, %s); } %s; })", res, callee2, len(x.Args), argv3, res)
+	return b.String()
+}
+
 // hofFallbackCallExpr emits a call to a global array HOF name that also has an
 // implicit variable binding. The interpreter intercepts map/filter/... only
 // while no binding exists; once the implicit variable receives its first value
@@ -1726,6 +1782,9 @@ func (g *cgen) callExpr(x *ir.Call) string {
 			return g.hofFallbackCallExpr(x)
 		}
 		return g.dynamicCallExpr(x)
+	}
+	if x.OverloadVar != nil {
+		return g.overloadCallExpr(x)
 	}
 	gateCheck := ""
 	if x.Gate != nil {

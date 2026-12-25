@@ -383,16 +383,15 @@ func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
 }
 
-// TestCBackendRejectsTypedFunctionAssignment 给带参数类型标注的顶层函数
-// （重载表语义）名字赋值必须在编译期带行号拒绝而不是静默产生不同语义。
-func TestCBackendRejectsTypedFunctionAssignment(t *testing.T) {
+// TestCBackendRejectsFunctionOverload 同名带参数类型标注的顶层函数重载仍编译期带行号拒绝。
+func TestCBackendRejectsFunctionOverload(t *testing.T) {
 	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
 	cases := []struct {
 		name string
 		src  string
 		want string
 	}{
-		{"typed-function", "fn foo(int x) { return x }\nfoo = 2\n", "assigning to a function: foo (line 2)"},
+		{"typed-overload", "fn foo(int x) { return x }\nfn foo(string x) { return x }\n", "does not support function overloading/redefinition: foo (line 2)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -414,6 +413,13 @@ func TestCBackendRejectsTypedFunctionAssignment(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCBackendTypedFunctionAssignExample 带参数类型标注的顶层函数名赋值：
+// 重载表保留、普通绑定可变、顶层调用按实参类型分派并回退普通绑定（含第二次求值实参）、
+// 子环境只走普通绑定；三端输出一致。
+func TestCBackendTypedFunctionAssignExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "typed_function_assign.chpp"))
 }
 
 func TestCBackendPackageImportChmJSON(t *testing.T) {

@@ -1,7 +1,7 @@
 // Top-level function names are ordinary mutable bindings, matching the
 // interpreter: assignment before/after a declaration changes the binding and
-// calls use the current value. Typed-parameter top-level functions (overload
-// table) remain compile-time rejected in CBE.
+// calls use the current value. Typed-parameter top-level function assignment is
+// covered by examples/cbe/typed_function_assign.chpp (CBE 第 62 轮).
 f = 5
 print("pre", f)
 fn f() { return 1 }

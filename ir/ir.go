@@ -330,9 +330,12 @@ type Call struct {
 	Gate   *Var      // typed top-level function declaration gate (nil if always available)
 	Callee Expr      // non-nil for a dynamic call (function value)
 	HofVar *Var      // implicit variable shadowing a global array HOF: call it when defined, else fall back to the HOF
-	Args   []Expr
-	LineNo int
-	Typ    Type
+	// OverloadVar 非 nil 时表示顶层带类型函数的调用：先按 gate 判断重载表是否已声明，
+	// 再按实参类型分派到 Fn，不匹配时回退普通绑定 cell（OverloadVar）；仅在顶层环境生成。
+	OverloadVar *Var
+	Args        []Expr
+	LineNo      int
+	Typ         Type
 }
 
 func (*Call) exprNode()        {}
@@ -752,6 +755,9 @@ type Assign struct {
 	// Define 为 true 时对齐解释器 Environment.Define：覆盖当前绑定并清除类型约束
 	// （用于表达式位置命名函数把函数名绑定到当前环境）。普通赋值仍走 Set 语义。
 	Define bool
+	// DefineIfUndefined 为 true 时对齐 evalFunctionLiteral 的带参数类型函数声明：
+	// 仅当普通绑定尚未存在（undefined）时写入，不覆盖已有赋值/声明。
+	DefineIfUndefined bool
 }
 
 func (*Assign) exprNode()        {}

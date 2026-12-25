@@ -948,6 +948,12 @@ func TestAOTParityFunctionAssignCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "function_assign.chpp"))
 }
 
+// TestAOTParityTypedFunctionAssignCBEExample 对比带参数类型标注顶层函数名赋值
+// （重载表保留 + 普通绑定可变 + 顶层重载分派/回退实参二次求值；三端一致）。
+func TestAOTParityTypedFunctionAssignCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "typed_function_assign.chpp"))
+}
+
 // TestAOTParityPredeclCallCBEExample 对比顶层函数声明前的调用/引用与闭包提前调用（三端一致）。
 func TestAOTParityPredeclCallCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "predecl_call.chpp"))

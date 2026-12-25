@@ -461,6 +461,86 @@ static RtValue rt_cell_redefine(RtCell *c, RtValue v) {
     return v;
 }
 
+/* evalFunctionLiteral 的带参数类型函数声明：仅当普通绑定尚不存在时写入，
+ * 不覆盖已有赋值或 let 声明。 */
+static RtValue rt_cell_define_if_undefined(RtCell *c, RtValue v) {
+    if (c && !c->defined) {
+        c->value = v;
+        c->defined = 1;
+        c->vtype = NULL;
+        c->nhist = 0;
+    }
+    return v;
+}
+
+/* ── 顶层带参数类型函数的重载匹配（对齐 Environment.LookupOverload）── */
+
+static const char *rt_over_arg_name(RtValue v) {
+    switch (v.tag) {
+    case RT_NIL: return "nil";
+    case RT_BOOL: return "bool";
+    case RT_INT: return "int";
+    case RT_FLOAT: return "float";
+    case RT_STRING: return "string";
+    case RT_ARRAY: return "array";
+    case RT_HASH: return "hash";
+    case RT_FUNCTION:
+        if (v.cl && v.cl->is_builtin) return "builtin";
+        if (v.cl && v.cl->is_bound) return "method";
+        return "function";
+    case RT_CLASS: return "class";
+    case RT_INSTANCE: return "instance";
+    case RT_INTERFACE: return "interface";
+    case RT_MODULE: return "module";
+    case RT_CELL: return "cell";
+    case RT_RANGE: return "range";
+    case RT_TIMELINE: return "timeline";
+    case RT_MARK: return "mark";
+    case RT_UI: return "ui_element";
+    case RT_RETURN_VALUE: return "return_value";
+    case RT_BREAK: return "break";
+    case RT_CONTINUE: return "continue";
+    }
+    return "unknown";
+}
+
+static int rt_over_can_convert(RtValue v, const char *target) {
+    if (!target) return 0;
+    if (strcmp(target, "int") == 0) return v.tag == RT_INT;
+    if (strcmp(target, "float") == 0) return v.tag == RT_FLOAT || v.tag == RT_INT;
+    if (strcmp(target, "string") == 0) return v.tag == RT_STRING;
+    if (strcmp(target, "bool") == 0) return v.tag == RT_BOOL;
+    if (strcmp(target, "array") == 0) return v.tag == RT_ARRAY;
+    if (strcmp(target, "hash") == 0) return v.tag == RT_HASH;
+    return 0;
+}
+
+static int rt_over_sig_exact(const char *sig, int argc, RtValue *argv) {
+    const char *p = sig;
+    for (int i = 0; i < argc; i++) {
+        const char *end = strchr(p, ',');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        const char *an = rt_over_arg_name(argv[i]);
+        if (strlen(an) != len || strncmp(an, p, len) != 0) return 0;
+        if (!end) return 0;
+        p = end + 1;
+    }
+    return *p == '\0';
+}
+
+static int rt_overload_matches(RtValue fnv, const char *sig, int argc, RtValue *argv) {
+    if (fnv.tag != RT_FUNCTION || !fnv.cl) return 0;
+    RtClosure *cl = fnv.cl;
+    if (sig && rt_over_sig_exact(sig, argc, argv)) return 1;
+    if (cl->arity >= 0 && cl->arity != argc) return 0;
+    for (int i = 0; i < argc; i++) {
+        const char *h = (cl->param_types && i < cl->arity) ? cl->param_types[i] : NULL;
+        if (!h || !h[0] || strcmp(h, "any") == 0) continue;
+        if (!rt_over_can_convert(argv[i], h)) return 0;
+    }
+    return 1;
+}
+
 static RtValue rt_closure_new(RtValue (*fn)(RtClosure *self, int argc, RtValue *argv), int arity,
                               int cap_count, RtCell **caps, const char *name, const char *display,
                               const char **param_types, const char **param_names, const char *return_type) {
