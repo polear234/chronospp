@@ -6,6 +6,50 @@
 
 ---
 
+## 2026-12-25（第一百零七轮 / 自研后端第 60 轮）CBE 补齐 os.run/os.exec 进程执行
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `17b9e3f`（远程 `888b393`、tag `v2.5.1-preview111`，CI 成功 22 资产），
+  工作区干净，无未完成 CBE 代码；基线 `go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、
+  `go test ./...` 全绿（总 479s），直接推进下一缺口。
+- **缺口确认**：解释器（`interpreter/builtin_os.go`）与 AOT（`aot_runtime.txt`）已实现 `os.run`/`os.exec`，
+  CBE 仅导出报“尚未实现”的 BUILTIN 桩。三端探针确认：`os.run("cmd", "/c", "echo hi")` 返回 `{code, out, err}`
+  哈希（type HASH）；`os.run` 非零退出码保留、stdout/stderr 分离；`os.exec` 成功返回 stdout、非零退出返回 stderr；
+  缺参文案与 ENOENT 文案（Windows `%PATH%`）对齐解释器/AOT。
+- **实现**：在 `cbackend/runtime_c.txt` 新增 `rt_os_read_capture` 与 `rt_os_spawn_capture`：
+  - Windows：`tmpfile()` 捕获 stdout/stderr，`SetHandleInformation` 标记可继承，`_dup`/`_dup2` 重定向 fd 1/2，
+    `_spawnvp(_P_WAIT, ...)` 执行，子进程 stdin 指向 `NUL`，执行后恢复 fd；`_spawnvp` 返回 -1 时按 errno 映射错误。
+  - POSIX：`fork` + `execvp` + `waitpid`，子进程 `dup2` 重定向 stdout/stderr 且 stdin 指向 `/dev/null`，
+    `pipe`（写端 `FD_CLOEXEC`）回传 exec 失败 errno；`tmpfile` 捕获输出；`WIFEXITED` 取退出码，信号终止为 -1。
+  - `rt_os_run`：校验至少 1 参、全部参数经 `rt_os_cstr`（Inspect）转换，返回 `{code, out, err}` 哈希；
+    `rt_os_exec`：校验至少 1 参，Windows `cmd.exe /c`、POSIX `sh -c`，退出码 0 返回 stdout，否则返回 stderr；
+    子进程继承环境变量；ENOENT 错误对齐 `executable file not found in %PATH%`/`$PATH`，缺参文案对齐。
+- **示例/测试**：新增 `examples/cbe/os_run_exec.chpp`（按 `os.getenv("OS") == "Windows_NT"` 分支 Windows/POSIX 命令；
+  覆盖直接执行与 shell、stdout/stderr 分离与退出码、成功/失败返回、stderr 成功时忽略、环境变量继承、参数空格、
+  `os.run`/`os.exec` 缺参与找不到命令错误）；`cbe_test.go` 新增 `TestCBackendOsRunExecExample`；
+  `aot_test.go` 新增 `TestAOTParityOsRunExecCBEExample`（三端输出逐字节一致）。
+- **文档**：`docs/BACKEND.md` 第 60 轮（当前状态、os 支持行、已知限制、实现与测试清单）、
+  `docs/AOT_PARITY.md` 最后更新与 os 模块行、`cbe.go` 帮助（os.run/os.exec 已支持，并修正特殊全局名隐式赋值的旧文案）、
+  `CHANGELOG.md`、本日志；在线文档 `https://polear234.github.io/doc/cbe/` 状态同步更新
+  （`polear234/polear234.github.io` 提交 `6e0fe55`）。
+
+**验证**
+
+- 定向：`go test -run 'TestCBackendOsRunExecExample|TestAOTParityOsRunExecCBEExample|TestCBackendOsModuleExample' -count=1 -v .`
+  全部 PASS（总 29.983s）；示例在 Windows 本机解释器/AOT/CBE 三端输出逐字节一致。
+- 全量：`go build -o chpp.exe .`（`Chronospp 2.5.1`）、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；
+  `go test ./...` 全绿（总 518.8s，root 465.778s、cmd/chmm 1.667s、interpreter 2.521s、ir 0.351s、
+  lexer 0.270s、parser 0.090s）；修改的 Go 文件 `gofmt -l` 无输出。
+- 平台说明：本机为 Windows，POSIX 分支未在本机执行；仓库 CI 的 ubuntu-latest 会运行 `go test ./...` 覆盖 Linux 分支。
+
+**下轮建议**
+
+- 继续自研后端剩余能力：`start()/close()` 并发、`server`/`requests`/`process`/`ffi` 内置模块、
+  接口继承/泛型接口/泛型方法、局部闭包前向引用与互递归，以及 AOT 已知的声明前带类型顶层函数实参求值顺序差异。
+
+---
+
 ## 2026-12-25（文档收尾）按 readme-skill 重写并发布中英文 README
 
 **做了什么**

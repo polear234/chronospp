@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 60 轮：CBE 补齐 os.run/os.exec 进程执行
+
+- **`os.run(name, args...)`**：CBE 实现直接执行程序（不经 shell），全部参数按 Inspect 转字符串，分别捕获 stdout/stderr，返回 `{code, out, err}` 哈希；非零退出码保留；缺参报 `os.run 需要命令名`；找不到命令（ENOENT）文案对齐解释器 `os.run: exec: "name": executable file not found in %PATH%`（Windows）/`$PATH`（POSIX）
+- **`os.exec(command)`**：Windows 经 `cmd.exe /c`、POSIX 经 `sh -c` 执行整串命令；成功返回 stdout 字符串、非零退出返回 stderr 字符串，额外参数忽略；缺参报 `os.exec 需要一条命令`
+- **运行时实现**：Windows 用 `_spawnvp(_P_WAIT, ...)` + `tmpfile` 重定向 fd 1/2（`SetHandleInformation` 标记句柄可继承），子进程 stdin 指向 `NUL`；POSIX 用 `tmpfile` + `pipe(FD_CLOEXEC)` + `fork`/`execvp`/`waitpid`，子进程 stdin 指向 `/dev/null`，exec 失败经 pipe 回传 errno；子进程继承环境变量；同步阻塞执行
+- **已知限制**：非 ENOENT 的启动失败（权限不足、参数过长等）错误文本与 Go 的 `fork/exec ...` 可能不同；Windows 命令与参数走窄字符 `_spawnvp`，非 ASCII 受系统代码页限制；无超时/取消
+- **示例/测试**：`examples/cbe/os_run_exec.chpp`、`TestCBackendOsRunExecExample`、`TestAOTParityOsRunExecCBEExample`（三端逐字节一致：直接执行与 shell 命令、stdout/stderr 分离与退出码、成功/失败返回、stderr 成功时忽略、环境变量继承、参数空格、缺参/找不到命令错误文案）
+- **文档**：`docs/BACKEND.md` 第 60 轮支持表/已知限制/实现/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`；在线文档 `/doc/cbe/` 同步更新
+
+验证：定向测试 `TestCBackendOsRunExecExample`、`TestAOTParityOsRunExecCBEExample`、`TestCBackendOsModuleExample` 通过；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 全绿（总 518.8s，root 465.778s、cmd/chmm 1.667s、interpreter 2.521s、ir 0.351s、lexer 0.270s、parser 0.090s）；修改的 Go 文件 `gofmt -l` 无输出。
+
 ## 未发布 —— README 文档收尾（readme-skill）
 
 - 按新安装的 [readme-skill](https://github.com/loveranmar/readme-skill) 重写 `README.md` 与 `README.en.md`（各 344 行，中英文结构对应）：居中 Hero、`docs/logo.png`、在线文档链接；移除徽章墙与 emoji 标题；覆盖是什么、功能特性、技术栈、安装、使用示例、时间旅行与快照、语言要点、原生编译、包管理与内置模块、CLI 参考、文档资源、许可证

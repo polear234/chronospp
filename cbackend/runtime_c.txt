@@ -18,6 +18,7 @@
 #include <io.h>
 #include <fcntl.h>
 #include <direct.h>
+#include <process.h>
 /* Minimal Win32 declarations for timing: avoid <windows.h> because some of its
  * RT_* resource macros collide with the RtTag enumerators below. */
 #if defined(__i386__) || defined(_M_IX86)
@@ -30,9 +31,12 @@ extern void RT_WINAPI Sleep(uint32_t dwMilliseconds);
 extern void RT_WINAPI GetSystemTimeAsFileTime(RtWinFileTime *lpSystemTimeAsFileTime);
 extern int RT_WINAPI QueryPerformanceCounter(int64_t *lpPerformanceCount);
 extern int RT_WINAPI QueryPerformanceFrequency(int64_t *lpFrequency);
+extern int RT_WINAPI SetHandleInformation(void *hObject, unsigned long dwMask, unsigned long dwFlags);
 #else
 #include <unistd.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/wait.h>
 #endif
 
 typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19 } RtTag;
@@ -6182,7 +6186,7 @@ static RtValue rt_fs_abs(RtClosure *self, int argc, RtValue *argv) {
     return res;
 }
 
-/* ---- built-in os module (file/env/cwd subset; run/exec not available) ---- */
+/* ---- built-in os module (file/env/cwd/process execution) ---- */
 
 static RtValue rt_os_inspect(RtValue v) {
     return rt_repr_string(v);
@@ -6460,20 +6464,232 @@ static RtValue rt_os_chdir(RtClosure *self, int argc, RtValue *argv) {
     return rt_nil();
 }
 
+static RtValue rt_os_read_capture(FILE *f) {
+    if (!f) return rt_cstr("");
+    if (fseek(f, 0, SEEK_SET) != 0) return rt_cstr("");
+    size_t cap = 4096, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (;;) {
+        if (len == cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) {
+                free(buf);
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            buf = nb;
+        }
+        size_t n = fread(buf + len, 1, cap - len, f);
+        len += n;
+        if (n == 0) break;
+    }
+    RtValue v = rt_strn(buf, len);
+    free(buf);
+    return v;
+}
+
+#ifdef _WIN32
+static int rt_os_spawn_capture(char *const argv[], RtValue *outv, RtValue *errv, int64_t *code, int *spawn_errno) {
+    FILE *out = tmpfile();
+    FILE *err = tmpfile();
+    if (!out || !err) {
+        if (out) fclose(out);
+        if (err) fclose(err);
+        *spawn_errno = errno;
+        return -1;
+    }
+    /* tmpfile handles are not inheritable by default; _spawnvp needs them to be. */
+    (void)SetHandleInformation((void *)(intptr_t)_get_osfhandle(_fileno(out)), 1u, 1u);
+    (void)SetHandleInformation((void *)(intptr_t)_get_osfhandle(_fileno(err)), 1u, 1u);
+    fflush(NULL);
+    int saved_out = _dup(1);
+    int saved_err = _dup(2);
+    if (saved_out < 0 || saved_err < 0) {
+        int saved = errno;
+        if (saved_out >= 0) _close(saved_out);
+        if (saved_err >= 0) _close(saved_err);
+        fclose(out);
+        fclose(err);
+        *spawn_errno = saved;
+        return -1;
+    }
+    int saved_in = _dup(0);
+    int null_in = _open("NUL", _O_RDONLY);
+    if (null_in >= 0) (void)SetHandleInformation((void *)(intptr_t)_get_osfhandle(null_in), 1u, 1u);
+    if (_dup2(_fileno(out), 1) < 0 || _dup2(_fileno(err), 2) < 0) {
+        int saved = errno;
+        _dup2(saved_out, 1);
+        _dup2(saved_err, 2);
+        _close(saved_out);
+        _close(saved_err);
+        if (saved_in >= 0) _close(saved_in);
+        if (null_in >= 0) _close(null_in);
+        fclose(out);
+        fclose(err);
+        *spawn_errno = saved;
+        return -1;
+    }
+    if (saved_in >= 0 && null_in >= 0) (void)_dup2(null_in, 0);
+    intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+    int saved = errno;
+    _dup2(saved_out, 1);
+    _dup2(saved_err, 2);
+    _close(saved_out);
+    _close(saved_err);
+    if (saved_in >= 0) {
+        (void)_dup2(saved_in, 0);
+        _close(saved_in);
+    }
+    if (null_in >= 0) _close(null_in);
+    if (rc < 0) {
+        fclose(out);
+        fclose(err);
+        *spawn_errno = saved;
+        return -1;
+    }
+    *outv = rt_os_read_capture(out);
+    *errv = rt_os_read_capture(err);
+    fclose(out);
+    fclose(err);
+    *code = (int64_t)rc;
+    return 0;
+}
+#else
+static int rt_os_spawn_capture(char *const argv[], RtValue *outv, RtValue *errv, int64_t *code, int *spawn_errno) {
+    FILE *out = tmpfile();
+    FILE *err = tmpfile();
+    if (!out || !err) {
+        if (out) fclose(out);
+        if (err) fclose(err);
+        *spawn_errno = errno;
+        return -1;
+    }
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        *spawn_errno = errno;
+        fclose(out);
+        fclose(err);
+        return -1;
+    }
+    (void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0) {
+        *spawn_errno = errno;
+        close(pfd[0]);
+        close(pfd[1]);
+        fclose(out);
+        fclose(err);
+        return -1;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        int e = 0;
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            (void)dup2(devnull, STDIN_FILENO);
+            if (devnull > 2) close(devnull);
+        }
+        if (dup2(fileno(out), STDOUT_FILENO) < 0 || dup2(fileno(err), STDERR_FILENO) < 0) {
+            e = errno;
+            if (write(pfd[1], &e, sizeof(e)) < 0) { /* nothing to do */ }
+            _exit(127);
+        }
+        execvp(argv[0], argv);
+        e = errno;
+        if (write(pfd[1], &e, sizeof(e)) < 0) { /* nothing to do */ }
+        _exit(127);
+    }
+    close(pfd[1]);
+    int child_err = 0;
+    ssize_t got = read(pfd[0], &child_err, sizeof(child_err));
+    close(pfd[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (got == (ssize_t)sizeof(child_err) && child_err != 0) {
+        *spawn_errno = child_err;
+        fclose(out);
+        fclose(err);
+        return -1;
+    }
+    *outv = rt_os_read_capture(out);
+    *errv = rt_os_read_capture(err);
+    fclose(out);
+    fclose(err);
+    if (WIFEXITED(status)) *code = (int64_t)WEXITSTATUS(status);
+    else *code = -1;
+    return 0;
+}
+#endif
+
+static void rt_os_spawn_fail(const char *fn, const char *cmd, int err) {
+#ifdef _WIN32
+    const char *path_var = "%PATH%";
+#else
+    const char *path_var = "$PATH";
+#endif
+    if (err == ENOENT) {
+        rt_errorf("%s: exec: \"%s\": executable file not found in %s", fn, cmd, path_var);
+    } else if (err == EACCES) {
+        rt_errorf("%s: exec: \"%s\": permission denied", fn, cmd);
+    } else {
+        rt_errorf("%s: %s", fn, strerror(err));
+    }
+}
+
 static RtValue rt_os_run(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
-    (void)argc;
-    (void)argv;
-    rt_errorf("os.run 在自研 C 后端尚未实现");
-    return rt_nil();
+    if (argc < 1) rt_errorf("os.run 需要命令名");
+    char **cargv = (char **)malloc((size_t)(argc + 1) * sizeof(char *));
+    if (!cargv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int i = 0; i < argc; i++) cargv[i] = (char *)rt_os_cstr(argv[i]);
+    cargv[argc] = NULL;
+    RtValue outv = rt_nil(), errv = rt_nil();
+    int64_t code = 0;
+    int spawn_err = 0;
+    if (rt_os_spawn_capture(cargv, &outv, &errv, &code, &spawn_err) != 0) {
+        char *cmd = cargv[0];
+        free(cargv);
+        rt_os_spawn_fail("os.run", cmd, spawn_err);
+    }
+    free(cargv);
+    RtValue h = rt_hash_new();
+    rt_hash_set(h, rt_cstr("code"), rt_int(code));
+    rt_hash_set(h, rt_cstr("out"), outv);
+    rt_hash_set(h, rt_cstr("err"), errv);
+    return h;
 }
 
 static RtValue rt_os_exec(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
-    (void)argc;
-    (void)argv;
-    rt_errorf("os.exec 在自研 C 后端尚未实现");
-    return rt_nil();
+    if (argc < 1) rt_errorf("os.exec 需要一条命令");
+    char *command = (char *)rt_os_cstr(argv[0]);
+    char *shell_argv[4];
+#ifdef _WIN32
+    shell_argv[0] = (char *)"cmd.exe";
+    shell_argv[1] = (char *)"/c";
+#else
+    shell_argv[0] = (char *)"sh";
+    shell_argv[1] = (char *)"-c";
+#endif
+    shell_argv[2] = command;
+    shell_argv[3] = NULL;
+    RtValue outv = rt_nil(), errv = rt_nil();
+    int64_t code = 0;
+    int spawn_err = 0;
+    if (rt_os_spawn_capture(shell_argv, &outv, &errv, &code, &spawn_err) != 0) {
+        rt_os_spawn_fail("os.exec", shell_argv[0], spawn_err);
+    }
+    if (code == 0) return outv;
+    return errv;
 }
 
 /* ---- built-in crypto module ---- */

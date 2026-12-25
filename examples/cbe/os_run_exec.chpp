@@ -1,0 +1,59 @@
+import "os"
+
+// os.run / os.exec 在三端（解释器、Go AOT、自研 C 后端）上的行为对比。
+// 使用 OS 环境变量区分 Windows 与 POSIX 的命令语法；同一平台内三端输出应逐字节一致。
+let win = os.getenv("OS") == "Windows_NT"
+
+if win {
+    // os.run：直接执行程序，分别捕获 stdout / stderr 与退出码
+    let r = os.run("cmd", "/c", "echo hi")
+    print("run:", type(r), r["code"], "|", r["out"].trim(), "|", r["err"].trim())
+
+    let r3 = os.run("cmd", "/c", "echo hello world")
+    print("run args:", r3["code"], "|", r3["out"].trim())
+
+    let r2 = os.run("cmd.exe", "/c", "echo oops 1>&2 & exit /b 7")
+    print("run fail:", r2["code"], "|", r2["out"].trim(), "|", r2["err"].trim())
+
+    // os.exec：整串交给 shell；成功返回 stdout，非零退出返回 stderr
+    let e = os.exec("echo shell")
+    print("exec:", e.trim())
+
+    let f = os.exec("echo bad 1>&2 & exit /b 3")
+    print("exec fail:", f.trim())
+
+    let g = os.exec("echo out & echo err 1>&2")
+    print("exec stderr ignored:", g.trim())
+
+    os.setenv("CHRONOS_OS_TEST", "env-ok")
+    let h = os.exec("echo %CHRONOS_OS_TEST%")
+    print("env:", h.trim())
+} else {
+    let r = os.run("echo", "hi")
+    print("run:", type(r), r["code"], "|", r["out"].trim(), "|", r["err"].trim())
+
+    let r3 = os.run("echo", "hello world")
+    print("run args:", r3["code"], "|", r3["out"].trim())
+
+    let r2 = os.run("sh", "-c", "echo oops >&2; exit 7")
+    print("run fail:", r2["code"], "|", r2["out"].trim(), "|", r2["err"].trim())
+
+    let e = os.exec("echo shell")
+    print("exec:", e.trim())
+
+    let f = os.exec("echo bad >&2; exit 3")
+    print("exec fail:", f.trim())
+
+    let g = os.exec("echo out; echo err >&2")
+    print("exec stderr ignored:", g.trim())
+
+    os.setenv("CHRONOS_OS_TEST", "env-ok")
+    let h = os.exec("echo $CHRONOS_OS_TEST")
+    print("env:", h.trim())
+}
+
+// 参数校验与找不到命令的错误文案对齐解释器
+try { os.run("nosuchcmd_xyz_12345") } catch (e) { print("missing:", e) }
+try { os.run() } catch (e) { print("noarg:", e) }
+try { os.exec() } catch (e) { print("noarg2:", e) }
+print("done")

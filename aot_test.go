@@ -1072,3 +1072,9 @@ func TestAOTParityImplicitSpecialGlobalsCBEExample(t *testing.T) {
 func TestAOTParityHofLetShadowCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "hof_let_shadow.chpp"))
 }
+
+// TestAOTParityOsRunExecCBEExample 对比 os.run/os.exec 在解释器、AOT、CBE 三端的行为：
+// 直接执行与 shell 命令、stdout/stderr/退出码、成功/失败返回、环境变量继承、参数空格与错误文案。
+func TestAOTParityOsRunExecCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "os_run_exec.chpp"))
+}

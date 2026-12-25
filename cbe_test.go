@@ -170,6 +170,12 @@ func TestCBackendOsModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "os_module.chpp"))
 }
 
+// TestCBackendOsRunExecExample 对比 os.run/os.exec：直接执行命令与 shell 命令、
+// stdout/stderr 分离与退出码、成功/失败返回、环境变量继承、参数空格、缺参/找不到命令错误。
+func TestCBackendOsRunExecExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "os_run_exec.chpp"))
+}
+
 func TestCBackendCryptoModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "crypto_module.chpp"))
 }

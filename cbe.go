@@ -43,7 +43,8 @@ json.parse/stringify/pretty/valid、Go encoding/json 风格的键排序/缩进/�
 import "fs"（read/write/append/exists/isDir/size/list/mkdir/remove/rename/join/base/dir/ext/abs；
 成功语义与参数校验文案、列表排序、递归 mkdir/remove、UTF-8 文本内容）、
 import "os"（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/
-dirname/getenv/setenv/cwd/chdir；Inspect 参数转换、自动建父目录、字节数组、环境/工作目录；os.run/os.exec 为显式未实现桩）、
+dirname/getenv/setenv/cwd/chdir；Inspect 参数转换、自动建父目录、字节数组、环境/工作目录；os.run/os.exec 进程执行：
+直接执行/shell、stdout/stderr 与退出码、ENOENT 错误文案对齐）、
 import "crypto"（md5/sha1/sha256/sha512 十六进制哈希、hmacSha256、base64Encode/Decode、hexEncode/Decode、
 randomBytes；标准算法与 Go 结果一致、常见编解码错误文案对齐）、
 import "stream" 启用 prints/cout << 输出链（endl/flush）与 inputs >> 按行读入（int/float/bool/默认字符串，
@@ -113,8 +114,7 @@ else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结�
 暂不支持：super 属性赋值/接口继承/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/大数或指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
-Timeline 与 prints 的隐式赋值已支持；不支持其余特殊全局名（start/close/startTime/inputs 与全局数组高阶函数名）
-的隐式赋值或给带参数类型标注的顶层函数名赋值）；
+Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；给带参数类型标注的顶层函数名赋值仍编译期拒绝）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部变量（前向引用/互递归局部函数暂不支持）；

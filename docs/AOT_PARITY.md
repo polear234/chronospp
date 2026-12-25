@@ -1,6 +1,6 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-25（自研后端第 59 轮：特殊全局名隐式赋值补齐，HOF 名调用在绑定未定义时回退；AOT 同步修复 HOF 回退）
+最后更新：2026-12-25（自研后端第 60 轮：CBE 补齐 os.run/os.exec 进程执行；AOT/解释器行为作为对照）
 
 图例：
 - ✅ 支持（AOT 产物行为与解释器一致，有测试）
@@ -137,7 +137,7 @@
 | `json`（parse/stringify/pretty/valid） | ✅ | `TestAOTParityModules`（对齐 objectToGo/goToObject） |
 | `crypto`（md5/sha1/sha256/sha512/hmacSha256/base64*/hex*/randomBytes） | ✅ | `TestAOTParityModules` |
 | `fs`（read/write/append/exists/isDir/size/list/mkdir/remove/rename/join/base/dir/ext/abs） | ✅ | `TestAOTParityModules` |
-| `os`（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/getenv/setenv/cwd/chdir/run/exec） | ✅ | `TestAOTParityModules` |
+| `os`（readFile/writeFile/appendFile/readBinary/writeBinary/exists/remove/mkdir/listDir/join/abs/basename/dirname/getenv/setenv/cwd/chdir/run/exec） | ✅ | `TestAOTParityModules`；CBE 第 60 轮补齐 `os.run`/`os.exec`（`TestCBackendOsRunExecExample`、`TestAOTParityOsRunExecCBEExample`） |
 | `math`（sqrt/floor/ceil/sin/cos/tan/asin/acos/atan/log/log2/log10/exp/abs/pow/round/min/max/random/randInt + PI/E/inf） | ✅ | `TestAOTParityModules` |
 | `requests`（`get`/`post`（哈希→JSON + Content-Type、字符串、自定义头）/`put`/`delete`/`head`/`getJson`/`download`（写文件返回字节数）/`quote`；响应哈希 status/ok/text/url/headers（小写键）；默认 UA `Chronospp/1.0`；30s 超时；`无关参数内建错误文案对齐`） | ✅ | `TestAOTParityRequests`（进程内 httptest 本地服务器，含 404 / 缺参 / 无效 URL / 二进制下载） |
 | `stream`（模块占位 `__stream_loaded__` + `prints <<` / `cout <<` / `endl` / `flush` / `inputs >> 变量`（第 17 轮）） | ✅ | `TestAOTParityTestStream`、`TestAOTParityStreamInput` |
