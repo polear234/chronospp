@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 
@@ -53,18 +52,17 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		}
 	}
 
-	// Top-level statements run in order. Function declarations only make the
-	// function callable from this point on (definition-order check below).
+	// Top-level statements run in order. Every untyped top-level function name
+	// is a live global binding (undefined until its declaration runs), matching
+	// the interpreter's env.Define semantics: reading/calling it before the
+	// declaration gives the same catchable runtime error, and a closure created
+	// earlier sees it once the declaration has executed.
 	l.scope = l.global
 	l.inTop = true
-	// 给会被赋值的无类型顶层函数名建活绑定（同解释器：函数声明 env.Define
-	// 写入当前环境，后续赋值可覆盖它；调用/读取随后按当前绑定解析）。
 	// 带参数类型标注的顶层函数在解释器里另有 overloads 表，赋值仍只改普通
-	// 绑定而调用走重载表，本轮仍显式拒绝。
-	assignedNames := map[string]bool{}
-	collectAssignTargets(reflect.ValueOf(p), assignedNames)
+	// 绑定而调用走重载表，本轮仍显式拒绝，并保留静态调用路径。
 	for _, fn := range l.fnOrder {
-		if !assignedNames[fn.Name] || topFuncHasTypedParams(fn) {
+		if topFuncHasTypedParams(fn) {
 			continue
 		}
 		l.fnVars[fn.Name] = l.newImplicitVar(fn.Name)
@@ -146,49 +144,6 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	return l.prog, nil
 }
 
-// collectAssignTargets finds identifier assignment targets anywhere in the
-// program, including nested function/class bodies. It is deliberately
-// conservative (a local shadow counts too): creating a global binding for the
-// same top-level function name is harmless when all uses resolve locally.
-func collectAssignTargets(v reflect.Value, out map[string]bool) {
-	if !v.IsValid() {
-		return
-	}
-	switch v.Kind() {
-	case reflect.Interface:
-		if v.IsNil() {
-			return
-		}
-		collectAssignTargets(v.Elem(), out)
-	case reflect.Ptr:
-		if v.IsNil() {
-			return
-		}
-		if v.CanInterface() {
-			if ae, ok := v.Interface().(*ast.AssignExpression); ok {
-				if id, ok := ae.Left.(*ast.Identifier); ok {
-					out[id.Value] = true
-				}
-			}
-		}
-		collectAssignTargets(v.Elem(), out)
-	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			if f := v.Field(i); f.CanInterface() {
-				collectAssignTargets(f, out)
-			}
-		}
-	case reflect.Slice, reflect.Array:
-		for i := 0; i < v.Len(); i++ {
-			collectAssignTargets(v.Index(i), out)
-		}
-	case reflect.Map:
-		for _, k := range v.MapKeys() {
-			collectAssignTargets(v.MapIndex(k), out)
-		}
-	}
-}
-
 // topFuncHasTypedParams reports whether the interpreter would register this
 // top-level function in the environment's overload table (any typed parameter).
 func topFuncHasTypedParams(fn *Function) bool {
@@ -240,7 +195,7 @@ func (s *scope) lookup(name string) *Var {
 type lowerer struct {
 	prog         *Program
 	funcs        map[string]*Function
-	fnVars       map[string]*Var // assigned untyped top-level function names -> global bindings
+	fnVars       map[string]*Var // untyped top-level function names -> live global bindings
 	fnAST        map[*Function]*ast.BlockStatement
 	fnAltAST     map[*Function]*ast.BlockStatement
 	fnOrder      []*Function

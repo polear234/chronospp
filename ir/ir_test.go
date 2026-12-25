@@ -35,8 +35,8 @@ print(r)
 	if err != nil {
 		t.Fatalf("lower: %v", err)
 	}
-	if len(prog.Stmts) != 6 {
-		t.Fatalf("expected 6 top-level statements, got %d", len(prog.Stmts))
+	if len(prog.Stmts) != 7 {
+		t.Fatalf("expected 7 top-level statements (4 lets, add declaration init, let r, print), got %d", len(prog.Stmts))
 	}
 	want := []Type{TypeInt, TypeFloat, TypeString, TypeBool}
 	for i, wt := range want {
@@ -137,17 +137,18 @@ export { add }
 	if len(lit.Captures) != 1 || lit.Captures[0].Name != "n" {
 		t.Fatalf("expected capture of outer param n, got %+v", lit.Captures)
 	}
-	// top-level export fn is collected as a function and removed from main
-	// statements; the two remaining statements are export expressions.
-	if len(prog.Stmts) != 2 {
-		t.Fatalf("expected 2 top-level statements, got %d", len(prog.Stmts))
+	// Top-level export fn declarations are collected as functions and also
+	// initialize their global live bindings at their source positions; the two
+	// export expressions follow.
+	if len(prog.Stmts) != 4 {
+		t.Fatalf("expected 4 top-level statements (add init, outer init, two exports), got %d", len(prog.Stmts))
 	}
-	if _, ok := prog.Stmts[0].(*ExprStmt); !ok {
-		t.Fatalf("export add(1, 2) should lower to ExprStmt, got %T", prog.Stmts[0])
+	if _, ok := prog.Stmts[2].(*ExprStmt); !ok {
+		t.Fatalf("export add(1, 2) should lower to ExprStmt, got %T", prog.Stmts[2])
 	}
-	nilStmt, ok := prog.Stmts[1].(*ExprStmt)
+	nilStmt, ok := prog.Stmts[3].(*ExprStmt)
 	if !ok {
-		t.Fatalf("export { add } should lower to ExprStmt, got %T", prog.Stmts[1])
+		t.Fatalf("export { add } should lower to ExprStmt, got %T", prog.Stmts[3])
 	}
 	if _, ok := nilStmt.X.(*NilLit); !ok {
 		t.Fatalf("export { add } should evaluate to nil, got %T", nilStmt.X)
@@ -331,9 +332,9 @@ while i < 3 {
 		t.Fatalf("default body[0] = %T, want *ReturnStmt", ms.Default[0])
 	}
 	// Top-level while body: let-free loop contains ExprStmt(assignment), MatchStmt.
-	w, ok := prog.Stmts[1].(*WhileStmt)
+	w, ok := prog.Stmts[2].(*WhileStmt)
 	if !ok {
-		t.Fatalf("prog.Stmts[1] = %T, want *WhileStmt", prog.Stmts[1])
+		t.Fatalf("prog.Stmts[2] = %T, want *WhileStmt", prog.Stmts[2])
 	}
 	var loopMatch *MatchStmt
 	for _, st := range w.Body {
@@ -649,13 +650,14 @@ transaction { g = 7 }
 	if err != nil {
 		t.Fatalf("lower: %v", err)
 	}
-	// Top-level transaction snapshots g only (not const c).
-	top, ok := prog.Stmts[2].(*TransactionStmt)
+	// Top-level transaction snapshots the live global binding of untyped fn f
+	// and let g (not const c); restore puts a reassigned f back too.
+	top, ok := prog.Stmts[3].(*TransactionStmt)
 	if !ok {
-		t.Fatalf("top stmt = %T, want *TransactionStmt", prog.Stmts[2])
+		t.Fatalf("top stmt = %T, want *TransactionStmt", prog.Stmts[3])
 	}
-	if len(top.Snap) != 1 || top.Snap[0].Name != "g" {
-		t.Fatalf("top snap = %v, want [g]", top.Snap)
+	if len(top.Snap) != 2 || top.Snap[0].Name != "f" || top.Snap[1].Name != "g" {
+		t.Fatalf("top snap = %v, want [f g]", top.Snap)
 	}
 	// Function transaction snapshots parameter a and local l, excluding global g,
 	// const c, and the variable n declared inside the transaction body.
@@ -916,8 +918,8 @@ for x in range(3) { print(x) }
 	if err != nil {
 		t.Fatalf("lower shadowed range: %v", err)
 	}
-	if _, ok := prog2.Stmts[0].(*ForEachStmt); !ok {
-		t.Fatalf("shadowed range loop = %T, want *ForEachStmt", prog2.Stmts[0])
+	if _, ok := prog2.Stmts[1].(*ForEachStmt); !ok {
+		t.Fatalf("shadowed range loop = %T, want *ForEachStmt", prog2.Stmts[1])
 	}
 }
 
@@ -1357,16 +1359,23 @@ func TestLowerFuncRefAndDynamicCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lower: %v", err)
 	}
-	let, ok := prog.Stmts[0].(*LetStmt)
-	if !ok {
-		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	fnInit, ok := prog.Stmts[0].(*ExprStmt).X.(*Assign)
+	if !ok || !fnInit.Define || fnInit.Value == nil {
+		t.Fatalf("stmt 0 should initialize add's live binding, got %#v", prog.Stmts[0])
 	}
-	if _, ok := let.Value.(*FuncRef); !ok {
-		t.Fatalf("let f = add should lower to FuncRef, got %T", let.Value)
+	if _, ok := fnInit.Value.(*FuncRef); !ok {
+		t.Fatalf("stmt 0 value should be FuncRef(add), got %T", fnInit.Value)
 	}
-	call, ok := prog.Stmts[1].(*ExprStmt).X.(*Call)
+	let, ok := prog.Stmts[1].(*LetStmt)
 	if !ok {
-		t.Fatalf("stmt 1 not Call: %#v", prog.Stmts[1])
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	if _, ok := let.Value.(*Ident); !ok {
+		t.Fatalf("let f = add should read add's live binding (Ident), got %T", let.Value)
+	}
+	call, ok := prog.Stmts[2].(*ExprStmt).X.(*Call)
+	if !ok {
+		t.Fatalf("stmt 2 not Call: %#v", prog.Stmts[2])
 	}
 	dyn, ok := call.Args[0].(*Call)
 	if !ok || dyn.Callee == nil {
@@ -1565,9 +1574,9 @@ func TestLowerTypedFunctionsAndMethods(t *testing.T) {
 	if !litFound {
 		t.Fatal("typed closure literal not found")
 	}
-	let, ok := prog.Stmts[1].(*LetStmt)
+	let, ok := prog.Stmts[2].(*LetStmt)
 	if !ok {
-		t.Fatalf("stmt 1 not class T LetStmt: %T", prog.Stmts[1])
+		t.Fatalf("stmt 2 not class T LetStmt: %T", prog.Stmts[2])
 	}
 	cls, ok := let.Value.(*ClassLit)
 	if !ok {
@@ -1913,29 +1922,80 @@ func TestLowerFunctionAssignmentBinding(t *testing.T) {
 		t.Fatalf("f() callee should be Ident(f), got %#v", callF.Callee)
 	}
 
-	// Functions without any assignment keep the direct static lowering.
+	// All untyped top-level functions are live global bindings; the declaration
+	// initializes the cell at its source position and calls go through the binding.
 	prog2, err := Lower(parseForIR(t, "fn g() { return 1 }\nprint(g())\n"))
 	if err != nil {
 		t.Fatalf("lower unassigned: %v", err)
 	}
+	var gVar *Var
 	for _, v := range prog2.Vars {
 		if v.Name == "g" {
-			t.Fatalf("unassigned g should not get a global binding: %#v", v)
+			if gVar != nil {
+				t.Fatalf("expected a single binding for g, got vars %d and %d", gVar.ID, v.ID)
+			}
+			gVar = v
 		}
 	}
-	if len(prog2.Stmts) != 1 {
-		t.Fatalf("expected 1 stmt, got %d", len(prog2.Stmts))
+	if gVar == nil || !gVar.Global || !gVar.Implicit {
+		t.Fatalf("unassigned untyped g should be a global implicit binding, got %#v", gVar)
 	}
-	sg, ok := prog2.Stmts[0].(*ExprStmt)
+	if len(prog2.Stmts) != 2 {
+		t.Fatalf("expected 2 stmts (declaration init, print), got %d", len(prog2.Stmts))
+	}
+	sg0, ok := prog2.Stmts[0].(*ExprStmt)
 	if !ok {
 		t.Fatalf("stmt 0 not ExprStmt: %T", prog2.Stmts[0])
 	}
+	g0, ok := sg0.X.(*Assign)
+	if !ok || g0.Var != gVar || !g0.Define {
+		t.Fatalf("stmt 0 should be Define assignment to g at declaration, got %#v", sg0.X)
+	}
+	gr, ok := g0.Value.(*FuncRef)
+	if !ok || gr.Func == nil || gr.Func.Name != "g" {
+		t.Fatalf("stmt 0 value should be FuncRef(g), got %#v", g0.Value)
+	}
+	sg, ok := prog2.Stmts[1].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not ExprStmt: %T", prog2.Stmts[1])
+	}
 	pg, ok := sg.X.(*Call)
 	if !ok || pg.Name != "print" || len(pg.Args) != 1 {
-		t.Fatalf("stmt 0 should be print(g()), got %#v", sg.X)
+		t.Fatalf("stmt 1 should be print(g()), got %#v", sg.X)
 	}
 	cg, ok := pg.Args[0].(*Call)
-	if !ok || cg.Fn == nil || cg.Fn.Name != "g" || cg.Callee != nil {
-		t.Fatalf("unassigned g() should stay a direct static call, got %#v", pg.Args[0])
+	if !ok || cg.Fn != nil || cg.Name != "g" {
+		t.Fatalf("g() should be a dynamic call through the binding, got %#v", pg.Args[0])
+	}
+	cgCallee, ok := cg.Callee.(*Ident)
+	if !ok || cgCallee.Var != gVar {
+		t.Fatalf("g() callee should be Ident(g), got %#v", cg.Callee)
+	}
+
+	// Typed-parameter top-level functions remain in the interpreter overload
+	// table: no live binding, declaration skipped, static direct call.
+	prog3, err := Lower(parseForIR(t, "fn h(int x) { return x + 1 }\nprint(h(1))\n"))
+	if err != nil {
+		t.Fatalf("lower typed: %v", err)
+	}
+	for _, v := range prog3.Vars {
+		if v.Name == "h" {
+			t.Fatalf("typed top-level function h should not get a live binding: %#v", v)
+		}
+	}
+	if len(prog3.Stmts) != 1 {
+		t.Fatalf("expected 1 stmt (print) for typed function, got %d", len(prog3.Stmts))
+	}
+	sh, ok := prog3.Stmts[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("typed stmt 0 not ExprStmt: %T", prog3.Stmts[0])
+	}
+	ph, ok := sh.X.(*Call)
+	if !ok || ph.Name != "print" || len(ph.Args) != 1 {
+		t.Fatalf("typed stmt 0 should be print(h(1)), got %#v", sh.X)
+	}
+	ch, ok := ph.Args[0].(*Call)
+	if !ok || ch.Fn == nil || ch.Fn.Name != "h" || ch.Callee != nil {
+		t.Fatalf("typed h() should stay a direct static call, got %#v", ph.Args[0])
 	}
 }

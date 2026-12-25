@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 57 轮：无类型顶层函数声明前调用三端对齐
+
+- **统一为全局活绑定**：CBE 不再只给会被赋值的无类型顶层函数建 `fnVars`（删除 `collectAssignTargets`），所有无类型顶层函数名在全局预声明为隐式 cell，声明语句在源码位置生成 `Assign{Define:true, FuncRef}`；声明执行前直接调用、读取函数值或提前调用声明前创建的闭包都运行期报可 catch 的 `identifier not found: <name>`，声明执行后同一 cell 可读取/调用/赋值/经绑定递归；函数体内调用未来声明的顶层函数按调用时声明状态解析；`let ref = target` 保存旧函数值、重新赋值 target 后 ref 仍调用旧函数，三端一致
+- **原有语义保持不变**：顶层无类型函数名赋值、`mark/restore/diff` 单次快照、递归与 `let` 复用等行为继续通过；顶层 `transaction` 快照现在也包含已声明的无类型函数活绑定，回滚可恢复被暂时覆盖的函数名（`TestLowerTransactionStmt` 顶层快照为 `[f g]`）
+- **保留限制**：带参数类型标注的顶层函数仍保持静态/重载路径（不建全局 cell），声明前顶层调用/引用仍编译期带行号拒绝，赋值仍编译期拒绝
+- **示例/测试**：新增 `examples/cbe/predecl_call.chpp`、`TestCBackendPredeclCallExample`、`TestAOTParityPredeclCallCBEExample`；更新既有 IR 测试的顶层语句索引/期望（函数声明初始化语句、`TestLowerFunctionAssignmentBinding` 无类型函数建立活绑定、带类型参数函数保持静态、`TestLowerTransactionStmt` 快照 `[f g]`）
+- **文档**：`docs/BACKEND.md` 第 57 轮支持表/限制/实现/测试、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md` 与本日志；在线文档站 `/doc/cbe/` 状态同步更新
+
+验证：定向测试（IR + CBE + AOT 三端对比）通过；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；全量 `go test ./...` 通过（root 460.989s，全量命令 509.7s）；`gofmt -l` 无输出。
+
 ## 未发布 —— 自研后端第 56 轮：无类型顶层函数名赋值三端对齐
 
 - **CBE 支持无类型顶层函数名赋值**：`ir/lower.go` 用 `collectAssignTargets` 保守扫描 AST 里被赋值的标识符目标，命中顶层函数名时为它建立全局隐式活绑定（`lowerer.fnVars`，`Var.Global/Implicit`）；顶层函数声明在源码位置生成 `Assign{Define:true, Value:FuncRef}`（`rt_cell_redefine`，写入闭包并清历史/类型约束，对齐解释器 `env.Define`），赋值、读取与调用按当前绑定解析（动态 `rt_call`）

@@ -1,0 +1,30 @@
+try { print("pre:", answer()) } catch (e) { print("preerr:", e) }
+try { print("preval:", answer) } catch (e) { print("prevalerr:", e) }
+let early = fn() { return answer() }
+try { print("early:", early()) } catch (e) { print("earlyerr:", e) }
+fn answer() { return 42 }
+print("after:", answer(), "early:", early(), "type:", type(answer))
+let alias = answer
+print("alias:", alias())
+try { missingFn() } catch (e) { print("missing:", e) }
+fn ping() { return pong() }
+let toPong = fn() { return pong() }
+try { print("toPongEarly:", toPong()) } catch (e) { print("toPongErr:", e) }
+fn pong() { return "pong" }
+print("ping:", ping(), "toPongLate:", toPong())
+fn mutable() { return 1 }
+mutable = 5
+print("mutable:", mutable)
+try { print(mutable()) } catch (e) { print("muterr:", e) }
+fn target() { return "old" }
+let ref = target
+target = fn() { return "new" }
+print("target:", target(), "ref:", ref())
+fn typed(int x) { return x * 3 }
+print("typed:", typed(4), type(typed))
+fn later() { return "later" }
+print("later:", later(), type(later))
+fn txfn() { return 1 }
+let txg = 1
+try { transaction { txfn = 5; txg = 2; throw "tb" } } catch (e) { print("txcaught:", e) }
+print("tx:", txg, type(txfn), txfn())

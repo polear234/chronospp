@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-12-25（第一百零四轮 / 自研后端第 57 轮）无类型顶层函数声明前调用三端对齐（CBE）
+
+**做了什么**
+
+- **未竟项检查**：本地 HEAD `55b3493`（远程 `836e2597`、tag `v2.5.1-preview107`，CI 成功 22 资产，工作区干净），上一轮已完整发布，无未竟改动。按上轮建议选择“声明前调用未赋值的无类型顶层函数”，目标是从 CBE 编译期错误改为与解释器/AOT 一致的运行期可捕获错误。
+- **语义探针（解释器 / AOT）**：`try { f() } catch ...` 在 `fn f` 之前报 `identifier not found: f`，声明后调用成功；`try { print(f) }` 同样运行期报错；声明前创建并提前调用的闭包 `let clos = fn() { return f() }; clos()` 报 `identifier not found: f`，等 `fn f` 执行后同一闭包调用成功返回结果；`fn g(){return h()}` 在 `h` 声明后调用成功；无类型顶层函数赋值 `f = 5` 后读取为 5、调用报 `not a function: INTEGER`。
+- **CBE lowerer**：所有无类型顶层函数名在全局预声明为隐式活绑定（`fnVars`，`Var.Global/Implicit`），声明点仍在源码位置生成 `Assign{Define:true, FuncRef}`（`rt_cell_redefine`，写入闭包并清历史/类型约束）；因此声明执行前读取/调用/闭包提前调用走 `rt_cell_get_checked`/动态调用报运行期 `identifier not found`，声明执行后可用；不再有“未赋值函数静态直调”分支，全部走动态绑定。删除已不需要的 `collectAssignTargets` 与 `reflect` import；带参数类型标注的顶层函数不建 cell，仍走静态/重载路径，声明前顶层调用/引用与赋值仍编译期拒绝。
+- **相关语义确认**：顶层 `transaction` 快照现在包含已声明的无类型函数活绑定；探针 `try { transaction { f = 5; g = 2; throw "boom" } } catch` 之后 `g: 1 f: FUNCTION`，解释器/AOT/CBE 一致，CBE 的 `TestLowerTransactionStmt` 顶层快照期望改为 `[f g]`；其他既有 `mark/restore/diff`、函数赋值、递归、`let` 复用和类型化函数行为未回归。
+- **测试/示例**：新增 `examples/cbe/predecl_call.chpp`（声明前调用/值读取/闭包提前调用、声明后可用、函数值与别名、未来声明 `pong`、无类型 `mutable` 赋值覆盖、旧函数值捕获与重赋值、带类型参数 `typed` 静态可用、`later` 声明后可用、顶层 transaction 恢复函数绑定），三端 stdout 逐字节一致；新增 `TestCBackendPredeclCallExample`、`TestAOTParityPredeclCallCBEExample`。既有 `ir/ir_test.go` 因顶层函数声明新增初始化语句更新了语句计数/索引；`TestLowerFunctionAssignmentBinding` 改为断言所有无类型顶层函数为活绑定并新增带类型参数函数保持静态的断言；`TestLowerTransactionStmt` 顶层快照更新为 `[f g]`。
+- **文档**：`docs/BACKEND.md` 第 57 轮支持表/不支持清单/已知限制/实现与测试清单、`docs/AOT_PARITY.md` 最后更新与第 57 轮补充、`cbe.go` 帮助、`CHANGELOG.md` 与本日志；在线文档站 `/doc/cbe/` 状态同步更新。
+
+**验证**
+
+- 定向：`go test ./ir -count=1` 通过（ok chronospp/ir 0.095s）；`go test ./ir -run 'TestLowerFunctionAssignmentBinding|TestLowerRejectsUnsupportedWithLine|TestLowerImplicitSpecialShadow'` 通过；根包定向 `TestCBackendPredeclCallExample|TestAOTParityPredeclCallCBEExample|TestCBackendFunctionAssignExample|TestAOTParityFunctionAssignCBEExample` 通过（ok chronospp 9.001s）；`examples/cbe/predecl_call.chpp` 解释器/AOT/CBE 手动输出逐字节一致；transaction 函数绑定恢复探针三端一致。
+- 全量：`go test ./...` 首轮构建/vet/wasm/root 测试通过，但 IR 测试因新的顶层函数声明初始化语句导致 7 处断言失败；已按新语义更新测试并通过 `go test ./ir -count=1`。第二次全量 `go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿（`chpp version` = `Chronospp 2.5.1`）；`go test ./...` 全绿（root 460.989s，全量命令 509.7s）；`gofmt -l` 无输出。
+
+**下轮建议**
+
+- 带参数类型标注的顶层函数仍为静态/重载路径：声明前顶层调用/引用 CBE 仍编译期拒绝，可改为运行期 `identifier not found`（同时保留 declaration 后 overload 分派）；随后处理隐式给求值器特殊全局名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 赋值与 `start()`/`close()` 并发及剩余内置模块 `server`/`requests`/`process`/`ffi`。
+
+---
+
 ## 2026-12-25（第一百零三轮 / 自研后端第 56 轮）顶层函数名赋值三端对齐（CBE）
 
 **做了什么**
