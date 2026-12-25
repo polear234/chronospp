@@ -59,7 +59,7 @@
 | 泛型函数（`fn id<T>(x)`：解释器忽略 TypeParams，AOT 同样忽略） | ✅ | `TestAOTParityTypedTransaction` |
 | 函数参数个数不匹配（运行时错误，参数先求值，可被 catch） | ✅ | `TestAOTParityTypedTransaction` |
 | 把函数当值传递 / 调用变量里的函数（命名函数、匿名函数、内置函数值） | ✅ | `TestAOTParityClosures`；内置函数值 type 为 BUILTIN、Inspect 为 builtin function；`sort`/`map` 等求值器特判名字不能当值（与解释器一致） |
-| 类 `class` / 继承 / 方法 / `this` / `super` / 接口 `interface` / implements 检查 / 继承环检测 / 泛型类特化 | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp）；方法 else、绑定方法值、未绑定 `C.m`、方法参数类型提示 |
+| 类 `class` / 继承 / 方法 / `this` / `super` / 接口 `interface`（含 `extends` 单父接口继承）/ implements 检查 / 继承环检测 / 泛型类特化 | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp）；方法 else、绑定方法值、未绑定 `C.m`、方法参数类型提示；接口继承 `TestAOTParityInterfaceInheritanceCBEExample` |
 | 实例属性访问、实例方法调用、字段赋值/复合赋值、字段上的可调用值 | ✅ | `TestAOTParityClasses` |
 | `new` 实例化、直接 `C(args)` 构造、`new C<T>(args)` | ✅ | `TestAOTParityClasses` |
 | 未捕获运行错误的行号与调用栈（输出 `ERROR: msg (line N)` + 从内到外的 `at fn() line 定义行` + CLI 尾行 `error: runtime error`；语句级行号近似；方法调用不压帧；`throw` 不补行号；`start()` 任务错误对象见下方一行） | ✅ | `TestAOTParityErrorStacks`（examples/aot_error_cases/error_stack_demo.chpp） |
@@ -172,6 +172,7 @@
 > 自研后端第 44 轮补充：CBE `struct` 已支持（字段零值、方法、泛型、调用构造与重声明），测试 `TestCBackendStructExample`、`TestAOTParityStructCBEExample`。
 >
 > 自研后端第 45 轮补充：CBE 表达式位置 `class`/`interface` 已支持；AOT 同步修复扫描器漏登记表达式位置类/接口名的问题，测试 `TestCBackendExprClassExample`、`TestAOTParityExprClassCBEExample`；同时更正第 44 轮 `struct Pair<T, U>` 限制记录（原探针误写成单类型参数 `Pair<T>`，多类型参数正常）。
+> 自研后端第 64 轮补充：接口继承 `interface B extends A` 三端支持（解析器/解释器/AOT/CBE）；测试 `TestCBackendInterfaceInheritanceExample`、`TestAOTParityInterfaceInheritanceCBEExample`、`TestInterfaceInheritance`、`TestLowerInterfaceExtends`。
 >
 > 自研后端第 46 轮补充：CBE 支持未声明直接赋值隐式创建变量（当前运行时环境内创建、首次赋值前读取/复合赋值可 catch 的运行时 identifier not found、首次赋值不记历史、显式 let 复用绑定）；完全未声明的标识符读取与函数调用也改为运行时 identifier not found（`UnknownIdent`）；mark 快照按运行时 defined 状态过滤尚未赋值的隐式变量，restore 计数/恢复与 diff 对齐；transaction 回滚不覆盖进入时未定义的隐式变量；AOT 既有隐式变量综合示例 `examples/aot_implicit_var_demo.chpp` 在 CBE 下输出一致；测试 `TestCBackendImplicitVarsExample`、`TestCBackendAOTImplicitVarDemo`、`TestAOTParityImplicitVarsCBEExample`、`TestCBackendRejectsImplicitShadowing`、`TestLowerImplicitVariables`。
 >

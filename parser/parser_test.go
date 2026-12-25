@@ -459,3 +459,51 @@ func TestParseIncDecRejectsInvalidForms(t *testing.T) {
 		}
 	}
 }
+
+func TestParseInterfaceExtends(t *testing.T) {
+	input := `interface Base { fn a() }
+interface Child extends Base { fn b() }`
+	p := New(lexer.New(input))
+	program := p.ParseProgram()
+	checkParserErrors(t, p)
+	if len(program.Statements) != 2 {
+		t.Fatalf("expected 2 statements, got %d", len(program.Statements))
+	}
+	baseStmt, ok := program.Statements[0].(*ast.ExpressionStatement)
+	if !ok {
+		t.Fatalf("statement 0 is not ExpressionStatement: %T", program.Statements[0])
+	}
+	base, ok := baseStmt.Expression.(*ast.InterfaceLiteral)
+	if !ok || base.Name == nil || base.Name.Value != "Base" || base.Extends != nil {
+		t.Fatalf("unexpected base interface: %#v", baseStmt.Expression)
+	}
+	childStmt, ok := program.Statements[1].(*ast.ExpressionStatement)
+	if !ok {
+		t.Fatalf("statement 1 is not ExpressionStatement: %T", program.Statements[1])
+	}
+	child, ok := childStmt.Expression.(*ast.InterfaceLiteral)
+	if !ok || child.Name == nil || child.Name.Value != "Child" || child.Extends == nil || child.Extends.Value != "Base" {
+		t.Fatalf("unexpected child interface: %#v", childStmt.Expression)
+	}
+	if len(child.Methods) != 1 || child.Methods[0].Name != "b" {
+		t.Fatalf("unexpected child methods: %#v", child.Methods)
+	}
+	if got := child.String(); got != "interface Child extends Base { b }" {
+		t.Fatalf("unexpected interface String(): %q", got)
+	}
+}
+
+func TestParseInterfaceExtendsRejectsInvalidForms(t *testing.T) {
+	invalid := []string{
+		"interface B extends { fn b() }",
+		"interface B extends 1 { fn b() }",
+		"interface B extends A, C { fn b() }",
+	}
+	for _, src := range invalid {
+		p := New(lexer.New(src))
+		p.ParseProgram()
+		if len(p.Errors()) == 0 {
+			t.Errorf("expected parse error for %q", src)
+		}
+	}
+}

@@ -2256,6 +2256,20 @@ func (g *aotGen) emitInterfaceLiteral(il *ast.InterfaceLiteral) (string, error) 
 		methods = append(methods, strconv.Quote(m.Name))
 	}
 	tmp := g.newName("__iface")
+	if il.Extends != nil {
+		parentExpr, err := g.emitExpr(il.Extends)
+		if err != nil {
+			return "", err
+		}
+		parentTmp := g.newName("__ipar")
+		piTmp := g.newName("__ipi")
+		okTmp := g.newName("__ipok")
+		return fmt.Sprintf("(func() any {\n\t%s := %s\n\t%s := &aotInterface{name: %s, methods: []string{%s}}\n\t%s, %s := %s.(*aotInterface)\n\tif !%s {\n\t\taotFail(\"interface parent must be an interface, got \" + aotTypeName(%s))\n\t}\n\tif len(%s.methods) > 0 {\n\t\t%s.methods = append(append([]string{}, %s.methods...), %s.methods...)\n\t}\n\t%s = %s\n\taotEnvDefine(%s, %q, &%s)\n\treturn %s\n})()",
+			parentTmp, parentExpr, tmp, strconv.Quote(il.Name.Value), strings.Join(methods, ", "),
+			piTmp, okTmp, parentTmp, okTmp, parentTmp,
+			piTmp, tmp, piTmp, tmp,
+			goVar, tmp, g.currentEnv(), il.Name.Value, goVar, tmp), nil
+	}
 	return fmt.Sprintf("(func() any {\n\t%s := &aotInterface{name: %s, methods: []string{%s}}\n\t%s = %s\n\taotEnvDefine(%s, %q, &%s)\n\treturn %s\n})()",
 		tmp, strconv.Quote(il.Name.Value), strings.Join(methods, ", "),
 		goVar, tmp, g.currentEnv(), il.Name.Value, goVar, tmp), nil

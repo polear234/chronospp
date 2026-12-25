@@ -6,6 +6,51 @@
 
 ---
 
+## 2026-12-26（第一百一十一轮 / 自研后端第 64 轮）接口继承 `interface B extends A`（三端对齐）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `bf72160`（远程 `1e84c7bb`、tag `v2.5.1-preview115`，CI 14 作业成功、22 资产），
+  `git status` 干净；上一轮 AOT 函数 else 修复已完整发布，无未竟项。
+- **缺口选择**：`docs/BACKEND.md` 已知限制记录接口继承不支持（`interface B extends A` 三端均解析期报错）；
+  这是小而完整、可三端统一语义的里程碑（解析器/AST + 解释器 + AOT + CBE + 测试/文档）。
+- **解析器/AST**：`ast.InterfaceLiteral` 增加 `Extends *Identifier`，`String()` 输出 `interface B extends A { ... }`；
+  `parseInterfaceLiteral` 在接口名后识别 `extends <IDENT>`，再要求 `{`；多父接口、缺少父接口名、非标识符父级解析期报错。
+- **解释器**：`evalInterfaceLiteral` 在声明点用 `Eval(il.Extends, env)` 求值父接口（缺失沿用普通 `identifier not found: X`
+  （未捕获带行号）；非接口报 `interface parent must be an interface, got T`），合并父方法（在前）+自身方法（在后）；
+  `implements` 校验自动要求继承方法；重声明取声明前旧绑定；函数/闭包内局部接口继承正常。
+- **IR/CBE**：`InterfaceLit.Parent Expr`，`ir/captures.go` 采集父接口变量；`lowerInterfaceDecl` 先 lower 父接口表达式；
+  `interfaceLitExpr` 生成先求值父接口再 `rt_interface_extend(child, parent)`（运行时新函数复制父方法并检查类型），
+  随后追加自身方法；`rt_interface_extend` 对非接口报 `interface parent must be an interface, got T`；
+  `implements` 检查使用合并后的方法表。
+- **AOT**：`emitInterfaceLiteral` 生成父接口求值（`emitExpr` 保持顶层/局部/闭包的运行时绑定语义）、
+  `*aotInterface` 类型断言与 `aotFail("interface parent must be an interface, got " + aotTypeName(...))`、
+  父方法合并；与解释器/CBE 输出一致。
+- **示例/测试**：新增 `examples/cbe/interface_inheritance.chpp`（单父/多级继承、缺少继承方法错误、父接口缺失、
+  非接口 INTEGER/CLASS、表达式位置父接口、重声明取旧绑定、函数内局部接口继承）；新增
+  `TestCBackendInterfaceInheritanceExample`、`TestAOTParityInterfaceInheritanceCBEExample`；
+  `parser` 的 `TestParseInterfaceExtends`/`TestParseInterfaceExtendsRejectsInvalidForms`；
+  `interpreter` 的 `TestInterfaceInheritance`；`ir` 的 `TestLowerInterfaceExtends`。
+- **文档**：`docs/BACKEND.md` 第 64 轮（当前状态/支持表/已知限制/测试清单）、`docs/AOT_PARITY.md` 接口行与第 64 轮补充、
+  `docs/AOT.md` 类/接口行、`cbe.go` 帮助、`CHANGELOG.md` 与本日志。
+
+**验证**
+
+- 定向：`TestCBackendInterfaceInheritanceExample`、`TestAOTParityInterfaceInheritanceCBEExample`（三端逐字节一致）、
+  `TestParseInterfaceExtends`、`TestParseInterfaceExtendsRejectsInvalidForms`、`TestInterfaceInheritance`、
+  `TestLowerInterfaceExtends`、`go test ./interpreter ./parser ./ir` 全部通过。
+- 全量（提交前，535.8s）：`gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、
+  `GOOS=js GOARCH=wasm go build` 全部退出 0；`go test ./...` 全部 PASS（chronospp 485.505s、cmd/chmm 3.002s、
+  interpreter 2.486s、ir 0.692s、lexer 0.157s、parser 0.202s）。
+
+**下轮建议**
+
+- 继续 CBE 剩余缺口：`start()/close()` 并发、`server`/`requests`/`process`/`ffi` 内置模块、前缀/表达式位置 `++`/`--`
+  （需三端共享解析器/解释器/AOT/CBE 一起支持）、带参数类型标注顶层函数重载等。
+- 或补齐 AOT traveller 特殊方法实参求值顺序（`hp.at(0, note())`、`hp.rollback(note())`）的遗留差异。
+
+---
+
 ## 2026-12-26（第一百一十轮 / 自研后端第 63 轮）AOT 函数 else 分支错误与控制流对齐
 
 **做了什么**

@@ -1564,7 +1564,13 @@ func (g *cgen) classLitExpr(x *ir.ClassLit) string {
 func (g *cgen) interfaceLitExpr(x *ir.InterfaceLit) string {
 	t := g.newTmp("iface")
 	var b strings.Builder
-	fmt.Fprintf(&b, "({ RtValue %s = rt_new_interface(%s); ", t, cQuoteBytes(x.Name))
+	if x.Parent != nil {
+		pt := g.newTmp("ipar")
+		fmt.Fprintf(&b, "({ RtValue %s = %s; RtValue %s = rt_new_interface(%s); rt_interface_extend(%s, %s); ",
+			pt, g.expr(x.Parent), t, cQuoteBytes(x.Name), t, pt)
+	} else {
+		fmt.Fprintf(&b, "({ RtValue %s = rt_new_interface(%s); ", t, cQuoteBytes(x.Name))
+	}
 	for _, m := range x.Methods {
 		fmt.Fprintf(&b, "rt_interface_add_method(%s, %s); ", t, cQuoteBytes(m))
 	}

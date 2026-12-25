@@ -516,6 +516,7 @@ func (*ClassLit) ExprType() Type { return TypeDyn }
 
 type InterfaceLit struct {
 	Name    string
+	Parent  Expr
 	Methods []string
 	LineNo  int
 }

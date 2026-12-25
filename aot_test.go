@@ -1098,3 +1098,8 @@ func TestAOTParityModuleForwardRefsCBEExample(t *testing.T) {
 func TestAOTParityFunctionElseErrorsCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "function_else_errors.chpp"))
 }
+
+// TestAOTParityInterfaceInheritanceCBEExample 接口继承三端逐字节一致。
+func TestAOTParityInterfaceInheritanceCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "interface_inheritance.chpp"))
+}

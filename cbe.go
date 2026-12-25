@@ -90,7 +90,9 @@ class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成
 identifier not found: X（类 C 的字段，这里要写 this.X）或 …的方法，这里要写 this.X()）；非成员仍报通用错误）、
 函数调用求值顺序（未知/未解析 callee 先报标识符错误或成员提示再求值实参；普通非函数变量调用先求值实参再报 not a function）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
-interface 声明与 implements 校验（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
+interface 声明、extends 单父接口继承（第 64 轮：父接口按普通标识符求值，方法合并父在前自身在后；缺失父接口运行期
+identifier not found，非接口父级 interface parent must be an interface, got T）与 implements 校验
+（类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
 函数/闭包/方法参数与返回类型标注（int/float/string/bool/array/dict/any/void、隐式转换/严格检查、
 绑定方法与 init 的转换语义与解释器一致；泛型函数类型参数忽略；C 风格返回类型函数）、
 泛型类（class Box<T>、new Box<int>(...) 特化、类型实参校验、方法类型替换、init 参数推断字段约束、
@@ -111,7 +113,7 @@ now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 10
 sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
-暂不支持：super 属性赋值/接口继承/
+暂不支持：super 属性赋值/多父接口（extends A, B 解析期拒绝）/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/大数或指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层函数重载仍编译期拒绝，单个带类型函数名赋值第 62 轮已支持）；
@@ -155,7 +157,7 @@ test 模块只实现独立运行语义（test.run 校验参数但不执行、tes
 assertEq 用严格类型比较（int 1 与 float 1.0 不相等）；assertThrows 只接受普通函数（非绑定方法/内置）；
 struct 与 class 同等支持（字段由解析器按类型置零值；struct 可含方法/泛型/重声明）；类名同作用域重复声明会覆盖绑定（旧实例保留旧类）；this/super 在方法外是运行期可捕获错误；
 泛型类由 new 特化（直接类调用不特化，与解释器一致），无泛型接口/泛型方法独立类型参数/类型别名；
-接口仅在类声明时按方法名校验（不校验参数签名、无接口继承/运行时接口类型）；接口重复声明覆盖绑定；
+接口仅在类声明时按方法名校验（不校验参数签名、无运行时接口类型/鸭子类型）；接口重复声明覆盖绑定；
 父类字段默认值不复制到子类实例，super.property 只读直接父类默认属性（与解释器一致）。
 不支持的构造会在编译期报错并带行号，不会静默降级。
 

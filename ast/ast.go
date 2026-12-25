@@ -241,7 +241,7 @@ type FunctionLiteral struct {
 	Token      token.Token // fn
 	Parameters []*Identifier
 	Body       *BlockStatement
-	Name       string // 用于递归调用
+	Name       string   // 用于递归调用
 	ReturnType string   // C++ 风格返回类型：int add(...) 里的 "int"
 	TypeParams []string // 泛型类型参数：fn max<T>(...) 里的 ["T"]
 	// Alternative 可选的 else 分支：fn f() { ... } else { ... }
@@ -499,8 +499,8 @@ func (ae *AssignExpression) String() string {
 
 // PropertyExpression 属性访问 obj.prop
 type PropertyExpression struct {
-	Token   token.Token
-	Object  Expression
+	Token    token.Token
+	Object   Expression
 	Property string
 }
 
@@ -541,15 +541,15 @@ func (mce *MethodCallExpression) String() string {
 
 // ClassLiteral 类字面量
 type ClassLiteral struct {
-	Token       token.Token
-	Name        *Identifier
-	SuperClass  Expression
-	Interfaces  []*Identifier   // implements A, B
-	Methods     map[string]*FunctionLiteral
-	Properties  map[string]Expression
-	IsStruct    bool            // struct 声明的字段（不检查方法）
-	StructFields []string       // struct 的字段名列表
-	TypeParams  []string        // 泛型类型参数：class Box<T> 里的 ["T"]
+	Token        token.Token
+	Name         *Identifier
+	SuperClass   Expression
+	Interfaces   []*Identifier // implements A, B
+	Methods      map[string]*FunctionLiteral
+	Properties   map[string]Expression
+	IsStruct     bool     // struct 声明的字段（不检查方法）
+	StructFields []string // struct 的字段名列表
+	TypeParams   []string // 泛型类型参数：class Box<T> 里的 ["T"]
 }
 
 // TransactionStatement 事务块：出错自动回滚所有变量
@@ -566,6 +566,7 @@ func (ts *TransactionStatement) String() string       { return "transaction { ..
 type InterfaceLiteral struct {
 	Token   token.Token
 	Name    *Identifier
+	Extends *Identifier
 	Methods []*InterfaceMethod
 }
 
@@ -582,6 +583,10 @@ func (il *InterfaceLiteral) String() string {
 	out.WriteString("interface ")
 	if il.Name != nil {
 		out.WriteString(il.Name.Value)
+	}
+	if il.Extends != nil {
+		out.WriteString(" extends ")
+		out.WriteString(il.Extends.Value)
 	}
 	out.WriteString(" {")
 	for i, m := range il.Methods {
@@ -617,10 +622,10 @@ func (cl *ClassLiteral) String() string {
 
 // NewExpression new 表达式
 type NewExpression struct {
-	Token       token.Token
-	Class       Expression
-	Arguments   []Expression
-	TypeArgs    []string   // 泛型实参：new Box<int> 里的 ["int"]
+	Token     token.Token
+	Class     Expression
+	Arguments []Expression
+	TypeArgs  []string // 泛型实参：new Box<int> 里的 ["int"]
 }
 
 func (ne *NewExpression) expressionNode()      {}
@@ -665,10 +670,10 @@ func (se *SuperExpression) String() string {
 
 // ImportStatement import 语句
 type ImportStatement struct {
-	Token   token.Token
-	Module  *StringLiteral
-	Names   []*Identifier // 导入的名称
-	Alias   *Identifier   // as 别名
+	Token  token.Token
+	Module *StringLiteral
+	Names  []*Identifier // 导入的名称
+	Alias  *Identifier   // as 别名
 }
 
 func (is *ImportStatement) statementNode()       {}
@@ -694,9 +699,9 @@ func (is *ImportStatement) String() string {
 
 // ExportStatement export 语句
 type ExportStatement struct {
-	Token  token.Token
-	Names  []*Identifier
-	Value  Expression
+	Token token.Token
+	Names []*Identifier
+	Value Expression
 }
 
 func (es *ExportStatement) statementNode()       {}
@@ -759,10 +764,10 @@ func (ts *ThrowStatement) String() string {
 
 // MatchExpression match 表达式
 type MatchExpression struct {
-	Token      token.Token
-	Value      Expression
-	Cases      []*MatchCase
-	Default    *BlockStatement
+	Token   token.Token
+	Value   Expression
+	Cases   []*MatchCase
+	Default *BlockStatement
 }
 
 func (me *MatchExpression) expressionNode()      {}

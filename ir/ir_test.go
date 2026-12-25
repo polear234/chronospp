@@ -1579,6 +1579,68 @@ func TestLowerInterfaceAndImplements(t *testing.T) {
 	}
 }
 
+func TestLowerInterfaceExtends(t *testing.T) {
+	src := "interface A { fn a() }\n" +
+		"interface B extends A { fn b() }\n" +
+		"fn build() {\n" +
+		"  interface L { fn m() }\n" +
+		"  interface M extends L { fn n() }\n" +
+		"  return M\n" +
+		"}\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	il, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	base, ok := il.Value.(*InterfaceLit)
+	if !ok || base.Name != "A" || base.Parent != nil {
+		t.Fatalf("base interface unexpected: %#v", il.Value)
+	}
+	childStmt, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	child, ok := childStmt.Value.(*InterfaceLit)
+	if !ok || child.Name != "B" {
+		t.Fatalf("child interface unexpected: %#v", childStmt.Value)
+	}
+	if ident, ok := child.Parent.(*Ident); !ok || ident.Var != il.Var {
+		t.Fatalf("child parent should reference A's Var: %#v", child.Parent)
+	}
+	if len(child.Methods) != 1 || child.Methods[0] != "b" {
+		t.Fatalf("child methods unexpected: %#v", child.Methods)
+	}
+	var fn *Function
+	for _, f := range prog.Funcs {
+		if f.Name == "build" {
+			fn = f
+			break
+		}
+	}
+	if fn == nil {
+		t.Fatal("build function missing")
+	}
+	found := false
+	for _, st := range fn.Body {
+		ls, ok := st.(*LetStmt)
+		if !ok {
+			continue
+		}
+		if ilit, ok := ls.Value.(*InterfaceLit); ok && ilit.Name == "M" {
+			if ilit.Parent == nil {
+				t.Fatal("local interface M parent missing")
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("local interface M not found in build body: %#v", fn.Body)
+	}
+}
+
 func TestLowerTypedFunctionsAndMethods(t *testing.T) {
 	src := "fn add(int a, int b) { return a + b }\n" +
 		"let f = fn(string s) { return s }\n" +

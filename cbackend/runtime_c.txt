@@ -887,6 +887,16 @@ static void rt_interface_add_method(RtValue ifaceVal, const char *method) {
     iface->methods[iface->nmethods++] = method;
 }
 
+static void rt_interface_extend(RtValue child, RtValue parent) {
+    if (child.tag != RT_INTERFACE) rt_errorf("interface method requires interface");
+    if (parent.tag != RT_INTERFACE) {
+        rt_errorf("interface parent must be an interface, got %s", rt_typename(parent));
+        return;
+    }
+    RtInterface *p = parent.iface;
+    for (int i = 0; i < p->nmethods; i++) rt_interface_add_method(child, p->methods[i]);
+}
+
 static void rt_class_missing_interface(const char *clsName, const char *ifaceName) {
     rt_errorf("类 %s 声明实现接口 %s，但该接口不存在", clsName, ifaceName);
 }

@@ -1434,6 +1434,71 @@ x.h() + x.s()`
 	testIntegerObject(t, testEval(t, inherit), 30)
 }
 
+func TestInterfaceInheritance(t *testing.T) {
+	ok := `interface A { fn a() }
+interface B extends A { fn b() }
+interface C extends B { fn c() }
+class Impl implements C {
+    fn a() { return 1 }
+    fn b() { return 2 }
+    fn c() { return 3 }
+}
+let x = new Impl()
+x.a() + x.b() + x.c()`
+	testIntegerObject(t, testEval(t, ok), 6)
+
+	missingInherited := `interface A { fn a() }
+interface B extends A { fn b() }
+class Bad implements B { fn b() { return 1 } }`
+	r := testEval(t, missingInherited)
+	if !isError(r) {
+		t.Fatal("实现子接口时缺少继承来的方法应报错")
+	}
+	if r.Inspect() != "ERROR: 类 Bad 声明实现接口 B，但缺少方法 a()" {
+		t.Fatalf("unexpected missing method error: %s", r.Inspect())
+	}
+
+	missingParent := `interface X extends Missing { fn x() }`
+	r = testEval(t, missingParent)
+	if !isError(r) || r.Inspect() != "ERROR: identifier not found: Missing (line 1)" {
+		t.Fatalf("unexpected missing parent result: %s", r.Inspect())
+	}
+
+	notInterface := `let N = 5
+interface Y extends N { fn y() }`
+	r = testEval(t, notInterface)
+	if !isError(r) || r.Inspect() != "ERROR: interface parent must be an interface, got INTEGER" {
+		t.Fatalf("unexpected non-interface parent result: %s", r.Inspect())
+	}
+
+	nested := `fn build() {
+    interface L { fn m() }
+    interface M extends L { fn n() }
+    let K = class K implements M {
+        fn m() { return "m" }
+        fn n() { return "n" }
+    }
+    return new K()
+}
+let o = build()
+o.m() + o.n()`
+	if r := testEval(t, nested); r.Inspect() != "mn" {
+		t.Fatalf("unexpected nested inheritance result: %s", r.Inspect())
+	}
+
+	redecl := `interface R { fn a() }
+interface R extends R { fn b() }
+class Impl implements R {
+    fn a() { return "a" }
+    fn b() { return "b" }
+}
+let x = new Impl()
+x.a() + x.b()`
+	if r := testEval(t, redecl); r.Inspect() != "ab" {
+		t.Fatalf("unexpected redeclaration result: %s", r.Inspect())
+	}
+}
+
 func TestFunctionOverload(t *testing.T) {
 	tests := []struct {
 		input    string

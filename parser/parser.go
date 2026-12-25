@@ -1402,6 +1402,15 @@ func (p *Parser) parseInterfaceLiteral() ast.Expression {
 	}
 	il.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
 
+	// 接口继承：interface B extends A { ... }（extends 按 IDENT 处理）
+	if p.peekTokenIs(token.IDENT) && p.peekToken.Literal == "extends" {
+		p.nextToken() // 消费 extends
+		if !p.expectPeek(token.IDENT) {
+			return nil
+		}
+		il.Extends = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
+	}
+
 	if !p.expectPeek(token.LBRACE) {
 		return nil
 	}

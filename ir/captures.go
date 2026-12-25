@@ -272,5 +272,9 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 				refs[v] = true
 			}
 		}
+	case *InterfaceLit:
+		if x.Parent != nil {
+			walkExprRefs(x.Parent, refs)
+		}
 	}
 }

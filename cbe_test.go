@@ -836,6 +836,12 @@ func TestCBackendUIModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_ui_demo.chpp"))
 }
 
+// TestCBackendInterfaceInheritanceExample 接口继承：父接口方法合并、多级继承、
+// 缺失父接口/非接口父级错误、表达式位置父接口、重声明与函数内局部继承。
+func TestCBackendInterfaceInheritanceExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "interface_inheritance.chpp"))
+}
+
 // TestCBackendFunctionElseErrorsExample 函数 else 的返回值/throw/运行时错误被忽略，
 // 函数体错误保留且 else 仍运行（含闭包、方法、init、类型标注函数）。
 func TestCBackendFunctionElseErrorsExample(t *testing.T) {

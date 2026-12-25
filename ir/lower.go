@@ -2207,7 +2207,15 @@ func (l *lowerer) lowerInterfaceDecl(il *ast.InterfaceLiteral) (Stmt, error) {
 		}
 		methods = append(methods, m.Name)
 	}
-	return &LetStmt{Var: v, Value: &InterfaceLit{Name: name, Methods: methods, LineNo: line}, LineNo: line}, nil
+	var parent Expr
+	if il.Extends != nil {
+		var err error
+		parent, err = l.lowerExpr(il.Extends)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &LetStmt{Var: v, Value: &InterfaceLit{Name: name, Parent: parent, Methods: methods, LineNo: line}, LineNo: line}, nil
 }
 
 func (l *lowerer) lowerMethodLit(methodName string, x *ast.FunctionLiteral) (*FunctionLit, error) {

@@ -2701,6 +2701,17 @@ func evalInterfaceLiteral(il *ast.InterfaceLiteral, env *object.Environment) obj
 		return newError("interface 缺少名字")
 	}
 	methods := make([]string, 0, len(il.Methods))
+	if il.Extends != nil {
+		parentVal := Eval(il.Extends, env)
+		if isError(parentVal) {
+			return parentVal
+		}
+		parent, ok := parentVal.(*object.Interface)
+		if !ok {
+			return newError("interface parent must be an interface, got %s", parentVal.Type())
+		}
+		methods = append(methods, parent.Methods...)
+	}
 	for _, m := range il.Methods {
 		methods = append(methods, m.Name)
 	}

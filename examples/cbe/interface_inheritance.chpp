@@ -1,0 +1,51 @@
+// 接口继承：interface B extends A { ... }
+// 方法集合 = 父接口方法（在前）+ 自身方法（在后）。
+interface A { fn a() }
+interface B extends A { fn b() }
+class C implements B { fn a() { return "a" } fn b() { return "b" } }
+let c = new C()
+print("types:", type(A), type(B), "calls:", c.a(), c.b())
+
+// 多级继承
+interface C2 extends B { fn c() }
+class Z implements C2 { fn a() { return 1 } fn b() { return 2 } fn c() { return 3 } }
+let z = new Z()
+print("transitive:", z.a(), z.b(), z.c())
+
+// 缺少继承来的方法
+try { let E = class E implements B { fn b() { return "b" } } } catch (e) { print("missing:", e) }
+
+// 父接口不存在：按普通标识符求值报 identifier not found
+try { interface X extends Missing { fn x() } } catch (e) { print("missing parent:", e) }
+
+// 父接口不是接口
+let NotI = 5
+try { interface Y extends NotI { fn y() } } catch (e) { print("not iface:", e) }
+class BaseCls { fn z() { return 0 } }
+try { interface Bad extends BaseCls { fn bad() } } catch (e) { print("class parent:", e) }
+
+// 表达式位置定义父接口
+let Base = interface Base { fn p() }
+interface Child extends Base { fn q() }
+class P implements Child { fn p() { return "p" } fn q() { return "q" } }
+let p = new P()
+print("expr base:", p.p(), p.q())
+
+// 重声明时父接口取声明前的旧绑定
+interface R { fn a() }
+interface R extends R { fn b() }
+class RC implements R { fn a() { return "a" } fn b() { return "b" } }
+let rc = new RC()
+print("redecl:", rc.a(), rc.b())
+
+// 函数内的局部接口继承（闭包捕获父接口变量）
+fn build() {
+    interface L { fn m() }
+    interface M extends L { fn n() }
+    let K = class K implements M { fn m() { return "m" } fn n() { return "n" } }
+    return new K()
+}
+let obj = build()
+print("nested:", obj.m(), obj.n())
+
+print("done")

@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 64 轮：接口继承 `interface B extends A`（三端对齐）
+
+- **解析器/AST**：`InterfaceLiteral` 增加 `Extends *Identifier`，`parseInterfaceLiteral` 接受单父接口 `interface B extends A { ... }`（`extends` 后必须跟标识符）；`String()` 输出 `interface Child extends Base { b }`；多父接口/缺少父接口名/非标识符父级解析期带行号报错
+- **解释器**：`evalInterfaceLiteral` 在声明点按普通标识符求值父接口（缺失沿用 `identifier not found: X`，非接口报 `interface parent must be an interface, got T`），方法集合 = 父接口方法（在前）+ 自身方法（在后）；`class ... implements` 校验自动覆盖继承方法；重声明时父接口取声明前旧绑定；函数/闭包内局部接口继承可用
+- **IR/CBE**：`InterfaceLit.Parent Expr`，captures 采集父接口变量（闭包内接口继承）；`lowerInterfaceDecl` 降低父接口表达式；`interfaceLitExpr` 先求值父接口再 `rt_interface_extend(child, parent)` 复制父方法（父接口非接口运行时报 `interface parent must be an interface, got T`）；CBE 的 `implements` 检查使用合并后的方法集合
+- **AOT**：`emitInterfaceLiteral` 生成父接口求值（走 `emitExpr` 的运行时/作用域语义）、`*aotInterface` 类型检查与父方法合并代码，错误文案与解释器一致
+- **示例/测试**：新增 `examples/cbe/interface_inheritance.chpp`（单父/多级继承、缺少继承方法、父接口缺失/非接口 INTEGER/CLASS、表达式位置父接口、重声明取旧绑定、函数内局部接口继承）；`TestCBackendInterfaceInheritanceExample`、`TestAOTParityInterfaceInheritanceCBEExample`；`parser` 的 `TestParseInterfaceExtends`/`TestParseInterfaceExtendsRejectsInvalidForms`；`interpreter` 的 `TestInterfaceInheritance`；`ir` 的 `TestLowerInterfaceExtends`
+- **文档**：`docs/BACKEND.md`（第 64 轮支持表/已知限制/测试清单）、`docs/AOT_PARITY.md`、`docs/AOT.md`、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+- **已知限制**：仅支持单父接口；不支持多父接口、运行时接口类型标注、鸭子类型、接口方法参数签名校验
+
+验证：本地 Windows `gofmt` 干净；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 全量通过（chronospp 485.505s、cmd/chmm 3.002s、interpreter 2.486s、ir 0.692s、lexer 0.157s、parser 0.202s；总 535.8s）；定向测试 `TestCBackendInterfaceInheritanceExample`、`TestAOTParityInterfaceInheritanceCBEExample`、`TestParseInterfaceExtends`、`TestParseInterfaceExtendsRejectsInvalidForms`、`TestInterfaceInheritance`、`TestLowerInterfaceExtends` 全部通过，三端 stdout 逐字节一致。
+
 ## 未发布 —— 自研后端第 63 轮：AOT 函数 else 分支错误与控制流对齐
 
 - **AOT 函数 `else` 语义**：`fn f() {...} else {...}` 的 else 分支现在对齐解释器/CBE：else 的返回值、`return`/`break`/`continue` 控制信号、`throw` 与运行时错误全部被忽略；函数体正常结束、提前 `return` 或抛错时 else 都会运行；函数体自身的错误原样保留并继续传播
