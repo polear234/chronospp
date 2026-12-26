@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-VERSION="2.5.1"
+VERSION="2.6.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PREFIX="/usr/local"

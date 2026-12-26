@@ -1,6 +1,15 @@
 # 更新日志
 
-## 未发布 —— CBE 错误调用栈/任务 ERROR 值、静态目录与 Unicode 大小写
+## 2.6.0 —— CBE 后端正式版
+
+自研 C 后端（`chpp cbe`）经过持续补齐，现已与解释器和 Go AOT 的核心语义、内置模块及错误行为对齐，并作为正式版发布。
+
+- **CBE 功能**：内置模块 math/json/fs/os/crypto/stream/test/ui/ffi/process/requests/server 全部接入；类/接口/泛型/继承/super、函数重载/类型标注、闭包/隐式变量/顶层函数活绑定、指针、大数、traveller/rollback/mark-restore-diff/withSnapshot/Timeline、match 逃逸控制流、运算符重载、本地模块与第三方包 import、`start()`/`close()` 任务与 `test`/`ui` 等均已支持
+- **本次 CBE 对齐**：任务错误改为 ERROR 值对象并带完整调用栈传播；运行时错误输出调用栈；`server.serve` 静态目录支持 index.html/301 重定向/目录列表/常见 MIME；字符串 `upper`/`lower` 按 Go Unicode 简单映射；Windows `randomBytes` 使用 BCryptGenRandom；FFI 整数 ABI Linux/macOS 扩展到 16 个参数；数组运算错误文案对齐
+- **工具链**：`chpp` 启动时自动检查并安装 `chmm`；chmm 独立为 chronospp-model-manager 仓库并提供 MSI/deb；chpp 安装包捆绑 chmm；Chronospp 与 model-manager 均补充 logo
+- **验证**：解释器/AOT/CBE 三端测试、全量 `go test ./...`、`go vet ./...`、WASM 构建与发布 CI 全绿
+
+### 未发布 —— CBE 错误调用栈/任务 ERROR 值、静态目录与 Unicode 大小写
 
 - **任务 ERROR 值对象**：CBE 的 `start()` 任务失败结果从字符串改为 `RT_ERROR` 值（`type(r[0]) == "ERROR"`），保存消息、出错行号与调用栈帧；`str(r)`/数组 Inspect 输出完整 `ERROR: ... (line N)` 与 `at fn() line N`，下标取出/let/type/print/str/len/调用实参时按解释器语义传播，try/catch 只取消息字符串，迭代变量未使用不传播；任务线程继承调用 `start()` 时的外层调用栈，`close`、任务 else、withSnapshot、transaction、函数 else 重抛保留原始错误帧
 - **运行时调用栈**：`rt_call` 维护函数调用帧，`rt_raise_message` 在抛出时快照；未捕获错误输出从内到外的调用栈帧；try/transaction/函数 else 的捕获与重抛保存/恢复 `RtError` 值并恢复调用栈深度；`rt_task_suspend`/`resume` 保存任务自己的调用栈与异常帧
@@ -12,7 +21,7 @@
 - **测试**：新增 `TestCBackendTaskErrorValuesExample`、`TestCBackendTaskErrorUncaught`、`TestCBackendServerStaticExample`、`TestCBackendUnicodeCaseExample`
 - **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步更新
 
-## 未发布 —— chpp 启动时自动检查并安装 chmm
+### 未发布 —— chpp 启动时自动检查并安装 chmm
 
 - **启动自检**：`chpp` 启动时检查 PATH、自身目录和用户目录中的 `chmm`；缺少时用 Go 代码直接下载 chronospp-model-manager 最新 Release 的对应二进制，校验 `--version` 后安装到 chpp 所在目录（无权限时回退到 `~/.chronos/bin`，Windows 回退到 `%LOCALAPPDATA%\chmm`）；下载失败只警告，不阻止 chpp 运行
 - **安装脚本**：`scripts/install.sh` 与 `scripts/install.ps1` 移除 chmm 下载逻辑，只负责安装 chpp；启动 chpp 时会自动完成 chmm 检查
@@ -20,20 +29,20 @@
 - **测试**：新增 `chmm_bootstrap_test.go`（资源名、目录查找、下载与空响应/404 错误、环境开关）；`examples_test.go` 调用 chpp 时关闭自检
 - **README**：Chronospp README 顶部 logo 宽度从 800 调整为 220
 
-## 未发布 —— chmm 安装包与最新版自动安装
+### 未发布 —— chmm 安装包与最新版自动安装
 
 - **chmm 安装包**：chronospp-model-manager v0.2.0 为 Windows 提供 amd64/arm64 MSI 安装包（安装到 `Program Files\Chronospp Model Manager`、自动写入系统 PATH、支持升级/卸载），为 Linux 提供 amd64/arm64 deb 安装包（安装到 `/usr/local/bin/chmm`）；同时保留原有便携二进制
 - **安装集成**：`scripts/install.sh` 与 `scripts/install.ps1` 在安装 `chpp` 后优先下载 chronospp-model-manager 的最新 Release 安装 `chmm`；下载失败时回退到同目录的本地二进制，均不可用时明确报错；仍支持 `--no-chmm` / `-NoChmm`
 - **文档**：README / README.en / docs/MODULES 与 chronospp-model-manager README 同步安装说明
 
-## 未发布 —— chmm 独立仓库与安装集成
+### 未发布 —— chmm 独立仓库与安装集成
 
 - **独立仓库**：`chmm` 包管理器源码与测试迁到 [polear234/chronospp-model-manager](https://github.com/polear234/chronospp-model-manager)（`cmd/chmm`，Go 标准库，无外部依赖）；独立仓库提供 Makefile、跨平台 Release 工作流、MIT 许可证与英文 README，首个版本 `v0.1.0` 发布 linux/darwin/windows amd64/arm64 六个二进制与 SHA256SUMS
 - **安装集成**：`scripts/install.sh` 与 `scripts/install.ps1` 在安装 `chpp` 后自动安装 `chmm`（优先使用同目录的本地二进制，否则从 chronospp-model-manager 最新 Release 下载；提供 `--no-chmm` / `-NoChmm` 跳过）
 - **打包集成**：chpp Release 工作流不再从本仓库编译 chmm，改为下载 chronospp-model-manager 最新 Release 的对应二进制；Windows MSI/便携 ZIP 与 Linux deb 包含 `chmm.exe`/`chmm`；`scripts/build-windows.sh` 与 MSI 定义支持 chmm 文件
 - **文档**：README.md / README.en.md 与 `docs/MODULES.md` 说明 chmm 的独立仓库与自动安装；Makefile 移除 chmm 构建目标
 
-## 未发布 —— process / requests / server 模块与 start()/close() 任务（CBE）
+### 未发布 —— process / requests / server 模块与 start()/close() 任务（CBE）
 
 - **process 模块**：`import "process"` 导出 `find`/`list`/`maps`/`readBytes`/`writeBytes`/`readInt`/`writeInt`/`readFloat`/`writeFloat`/`scanInt`；Windows 使用 Toolhelp32 快照、`OpenProcess`/`ReadProcessMemory`/`WriteProcessMemory`/`VirtualQueryEx`，Linux 读 `/proc` 并回退 `process_vm_readv/writev`；参数校验、`toInt` 转换、无效 PID 的 OS 错误文案、读写与扫描结果形状对齐解释器
 - **requests 模块**：`import "requests"` 导出 `get`/`post`/`put`/`delete`/`head`/`getJson`/`download`/`quote`；响应哈希 `status/ok/text/url/headers`、默认 UA `Chronospp/1.0`、哈希 body 自动 JSON 与 Content-Type、自定义头覆盖、下载写文件与 404 错误；Windows 使用 WinHTTP 支持 HTTP/HTTPS，Linux/macOS 使用 POSIX socket 支持 HTTP（HTTPS 明确报错）
@@ -43,14 +52,14 @@
 - **已知差异**：任务错误目前存为字符串 `ERROR: ... (line N)`（非 ERROR 值对象，无错误值传播）；嵌套 `start()` 在已持 GIL 的任务内顺序内联；`requests` 在 Linux/macOS 仅 HTTP；`server.serve` 静态文件行为为基本实现
 - **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`CHANGELOG.md`
 
-## 未发布 —— ffi 模块（CBE）
+### 未发布 —— ffi 模块（CBE）
 
 - **CBE 补齐 `ffi` 模块**：`import "ffi"`；新增 `RT_FFI_LIB`/`RT_FFI_PTR` 标签与 `RtFfiLib`/`RtFfiPtr`；模块导出 `load/ptr/str/deref/alloc`，库对象支持 `call/declare/symbols`；`type`/`str`/身份相等/hash key 拒绝行为对齐解释器
 - **平台实现**：Windows 用 `LoadLibraryA`/`GetProcAddress`，Linux/macOS 用 `dlopen`/`dlsym`（Linux 链接 `-ldl`）；`lib.call` 整数 ABI 支持 0-8 个参数（Integer/Boolean/String/FFI_PTR，字符串参数保活），Windows 浮点参数报 `ffi: NAME 注册失败`，Linux/macOS 支持 1-2 个纯浮点参数直接调用；符号缺失/参数类型/声明/方法错误文案对齐解释器（Windows 系统错误文本按 Go `syscall` 英文消息拼装）
 - **测试/示例**：新增 `examples/cbe/ffi_module.chpp`、`TestCBackendFFIExample`、`TestCBackendFFIModuleExample`、`TestAOTParityFFIModuleExtraWindows`；既有 `TestAOTParityFFIModuleWindows` 继续覆盖 AOT 侧
 - **文档**：`docs/BACKEND.md` 模块支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步
 
-## 未发布 —— 指针（三端对齐）
+### 未发布 —— 指针（三端对齐）
 
 - **语义**：`&变量名` 取地址、`*p` 读取、`*p = v` 与复合赋值；指针持有变量绑定（CBE `RtCell*`，AOT env+名字沿 parent 查找）；写入经过 const 检查、类型转换/校验与历史栈；`type` 为 `POINTER`、`str`/打印 `<pointer to X>`、按指针身份比较、不可作哈希键；支持逃逸局部变量、闭包捕获、嵌套指针、函数名指针读取/重新赋值；未定义取地址、非指针读/写错误文案对齐解释器；函数参数 `int *p` 类型标注接受（与解释器一致不做运行时指针类型检查）
 - **IR/CBE**：新增 `PointerOf`/`Deref`/`PointerAssign`/`PointerCompoundAssign` 与 captures 遍历；C 运行时新增 `RT_POINTER`/`RtPointer` 与 `rt_pointer_of/get/set/missing`，类型名/字符串/打印/相等/hash key 处理；`*p` 赋值先求值 RHS 再求值指针表达式且只求值一次；`validateTypeHint` 接受指针参数标注
@@ -59,7 +68,7 @@
 - **已知限制**：指针指向 traveller 并写入时的历史/rollback 细节与解释器有差异（核心值读写一致）；CBE 对未执行 `if`/`while` 分支中声明的局部变量仍按静态 cell 视为已定义，`&local` 可能不报未定义（AOT 已对齐）
 - **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`cbe.go` 帮助
 
-## 未发布 —— `super` 属性赋值（三端对齐）
+### 未发布 —— `super` 属性赋值（三端对齐）
 
 - **语义**：`super.x = v` 与复合赋值（`+=` 等）更新直接父类声明的默认属性（与 `super.x` 读取同一位置）；不修改实例自身字段；父类已有实例保留旧值，新实例使用更新后的默认值；支持赋值表达式与嵌套闭包中的 `super`；父类无该属性报 `superclass has no member: X`，无父类/方法外错误对齐；父类字段类型约束存在时转换/检查
 - **解释器**：`evalAssignTarget`/`evalAssignTargetRef` 新增父类默认属性目标（`refSuperProperty`），RHS 先求值，再解析父类并检查属性存在
@@ -68,7 +77,7 @@
 - **测试/示例**：新增 `examples/cbe/super_property_assign.chpp`、`TestCBackendSuperPropertyAssignExample`、`TestAOTParitySuperPropertyAssignCBEExample`、`TestSuperPropertyAssignment`、`TestLowerSuperPropertyAssignment`；覆盖基本/复合赋值、赋值表达式、闭包捕获、父类/子类字段分离、父类新实例与旧实例、方法外/无父类/父类无成员错误
 - **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`cbe.go` 帮助
 
-## 未发布 —— 多父接口继承（三端对齐）
+### 未发布 —— 多父接口继承（三端对齐）
 
 - **AST/解析器**：`InterfaceLiteral.Extends` 从单个 `*Identifier` 改为 `[]*Identifier`；`interface C extends A, B { ... }` 支持逗号分隔父接口列表，String 输出 `extends A, B`；缺名/空项/尾逗号在解析期报错
 - **解释器**：`evalInterfaceLiteral` 按从左到右求值每个父接口，求值后立即检查接口类型（非接口报 `interface parent must be an interface, got T`，缺失沿用 `identifier not found`），前面的错误会阻止后续父接口求值；方法集合按父接口顺序合并（各自方法顺序保留）在前、自身方法在后；重声明时父接口取声明前旧绑定
@@ -76,7 +85,7 @@
 - **测试/示例**：新增 `examples/cbe/interface_multi_parent.chpp`、`TestCBackendInterfaceMultiParentExample`、`TestAOTParityInterfaceMultiParentCBEExample`、`TestParseInterfaceMultipleExtends`、`TestLowerInterfaceMultipleExtends`、解释器 `TestInterfaceMultipleInheritance`；更新既有单父接口解析测试；覆盖多父方法合并与多级继承、缺少父接口方法错误、父接口顺序求值与错误阻止后续求值、非接口/缺失父接口、表达式位置父接口、函数内局部继承与重声明
 - **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md` 接口行、`cbe.go` 帮助
 
-## 未发布 —— 大数 big int / big float（CBE）
+### 未发布 —— 大数 big int / big float（CBE）
 
 - **大数运行时**：新增 `RT_BIGINT`/`RT_BIGFLOAT`；`big int` 用 base 1e9 limbs 的任意精度十进制整数（`+ - * / %` 精确、向零截断除法、余数符号随被除数）；`big float` 用内嵌 libbf（MIT，`cbackend/third_party/libbf/`）的 256 位二进制浮点（`BF_RNDN`）；`rt_big_infix` 统一处理大数运算、比较与错误文案，`rt_values_equal`/`rt_match_values_equal` 对大数保持指针身份（与解释器 `objectsEqual` 一致），`==`/`!=` 走数值比较
 - **解析与格式化**：BigInt 十进制解析/输出；BigFloat 解析对齐 Go `big.Float.SetString` 的常用形式（十进制/指数、`Inf`、十六进制浮点、合法下划线；拒绝 `Infinity`/`NaN`），格式化对齐 Go `big.Float.Text('g',-1)`（指数 < -4 或 >= 6 用科学计数法 `e±NN`，否则定点；处理 `-0`/`±Inf`）
@@ -86,7 +95,7 @@
 - **示例/测试**：新增 `examples/cbe/big_numbers_extra.chpp`；`TestCBackendBigNumbersExample`（`examples/aot_big_demo.chpp`）、`TestCBackendBigNumbersExtraExample`、`TestLowerBigNumbers`、`TestAOTParityBigNumbersExtra`；`TestCBackendRejectsUnsupported` 改用仍不支持的 `import "server"`，IR 拒绝表移除大数条目；本机另用固定随机种子生成 40 组大整数 + 25 组大浮点差分脚本，解释器/AOT/CBE 输出一致；GCC 与内嵌 TinyCC 两条路径均实际编译运行大数示例
 - **文档**：`docs/BACKEND.md` 支持表/不支持清单/已知限制/实现细节/测试清单、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助
 
-## 未发布 —— 同名带参数类型标注函数重载（CBE）
+### 未发布 —— 同名带参数类型标注函数重载（CBE）
 
 - **IR/lowerer**：`Assign` 增加 `OverloadName`/`OverloadSig`；`collectFunc` 允许同名顶层函数并保存每个声明对应的 `Function`；顶层 typed 声明改为点亮声明门控 + 注册重载 + 普通绑定仅在未定义时写入；局部语句位置/表达式位置 typed 命名函数同样注册重载并仅在普通绑定未定义时写入；新增重载名扫描（覆盖 if/while/try/finally/match/transaction 与表达式位置 typed 命名函数，for 循环体/catch/嵌套函数体作为独立环境单独扫描）；每个函数/闭包/for 每轮/catch 环境维护当前重载名集合，调用点据此生成重载分派
 - **C 运行时**：新增 `RtOverloadTable`、`rt_overload_define`、`rt_overload_has`、`rt_overload_try`；按精确签名 > 可隐式转换（签名排序，对齐 AOT）> 全 any 分派；注册时替换同签名并在普通绑定未定义时写入；`rt_overload_try` 不命中返回 0
@@ -94,7 +103,7 @@
 - **测试**：新增 `TestCBackendFunctionOverloadExample`、`TestCBackendNestedOverloadExample`、`TestCBackendNestedOverloadLoopExample`（复用既有 AOT 示例锁定三端一致）；新增 `TestLowerTopLevelFunctionOverloads`；移除旧的编译期重载拒绝测试/IR 用例
 - **文档**：`docs/BACKEND.md` 支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助
 
-## 未发布 —— 赋值表达式与操作数求值顺序三端对齐
+### 未发布 —— 赋值表达式与操作数求值顺序三端对齐
 
 - **解释器**：`evalAssignExpression` 复合赋值与 `evalIncDecExpression` 改用 `evalAssignTargetRef` 缓存目标（环境变量、实例字段、数组/字典下标、指针），目标对象与下标只求值一次，读取旧值→运算→写回共用同一目标；简单赋值保持 RHS 先求值再求值目标（原本如此）；数组写入时重新检查边界，字典键/数组索引校验与错误文案沿用既有语义
 - **AOT**：新增 `emitAssignExpr`，支持赋值表达式（含复合赋值）并返回新值：生成纯 Go IIFE（局部 `_res`，复用 `emitAssign`），可用于 `let` 初始化、条件、调用实参、嵌套赋值、局部/隐式变量、下标/属性目标；下标简单/复合赋值改为先求值 RHS，再求值目标对象与下标（各一次）；标识符复合赋值先把 RHS 存入临时变量再读旧值（函数名绑定与局部声明门控分支此前已如此）；属性赋值保持 RHS 先行
@@ -102,7 +111,7 @@
 - **示例/测试**：新增 `examples/assignment_order_demo.chpp`（简单/复合赋值与自增的副作用求值顺序、属性赋值、标识符 RHS 副作用、赋值表达式新值、嵌套/局部/隐式赋值表达式、if 条件与调用实参）；新增 `TestCBackendAssignmentOrderExample`、`TestAOTParityAssignmentOrderCBEExample`
 - **文档**：`docs/BACKEND.md` 支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 补充与下标复合赋值行、`docs/AOT.md` 赋值表达式行、`cbe.go` 帮助
 
-## 未发布 —— 表达式位置 `++`/`--` 三端对齐
+### 未发布 —— 表达式位置 `++`/`--` 三端对齐
 
 - **解析器/AST**：新增 `ast.PostfixExpression`（`String()` 输出 `(x++)`）；`PrefixExpression` 支持 `++`/`--` 前缀；新增 `POSTFIX` 优先级（高于索引/调用/前缀）；目标校验沿用变量、数组下标、实例属性（排除 `super` 属性），非法目标解析期带行号报错；整条语句 `x++`/`x--` 仍转换为 `x += 1`/`x -= 1` 的 `AssignExpression`，保留原有语句结果（新值）与 AST 形状
 - **语义**：后缀 `x++`/`x--` 返回修改前旧值，前缀 `++x`/`--x` 返回修改后新值；读写复用既有复合赋值路径（类型转换/检查、const 只读、traveller 历史、隐式变量、闭包/局部声明门控、数组/字典下标与实例属性）；写入失败（const、越界、类型不匹配）时后缀也返回错误，不返回旧值
@@ -112,7 +121,7 @@
 - **示例/测试**：新增 `examples/incdec_expr_demo.chpp`（变量/数组下标/字典下标/实例属性、前缀/后缀、循环条件、优先级、float/字符串、局部变量、闭包、隐式变量、方法内 `this.n++`、语句级糖保持、缺失变量与 const 错误）；新增 `TestCBackendIncDecExprExample`、`TestAOTParityIncDecExpr`、`parser` 的 `TestParseIncDecExpressions`、`interpreter` 的 `TestIncDecExpressionForms`/`TestIncDecExpressionErrors`、`ir` 的 `TestLowerIncDecExpressions`；更新 `TestParseIncDecRejectsInvalidForms` 为真正非法形式
 - **文档**：`docs/BACKEND.md`（支持表/不支持清单/已知限制/测试清单）、`docs/AOT_PARITY.md` 补充与历史说明、`cbe.go` 帮助
 
-## 未发布 —— 接口继承 `interface B extends A`（三端对齐）
+### 未发布 —— 接口继承 `interface B extends A`（三端对齐）
 
 - **解析器/AST**：`InterfaceLiteral` 增加 `Extends *Identifier`，`parseInterfaceLiteral` 接受单父接口 `interface B extends A { ... }`（`extends` 后必须跟标识符）；`String()` 输出 `interface Child extends Base { b }`；多父接口/缺少父接口名/非标识符父级解析期带行号报错
 - **解释器**：`evalInterfaceLiteral` 在声明点按普通标识符求值父接口（缺失沿用 `identifier not found: X`，非接口报 `interface parent must be an interface, got T`），方法集合 = 父接口方法（在前）+ 自身方法（在后）；`class ... implements` 校验自动覆盖继承方法；重声明时父接口取声明前旧绑定；函数/闭包内局部接口继承可用
@@ -122,14 +131,14 @@
 - **文档**：`docs/BACKEND.md`（支持表/已知限制/测试清单）、`docs/AOT_PARITY.md`、`docs/AOT.md`、`cbe.go` 帮助
 - **已知限制**：仅支持单父接口；不支持多父接口、运行时接口类型标注、鸭子类型、接口方法参数签名校验
 
-## 未发布 —— AOT 函数 else 分支错误与控制流对齐
+### 未发布 —— AOT 函数 else 分支错误与控制流对齐
 
 - **AOT 函数 `else` 语义**：`fn f() {...} else {...}` 的 else 分支现在对齐解释器/CBE：else 的返回值、`return`/`break`/`continue` 控制信号、`throw` 与运行时错误全部被忽略；函数体正常结束、提前 `return` 或抛错时 else 都会运行；函数体自身的错误原样保留并继续传播
 - **实现**：`emitFuncAlternative` 外层 `defer` 先 `recover()` 函数体的 `aotThrown`，在独立嵌套函数/恢复帧中运行 else（`aotThrown` 被吞掉，非语言 panic 原样重抛），最后重新抛出函数体原始错误；else 内的局部声明/闭包捕获仍作用于函数环境，方法/init/闭包/类型标注函数统一生效
 - **示例/测试**：新增 `examples/cbe/function_else_errors.chpp`（正常体+else throw、正常体+else 运行时错误、体 throw+else throw、体 throw+else 正常、提前 return、类型标注、else 内 return、闭包、方法、init、体错误后 else 仍运行等）；`TestCBackendFunctionElseErrorsExample`、`TestAOTParityFunctionElseErrorsCBEExample`；三端 stdout 逐字节一致
 - **文档**：`docs/AOT_PARITY.md` 函数 else 行、`docs/AOT.md` 实现说明、`CHANGELOG.md`
 
-## 未发布 —— 带参数类型标注顶层函数名赋值（CBE/AOT 三端对齐）
+### 未发布 —— 带参数类型标注顶层函数名赋值（CBE/AOT 三端对齐）
 
 - **CBE 带类型顶层函数活绑定**：`fn f(int x)` 现在同时拥有全局隐式活绑定 cell（`fnVars`）与声明门控（`typedGates`）；声明点先点亮门控，再 `Assign{DefineIfUndefined:true}` 写入函数值（`rt_cell_define_if_undefined`，仅未定义时写入，不覆盖已有赋值/let）；赋值/复合赋值只改普通绑定，重载表保留；值读取/别名走普通绑定
 - **顶层重载分派**：IR `Call` 新增 `OverloadVar *Var`；顶层环境调用带类型函数由 `overloadCallExpr` 生成：门控未声明时先解析普通绑定再求值实参一次；门控已声明时先求值实参一次，运行时 `rt_overload_matches` 按精确签名 > 可隐式转换 > any 匹配（对齐 `Environment.LookupOverload`），未匹配则解析普通绑定并第二次求值实参后调用（对齐解释器回退路径的实参二次求值）；函数/闭包/方法/for/catch 子环境看不到顶层重载表，只走普通绑定动态调用
@@ -139,7 +148,7 @@
 - **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助、`CHANGELOG.md`
 - **已知限制**：同名带参数类型标注顶层函数重载仍不支持（`collectFunc` 编译期拒绝）；`let`/`const` 声明前向可见性、`start()/close()`、其他内置模块等仍未实现
 
-## 未发布 —— CBE 局部命名函数前向引用与互递归
+### 未发布 —— CBE 局部命名函数前向引用与互递归
 
 - **语句位置局部命名函数前向引用/互递归**：IR lowerer 在作用域入口预声明同环境语句位置局部命名函数为未定义隐式 cell（`predeclareLocalFuncs` / `scanLocalFuncStmt` / `scanLocalFuncExpr`），先创建的闭包捕获该 cell；声明执行前读取/调用仍报可捕获的 `identifier not found`，声明执行后同一 cell 可用。覆盖函数体与 else、嵌套 if/while/try/match/transaction、模块顶层；`for` 循环体每轮独立环境在其块降低时扫描
 - **不预声明的情况**：`let`/`const` 与表达式位置命名函数仍在求值时定义；闭包内给未声明名字赋值且外层同名 `let`/`const` 在闭包之后声明的静态解析限制保持（已写入文档）
@@ -148,7 +157,7 @@
 - **示例/测试**：新增 `examples/cbe/local_forward_refs.chpp`（互递归、闭包前向引用、遮蔽顶层函数、声明前读取/调用错误、声明前赋值、if/loop/try/match、重复声明等）与 `examples/cbe/module_forward_refs/{main,lib}.chpp`；`TestCBackendLocalForwardRefsExample`、`TestCBackendModuleForwardRefsExample`、`TestAOTParityLocalForwardRefsCBEExample`、`TestAOTParityModuleForwardRefsCBEExample`、`TestLowerLocalForwardFunctionRefs`
 - **文档**：`docs/BACKEND.md` 支持表/已知限制/模块说明、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助（同时修正 os.run/os.exec 已实现的旧文案）、`CHANGELOG.md`
 
-## 未发布 —— CBE 补齐 os.run/os.exec 进程执行
+### 未发布 —— CBE 补齐 os.run/os.exec 进程执行
 
 - **`os.run(name, args...)`**：CBE 实现直接执行程序（不经 shell），全部参数按 Inspect 转字符串，分别捕获 stdout/stderr，返回 `{code, out, err}` 哈希；非零退出码保留；缺参报 `os.run 需要命令名`；找不到命令（ENOENT）文案对齐解释器 `os.run: exec: "name": executable file not found in %PATH%`（Windows）/`$PATH`（POSIX）
 - **`os.exec(command)`**：Windows 经 `cmd.exe /c`、POSIX 经 `sh -c` 执行整串命令；成功返回 stdout 字符串、非零退出返回 stderr 字符串，额外参数忽略；缺参报 `os.exec 需要一条命令`
@@ -157,14 +166,14 @@
 - **示例/测试**：`examples/cbe/os_run_exec.chpp`、`TestCBackendOsRunExecExample`、`TestAOTParityOsRunExecCBEExample`（三端逐字节一致：直接执行与 shell 命令、stdout/stderr 分离与退出码、成功/失败返回、stderr 成功时忽略、环境变量继承、参数空格、缺参/找不到命令错误文案）
 - **文档**：`docs/BACKEND.md` 支持表/已知限制/实现/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助；在线文档 `/doc/cbe/` 同步更新
 
-## 未发布 —— README 文档收尾（readme-skill）
+### 未发布 —— README 文档收尾（readme-skill）
 
 - 按新安装的 [readme-skill](https://github.com/loveranmar/readme-skill) 重写 `README.md` 与 `README.en.md`（各 344 行，中英文结构对应）：居中 Hero、`docs/logo.png`、在线文档链接；移除徽章墙与 emoji 标题；覆盖是什么、功能特性、技术栈、安装、使用示例、时间旅行与快照、语言要点、原生编译、包管理与内置模块、CLI 参考、文档资源、许可证
 - 9 段 `chronos` 示例均以本地 `chpp.exe` 实跑通过且输出与注释一致；12 个本地链接存在，12 个外部链接 HTTP 200；`chpp run`/`chpp aot`/`chpp cbe` 命令已用 hello 脚本实测
 - 技能变更：删除旧 `readme-writer`，安装 `readme-skill`（`SKILL.md`、`references/example.md`、`references/public/og-image.png`、`LICENSE` 与上游 blob 校验一致）
 - 文档收尾：更新 README 文档。
 
-## 未发布 —— 特殊全局名隐式赋值补齐与 HOF 回退（CBE + AOT）
+### 未发布 —— 特殊全局名隐式赋值补齐与 HOF 回退（CBE + AOT）
 
 - **隐式赋值补齐**：移除 lowerer 的 `implicitShadowReserved`，`start`/`close`/`startTime`/`inputs` 与全局数组高阶函数名 `map`/`filter`/`forEach`/`reduce`/`find`/`sort` 可被未声明直接赋值预声明为隐式 cell；赋值前读取/复合赋值运行期报可 catch 的 `identifier not found`，赋值后读取同名变量；`start()`/`close()` 并发调用语义与带参数类型标注的顶层函数名赋值仍不支持
 - **HOF 回退（CBE）**：IR `Call` 新增 `HofVar *Var`；lowerer 对隐式变量遮蔽全局 HOF 名的调用生成带 `HofVar` 的动态调用；CBE `hofFallbackCallExpr` 先求值实参一次，再以 `rt_cell_is_defined` 分派：已定义则 `rt_call(rt_cell_get(cell), ...)`，未定义则调用 `rt_global_map/filter/foreach/reduce/find` 或 `rt_sort_builtin`；赋值后非函数调用先求值实参再报 `not a function: T`，闭包共享同一 cell
@@ -172,7 +181,7 @@
 - **示例/测试**：新增 `examples/cbe/implicit_special_globals.chpp`、`examples/cbe/hof_let_shadow.chpp`、`TestCBackendImplicitSpecialGlobalsExample`、`TestCBackendHofLetShadowExample`、`TestAOTParityImplicitSpecialGlobalsCBEExample`、`TestAOTParityHofLetShadowCBEExample`、`ir` 的 `TestLowerImplicitSpecialGlobalsAndHofFallback`；`TestCBackendRejectsImplicitShadowing` 改名 `TestCBackendRejectsTypedFunctionAssignment` 并只保留带类型顶层函数赋值拒绝；`ir` 拒绝表移除 `assign-special`
 - **文档**：`docs/BACKEND.md` 支持表/不支持/实现/测试清单、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助；在线文档站 `/doc/cbe/` 同步更新
 
-## 未发布 —— 带参数类型标注顶层函数声明前调用三端对齐
+### 未发布 —— 带参数类型标注顶层函数声明前调用三端对齐
 
 - **声明门控**：带参数类型标注的顶层函数保持原有静态/重载调用路径与赋值编译期拒绝，但为每个函数建立独立的全局隐式声明门控 `$fn_gate_<name>`（`typedGates map[*Function]*Var`，不进入作用域/用户变量/快照）；声明语句在源码位置生成 `Assign{Define:true, BoolLit(true)}` 点亮门控；IR `Call`/`FuncRef` 增加 `Gate *Var`
 - **运行期语义**：C 后端在求值实参（调用）或返回函数值（引用）之前先 `rt_cell_get_checked(gate, name)`，因此声明前直接调用、值读取、声明前创建的闭包提前调用均报可 catch 的 `identifier not found: <name>`（先报错再求值实参，对齐解释器）；声明后静态调用、函数值、别名和间接调用正常；`implements` 引用带类型函数也带门控
@@ -180,7 +189,7 @@
 - **示例/测试**：新增 `examples/cbe/typed_predecl_call.chpp`、`TestCBackendTypedPredeclCallExample`、`TestAOTParityTypedPredeclCallCBEExample`；`ir/ir_test.go` 更新 `TestLowerFunctionAssignmentBinding`（`$fn_gate_h`、BoolLit(true) 初始化、带门控静态调用）与 `TestLowerTypedFunctionsAndMethods`（门控初始化语句导致 class 下标变化）
 - **文档**：`docs/BACKEND.md` 支持/限制/实现/测试、`docs/AOT_PARITY.md` 补充与已知 AOT 差异、`cbe.go` 帮助；在线文档站 `/doc/cbe/` 状态同步更新
 
-## 未发布 —— 无类型顶层函数声明前调用三端对齐
+### 未发布 —— 无类型顶层函数声明前调用三端对齐
 
 - **统一为全局活绑定**：CBE 不再只给会被赋值的无类型顶层函数建 `fnVars`（删除 `collectAssignTargets`），所有无类型顶层函数名在全局预声明为隐式 cell，声明语句在源码位置生成 `Assign{Define:true, FuncRef}`；声明执行前直接调用、读取函数值或提前调用声明前创建的闭包都运行期报可 catch 的 `identifier not found: <name>`，声明执行后同一 cell 可读取/调用/赋值/经绑定递归；函数体内调用未来声明的顶层函数按调用时声明状态解析；`let ref = target` 保存旧函数值、重新赋值 target 后 ref 仍调用旧函数，三端一致
 - **原有语义保持不变**：顶层无类型函数名赋值、`mark/restore/diff` 单次快照、递归与 `let` 复用等行为继续通过；顶层 `transaction` 快照现在也包含已声明的无类型函数活绑定，回滚可恢复被暂时覆盖的函数名（`TestLowerTransactionStmt` 顶层快照为 `[f g]`）
@@ -188,7 +197,7 @@
 - **示例/测试**：新增 `examples/cbe/predecl_call.chpp`、`TestCBackendPredeclCallExample`、`TestAOTParityPredeclCallCBEExample`；更新既有 IR 测试的顶层语句索引/期望（函数声明初始化语句、`TestLowerFunctionAssignmentBinding` 无类型函数建立活绑定、带类型参数函数保持静态、`TestLowerTransactionStmt` 快照 `[f g]`）
 - **文档**：`docs/BACKEND.md` 支持表/限制/实现/测试、`docs/AOT_PARITY.md`、`cbe.go` 帮助；在线文档站 `/doc/cbe/` 状态同步更新
 
-## 未发布 —— 无类型顶层函数名赋值三端对齐
+### 未发布 —— 无类型顶层函数名赋值三端对齐
 
 - **CBE 支持无类型顶层函数名赋值**：`ir/lower.go` 用 `collectAssignTargets` 保守扫描 AST 里被赋值的标识符目标，命中顶层函数名时为它建立全局隐式活绑定（`lowerer.fnVars`，`Var.Global/Implicit`）；顶层函数声明在源码位置生成 `Assign{Define:true, Value:FuncRef}`（`rt_cell_redefine`，写入闭包并清历史/类型约束，对齐解释器 `env.Define`），赋值、读取与调用按当前绑定解析（动态 `rt_call`）
 - **语义覆盖**：声明前赋值 `f = 5` 后声明覆盖为函数、覆盖为闭包/非函数、赋值前读取/调用报可 catch 的 `identifier not found`、嵌套函数内赋值更新共享全局绑定、经绑定递归、`mark/restore` 快照计数（`currentEnvFuncs` 排除已有 cell 的函数名避免双计）、`let` 复用后继续赋值为共享 cell；未在任何位置被赋值的顶层函数保持原静态直调与调用顺序检查
@@ -196,7 +205,7 @@
 - **示例/测试**：新增 `examples/cbe/function_assign.chpp`、`TestCBackendFunctionAssignExample`、`TestAOTParityFunctionAssignCBEExample`、`ir` 的 `TestLowerFunctionAssignmentBinding`；`TestCBackendRejectsImplicitShadowing` 与 `ir` 的拒绝样例改为带参数类型标注的顶层函数赋值
 - **文档**：`docs/BACKEND.md`（支持/限制/测试）、`docs/AOT_PARITY.md`（补充与最后更新）、`cbe.go` 帮助；在线文档站 `/doc/cbe/` 的状态说明同步更新
 
-## 未发布 —— 求值器特殊全局名的隐式赋值三端对齐
+### 未发布 —— 求值器特殊全局名的隐式赋值三端对齐
 
 - **CBE 隐式赋值支持范围扩大**：lowerer 的 `implicitShadowReserved` 去掉 `mark`/`restore`/`diff`/`withSnapshot`/`Timeline`/`prints`，这些名字可由未声明直接赋值预声明为隐式 cell；赋值前读取/复合赋值运行时报可 catch 的 `identifier not found`，首次赋值后读取同名变量值；函数内/闭包共享同一隐式 cell
 - **特殊调用仍按解释器拦截**：`mark`/`restore`/`diff`/`withSnapshot`/`Timeline` 的命名调用在 CBE lowerer 仍于作用域查找前走特殊形式，即使同名变量已赋值也不调用变量；`prints` 在独立 CLI 无任务输出缓冲时按普通变量/函数值调用
@@ -205,7 +214,7 @@
 - **示例/测试**：新增 `examples/cbe/implicit_special_shadow.chpp`（赋值前读取报错、赋值后读取、时间旅行 API 在变量绑定后仍特殊调用、函数内更新共享变量、`prints` 函数值调用）、`TestCBackendImplicitSpecialShadowExample`、`TestAOTParityImplicitSpecialShadowCBEExample`、`ir` 的 `TestLowerImplicitSpecialShadow`（6 个隐式 Var、`MarkCreateExpr`/`RestoreExpr` 调用保留）
 - **文档**：`docs/BACKEND.md`（授权/限制/测试）、`docs/AOT_PARITY.md`（新行）、`cbe.go` 帮助
 
-## 未发布 —— chmm 包格式升级：ZIP 容器与 main/version/requires/descriptions 数组
+### 未发布 —— chmm 包格式升级：ZIP 容器与 main/version/requires/descriptions 数组
 
 - **`.chm` 改为 ZIP 容器**：`chpp pack` 输出 ZIP；`chmm` 与 `chpp install` 自动识别 ZIP，同时继续兼容旧 tar.gz 包；ZIP 解包保持路径穿越、重复路径、符号链接、文件数/大小与总大小限制
 - **`chm.json` 新字段**：`version` 支持非负整数数组（`[1, 0, 0]` 规范化为 `"1.0.0"`）；`main` 支持路径数组（`main[0]` 为 `import "<import>"` 的入口，其余文件保留在包内可按子路径导入）；`requires` 支持包名数组（不约束版本，规范化为 `"*"`）；新增 `descriptions` Markdown 说明文件数组。旧格式字符串 `version` / 字符串 `main` / 对象 `requires`（版本约束）继续兼容
@@ -225,7 +234,7 @@
 }
 ```
 
-## 未发布 —— 表达式位置 match 分支逃逸三端对齐
+### 未发布 —— 表达式位置 match 分支逃逸三端对齐
 
 - **CBE 运行时值对象**：新增 `RT_RETURN_VALUE`/`RT_BREAK`/`RT_CONTINUE` 标签与 `RtReturnValue` 负载；`rt_return_value`/`rt_break_value`/`rt_continue_value` 构造（Break/Continue 各自分配指针保持身份相等语义），`rt_unwrap_return_value` 在函数隐式返回边界解一层 ReturnValue；`type` 返回 `RETURN_VALUE`/`BREAK`/`CONTINUE`，`str`/`print` 输出内部值/`break`/`continue`，相等按指针身份，不可作哈希键
 - **CBE 代码生成**：`cgen.matchStack` 为每个表达式位置 match 分支记录 label/result/loopBase/tryBase；`emitMatchEscape` 包装值并 `goto` match 结果标签；分支内 try/finally/transaction 以 flow 4/5/6 穿透 finally，`emitFlowDisposition` 在回到 match 入口层级时落到 match 标签；`matchExpr` 每个分支生成唯一标签（GNU 语句表达式）；`break`/`continue` 目标为分支内循环时保持真实控制流，目标在 match 外或无循环时产出值对象；`emitFunctionBody` 的隐式返回改用 `rt_unwrap_return_value`，显式 return 保持原值；`emitFunction`/`emitClosure` 重置 matchStack 使嵌套函数体恢复普通 return
@@ -233,7 +242,7 @@
 - **测试/示例**：新增 `examples/cbe/match_expr_escape.chpp`（AOT 原 `examples/aot_match_escape_demo.chpp` 顶层 `lam` 重名，CBE 不支持顶层函数重定义，改名兼容；覆盖 let 中 ReturnValue、`return match`、语句 match 真返回、外层循环 break/continue 值对象、while 内 break、嵌套函数/类型标注/隐式返回边界解包）；新增 `TestCBackendMatchExprEscapeExample`、`TestAOTParityMatchExprEscapesCBE`，三端逐字节一致；额外测试 try/finally、transaction、嵌套 match、分支内循环 break 的 CBE 与解释器输出一致（AOT 对 try/finally 内 match break/continue 另有 `break is not in a loop` 编译失败，未纳入三端示例）
 - **文档**：`docs/BACKEND.md`（match 支持行、已知限制、不支持清单/测试清单）、`docs/AOT_PARITY.md`（补充与 match 行测试）、`cbe.go` 帮助
 
-## 未发布 —— `ui` 模块三端对齐 + 测试 UI 状态重置
+### 未发布 —— `ui` 模块三端对齐 + 测试 UI 状态重置
 
 - **CBE 运行时**：新增 `RT_UI` 值标签与 `RtUi` 元素结构；`rt_typename` 返回 `UI_ELEMENT`，`rt_repr_string`/`rt_fprint_val` 输出 `<ui tag id=eN>`，`rt_values_equal` 按实例身份相等（`rt_hash_key_of` 仍拒绝作键）；`rt_method` 分派 `update`/`set`/`id`（错误文案 `e1.update 需要一个字符串`、`UI 元素不支持方法 X`）
 - **CBE ui 模块**：`rt_builtin_module("ui")` 导出 `reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html`，`rt_ui_ctor` 按闭包导出名分派；元素 ID（`eN`）与回调 ID（`cb_N`）共用 Seq 并按解释器顺序递增；回调仅接受普通函数（非绑定方法/内置）且只登记 ID；`row`/`card` 不注册元素并返回 nil；`selector`/`list` 子元素不注册 ID
@@ -242,7 +251,7 @@
 - **测试**：新增 `TestCBackendUIModuleExample`（既有 `examples/aot_ui_demo.chpp` 解释器 vs CBE 全量输出对比）；`aotCompareScript`/`cbeCompareScript`/`cbeCompareScriptInput` 在运行解释器前调用 `interpreter.ResetUI()`，修复既有 `TestAOTParityUIModule -count=3` 间歇失败（根因是解释器进程内 UI 全局状态跨测试残留，非属性 map 顺序；`TestAOTParityUIModule -count=3` 实测 28.653s 稳定通过）
 - **文档**：`docs/BACKEND.md`（模块 ui 行、已知边界、不支持清单/测试清单）、`docs/AOT_PARITY.md`（ui 行更新与补充；纠正日志中 map 顺序猜测）、`cbe.go` 帮助
 
-## 未发布 —— 普通内置函数名的隐式遮蔽三端对齐
+### 未发布 —— 普通内置函数名的隐式遮蔽三端对齐
 
 - **IR**：新增 `ShadowedIdent{Name, Var, LineNo, Typ}` 表达式节点（被隐式变量遮蔽的普通内置名读取/调用）；`walkExprRefs` 采集 `ShadowedIdent.Var`，闭包共享同一隐式 cell
 - **CBE lowerer**：`implicitShadowReserved` 只保留求值器特殊全局名（`map/filter/forEach/reduce/find/sort`、`mark/restore/diff/withSnapshot/Timeline`、`start/close/startTime`、`prints/inputs`）；普通 `cBuiltins` 名允许被未声明直接赋值隐式预声明为未定义 cell；标识符读取与调用改用 `ShadowedIdent`（调用走动态 callee，保持先 callee 后实参顺序）；特殊全局名隐式赋值仍带行号报 `implicitly shadowing a special global: X`
@@ -251,7 +260,7 @@
 - **示例/测试**：新增 `examples/cbe/implicit_builtin_shadow.chpp`（`len`/`abs`/`min`/`max`/`str`/`print` 赋值前回退内置、赋值后变量、函数/闭包共享 cell、非函数调用错误、保存内置函数值）、`TestCBackendImplicitBuiltinShadowExample`、`TestAOTParityImplicitBuiltinShadow`、`ir` 的 `TestLowerImplicitBuiltinShadow`；`TestCBackendRejectsImplicitShadowing` 与 `ir` 的拒绝样例改为特殊全局名 `start = 1`
 - **文档**：`docs/BACKEND.md`（说明、标识符解析/赋值/不支持清单/测试清单）、`docs/AOT_PARITY.md`（新增普通内置隐式遮蔽三端对齐行、补充）、`cbe.go` 帮助
 
-## 未发布 —— 未知/未解析函数调用实参求值顺序三端对齐（AOT 补齐）
+### 未发布 —— 未知/未解析函数调用实参求值顺序三端对齐（AOT 补齐）
 
 - **语义**：解释器/CBE 对未知函数名、未解析 callee 已是先报 `identifier not found`（类方法漏写 `this.` 时带 `thisMemberHint` 提示）再求值实参；AOT 此前未知调用会把实参先求值。补齐 AOT：
 - **AOT 运行时**：新增 `aotEnvOverCallChecked(env, name, argsFn)`（先检查当前 env 重载表或 `vars[name]` 普通绑定，解析失败先走 `aotUnknownIdent`，成功后才调用实参 thunk 并进入 `aotEnvOverCall`）与 `aotEnvCallDualChecked(env, name, argsFn)`（先沿 `env.parent` 确认存在普通绑定，再求值实参并调用 `aotEnvCallDual`）
@@ -259,7 +268,7 @@
 - **示例/测试**：新增 `examples/aot_unknown_call_order_demo.chpp`（字段/方法漏写 `this.` 的未知 callee 带副作用实参先报提示不求值实参；`missing(side())`/`x(side())`/`nothing()` 先报错；`num(side())` 先求值实参再报 `not a function: INTEGER`）、`TestAOTParityUnknownCallEvalOrder`、`TestCBackendUnknownCallEvalOrderExample`
 - **文档**：`docs/AOT_PARITY.md`（未定义标识符行更新与补充、备注更新）、`docs/BACKEND.md`（说明与测试清单）、`cbe.go` 帮助
 
-## 未发布 —— 类方法 `thisMemberHint` 三端对齐
+### 未发布 —— 类方法 `thisMemberHint` 三端对齐
 
 - **IR**：`UnknownIdent` 增加 `ThisVar *Var`（所在方法的 `this`，可为 nil）；`ir/captures.go` 的 `walkExprRefs` 对 `UnknownIdent` 采集 `ThisVar`，使方法内匿名/命名闭包也捕获 `this` cell；lowerer 在未知标识符读取与未知函数调用两处都带入 `l.thisVar`
 - **CBE**：`UnknownIdent` 代码生成改用 `rt_this_unknown_hint(rt_cell_get(thisVar), name)`；C 运行时新增该 helper，按 `RT_INSTANCE` 的实际 `inst->cls` 检查实例字段（`rt_field_find`）与类自身方法表，命中字段/方法时分别报 `identifier not found: X（类 C 的字段，这里要写 this.X）` / `identifier not found: X（类 C 的方法，这里要写 this.X()）`（可被 `try/catch` 捕获）；非实例、无 `this`、非成员/父类未复制字段与父类方法仍报通用 `identifier not found`
@@ -267,7 +276,7 @@
 - **示例/测试**：新增 `examples/cbe/this_hint.chpp`（A 实例字段/方法/闭包提示、B 继承实例通用错误、D 同名隐式局部、C 动态字段、方法外通用错误）、`TestCBackendThisMemberHintExample`、`TestAOTParityThisMemberHint`、`ir/ir_test.go` 的 `TestLowerUnknownIdentThisHint`（`UnknownIdent.ThisVar`、闭包捕获传播、未知函数调用携带 this）
 - **文档**：`docs/BACKEND.md`（当前子集标、标识符解析行、已知限制、说明、测试清单）、`docs/AOT_PARITY.md`（新增三端对齐行与补充）、`cbe.go` 帮助
 
-## 未发布 —— 语句位置 `match` 分支逃逸控制流（CBE）
+### 未发布 —— 语句位置 `match` 分支逃逸控制流（CBE）
 
 - **IR**：新增语句节点 `MatchStmt`（`Value`/`Cases`/`Default`/`LineNo`）；`ir/captures.go` 的 `walkStmtRefs` 增加 MatchStmt 遍历，闭包捕获分支中的变量引用
 - **lowerer**：`ExpressionStatement` 的 `match` 改走新 `lowerMatchStmt`（不再作为表达式降低），抽出 `lowerMatchParts` 统一先降低 value 与全部 case conditions 再降低分支体；语句 match 不设置 `matchDepth`/`matchLoopBases`，分支内 `return`/`break`/`continue` 按普通语句规则允许；表达式位置 match 仍在 `lowerMatch` 中拒绝逃逸（解释器返回 ReturnValue/Break/Continue 值对象）
@@ -275,14 +284,14 @@
 - **示例/测试**：新增 `examples/match_stmt_escape_demo.chpp`、`TestCBackendMatchStmtEscapeExample`、`TestAOTParityMatchStmtEscape`、`ir/ir_test.go` 的 `TestLowerMatchStatementEscapes`；既有表达式位置 match return/break/continue 拒绝用例保持不变
 - **文档**：`docs/BACKEND.md`（支持表 match 行、不支持清单、已知限制、测试清单与说明）、`docs/AOT_PARITY.md` 补充、`README.md` 模式匹配行、`cbe.go` 帮助
 
-## 未发布 —— 语句级自增/自减糖 `x++` / `x--`
+### 未发布 —— 语句级自增/自减糖 `x++` / `x--`
 
 - **语法糖（共享解析器）**：`parser.parseExpressionStatement` 在语句表达式后识别 `++`/`--`，目标为变量、数组下标或非 `super` 属性时，合成 `AssignExpression`（`+= 1` / `-= 1`，Token 行号取运算符行），复用解释器/AOT/CBE 既有复合赋值实现；支持分号可选、循环/方法/字段/字典/float 与字符串 `+=` 既有语义
 - **明确拒绝（解析期带行号）**：字面量/调用/运算结果上的 `++`/`--`、`super.x++`、前缀 `++x`/`--x`、表达式位置 `let y = x++`、`print(x++)`；三端共享解析错误，不静默降级
 - **示例/测试**：新增 `examples/incdec_demo.chpp`、`TestCBackendIncDecExample`、`TestAOTParityIncDec`、`parser` 的 `TestParseIncDecStatementSugar`/`TestParseIncDecRejectsInvalidForms`、解释器 `interpreter/incdec_test.go` 的 `TestIncDecStatementSugar`/`TestIncDecSugarPropagatesTargetError`
 - **文档**：`docs/BACKEND.md`（赋值行、不支持清单改为前缀/表达式位置、测试清单）、`docs/AOT_PARITY.md` 补充、`README.md` 语法糖行、`cbe.go` 帮助
 
-## 未发布 —— 三端补齐复合赋值 `%=`
+### 未发布 —— 三端补齐复合赋值 `%=`
 
 - **词法/解析**：新增 `token.MOD_ASSIGN`（`%=`），lexer 先判 `%=` 再回落 `%`（`%` 取模不变）；parser 给 `%=` 赋 ASSIGN 优先级并注册 `parseAssignExpression`，生成 `AssignExpression`（token.Literal `%=`）
 - **解释器/AOT/CBE 三端**：解释器 `compoundOperator` 支持 `%=` → `%`；AOT `aotCompoundHelper` 支持 `%=` → `aotMod`；CBE lowerer 原有 `%=` → `%` 路径现在可被解析器实际产生，`ir`/`rt_mod` 已具备取模运算
@@ -290,7 +299,7 @@
 - **示例/测试**：新增 `examples/compound_mod_demo.chpp`、`TestCBackendCompoundModExample`、`TestAOTParityCompoundMod`、`lexer` 的 `TestLexerModuloAssign`、`parser` 的 `TestParseModuloAssign`、解释器 `TestCompoundModuloAssignment`/`TestCompoundModuloAssignmentByZero`
 - **文档**：`docs/BACKEND.md`（支持表赋值行、不再列为不支持、说明与测试清单）、`docs/AOT_PARITY.md` 下标复合赋值行/补充、`README.md` 语法糖行、`cbe.go` 帮助
 
-## 未发布 —— 隐式创建变量 + 未声明标识符的运行时错误（CBE）
+### 未发布 —— 隐式创建变量 + 未声明标识符的运行时错误（CBE）
 
 - **未声明直接赋值隐式创建变量**：在当前词法/运行时环境创建变量（顶层、函数/闭包/方法、if/while 共享环境、for 每轮独立、catch 独立）；lowerer 预扫描同环境赋值目标，作用域入口建未定义 cell（`Var.Implicit` + `RtCell.defined`、`rt_cell_new_undefined`）；首次赋值前读取/复合赋值报运行时可 catch 的 `identifier not found: X`（`rt_cell_get_checked`）；首次赋值不记历史、后续赋值记历史与 rollback；显式 `let`/`const` 复用同一 cell 并置 defined；完全未声明的标识符读取与函数调用也改为运行时 `identifier not found`（`UnknownIdent`，调用先报 callee 错误再求值实参）
 - **mark/restore/transaction 的 defined 语义**：`rt_mark_new` 增加 defined 标志数组，快照只收录标记时已定义的变量（尚未赋值的隐式变量不进入 restore 计数，diff 不把它当成已存在；后续赋值后按新变量列出）；transaction 记录每个可见 cell 入口的 defined 状态，入口未定义的隐式变量回滚时不覆盖，保留事务内首次赋值（对齐解释器）；正常变量语义不变
@@ -298,7 +307,7 @@
 - **示例/测试**：新增 `examples/cbe/implicit_vars.chpp`、`TestCBackendImplicitVarsExample`、`TestAOTParityImplicitVarsCBEExample`、`TestCBackendAOTImplicitVarDemo`（既有 `examples/aot_implicit_var_demo.chpp` 在 CBE 下输出一致）、`TestCBackendRejectsImplicitShadowing`、`ir` 的 `TestLowerImplicitVariables`；`ir` 原「隐式变量拒绝」样例改为内置/函数名隐式遮蔽拒绝
 - **文档**：`docs/BACKEND.md`（当前状态/支持表赋值与标识符解析行/不支持清单/已知限制/说明/测试清单）、`docs/AOT_PARITY.md` 隐式变量行与补充、`cbe.go` 帮助
 
-## 未发布 —— 表达式位置 class/interface（CBE）+ AOT 扫描修复
+### 未发布 —— 表达式位置 class/interface（CBE）+ AOT 扫描修复
 
 - **CBE 支持表达式位置 class/interface**：`let c = class Inner {...}`、`return interface I {...}`、实参等表达式位置求值时复用类/接口声明 lowering 生成 `Assign{Define:true}`（`rt_cell_redefine`：覆盖绑定、清类型约束与历史、保留 const 粘性），属性/接口先于新名字绑定求值，返回类/接口对象；支持方法、泛型、`implements`、`new` 与 `type`/`str`
 - **AOT 扫描修复**：`scanNamedFuncLits` 增加 `ClassLiteral`/`InterfaceLiteral` 分支，登记表达式位置名字并扫描父类与属性表达式，修复 `let cls = class Inner {...}` 报 `AOT 内部错误：未登记的类名 Inner`；`emitClassLiteral`/`emitInterfaceLiteral` 原已支持表达式路径
@@ -306,14 +315,14 @@
 - **修正记录**：`struct Pair<T, U>` 多类型参数解析正常（测试误把声明写成 `struct Pair<T>` 却传两个实参）；`examples/cbe/struct.chpp` 已升级为 `struct Pair<T, U>` + `new Pair<int, string>()`，三端一致；同步更正 `docs/BACKEND.md`
 - **文档**：`docs/BACKEND.md`（顶部、新增表达式位置 class/interface 支持行、已知限制条目、说明）、`docs/AOT.md` 类/接口行、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助
 
-## 未发布 —— struct 支持（CBE）
+### 未发布 —— struct 支持（CBE）
 
 - **CBE 支持 `struct`**：移除 `ir/lower.go` 中 `ClassLiteral.IsStruct` 的编译期拒绝，复用 class 的 lowering/codegen 路径；解析器已把 C 风格字段按类型生成零值属性（`int` 0、`string` `""`、`bool` `false`、`float` 0.0，其他类型退回整数 0），支持字段读写、方法、`new`/直接调用构造、`type`/`str`、泛型 struct 特化（如 `Pair<int>`）以及同作用域 struct 重声明（重声明机制）
 - **示例/测试**：新增 `examples/cbe/struct.chpp`、`TestCBackendStructExample`、`TestAOTParityStructCBEExample`；覆盖 `Point` 五类型零值字段与赋值、`Vec` 方法 `len2`、`Vec()` 调用构造、泛型 `Pair<int>` 与字段赋值、结构体重声明；解释器/AOT/CBE 三端 stdout 逐字节一致
 - **泛型参数**：多类型参数 `struct Pair<T, U>` 由解析器完整登记（更正：曾误记为只登记首个，实为测试把声明误写成 `struct Pair<T>`，却传了两个类型参数）
 - **文档**：`docs/BACKEND.md`（顶部、struct 说明与已知限制、移除已不支持的 struct/类重定义条目）、`docs/AOT_PARITY.md` 补充、`cbe.go` 帮助
 
-## 未发布 —— 同一作用域重复声明（CBE）
+### 未发布 —— 同一作用域重复声明（CBE）
 
 - **CBE 不再拒绝同作用域重声明**：类、接口、局部命名函数、`let`/`const`/`make` 在同一词法作用域重复声明时复用同一变量绑定；旧闭包与旧实例保留原语义（`let g = f` 在 `fn f` 重声明后仍返回旧结果、旧实例仍按旧类字段 Inspect、新实例使用新类）
 - **声明点元数据**：`ir.LetStmt` 增加 `DeclConst`/`DeclTraveller`/`DeclInputType`/`DeclInferInput`，C 代码生成不再读取共享 `Var` 的最新标志，避免早期声明被后续重声明改变语义；`StreamInputExpr` 在 lowering 时捕获 `ConstVar`
@@ -321,14 +330,14 @@
 - **示例/测试**：新增 `examples/cbe/redeclare.chpp`、`TestCBackendRedeclareExample`、`TestAOTParityRedeclareCBEExample`；覆盖顶层/局部类重声明与旧实例、接口重声明、重复局部命名函数（旧函数值保留）、变量与函数互相重声明、`let` 重声明、`const` 粘性、局部类与顶层常量；解释器/AOT/CBE 三端 stdout 逐字节一致
 - **文档**：`docs/BACKEND.md`（顶部、已知限制类/接口/局部命名函数条目、说明）、`docs/AOT_PARITY.md` 完成说明、`cbe.go` 帮助
 
-## 未发布 —— AOT 对齐 traveller 特殊方法实参求值顺序
+### 未发布 —— AOT 对齐 traveller 特殊方法实参求值顺序
 
 - **AOT 修复**：`*ast.MethodCallExpression` 的 traveller/普通变量特殊方法不再提前生成全部实参表达式；`rollback` 有参时传占位 nil（不求值用户实参）由运行时先报 `rollback takes no arguments`；`at` 参数个数≠1 时传占位 nil（先报 `at() 需要一个索引`），仅恰好 1 个参数时求值该实参；traveller 的 `history/changes/step/reset` 忽略且不求值实参；普通变量 `x.rollback(note())` 同样先报 `rollback takes no arguments`；其余方法调用与 `super.method(...)` 保持原求值顺序
 - **三端对齐**：解释器、AOT、CBE 对 `examples/cbe/traveller_arg_order.chpp` 输出逐字节一致；示例补充普通变量 `x.rollback(note())`、traveller `len(hp.changes(note()))` 与 `reset(note())` 场景（避免打印哈希键顺序依赖 AOT Go `map` 随机遍历）
 - **测试**：新增 `TestAOTParityTravellerArgOrderCBEExample`；既有 `TestCBackendTravellerArgOrderExample` 继续通过
 - **文档**：`docs/AOT_PARITY.md` traveller 行（删除 AOT 已知求值顺序差异与过时的 CBE 未支持说明）、`docs/BACKEND.md` 条目、CHANGELOG
 
-## 未发布 —— Windows 时间内置亚秒精度与真实挂起（CBE）
+### 未发布 —— Windows 时间内置亚秒精度与真实挂起（CBE）
 
 - **`now()`/`elapsed()` 亚秒精度**：C 运行时在 Windows 改用 `GetSystemTimeAsFileTime` 读取 100ns 文件时间并换算 Unix 纪元秒（`- 11644473600`），不再用 `time(NULL)` 整秒；Linux/macOS 保持 `clock_gettime`
 - **`sleep()` 真实挂起**：Windows 用 `Sleep(整毫秒)` 挂起并用 `QueryPerformanceCounter/Frequency` 仅忙等不足 1ms 的余数，去掉原来的 `clock()` 全程忙等；POSIX 保持 `nanosleep`；负数与非数字错误文案不变
@@ -336,7 +345,7 @@
 - **示例/测试**：`examples/cbe/time_win.chpp`、`TestCBackendTimeWinExample`、`TestAOTParityTimeWinCBEExample`；验证 `now()` 小数部分、`sleep(0.05)` 后 `elapsed >= 0.03` 且 `< 5`、错误文案，解释器/AOT/CBE 三端 stdout 逐字节一致
 - **文档**：`docs/BACKEND.md`（已知限制、测试清单）、`docs/AOT_PARITY.md` 时间内置行、`cbe.go` 帮助
 
-## 未发布 —— const 只读改为运行时错误（CBE）
+### 未发布 —— const 只读改为运行时错误（CBE）
 
 - **CBE const 只读对齐解释器/AOT**：`RtCell` 增加 `is_const`/`const_name`，新增 `rt_cell_mark_const(cell, name)`；`LetStmt` 初始化常量后标记；`rt_cell_assign` 在任何类型转换/类型检查与写历史之前检查并抛出可被 `try/catch` 捕获的 `cannot reassign to constant: X`（顶层、局部、函数/闭包内 const、复合赋值与跨作用域赋值统一生效）
 - **移除 compile-time 拒绝**：lowerer 不再在 `AssignExpression` 对 const 变量提前报错；`import` 覆盖已有 const 绑定时走 `rt_cell_redefine`（直接写值、清 vtype、保留 `is_const`，后续赋值仍报只读），对齐解释器 import 直接写 env store 且 const 标记保留的行为
@@ -344,7 +353,7 @@
 - **示例/测试**：新增 `examples/cbe/const_assign.chpp`、`TestCBackendConstAssignExample`、`TestAOTParityConstAssignCBEExample`、`TestCBackendTimeTravelDemoExample`、`TestAOTParityTimeTravelCBEExample`；覆盖顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、import 覆盖 const 后仍只读
 - **文档**：`docs/BACKEND.md` （赋值行/已知限制/测试清单，删除已过时的编译期拒绝条目与 traveller 段里 mark/restore/diff 未接入的旧句）、`docs/AOT_PARITY.md`、`cbe.go` 帮助 同步
 
-## 未发布 —— mark/restore/diff 环境时间点（CBE + AOT 求值顺序修正）
+### 未发布 —— mark/restore/diff 环境时间点（CBE + AOT 求值顺序修正）
 
 - **CBE 环境时间点**：typed IR 新增 `MarkCreateExpr`/`RestoreExpr`/`DiffExpr`；lowerer 在变量/函数/内置查找之前无条件拦截 `mark`/`restore`/`diff`（对齐解释器 `evalCallExpression`），收集当前运行时环境非 const 变量（`Var` ID/名称/cell）与顶层函数名，并排除正在初始化其初值的声明变量（解释器先求值 RHS 再 env.Set；`let m = mark()` 快照不含 m）
 - **运行时**：新增 `RT_MARK=15` 与 `RtMark`/`RtMarkEntry`；`type` 为 `MARK`、str/打印 `<mark NAME>`、按对象身份相等；`rt_mark_new` 保存变量值与顶层函数绑定；`rt_mark_restore` 只写回匹配 Var ID 的 cell（`rt_cell_restore` 不改历史栈）并返回恢复计数（含顶层函数绑定数）；`rt_mark_diff` 按 Type + `rt_repr_string` 文本比较旧值/当前值并列出新增变量与 mark 后新声明的顶层函数
@@ -354,7 +363,7 @@
 - **示例/测试**：新增 `examples/cbe/mark_restore_diff.chpp`、`TestCBackendMarkRestoreDiffExample`、`TestAOTParityMarkRestoreDiffCBEExample`；覆盖顶层函数快照计数/恢复、mark 后新增变量与函数、MARK 类型与身份相等、非字符串名称、函数参数与闭包局部环境、恢复不改赋值历史、参数求值顺序
 - **文档**：`docs/BACKEND.md` 支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助 同步
 
-## 未发布 —— withSnapshot 与 Timeline 值快照（CBE）
+### 未发布 —— withSnapshot 与 Timeline 值快照（CBE）
 
 - **CBE 新增特殊形式**：typed IR 增加 `WithSnapshotExpr`/`TimelineExpr`，lowerer 按解释器语义在变量/函数/内置查找之前拦截 `withSnapshot(...)` 与 `Timeline(...)`，并把实参保留给后端以对齐参数个数错误的「不先求值实参」行为
 - **`withSnapshot(targets, callback)`**：`withSnapshot expects 2 arguments (targets, callback), got N`（错误前不求值实参）、`withSnapshot first argument must be an array of targets, got T`、`withSnapshot target must be array or hash, got T`；先对 targets 逐项快照（数组记录长度、字典复制全部键值对），再求值并以零参数调用 callback，保留返回值；回调执行抛错/运行时错误时恢复全部 targets 并按原消息/行号重抛；回调表达式本身求值抛错时不恢复（对齐解释器）；数组恢复只在快照长度 <= 当前长度时截断，不恢复元素修改、不重新增长被删除元素；字典恢复替换全部键值对
@@ -363,7 +372,7 @@
 - **示例/测试**：新增 `examples/cbe/time_snapshot.chpp`、`TestCBackendWithSnapshotTimelineExample`、`TestAOTParityWithSnapshotTimelineCBEExample`；覆盖数组/字典快照恢复、回调抛错、回调表达式抛错、参数错误文案、Timeline 类型/身份、数组与字典 commit/undo/错误文案
 - **文档**：`docs/BACKEND.md` 支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助 同步
 
-## 未发布 —— 变量历史 rollback 与 traveller API（CBE）
+### 未发布 —— 变量历史 rollback 与 traveller API（CBE）
 
 - **CBE 变量历史**：每个变量 cell 成功赋值时记录旧值（上限 100 步，超过丢弃最旧记录；声明/`make`/表达式位置命名函数重定义清空历史；类型转换/检查失败不记录），普通变量 `x.rollback()` 生效；新增 `let`/`make traveller` 声明（沿用已有类型标注支持），提供 `.current`/`.value`/`.history`/`.changes`/`.step` 属性和 `history()`/`at(n)`/`changes()`/`step()`/`reset()` 方法；错误文案、traveller 字典属性/方法代理、闭包共享 cell 历史、100 步上限截断均对齐解释器
 - **特殊方法实参求值顺序**：`rollback(...)` 有参、`at` 参数个数错误时不求值实参；`history/changes/step/reset` 忽略且不求值实参；`at` 仅在恰好一个参数时求值该实参（对齐解释器）
@@ -374,7 +383,7 @@
 
 `examples/cbe/traveller.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致。
 
-## 未发布 —— 类运算符重载（CBE）
+### 未发布 —— 类运算符重载（CBE）
 
 - **CBE 类运算符重载**：支持类方法 `operator+ - * / % < <= > >=`；二元运算在原生类型分支未命中后，若左操作数为实例且
   类继承链上有对应方法，则以 `this=左操作数`、首参=右操作数直接调用（保留子类覆盖、继承方法、`super` 语义）；
@@ -388,7 +397,7 @@
 
 `examples/cbe/operator_overload.chpp` 解释器、AOT、CBE 三端 stdout 逐字节一致。
 
-## 未发布 —— 表达式位置命名函数（CBE）
+### 未发布 —— 表达式位置命名函数（CBE）
 
 - **CBE 表达式位置命名函数**：支持 `let f = fn g(...) {...}` 以及命名函数表达式出现在参数、返回值、调用、print 值等位置；
   求值时在当前环境定义/覆盖函数名绑定并返回函数值，支持自递归、后续按名引用、局部遮蔽外层、函数/闭包内定义、
@@ -402,7 +411,7 @@
 
 新增示例解释器、AOT、CBE 三端输出逐字节一致。
 
-## 未发布 —— 切片赋值与赋值目标下标语义
+### 未发布 —— 切片赋值与赋值目标下标语义
 
 - **切片赋值**：CBE 允许 `a[low:upper] = v` 与 `a[low:upper] += v` 等；按解释器 `evalAssignTarget` 语义取 `low`
   作普通下标，`upper` 忽略且不求值；`a[:]` 等价 nil 下标并报 `array index must be integer`；哈希/数组下标与复合赋值对齐
@@ -417,7 +426,7 @@
 
 `GOOS=js GOARCH=wasm go build` 全绿；修正前 AOT 切片复合赋值 `a[:] +=` 的 `got NIL` 文案差异。
 
-## 未发布 —— chmm 包管理器、--target、chm.json 包格式、默认英文与在线文档
+### 未发布 —— chmm 包管理器、--target、chm.json 包格式、默认英文与在线文档
 
 - **chmm 包管理器**（`cmd/chmm`）：pip 风格的 `--install/--remove/--update/--list/--search/--info/--version/--help`；
   支持仓库名（默认 `polear234/chronospp-packages`，回退旧仓库）、本地 `.chm`、URL；依赖按 `requires` 安装并检测循环依赖；
@@ -443,7 +452,7 @@
 - **验证**：`go build -o chpp.exe .`、`go build -o chmm.exe ./cmd/chmm`、`go vet ./...`、`go test ./...` 全绿；
   `GOOS=js GOARCH=wasm go build` 通过；本机实测 `chmm --install string`、`chpp run`、`chpp aot`、`chpp cbe` 三端一致
 
-## 未发布 —— 函数/方法 else 分支
+### 未发布 —— 函数/方法 else 分支
 
 - IR：`Function` 与 `FunctionLit` 新增 `Alternative []Stmt`；lowerer 不再拒绝函数/方法/init 的 else 分支；
   顶层函数 else 在函数体 lowering 后以同一 scope/env 降级（可访问体内声明的局部变量）；匿名/局部命名函数/方法/init
@@ -462,7 +471,7 @@
   与 else 的组合；解释器与 CBE 输出逐字节一致
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— range(...) 函数值与 Range 对象
+### 未发布 —— range(...) 函数值与 Range 对象
 
 - C 运行时：`RtTag` 新增 `RT_RANGE`（值 13），`RtValue` 增加 `RtRange *rng`，新增 `RtRange{start,end,step}`；
   新增 `rt_range_count_value`/`rt_range_value_at`/`rt_range_new` 与 `rt_brange`（1-3 个整数参数、step 非 0，
@@ -480,7 +489,7 @@
 - 已知限制：Range 不支持下标/数组方法（与解释器一致）；`rt_repr_string` 对超大 Range 不展开（与解释器一致）
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— input / inputInt / inputFloat
+### 未发布 —— input / inputInt / inputFloat
 
 - IR：cBuiltins 新增 `input`/`inputInt`/`inputFloat`（0+ 参数；返回 STRING/INTEGER/FLOAT；BuiltinRef/内置函数值自动覆盖）
 - C 运行时：新增 `rt_binput`/`rt_binputInt`/`rt_binputFloat`（`(int argc, RtValue *argv)` 统一签名）；
@@ -498,7 +507,7 @@
   接受范围按 C `strtod` 处理，与 Go `strconv.ParseFloat` 可能有边缘差异；`range(...)` 函数形式尚未实现
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 数学与时间内置函数
+### 未发布 —— 数学与时间内置函数
 
 - IR：cBuiltins 新增 `floor`/`ceil`/`round`/`sqrt`/`pow`/`random`/`sleep`/`now`/`elapsed`（对应返回类型与 arity；
   内置函数值自动覆盖这些名字）
@@ -514,7 +523,7 @@
   `random` 用 C rand + 时间种子，序列与解释器 Go math/rand 不同（仅保证类型/范围/错误语义）
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 集合内置函数
+### 未发布 —— 集合内置函数
 
 - IR：cBuiltins 新增 `shift`/`unshift`/`keys`/`values`/`unique`/`flatten`/`zip`/`enumerate`/`sum`/`product`；
   内置函数值（BuiltinRef）自动覆盖这些名字；编译期 arity 沿用现有内置直接调用规则
@@ -532,7 +541,7 @@
   elapsed/input/inputInt/inputFloat/floor/ceil/round/sqrt/pow/random）尚未实现
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 全局数组高阶函数与 sort（含解释器 bool 修复）
+### 未发布 —— 全局数组高阶函数与 sort（含解释器 bool 修复）
 
 - IR：`lowerExpr` 调用点识别全局 `map`/`filter`/`forEach`/`reduce`/`find` 与 `sort`（无同名用户变量/函数时）；
   参数个数/类型在运行时检查并可被 catch；内置函数表中不加入这些名字（`let f = map` 仍按解释器报 identifier not found）
@@ -551,7 +560,7 @@
   数字字符串/错误文案、用户同名遮蔽；解释器与 CBE 输出逐字节一致
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 内置函数值（min/max 数组参数）
+### 未发布 —— 内置函数值（min/max 数组参数）
 
 - IR：新增 `BuiltinRef`（标识符解析到 cBuiltins 时生成）；`lowerExpr` 不再拒绝内置函数值，改为生成 BuiltinRef；
   用户变量/函数同名时仍按原优先级遮蔽内置
@@ -569,7 +578,7 @@
   与全局 map/sort 尚未实现
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 类型化变量赋值检查
+### 未发布 —— 类型化变量赋值检查
 
 - C 运行时：`RtCell` 增加 `vtype`（类型约束，`rt_cell_new` 初始化为 NULL）；新增
   `rt_infer_var_type`、`rt_cell_declare`、`rt_cell_declare_infer`、`rt_cell_set_vtype`、`rt_cell_assign`：
@@ -586,7 +595,7 @@
   解释器与 CBE 输出逐字节一致
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— make 无初始值声明
+### 未发布 —— make 无初始值声明
 
 - IR：`lowerLet` 在 `value == nil` 时按解释器 `zeroValueOfType` 生成零值表达式：
   `int→0`、`float→0`、`string→""`、`bool→false`、`array→[]`、`dict→{}`、`any`/无类型→`nil`；
@@ -600,7 +609,7 @@
   变量声明后的普通赋值类型检查仍沿用 C 后端现状（见已知限制）
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— transaction 事务块
+### 未发布 —— transaction 事务块
 
 - IR：新增 `TransactionStmt{Body, Snap}`；`lowerStmt` 接受 `transaction { ... }`，`lowerTransaction` 在入口按声明顺序收集
   当前运行时环境（`Var.EnvID == l.envID`）中当前可见的非 const 变量（包含 `this`/`super`，排除外层环境变量），
@@ -619,7 +628,7 @@
   回滚不恢复变量历史/类型约束，浅快照不撤销对象内部变更；traveller/time-travel（mark/restore/diff/withSnapshot）仍未实现
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— test 模块与 assert / assertEq / assertThrows
+### 未发布 —— test 模块与 assert / assertEq / assertThrows
 
 - IR：`lowerImport` 允许内置 `test`（本地 test.chpp 仍优先），内置模块列表更新为 math/json/fs/os/crypto/stream/test；
   `cBuiltins` 新增 `assert` / `assertEq` / `assertThrows`（`.max = -1` 让参数个数错误留给运行时报，可被 try/catch 捕获）
@@ -639,7 +648,7 @@
   assert 失败总是抛错（不记录失败后继续）；其他内置模块 server/requests/process/ffi/ui 未实现
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— stream 模块与变量类型标注
+### 未发布 —— stream 模块与变量类型标注
 
 - IR：`lowerImport` 允许内置 `stream`；新增 `TypeCoerceExpr`（typed let 初值转换/检查）、`StreamPrintExpr`/
   `StreamInputExpr`（运行时检查名为 stream 的 MODULE，错误文案/读取顺序对齐解释器）；`Var` 新增
@@ -659,7 +668,7 @@
   仍受静态解析限制；const 变量 inputs 只消费不更新；其他内置模块 test/server/requests/process/ffi/ui 未实现
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 内置 crypto 模块
+### 未发布 —— 内置 crypto 模块
 
 - IR：`lowerImport` 允许内置 `crypto`（本地 crypto.chpp 仍优先），内置模块列表更新为 math/json/fs/os/crypto；
   拒绝用例 import-unsupported-module 改为仍未支持的 stream
@@ -675,7 +684,7 @@
   其他内置模块（stream/test/server/requests/process/ffi/ui）仍未实现
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 内置 os 模块（文件/环境/工作目录子集）
+### 未发布 —— 内置 os 模块（文件/环境/工作目录子集）
 
 - IR：`lowerImport` 允许内置 `os`（本地 os.chpp 仍优先），内置模块列表更新为 math/json/fs/os
 - C 运行时：`rt_builtin_module("os")` 导出 17 个可用函数 + `run`/`exec` 显式未实现桩：
@@ -690,7 +699,7 @@
   rename 覆盖已有目标等边界同 fs；文件操作错误文本可能不同；环境变量/工作目录是进程级状态
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 内置 fs 模块
+### 未发布 —— 内置 fs 模块
 
 - IR：`lowerImport` 允许内置 `fs`（与 math/json 相同 BuiltinModuleExpr 路径），本地 fs.chpp 仍优先；
   其他内置模块明确报不支持
@@ -707,7 +716,7 @@
   符号链接/权限/rename 覆盖已有目标等边界未完全对齐；`fs.abs` 依赖当前工作目录规范化
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 内置 json 模块
+### 未发布 —— 内置 json 模块
 
 - IR：`lowerImport` 将内置 `json` 与 `math` 一样降为 `BuiltinModuleExpr`（默认/别名/重复导入/局部导入语义沿用）；
   本地 `json.chpp` 等文件仍优先于内置模块；其他内置模块继续明确报不支持
@@ -727,7 +736,7 @@
   解析对象保留 C 插入顺序（解释器对象打印顺序本就不确定），`stringify`/`pretty` 输出排序不受影响
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 本地模块文件 import
+### 未发布 —— 本地模块文件 import
 
 - typed IR：新增 `ModuleLit`（调用模块入口闭包，每次执行返回独立模块实例）、`ModuleExport` 与
   `ModuleCreateExpr`（把模块入口闭包根环境的活 cell 绑定到模块对象）；`LowerWithBase` 支持递归解析本地模块文件：
@@ -754,7 +763,7 @@
   math.random/randInt 随机序列与 Go 不同
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 内置 math 模块
+### 未发布 —— 内置 math 模块
 
 - typed IR：新增 `BuiltinModuleExpr`；`LowerWithBase` 接受主文件目录，`lowerImport` 支持 `import "math"`/
   `import "math" as m`（忽略命名导入的名字列表，与解释器一致绑定模块名），同名重复导入复用变量并重新赋值；
@@ -776,7 +785,7 @@
   与 Go 不同（仅范围/类型一致）；命名导入按解释器语义忽略名字列表
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— match 表达式
+### 未发布 —— match 表达式
 
 - typed IR：新增 `MatchExpr`/`MatchCase`；`Lower` 支持 match 表达式作为值、语句、返回值与嵌套表达式；
   case 条件先全部 lowering，再 lowering 分支体；分支体沿用当前环境；
@@ -794,7 +803,7 @@
   GNU statement expression 形式；不实现 match 条件模式匹配（仍是值相等比较，与解释器一致）
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— export 语句与局部命名函数
+### 未发布 —— export 语句与局部命名函数
 
 - typed IR：`FunctionLit` 增加 `ClosureName`（局部命名函数的声明名，用于 `str`/错误文案/函数元数据）
 - IR lowering：新增 `export` 语句支持——顶层 `export fn` 与普通顶层函数一样收集并提升（含前向声明），
@@ -817,7 +826,7 @@
   `try`+函数值错误组合下仍可能不稳定（优先使用系统 GCC/Clang）
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 泛型类与特化
+### 未发布 —— 泛型类与特化
 
 - typed IR：`ClassLit` 增加 `TypeParams`；`NewExpr` 增加 `TypeArgs`；`Lower` 支持 `class Box<T,...>`、
   `new Box<int, string>(...)` 类型实参与类型参数校验（泛型类声明不再拒绝）；方法参数/返回类型中的 T 保留并在特化时替换
@@ -835,7 +844,7 @@
   `new GB(...)` 报错（与解释器一致）；直接 `G(...)` 调用不特化（与解释器一致）；字段约束只按 init 参数名启发式推断
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 函数/方法类型标注与返回类型
+### 未发布 —— 函数/方法类型标注与返回类型
 
 - typed IR：`Var` 增加 `TypeHint`，`Function`/`FunctionLit` 增加 `ReturnType`；`Lower` 支持顶层函数/匿名函数/闭包/
   类方法的参数类型标注与返回类型标注（含 C 风格 `int f(...)` 顶层函数）、泛型函数类型参数忽略（与解释器一致）；
@@ -855,7 +864,7 @@
   异常错误输出仍无调用栈帧
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 接口与 implements
+### 未发布 —— 接口与 implements
 
 - typed IR：新增 `InterfaceLit`、`InterfaceRef`；`ClassLit` 增加 `Interfaces`（保存接口名与已解析的接口变量/函数引用，
   未解析的接口名在类创建时触发运行期错误）；`Lower` 支持 interface 声明（顶层/局部）与 `class C implements I, J`；
@@ -873,7 +882,7 @@
   接口重复声明编译期拒绝；泛型类、方法类型标注/else、struct、类重定义等仍不支持
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 继承与 super
+### 未发布 —— 继承与 super
 
 - typed IR：`ClassLit` 增加 `Super` 表达式；`FunctionLit` 增加 `SuperVar`；
   新增 `SuperGet`（`super.method`/`super.property`，保留隐藏 this/super 变量）；
@@ -893,7 +902,7 @@
   `super` 属性赋值编译期拒绝；异常错误输出仍无调用栈帧
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 类与实例（基础）
+### 未发布 —— 类与实例（基础）
 
 - typed IR：新增 `ClassLit`/`ClassProperty`/`MethodDef`、`NewExpr`、`Property`/`PropertyAssign`/`PropertyCompoundAssign`、
   `ErrorExpr`；`FunctionLit` 增加 `ThisVar`；`Lower` 支持 class 声明（顶层与函数/闭包内局部类）、
@@ -916,7 +925,7 @@
   方法参数直接在运行期按实例方法语义填充 nil 或忽略多余参数；未绑定类方法引用严格 arity 检查
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 异常处理
+### 未发布 —— 异常处理
 
 - typed IR：新增 `TryStmt`（try/catch/finally、`CatchVar`、`CatchEnvID`）与 `ThrowStmt`；`Lower` 支持
   try/catch/finally/throw、catch 独立环境与 catch 变量；`ir/captures.go` 遍历 try/catch/finally/throw 以纳入闭包捕获
@@ -933,7 +942,7 @@
 - 已知限制：异常输出无解释器调用栈帧；显式 throw 按解释器语义不带行号（运行时错误带行号）
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 闭包与函数值
+### 未发布 —— 闭包与函数值
 
 - typed IR：新增 `FunctionLit`（匿名函数、捕获列表、独立环境 ID）、`FuncRef`（顶层函数引用）、
   `Call.Callee`（动态调用）与 `Program.Lits`；变量/函数/匿名函数新增 `EnvID`；
@@ -953,7 +962,7 @@
   内置函数值 `let f = print`、全局形式 `map(arr, fn)`、`sort(arr, fn)` 仍编译期拒绝
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 字典类型
+### 未发布 —— 字典类型
 
 - typed IR：新增 `TypeHash`、`HashPair`/`HashLit`；`Lower` 支持字典字面量（按行号与键打印形式稳定排序）、
   `let dict d = {}`（无标注 `{}` 仍是空列表），其余类型标注仍带行号拒绝
@@ -966,7 +975,7 @@
 - 已知限制：字典遍历/打印顺序 C 后端为插入顺序，解释器 Go map 顺序不确定；其余限制同上
 - 文档：`docs/BACKEND.md`，`cbe.go` 帮助、CHANGELOG 更新
 
-## 未发布 —— 字符串/数组内置方法
+### 未发布 —— 字符串/数组内置方法
 
 - typed IR：新增 `MethodCall`（对象、方法名、参数列表、行号、结果类型）；`ir.Lower` 支持方法调用，
   按 `cMethods` 表在编译期校验未知方法与参数个数，运行期分派并检查接收者类型
@@ -982,7 +991,7 @@
   `TestLowerMethodCall` 与 `TestLowerMethodCallRejectsUnknownAndArity`
 - 文档：`docs/BACKEND.md`、`cbe.go` 帮助、CHANGELOG 更新；限制与测试样例说明补齐
 
-## 未发布 —— 复合赋值与循环 else
+### 未发布 —— 复合赋值与循环 else
 
 - typed IR：新增 `CompoundAssign`/`IndexCompoundAssign`；`WhileStmt`/`ForRangeStmt`/`ForEachStmt` 增加 `Else []Stmt`；
   `ir.Lower` 支持 `+= -= *= /=`（变量与数组下标）以及 while/for/for-in 的 `else` 分支
@@ -995,7 +1004,7 @@
   `ir/ir_test.go` 增加 `TestLowerCompoundAssignAndLoopElse`（移除 while-else 拒绝样例）
 - 文档：README 中英文/`docs/BACKEND.md`/`cbe.go` 帮助更新赋值与循环 else 支持
 
-## 未发布 —— 数组/字符串切片
+### 未发布 —— 数组/字符串切片
 
 - typed IR：`Index` 增加 `IsSlice`/`Upper`；`ir.Lower` 支持 `a[low:upper]`（数组/字符串，缺省边界）；
   `for x in a[1:4]` 可直接遍历切片结果；切片赋值仍带行号拒绝
@@ -1005,7 +1014,7 @@
   `TestCBackendSlicesExample`；`ir_test.go` 增加切片 lowering 测试
 - 文档：README 中英文/`docs/BACKEND.md`/`cbe.go` 帮助更新切片支持与限制
 
-## 未发布 —— 数组/字符串集合支持
+### 未发布 —— 数组/字符串集合支持
 
 - typed IR 新增 `TypeArray`、`ArrayLit`、`Index`（下标读）、`IndexAssign`（下标写）、`ForEachStmt`；
   `ir.Lower` 支持数组字面量、数组/字符串下标读写（负索引/越界语义对齐解释器）、`for x in 数组/字符串`；
@@ -1018,7 +1027,7 @@
   `ir/ir_test.go` 增加数组类型/ForEach lowering 测试并调整不支持构造样例（字典替代数组）
 - 文档：README 中英文/`docs/BACKEND.md`/`cbe.go` 帮助更新数组集合支持范围与限制
 
-## 未发布 —— typed IR + C 后端 + Windows 内置 TinyCC（chpp cbe）
+### 未发布 —— typed IR + C 后端 + Windows 内置 TinyCC（chpp cbe）
 
 - 新增 **typed IR**（`ir/`）：后端无关的 `Program`/`Function`/`Stmt`/`Expr`/`Var`，带保守静态类型
   （`INTEGER`/`FLOAT`/`STRING`/`BOOLEAN`/`NIL`/`DYN`）、作用域与唯一变量 ID 解析；不支持的构造带行号报错
@@ -1037,7 +1046,7 @@
   除零错误、Windows 默认使用内置 TinyCC）
 - 新增 `docs/BACKEND.md`（支持清单、限制、验证、路线图）；README 中英文与 docs/README.md 补充入口
 
-## 未发布 —— AOT：本地模块二次 import 状态独立 + AOT.md 限制说明清理
+### 未发布 —— AOT：本地模块二次 import 状态独立 + AOT.md 限制说明清理
 
 - 本地模块/第三方包模块编译改为生成**模块工厂函数**（`aotModInitN()`）：
   - 每次 import 调用都创建独立的 `aotEnv`、顶层变量与函数闭包，不再共用包级 Go 全局变量/模块函数闭包；
@@ -1052,7 +1061,7 @@
   - 运行时报错说明改为“主路径文案/行号/调用栈已对齐，边界差异见 AOT_PARITY 第 6 节”
 - `docs/AOT_PARITY.md`：本地模块行补充模块工厂/二次 import 状态独立与测试位置；§6 删除本地模块项（剩 2 项）；完成列表记录
 
-## 未发布 —— AOT：免预装 Go——受管 Go 工具链自动下载与缓存
+### 未发布 —— AOT：免预装 Go——受管 Go 工具链自动下载与缓存
 
 - `chpp aot` 不再要求用户预装 Go 工具链：
   - 查找顺序：`CHPP_GO` 显式指定 → `~/.chronos/toolchains/go1.23.5/` 受管缓存 → 系统 `PATH`/`GOROOT`/编译时 GOROOT → 自动下载；
@@ -1062,7 +1071,7 @@
   - 新增 `toolchain.go` / `toolchain_test.go`：归档选择、受管缓存优先、zip/tar.gz 解压与路径穿越拒绝、真实下载端到端验证（环境变量门控）
 - README（中/英）与 docs/AOT.md 更新 AOT 工具链说明与 `--no-download`；AOT.md 开头的"实验性子集"旧描述同步更新
 
-## 未发布 —— AOT：局部声明运行时绑定时机 + 给顶层函数名直接赋值
+### 未发布 —— AOT：局部声明运行时绑定时机 + 给顶层函数名直接赋值
 
 - 局部 `let`/`const`/`import`/嵌套命名函数声明语句的执行时机对齐解释器：
   - 新增局部声明运行时标志（`localDefFlags`）与 env 词法外层指针 `parent`；
@@ -1080,7 +1089,7 @@
   `TestAOTParityLocalLetDeclarationTiming`、`TestAOTParityTopLevelFunctionAssignment`
 - 文档：AOT_PARITY 第 1 节剩余两个 ❌ 改 ✅ 并更新第 6 节；AOT.md 新增两条支持行、移除不支持项
 
-## 未发布 —— AOT：未声明直接赋值隐式创建变量 + 未定义标识符运行时错误
+### 未发布 —— AOT：未声明直接赋值隐式创建变量 + 未定义标识符运行时错误
 
 - 未声明直接赋值（解释器 `evalAssignTarget` 找不到绑定时 `env.Set` 在当前 env 隐式创建变量）现在在 AOT 中支持：
   - 扫描各作用域的普通 `=` 标识符目标（`scannedAssigns`），新名字按作用域注册为隐式变量（`implicitGo`）：
@@ -1100,7 +1109,7 @@
 - 测试发现并记录的新候选缺口：函数内局部 `let` 声明前读取（AOT 读 Go 零值 nil）、给顶层函数名直接赋值（AOT 编译期报错）
 - 文档：AOT_PARITY 第 26 行改 ✅ 并新增未定义标识符行与两个 ❌ 行，重写第 6 节；AOT.md 新增支持行、清理不支持清单
 
-## 未发布 —— AOT：顶层函数绑定运行时语义（重载+变量同名 / 重复定义 / 前向引用）
+### 未发布 —— AOT：顶层函数绑定运行时语义（重载+变量同名 / 重复定义 / 前向引用）
 
 - 顶层重载函数名与顶层 let/const 变量同名不再编译期拒绝：
   - 重载表与普通绑定分离：带类型标注参数的顶层函数语句在运行时调用 `aotEnvDefOverload` 注册进 `env.overloads`
@@ -1794,7 +1803,7 @@ AOT 生成的 Go 程序现已与解释器功能对齐（按 docs/AOT_PARITY.md �
 - 新增 `examples/aot_dict_demo.chpp`；新增 `TestAOTParityDictTypesMethods` 对比解释器与 AOT 输出
 - `TestAOTRejectsUnsupported` 更新：类型标注改为拒绝 `big int`、高阶方法 `map`；字典/方法调用不再拒绝
 
-## 未发布 —— 子集 AOT：`chpp aot` 转译成 Go 并编译成原生程序（实验性）
+### 未发布 —— 子集 AOT：`chpp aot` 转译成 Go 并编译成原生程序（实验性）
 
 新增命令 `chpp aot <file.chpp> [-o out] [--emit-go out.go]`：把 Chronospp 的一个
 **受限子集**转译成 Go 源码，再用本机 `go build` 编译成原生可执行文件。
@@ -1812,7 +1821,7 @@ AOT 生成的 Go 程序现已与解释器功能对齐（按 docs/AOT_PARITY.md �
 - 实测 `scripts/aot_bench.chpp`（fib(27) + 求和 300000）：解释器 1.410s → AOT 0.070s，约 **20 倍**
 - 文档：`docs/AOT.md`；`docs/FULLSTACK.md` 第 5 节补充说明
 
-## 未发布 —— 前端（WASM）也能用 json / crypto / fs / requests
+### 未发布 —— 前端（WASM）也能用 json / crypto / fs / requests
 
 **让同一份 Chronospp 代码跑在命令行和浏览器里。**
 

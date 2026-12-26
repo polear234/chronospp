@@ -41,14 +41,14 @@ Chronospp（简称 Chronos）是一门用 Go 实现的脚本语言，把状态�
 
 ## 安装
 
-预编译包发布在 [GitHub Releases](https://github.com/polear234/chronospp/releases) 和 [下载页](https://polear234.github.io/chronospp/)。当前正式版是 v2.5.1，发布页同时提供 `SHA256SUMS.txt` 用于校验。
+预编译包发布在 [GitHub Releases](https://github.com/polear234/chronospp/releases) 和 [下载页](https://polear234.github.io/chronospp/)。当前正式版是 v2.6.0，发布页同时提供 `SHA256SUMS.txt` 用于校验。
 
 | 平台 | 主要文件 | 说明 |
 |---|---|---|
-| Windows | `chpp-2.5.1-windows-amd64.msi`、`chpp-2.5.1-windows-amd64.zip`、`chpp-windows-amd64.exe` | MSI 安装、便携 ZIP 或免安装 exe；ARM64 使用对应的 `arm64` 文件 |
-| Linux | `chpp_2.5.1_amd64.deb`、`chpp_2.5.1_arm64.deb`、`chpp-linux-amd64`、`chpp-linux-arm64` | Debian/Ubuntu 可用 deb，其他发行版使用单文件二进制 |
+| Windows | `chpp-2.6.0-windows-amd64.msi`、`chpp-2.6.0-windows-amd64.zip`、`chpp-windows-amd64.exe` | MSI 安装、便携 ZIP 或免安装 exe；ARM64 使用对应的 `arm64` 文件 |
+| Linux | `chpp_2.6.0_amd64.deb`、`chpp_2.6.0_arm64.deb`、`chpp-linux-amd64`、`chpp-linux-arm64` | Debian/Ubuntu 可用 deb，其他发行版使用单文件二进制 |
 | macOS | `chpp-darwin-arm64`、`chpp-darwin-amd64` | Apple Silicon 或 Intel |
-| Android | `chronos-ide-2.5.1.apk`、`chpp-android-arm64` | APK 内含编辑器，可在设备上编写并打包应用 |
+| Android | `chronos-ide-2.6.0.apk`、`chpp-android-arm64` | APK 内含编辑器，可在设备上编写并打包应用 |
 
 也可以从源码构建。需要 Go 1.21 或更高版本：
 

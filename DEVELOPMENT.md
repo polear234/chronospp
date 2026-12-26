@@ -4,7 +4,7 @@
 > 它把散落在代码、README、发布记录和开发记录里的知识汇总成一份可执行的上下文，
 > 目的是让你在**不重新踩坑**的前提下继续推进项目。
 >
-> 仓库：<https://github.com/polear234/chronospp> ｜ 当前版本：**2.5.1**
+> 仓库：<https://github.com/polear234/chronospp> ｜ 当前版本：**2.6.0**
 
 ---
 

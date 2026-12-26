@@ -41,14 +41,14 @@ Use it for automation scripts, stateful simulations and debugging, or for delive
 
 ## Installation
 
-Prebuilt packages are on [GitHub Releases](https://github.com/polear234/chronospp/releases) and the [download page](https://polear234.github.io/chronospp/). The current stable release is v2.5.1, and releases include `SHA256SUMS.txt` for verification.
+Prebuilt packages are on [GitHub Releases](https://github.com/polear234/chronospp/releases) and the [download page](https://polear234.github.io/chronospp/). The current stable release is v2.6.0, and releases include `SHA256SUMS.txt` for verification.
 
 | Platform | Main files | Notes |
 |---|---|---|
-| Windows | `chpp-2.5.1-windows-amd64.msi`, `chpp-2.5.1-windows-amd64.zip`, `chpp-windows-amd64.exe` | MSI installer, portable ZIP, or standalone exe; use the `arm64` files on ARM64 Windows |
-| Linux | `chpp_2.5.1_amd64.deb`, `chpp_2.5.1_arm64.deb`, `chpp-linux-amd64`, `chpp-linux-arm64` | Use the `.deb` on Debian/Ubuntu or the single-file binary elsewhere |
+| Windows | `chpp-2.6.0-windows-amd64.msi`, `chpp-2.6.0-windows-amd64.zip`, `chpp-windows-amd64.exe` | MSI installer, portable ZIP, or standalone exe; use the `arm64` files on ARM64 Windows |
+| Linux | `chpp_2.6.0_amd64.deb`, `chpp_2.6.0_arm64.deb`, `chpp-linux-amd64`, `chpp-linux-arm64` | Use the `.deb` on Debian/Ubuntu or the single-file binary elsewhere |
 | macOS | `chpp-darwin-arm64`, `chpp-darwin-amd64` | Apple Silicon or Intel |
-| Android | `chronos-ide-2.5.1.apk`, `chpp-android-arm64` | The APK includes an editor that can build apps on-device |
+| Android | `chronos-ide-2.6.0.apk`, `chpp-android-arm64` | The APK includes an editor that can build apps on-device |
 
 You can also build from source. This requires Go 1.21 or newer:
 
