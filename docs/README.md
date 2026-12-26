@@ -24,6 +24,7 @@ Chronospp 是一门用 Go 实现的脚本语言，核心差异化是**变量时�
 | 架构是怎么设计的 | [ENGINEERING.md](ENGINEERING.md) |
 | 开发环境怎么搭 | [DEVTOOLS.md](DEVTOOLS.md) |
 | 自研 C 后端（`chpp cbe`）进展到哪了 | [BACKEND.md](BACKEND.md) |
+| 跨平台原生窗口 / WebView 库 | [NATIVE_UI.md](NATIVE_UI.md) |
 
 ---
 

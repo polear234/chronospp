@@ -2,6 +2,8 @@
 
 最后更新：2026-12-26（支持 `super` 属性赋值与多父接口继承）
 
+> 原生窗口库里程碑：三端已加入内置 `window` 模块的最小 `window.open(title, width, height, url)`。Windows 通过通用 WebView2 宿主 `nativeui/windows/bin/chronos-webview.exe` 创建原生窗口；宿主路径由 `CHRONOS_WEBVIEW_HOST` 指定（默认 `chronos-webview`），`CHRONOS_WEBVIEW_AUTO_CLOSE_MS` 用于测试自动关闭。示例 `examples/cbe/window_open.chpp`、`examples/cbe/window_errors.chpp`，测试 `TestCBackendWindowOpenExample`、`TestCBackendWindowErrorsExample`、`TestAOTParityWindowOpenCBEExample`、`TestAOTParityWindowErrorsCBEExample`（参数校验、宿主缺失/退出码错误文案三端对齐）；Linux WebKit2GTK 与 Android WebView 宿主、窗口对象/JS 桥接为后续里程碑。详见 `docs/NATIVE_UI.md`。
+
 > 自研后端补充：CBE 运行时错误与 `start()` 任务错误已对齐解释器/AOT：`RtError` 值对象（`RT_ERROR`）保存消息、行号与调用栈帧，`str`/数组 Inspect 输出 `ERROR: msg (line N)` 与从内到外的 `at fn() line N`；下标取出/let/type/print/str/len/调用实参时传播，try/catch 捕获消息字符串，迭代变量未使用不传播；未捕获输出带调用栈与 `error: runtime error`，退出码 1；任务线程继承调用 `start()` 时的外层栈帧，`close`/任务 else/withSnapshot/事务/函数 else 重抛保留原错误帧。新增 `TestCBackendTaskErrorValuesExample`、`TestCBackendTaskErrorUncaught`，既有 `TestAOTParityTaskErrorValues` 继续锁定 AOT 侧。`server.serve` 静态目录补齐 index.html、目录 301（保留查询串）、目录列表、常见 MIME、`/index.html` 重定向、HEAD、单段/多段 Range、If-Range 与 If-Modified-Since，新增 `TestCBackendServerStaticExample`（包含 Range/HEAD/条件请求用例）；字符串 `upper`/`lower` 用 Go unicode 简单映射表覆盖全部码点，`TestCBackendUnicodeCaseExample`；Windows `randomBytes` 优先 BCryptGenRandom。数组/数组不支持运算符错误文案统一为 `数组不支持 X 运算`。
 
 > 自研后端补充：三端支持 `super` 属性赋值（`super.x = v` 及复合赋值）。赋值目标为直接父类声明的默认属性（与 `super.x` 读取同一位置），不修改实例自身字段；RHS 先求值；支持赋值表达式与闭包捕获 this/super；方法外/无父类/父类无成员错误文案对齐；父类字段类型约束存在时转换/检查。测试 `TestCBackendSuperPropertyAssignExample`、`TestAOTParitySuperPropertyAssignCBEExample`（`examples/cbe/super_property_assign.chpp` 三端逐字节一致）、`TestSuperPropertyAssignment`、`TestLowerSuperPropertyAssignment`。

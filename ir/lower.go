@@ -963,7 +963,7 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	if l.baseDir != "" {
 		fullPath, foundLocal = resolveLocalModule(l.baseDir, modPath)
 	}
-	isBuiltin := baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test" || baseName == "ui" || baseName == "ffi" || baseName == "process" || baseName == "requests" || baseName == "server"
+	isBuiltin := baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test" || baseName == "ui" || baseName == "ffi" || baseName == "process" || baseName == "requests" || baseName == "server" || baseName == "window"
 	if !foundLocal && !isBuiltin {
 		if pkgPath, ok := resolvePackageModule(modPath); ok {
 			fullPath, foundLocal = pkgPath, true

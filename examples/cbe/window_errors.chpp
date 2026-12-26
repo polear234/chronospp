@@ -1,0 +1,8 @@
+// window.open 参数校验与宿主启动失败三端示例。
+// 测试环境把 CHRONOS_WEBVIEW_HOST 指向不存在的程序，验证错误文案一致。
+import "window"
+try { window.open("t", 0, 420, "about:blank") } catch (e) { print("width:", e) }
+try { window.open("t", 640, 420) } catch (e) { print("args:", e) }
+try { window.open(42, 640, 420, "about:blank") } catch (e) { print("title:", e) }
+try { window.open("t", 640, 420, "about:blank") } catch (e) { print("spawn:", e) }
+print("after")

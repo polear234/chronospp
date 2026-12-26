@@ -3270,9 +3270,55 @@ func aotBuiltinModule(name string) any {
 		return aotProcessModule()
 	case "ffi":
 		return aotFfiModule()
+	case "window":
+		return aotWindowModule()
 	}
 	aotFail("cannot resolve import path: " + name)
 	return nil
+}
+
+// ── window 模块：启动平台 WebView 宿主 ──────────────────────────────
+
+func aotWindowModule() *aotModule {
+	return aotNewModule("window", map[string]any{
+		"open": func(args ...any) any {
+			if len(args) != 4 {
+				aotFail("window.open 需要 4 个参数（标题, 宽度, 高度, URL）")
+			}
+			title, ok := args[0].(string)
+			if !ok {
+				aotFail("window.open 的标题必须是字符串")
+			}
+			width, ok1 := args[1].(int64)
+			height, ok2 := args[2].(int64)
+			if !ok1 || !ok2 || width <= 0 || height <= 0 {
+				aotFail("window.open 的宽度和高度必须是正整数")
+			}
+			url, ok := args[3].(string)
+			if !ok {
+				aotFail("window.open 的 URL 必须是字符串")
+			}
+			host := os.Getenv("CHRONOS_WEBVIEW_HOST")
+			if host == "" {
+				host = "chronos-webview"
+			}
+			cmd := exec.Command(host,
+				"--title", title,
+				"--width", strconv.FormatInt(width, 10),
+				"--height", strconv.FormatInt(height, 10),
+				"--url", url,
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				message := strings.TrimSpace(string(out))
+				if message != "" {
+					aotFail("window.open 失败: " + message)
+				}
+				aotFail("window.open 失败: " + err.Error())
+			}
+			return nil
+		},
+	})
 }
 
 // ── json 模块 ──

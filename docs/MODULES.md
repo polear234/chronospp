@@ -151,6 +151,19 @@ os.exec("ls -l | head")    // 走 shell → 输出字符串
 > **注意**：`os` 在浏览器 / WASM 环境不可用，调用会报错。手机 IDE 里能用文件相关的函数，但子进程不行。
 > 浏览器里要读写「文件」请用 `fs`（内存虚拟文件系统，见下）。
 
+### window —— 原生 WebView 窗口
+
+```chronos
+import "window"
+
+window.open("我的应用", 1024, 700, "ui/index.html")
+```
+
+`window.open(title, width, height, url)` 启动平台 WebView 宿主并阻塞到窗口关闭。当前 Windows 宿主为
+`nativeui/windows/bin/chronos-webview.exe`（WinForms + WebView2，用 `nativeui/windows/build.ps1` 构建）；
+可用环境变量 `CHRONOS_WEBVIEW_HOST` 指定宿主路径，默认 `chronos-webview`。Linux WebKit2GTK 与 Android WebView
+宿主、窗口对象与 JS 桥接仍在后续里程碑，详见 [NATIVE_UI.md](NATIVE_UI.md)。
+
 ### 浏览器 / WASM 里也能用的模块
 
 同一份 `.chpp` 代码可以跑在命令行（原生）和浏览器（WASM）里，下面这些模块两边都有：
@@ -163,6 +176,7 @@ os.exec("ls -l | head")    // 走 shell → 输出字符串
 | `requests` | ✅ 原生 HTTP | ✅ 同步 XMLHttpRequest | `get/getJson/post/put/delete/head` |
 | `stream` / `test` | ✅ | ✅ | 纯语言能力 |
 | `server` / `os.run` / `ffi` | ✅ | ❌ | 依赖本机系统能力 |
+| `window` | ✅ Windows（宿主待跨平台） | ❌ | 原生 WebView 窗口 |
 
 `requests` 在浏览器里是**同步**的（Chronospp 没有 async/await），所以写法一样：
 `let r = requests.get(url)` 之后直接读 `r["text"]`。

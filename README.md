@@ -325,6 +325,7 @@ chpp pack ./mypkg -o out.chm
 - [docs/README.md](docs/README.md)：技术文档索引
 - [docs/AOT.md](docs/AOT.md) 和 [docs/AOT_PARITY.md](docs/AOT_PARITY.md)：AOT 用法与解释器对齐清单
 - [docs/BACKEND.md](docs/BACKEND.md)：自研 C 后端的支持范围与限制
+- [docs/NATIVE_UI.md](docs/NATIVE_UI.md)：跨平台原生窗口 / WebView 库与 `window` 模块
 - [docs/MODULES.md](docs/MODULES.md)：模块系统、`chmm` 与 `.chm` 包格式
 - [docs/TOOLING.md](docs/TOOLING.md) 和 [docs/DEVTOOLS.md](docs/DEVTOOLS.md)：工具链、编辑器和开发环境
 - [CHANGELOG.md](CHANGELOG.md) 和 [BENCHMARK.md](BENCHMARK.md)：更新日志与基准测试

@@ -1087,6 +1087,34 @@ func TestCBackendServerStaticExample(t *testing.T) {
 	}
 }
 
+// TestCBackendWindowOpenExample window.open 三端示例：启动 Windows WebView2 宿主，
+// 加载 about:blank，宿主自动关闭后继续输出；解释器与 CBE 输出逐字节一致。
+func TestCBackendWindowOpenExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.open 端到端测试当前仅覆盖 Windows WebView2 宿主")
+	}
+	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(host); err != nil {
+		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_open.chpp"))
+}
+
+// TestCBackendWindowErrorsExample window.open 参数校验与宿主启动失败文案对齐。
+func TestCBackendWindowErrorsExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.open 错误文案测试当前仅覆盖 Windows")
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", "no-such-chronos-webview-host")
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_errors.chpp"))
+}
+
 // TestCBackendStartTasksExample start() 任务、任务输出缓冲、每任务 else、
 // start(...) else、prints 与 startTime()。
 func TestCBackendStartTasksExample(t *testing.T) {

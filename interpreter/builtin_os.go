@@ -25,12 +25,13 @@ var builtinModules = map[string]func() *object.Module{
 	// 导入顺序见 evalImportStatement：用户本地文件 > ~/.chronos/packages > 内置。
 	// 这意味着如果用户装过同名包（比如旧版的纯 Chronos json），内置版不会被用到。
 	// 想用内置版：chpp uninstall json，或者用别名导入。
-	"json":     newJsonModule,
-	"fs":       newFsModule,
-	"crypto":   newCryptoModule,
-	"stream":   newStreamModule,   // prints << / inputs >> 需要先导入
-	"test":     newTestModule,     // chpp test 的测试框架
-	"server":   newServerModule,   // 简单 HTTP 服务
+	"json":   newJsonModule,
+	"fs":     newFsModule,
+	"crypto": newCryptoModule,
+	"stream": newStreamModule, // prints << / inputs >> 需要先导入
+	"test":   newTestModule,   // chpp test 的测试框架
+	"server": newServerModule, // 简单 HTTP 服务
+	"window": newWindowModule, // 原生 WebView 窗口
 }
 
 // lookupBuiltinModule 按名字返回内置模块，没有则返回 nil

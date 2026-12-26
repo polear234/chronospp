@@ -145,7 +145,7 @@ prints(...) 任务内无换行；close(fn) 取消运行中任务，循环退出�
 任务错误为 ERROR 值对象：type 为 ERROR、str/数组 Inspect 带出错行号与任务创建/调用栈帧，
 下标取出/let/type/print/str/len/调用实参时传播，try/catch 捕获消息字符串，迭代变量未使用不传播；
 嵌套 start 顺序内联执行）、
-所有内置模块（math/json/fs/os/crypto/stream/test/ui/ffi/process/requests/server）与本地模块文件、
+所有内置模块（math/json/fs/os/crypto/stream/test/ui/ffi/process/requests/server/window）与本地模块文件、
 ~/.chronos/packages 第三方包均已支持（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载已支持，单个带类型函数名赋值已支持）；
 限制：upper/lower 按 Go unicode.ToUpper/ToLower 简单映射覆盖全部 Unicode 码点；其余字符串操作按 UTF-8 rune；

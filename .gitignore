@@ -16,5 +16,8 @@ Thumbs.db
 /dist/
 /bin/
 
+# 原生 WebView 宿主构建产物与运行时数据
+/nativeui/windows/bin/
+
 # CI 交叉检出 chronospp-studio 仓库（Android IDE 源码所在）的临时目录
 /studio-src/

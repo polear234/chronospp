@@ -1,0 +1,5 @@
+// window 模块三端示例：打开原生 WebView 窗口，等待窗口关闭后继续。
+// 测试环境用 CHRONOS_WEBVIEW_AUTO_CLOSE_MS 让宿主自动关闭；真实应用可加载本地/远程 HTML URL。
+import "window"
+window.open("Chronospp Window Test", 640, 420, "about:blank")
+print("window closed")

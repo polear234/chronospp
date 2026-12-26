@@ -860,6 +860,34 @@ func TestAOTParityTravellerCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "traveller.chpp"))
 }
 
+// TestAOTParityWindowOpenCBEExample window.open 在解释器与 Go AOT 上一致：
+// 启动 Windows WebView2 宿主，加载 about:blank，宿主自动关闭后继续输出。
+func TestAOTParityWindowOpenCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.open 端到端测试当前仅覆盖 Windows WebView2 宿主")
+	}
+	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(host); err != nil {
+		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_open.chpp"))
+}
+
+// TestAOTParityWindowErrorsCBEExample window.open 参数校验与宿主启动失败文案对齐。
+func TestAOTParityWindowErrorsCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.open 错误文案测试当前仅覆盖 Windows")
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", "no-such-chronos-webview-host")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_errors.chpp"))
+}
+
 // TestAOTParityWithSnapshotTimelineCBEExample 锁定 withSnapshot/Timeline 三端一致
 // （含 Timeline 身份相等 true/false 与字典快照恢复）。
 func TestAOTParityWithSnapshotTimelineCBEExample(t *testing.T) {

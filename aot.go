@@ -1656,7 +1656,7 @@ func aotImportBindName(is *ast.ImportStatement) string {
 // aotImportSupported AOT 目前支持的内置模块
 func aotImportSupported(name string) bool {
 	switch name {
-	case "json", "crypto", "math", "fs", "os", "test", "stream", "requests", "server", "ui", "process", "ffi":
+	case "json", "crypto", "math", "fs", "os", "test", "stream", "requests", "server", "ui", "process", "ffi", "window":
 		return true
 	}
 	return false

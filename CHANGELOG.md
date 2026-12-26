@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布 —— 原生 window 模块最小里程碑（Windows WebView2 宿主）
+
+- 新增内置 `window` 模块与 `window.open(title, width, height, url)`，解释器、Go AOT、CBE 三端适配；参数校验与 `window.open 失败: ...` 错误文案对齐。
+- 新增通用 Windows WebView2 宿主 `nativeui/windows/ChronosWebView.cs` / `chronos-webview.exe`：支持 `--title`、`--width`、`--height`、`--url`、`--html-file`，可用 `CHRONOS_WEBVIEW_BROWSER`/`CHRONOS_WEBVIEW_DATA` 覆盖运行时与数据目录，`CHRONOS_WEBVIEW_AUTO_CLOSE_MS` 用于自动测试关闭。
+- 新增示例 `examples/cbe/window_open.chpp`、`examples/cbe/window_errors.chpp`、测试 `TestCBackendWindowOpenExample`、`TestCBackendWindowErrorsExample`、`TestAOTParityWindowOpenCBEExample`、`TestAOTParityWindowErrorsCBEExample`；`CHRONOS_WEBVIEW_HOST` 指定宿主路径，宿主启动失败与退出码错误文案三端对齐。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步。Linux WebKit2GTK、Android WebView、窗口对象/JS 桥接仍待后续里程碑。
+
 ## 未发布 —— server.serve 静态 HEAD/Range/条件请求（CBE）
 
 - **CBE `server.serve` 静态文件**：响应补齐 `Accept-Ranges: bytes` 与 `Last-Modified`；支持 `HEAD` 无响应体（含文件/目录/错误/重定向）；支持 `If-Modified-Since` 304、单段与多段 `Range`（206 `Content-Range` / `multipart/byteranges`，越界或非法 Range 返回 416 及对齐 Go FileServer 的错误文案）、`If-Range` 日期校验

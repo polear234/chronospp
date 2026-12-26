@@ -325,6 +325,7 @@ Engineering and development commands include `chpp test`, `lint`, `fmt`, `doc`, 
 - [docs/README.md](docs/README.md): technical documentation index
 - [docs/AOT.md](docs/AOT.md) and [docs/AOT_PARITY.md](docs/AOT_PARITY.md): AOT usage and interpreter parity checklist
 - [docs/BACKEND.md](docs/BACKEND.md): self-developed C backend support and limitations
+- [docs/NATIVE_UI.md](docs/NATIVE_UI.md): cross-platform native window / WebView library and `window` module
 - [docs/MODULES.md](docs/MODULES.md): module system, `chmm`, and the `.chm` package format
 - [docs/TOOLING.md](docs/TOOLING.md) and [docs/DEVTOOLS.md](docs/DEVTOOLS.md): tooling, editors, and development environment
 - [CHANGELOG.md](CHANGELOG.md) and [BENCHMARK.md](BENCHMARK.md): release history and benchmarks
