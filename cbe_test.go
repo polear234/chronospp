@@ -853,6 +853,12 @@ func TestCBackendInterfaceInheritanceExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "interface_inheritance.chpp"))
 }
 
+// TestCBackendInterfaceMultiParentExample 多父接口继承：父接口顺序求值、
+// 方法合并顺序、implements 校验、表达式位置父接口、函数内局部继承与重声明。
+func TestCBackendInterfaceMultiParentExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "interface_multi_parent.chpp"))
+}
+
 // TestCBackendFunctionElseErrorsExample 函数 else 的返回值/throw/运行时错误被忽略，
 // 函数体错误保留且 else 仍运行（含闭包、方法、init、类型标注函数）。
 func TestCBackendFunctionElseErrorsExample(t *testing.T) {

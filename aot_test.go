@@ -1119,3 +1119,8 @@ func TestAOTParityFunctionElseErrorsCBEExample(t *testing.T) {
 func TestAOTParityInterfaceInheritanceCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "interface_inheritance.chpp"))
 }
+
+// TestAOTParityInterfaceMultiParentCBEExample 多父接口继承三端逐字节一致。
+func TestAOTParityInterfaceMultiParentCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "interface_multi_parent.chpp"))
+}

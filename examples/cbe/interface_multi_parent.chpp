@@ -1,0 +1,67 @@
+// 多父接口继承：interface C extends A, B { ... }
+// 父接口从左到右求值，方法集合 = A 方法 + B 方法 + 自身方法。
+interface A { fn a() }
+interface B { fn b() }
+interface C extends A, B { fn c() }
+class Impl implements C {
+    fn a() { return "a" }
+    fn b() { return "b" }
+    fn c() { return "c" }
+}
+let x = new Impl()
+print("multi:", x.a(), x.b(), x.c())
+
+// 多级 + 多父
+interface D extends C { fn d() }
+class Impl2 implements D {
+    fn a() { return 1 }
+    fn b() { return 2 }
+    fn c() { return 3 }
+    fn d() { return 4 }
+}
+let y = new Impl2()
+print("chain:", y.a(), y.b(), y.c(), y.d())
+
+// 缺少第二父接口的方法
+try { let Bad = class Bad implements C { fn a() { return "a" } fn c() { return "c" } } } catch (e) { print("missing:", e) }
+
+// 父接口求值顺序：第一个非接口时不求值第二个缺失父接口
+let N = 5
+try { interface X extends N, Missing { fn x() } } catch (e) { print("first bad:", e) }
+
+// 第一个缺失时立即报错
+try { interface Y extends Missing, N { fn y() } } catch (e) { print("first missing:", e) }
+
+// 第二个父接口不是接口
+try { interface Z extends A, N { fn z() } } catch (e) { print("second bad:", e) }
+
+// 第二个父接口缺失
+try { interface W extends A, Missing { fn w() } } catch (e) { print("second missing:", e) }
+
+// 表达式位置父接口与函数内局部多父继承
+let Base = interface Base { fn p() }
+interface Other { fn q() }
+interface Child extends Base, Other { fn r() }
+class P implements Child { fn p() { return "p" } fn q() { return "q" } fn r() { return "r" } }
+let p = new P()
+print("expr:", p.p(), p.q(), p.r())
+
+fn build() {
+    interface L { fn m() }
+    interface R { fn n() }
+    interface M extends L, R { fn o() }
+    let K = class K implements M { fn m() { return "m" } fn n() { return "n" } fn o() { return "o" } }
+    return new K()
+}
+let k = build()
+print("nested:", k.m(), k.n(), k.o())
+
+// 重声明：父接口取声明前旧绑定（旧 RR 自身 + RA 两个父接口）
+interface RA { fn a() }
+interface RR { fn old() }
+interface RR extends RR, RA { fn fresh() }
+class OldImpl implements RR { fn old() { return "old" } fn a() { return "a" } fn fresh() { return "fresh" } }
+let oi = new OldImpl()
+print("redecl:", oi.old(), oi.a(), oi.fresh())
+
+print("done")

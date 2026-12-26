@@ -570,7 +570,7 @@ interface Child extends Base { fn b() }`
 		t.Fatalf("statement 0 is not ExpressionStatement: %T", program.Statements[0])
 	}
 	base, ok := baseStmt.Expression.(*ast.InterfaceLiteral)
-	if !ok || base.Name == nil || base.Name.Value != "Base" || base.Extends != nil {
+	if !ok || base.Name == nil || base.Name.Value != "Base" || len(base.Extends) != 0 {
 		t.Fatalf("unexpected base interface: %#v", baseStmt.Expression)
 	}
 	childStmt, ok := program.Statements[1].(*ast.ExpressionStatement)
@@ -578,7 +578,7 @@ interface Child extends Base { fn b() }`
 		t.Fatalf("statement 1 is not ExpressionStatement: %T", program.Statements[1])
 	}
 	child, ok := childStmt.Expression.(*ast.InterfaceLiteral)
-	if !ok || child.Name == nil || child.Name.Value != "Child" || child.Extends == nil || child.Extends.Value != "Base" {
+	if !ok || child.Name == nil || child.Name.Value != "Child" || len(child.Extends) != 1 || child.Extends[0].Value != "Base" {
 		t.Fatalf("unexpected child interface: %#v", childStmt.Expression)
 	}
 	if len(child.Methods) != 1 || child.Methods[0].Name != "b" {
@@ -589,11 +589,42 @@ interface Child extends Base { fn b() }`
 	}
 }
 
+func TestParseInterfaceMultipleExtends(t *testing.T) {
+	input := `interface Base { fn a() }
+interface Other { fn o() }
+interface Child extends Base, Other { fn b() }`
+	p := New(lexer.New(input))
+	program := p.ParseProgram()
+	checkParserErrors(t, p)
+	if len(program.Statements) != 3 {
+		t.Fatalf("expected 3 statements, got %d", len(program.Statements))
+	}
+	childStmt, ok := program.Statements[2].(*ast.ExpressionStatement)
+	if !ok {
+		t.Fatalf("statement 2 is not ExpressionStatement: %T", program.Statements[2])
+	}
+	child, ok := childStmt.Expression.(*ast.InterfaceLiteral)
+	if !ok || child.Name == nil || child.Name.Value != "Child" {
+		t.Fatalf("unexpected child interface: %#v", childStmt.Expression)
+	}
+	if len(child.Extends) != 2 || child.Extends[0].Value != "Base" || child.Extends[1].Value != "Other" {
+		t.Fatalf("unexpected child parents: %#v", child.Extends)
+	}
+	if len(child.Methods) != 1 || child.Methods[0].Name != "b" {
+		t.Fatalf("unexpected child methods: %#v", child.Methods)
+	}
+	if got := child.String(); got != "interface Child extends Base, Other { b }" {
+		t.Fatalf("unexpected interface String(): %q", got)
+	}
+}
+
 func TestParseInterfaceExtendsRejectsInvalidForms(t *testing.T) {
 	invalid := []string{
 		"interface B extends { fn b() }",
 		"interface B extends 1 { fn b() }",
-		"interface B extends A, C { fn b() }",
+		"interface B extends A, { fn b() }",
+		"interface B extends , C { fn b() }",
+		"interface B extends A,, C { fn b() }",
 	}
 	for _, src := range invalid {
 		p := New(lexer.New(src))

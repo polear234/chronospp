@@ -584,7 +584,7 @@ func (ts *TransactionStatement) String() string       { return "transaction { ..
 type InterfaceLiteral struct {
 	Token   token.Token
 	Name    *Identifier
-	Extends *Identifier
+	Extends []*Identifier
 	Methods []*InterfaceMethod
 }
 
@@ -602,9 +602,14 @@ func (il *InterfaceLiteral) String() string {
 	if il.Name != nil {
 		out.WriteString(il.Name.Value)
 	}
-	if il.Extends != nil {
+	if len(il.Extends) > 0 {
 		out.WriteString(" extends ")
-		out.WriteString(il.Extends.Value)
+		for i, parent := range il.Extends {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			out.WriteString(parent.Value)
+		}
 	}
 	out.WriteString(" {")
 	for i, m := range il.Methods {

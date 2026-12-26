@@ -1499,6 +1499,64 @@ x.a() + x.b()`
 	}
 }
 
+func TestInterfaceMultipleInheritance(t *testing.T) {
+	ok := `interface A { fn a() }
+interface B { fn b() }
+interface C extends A, B { fn c() }
+class Impl implements C {
+    fn a() { return "a" }
+    fn b() { return "b" }
+    fn c() { return "c" }
+}
+let x = new Impl()
+x.a() + x.b() + x.c()`
+	if r := testEval(t, ok); r.Inspect() != "abc" {
+		t.Fatalf("unexpected multiple inheritance result: %s", r.Inspect())
+	}
+
+	missingMethod := `interface A { fn a() }
+interface B { fn b() }
+interface C extends A, B { fn c() }
+class Bad implements C {
+    fn a() { return "a" }
+    fn c() { return "c" }
+}`
+	r := testEval(t, missingMethod)
+	if !isError(r) || r.Inspect() != "ERROR: 类 Bad 声明实现接口 C，但缺少方法 b()" {
+		t.Fatalf("unexpected missing method error: %s", r.Inspect())
+	}
+
+	notInterfaceFirst := `let N = 5
+interface X extends N, Missing { fn x() }`
+	r = testEval(t, notInterfaceFirst)
+	if !isError(r) || r.Inspect() != "ERROR: interface parent must be an interface, got INTEGER" {
+		t.Fatalf("first non-interface parent should stop evaluation: %s", r.Inspect())
+	}
+
+	missingFirst := `interface Y extends Missing, N { fn y() }`
+	r = testEval(t, missingFirst)
+	if !isError(r) || !strings.Contains(r.Inspect(), "identifier not found: Missing") {
+		t.Fatalf("missing first parent should stop evaluation: %s", r.Inspect())
+	}
+
+	nested := `fn build() {
+    interface L { fn m() }
+    interface R { fn r() }
+    interface M extends L, R { fn n() }
+    let K = class K implements M {
+        fn m() { return "m" }
+        fn r() { return "r" }
+        fn n() { return "n" }
+    }
+    return new K()
+}
+let o = build()
+o.m() + o.r() + o.n()`
+	if r := testEval(t, nested); r.Inspect() != "mrn" {
+		t.Fatalf("unexpected nested multiple inheritance result: %s", r.Inspect())
+	}
+}
+
 func TestFunctionOverload(t *testing.T) {
 	tests := []struct {
 		input    string

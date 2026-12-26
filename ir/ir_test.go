@@ -1643,7 +1643,7 @@ func TestLowerInterfaceExtends(t *testing.T) {
 		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
 	}
 	base, ok := il.Value.(*InterfaceLit)
-	if !ok || base.Name != "A" || base.Parent != nil {
+	if !ok || base.Name != "A" || len(base.Parents) != 0 {
 		t.Fatalf("base interface unexpected: %#v", il.Value)
 	}
 	childStmt, ok := prog.Stmts[1].(*LetStmt)
@@ -1654,8 +1654,11 @@ func TestLowerInterfaceExtends(t *testing.T) {
 	if !ok || child.Name != "B" {
 		t.Fatalf("child interface unexpected: %#v", childStmt.Value)
 	}
-	if ident, ok := child.Parent.(*Ident); !ok || ident.Var != il.Var {
-		t.Fatalf("child parent should reference A's Var: %#v", child.Parent)
+	if len(child.Parents) != 1 {
+		t.Fatalf("child should have one parent: %#v", child.Parents)
+	}
+	if ident, ok := child.Parents[0].(*Ident); !ok || ident.Var != il.Var {
+		t.Fatalf("child parent should reference A's Var: %#v", child.Parents[0])
 	}
 	if len(child.Methods) != 1 || child.Methods[0] != "b" {
 		t.Fatalf("child methods unexpected: %#v", child.Methods)
@@ -1677,7 +1680,7 @@ func TestLowerInterfaceExtends(t *testing.T) {
 			continue
 		}
 		if ilit, ok := ls.Value.(*InterfaceLit); ok && ilit.Name == "M" {
-			if ilit.Parent == nil {
+			if len(ilit.Parents) != 1 {
 				t.Fatal("local interface M parent missing")
 			}
 			found = true
@@ -1685,6 +1688,46 @@ func TestLowerInterfaceExtends(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("local interface M not found in build body: %#v", fn.Body)
+	}
+}
+
+func TestLowerInterfaceMultipleExtends(t *testing.T) {
+	src := "interface A { fn a() }\n" +
+		"interface B { fn b() }\n" +
+		"interface C extends A, B { fn c() }\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	aStmt, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	bStmt, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	cStmt, ok := prog.Stmts[2].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 2 not LetStmt: %T", prog.Stmts[2])
+	}
+	child, ok := cStmt.Value.(*InterfaceLit)
+	if !ok || child.Name != "C" {
+		t.Fatalf("child interface unexpected: %#v", cStmt.Value)
+	}
+	if len(child.Parents) != 2 {
+		t.Fatalf("child should have two parents: %#v", child.Parents)
+	}
+	pa, ok := child.Parents[0].(*Ident)
+	if !ok || pa.Var != aStmt.Var {
+		t.Fatalf("first parent should reference A's Var: %#v", child.Parents[0])
+	}
+	pb, ok := child.Parents[1].(*Ident)
+	if !ok || pb.Var != bStmt.Var {
+		t.Fatalf("second parent should reference B's Var: %#v", child.Parents[1])
+	}
+	if len(child.Methods) != 1 || child.Methods[0] != "c" {
+		t.Fatalf("child methods unexpected: %#v", child.Methods)
 	}
 }
 

@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 69 轮：多父接口继承（三端对齐）
+
+- **AST/解析器**：`InterfaceLiteral.Extends` 从单个 `*Identifier` 改为 `[]*Identifier`；`interface C extends A, B { ... }` 支持逗号分隔父接口列表，String 输出 `extends A, B`；缺名/空项/尾逗号在解析期报错
+- **解释器**：`evalInterfaceLiteral` 按从左到右求值每个父接口，求值后立即检查接口类型（非接口报 `interface parent must be an interface, got T`，缺失沿用 `identifier not found`），前面的错误会阻止后续父接口求值；方法集合按父接口顺序合并（各自方法顺序保留）在前、自身方法在后；重声明时父接口取声明前旧绑定
+- **IR/CBE**：`InterfaceLit.Parent` 改为 `Parents []Expr`；`lowerInterfaceDecl` 依次 lower 所有父接口，`captures` 遍历全部父接口；CBE `interfaceLitExpr` 对每个父接口依次求值并 `rt_interface_extend`（复用运行时类型检查与方法追加）；AOT `emitInterfaceLiteral` 生成逐父接口求值/类型检查/方法追加代码，再追加自身方法并绑定名字
+- **测试/示例**：新增 `examples/cbe/interface_multi_parent.chpp`、`TestCBackendInterfaceMultiParentExample`、`TestAOTParityInterfaceMultiParentCBEExample`、`TestParseInterfaceMultipleExtends`、`TestLowerInterfaceMultipleExtends`、解释器 `TestInterfaceMultipleInheritance`；更新既有单父接口解析测试；覆盖多父方法合并与多级继承、缺少父接口方法错误、父接口顺序求值与错误阻止后续求值、非接口/缺失父接口、表达式位置父接口、函数内局部继承与重声明
+- **文档**：`docs/BACKEND.md` 第 69 轮、`docs/AOT_PARITY.md` 第 69 轮、`docs/AOT.md` 接口行、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+
+验证：`examples/cbe/interface_multi_parent.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；本地 `gofmt` 干净，`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 因单次工具 10 分钟上限拆三组执行并全部通过（`TestCBackend*` 328.968s、`TestAOT*` 152.604s、其余主包测试 7.664s；`interpreter`/`ir`/`lexer`/`parser`/`cmd/chmm` 等包通过）。
+
 ## 未发布 —— 自研后端第 68 轮：大数 big int / big float（CBE）
 
 - **大数运行时**：新增 `RT_BIGINT`/`RT_BIGFLOAT`；`big int` 用 base 1e9 limbs 的任意精度十进制整数（`+ - * / %` 精确、向零截断除法、余数符号随被除数）；`big float` 用内嵌 libbf（MIT，`cbackend/third_party/libbf/`）的 256 位二进制浮点（`BF_RNDN`）；`rt_big_infix` 统一处理大数运算、比较与错误文案，`rt_values_equal`/`rt_match_values_equal` 对大数保持指针身份（与解释器 `objectsEqual` 一致），`==`/`!=` 走数值比较

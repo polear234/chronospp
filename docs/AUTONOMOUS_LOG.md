@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-12-26（第一百一十六轮 / 自研后端第 69 轮）多父接口继承（三端对齐）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `40018df`（远程 `bd97213`、tag `v2.5.1-preview120`，CI 成功 22 资产），
+  `git status` 干净；本轮处理 `cbe.go` 明确列出的「多父接口（`extends A, B` 解析期拒绝）」缺口。
+- **AST/解析器**：`ast.InterfaceLiteral.Extends` 从 `*Identifier` 改为 `[]*Identifier`，`String()` 输出逗号分隔父接口；
+  `parseInterfaceLiteral` 在 `extends` 后解析一个或多个父接口标识符，逗号分隔，缺名/空项/尾逗号返回解析错误。
+- **解释器**：`evalInterfaceLiteral` 按从左到右求值每个父接口，每个父接口求值后立即检查必须为接口
+  （非接口报 `interface parent must be an interface, got T`，缺失沿用 `identifier not found`），前面的错误阻止后续父接口求值；
+  方法集合按父接口顺序合并（各自方法顺序保留）在前、自身方法在后；重声明时父接口取声明前旧绑定。
+- **IR/CBE**：`InterfaceLit.Parent Expr` 改为 `Parents []Expr`；`lowerInterfaceDecl` 依次 lower 所有父接口；
+  `ir/captures.go` 遍历全部父接口；CBE `interfaceLitExpr` 对每个父接口依次求值并调用 `rt_interface_extend`
+  （复用运行时接口类型检查/方法追加），再追加自身方法。
+- **AOT**：`emitInterfaceLiteral` 生成逐父接口求值/类型检查/方法追加代码，再追加自身方法并绑定名字；
+  保持父接口从左到右求值且前面错误阻止后续求值的语义。
+- **测试/示例**：新增 `examples/cbe/interface_multi_parent.chpp`、`TestCBackendInterfaceMultiParentExample`、
+  `TestAOTParityInterfaceMultiParentCBEExample`、`TestParseInterfaceMultipleExtends`、`TestLowerInterfaceMultipleExtends`、
+  解释器 `TestInterfaceMultipleInheritance`；更新单父接口解析测试与 IR 测试；覆盖多父方法合并/多级继承、
+  缺少父接口方法错误、父接口顺序求值与错误阻止后续求值、非接口/缺失父接口、表达式位置父接口、函数内局部继承与重声明。
+- **文档**：`docs/BACKEND.md` 第 69 轮、`docs/AOT_PARITY.md` 第 69 轮、`docs/AOT.md` 接口行、`cbe.go` 帮助、`CHANGELOG.md`、本日志。
+
+**验证**
+
+- 定向：`TestCBackendInterfaceInheritanceExample`、`TestCBackendInterfaceMultiParentExample`、
+  `TestAOTParityInterfaceInheritanceCBEExample`、`TestAOTParityInterfaceMultiParentCBEExample` 通过；
+  `examples/cbe/interface_multi_parent.chpp` 三端 stdout 逐字节一致；`parser`/`ir`/`interpreter` 包测试通过。
+- 全量：`gofmt` 干净；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；
+  `go test ./...` 因单次工具 10 分钟上限拆三组执行并全部通过：`TestCBackend*` 328.968s、`TestAOT*` 152.604s、
+  其余主包测试 7.664s；`interpreter`/`ir`/`lexer`/`parser`/`cmd/chmm` 等包通过。
+
+**下轮建议**
+
+- 继续剩余缺口：`super` 属性赋值、指针语言特性/类型标注（AOT/CBE）、`start()`/`close()` 并发、
+  内置模块 `server`/`requests`/`process`/`ffi`；接口仍不校验方法参数签名。
+
+---
+
 ## 2026-12-26（第一百一十五轮 / 自研后端第 68 轮）大数 big int / big float（CBE）
 
 **做了什么**

@@ -2935,8 +2935,8 @@ func evalInterfaceLiteral(il *ast.InterfaceLiteral, env *object.Environment) obj
 		return newError("interface 缺少名字")
 	}
 	methods := make([]string, 0, len(il.Methods))
-	if il.Extends != nil {
-		parentVal := Eval(il.Extends, env)
+	for _, ext := range il.Extends {
+		parentVal := Eval(ext, env)
 		if isError(parentVal) {
 			return parentVal
 		}

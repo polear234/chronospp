@@ -2268,19 +2268,26 @@ func (g *aotGen) emitInterfaceLiteral(il *ast.InterfaceLiteral) (string, error) 
 		methods = append(methods, strconv.Quote(m.Name))
 	}
 	tmp := g.newName("__iface")
-	if il.Extends != nil {
-		parentExpr, err := g.emitExpr(il.Extends)
-		if err != nil {
-			return "", err
+	if len(il.Extends) > 0 {
+		var b strings.Builder
+		fmt.Fprintf(&b, "(func() any {\n\t%s := &aotInterface{name: %s}\n", tmp, strconv.Quote(il.Name.Value))
+		for _, ext := range il.Extends {
+			parentExpr, err := g.emitExpr(ext)
+			if err != nil {
+				return "", err
+			}
+			parentTmp := g.newName("__ipar")
+			piTmp := g.newName("__ipi")
+			okTmp := g.newName("__ipok")
+			fmt.Fprintf(&b, "\t%s := %s\n", parentTmp, parentExpr)
+			fmt.Fprintf(&b, "\t%s, %s := %s.(*aotInterface)\n", piTmp, okTmp, parentTmp)
+			fmt.Fprintf(&b, "\tif !%s {\n\t\taotFail(\"interface parent must be an interface, got \" + aotTypeName(%s))\n\t}\n", okTmp, parentTmp)
+			fmt.Fprintf(&b, "\t%s.methods = append(%s.methods, %s.methods...)\n", tmp, tmp, piTmp)
 		}
-		parentTmp := g.newName("__ipar")
-		piTmp := g.newName("__ipi")
-		okTmp := g.newName("__ipok")
-		return fmt.Sprintf("(func() any {\n\t%s := %s\n\t%s := &aotInterface{name: %s, methods: []string{%s}}\n\t%s, %s := %s.(*aotInterface)\n\tif !%s {\n\t\taotFail(\"interface parent must be an interface, got \" + aotTypeName(%s))\n\t}\n\tif len(%s.methods) > 0 {\n\t\t%s.methods = append(append([]string{}, %s.methods...), %s.methods...)\n\t}\n\t%s = %s\n\taotEnvDefine(%s, %q, &%s)\n\treturn %s\n})()",
-			parentTmp, parentExpr, tmp, strconv.Quote(il.Name.Value), strings.Join(methods, ", "),
-			piTmp, okTmp, parentTmp, okTmp, parentTmp,
-			piTmp, tmp, piTmp, tmp,
-			goVar, tmp, g.currentEnv(), il.Name.Value, goVar, tmp), nil
+		fmt.Fprintf(&b, "\t%s.methods = append(%s.methods, []string{%s}...)\n", tmp, tmp, strings.Join(methods, ", "))
+		fmt.Fprintf(&b, "\t%s = %s\n\taotEnvDefine(%s, %q, &%s)\n\treturn %s\n})()",
+			goVar, tmp, g.currentEnv(), il.Name.Value, goVar, tmp)
+		return b.String(), nil
 	}
 	return fmt.Sprintf("(func() any {\n\t%s := &aotInterface{name: %s, methods: []string{%s}}\n\t%s = %s\n\taotEnvDefine(%s, %q, &%s)\n\treturn %s\n})()",
 		tmp, strconv.Quote(il.Name.Value), strings.Join(methods, ", "),
