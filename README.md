@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/logo.png" alt="Chronospp" width="800" />
+  <img src="docs/logo.png" alt="Chronospp" width="220" />
 </p>
 
 ---
@@ -64,7 +64,7 @@ go build -o chpp .
 go test ./...
 ```
 
-上面的命令在 PowerShell 中同样适用；Windows 上生成的是 `chpp.exe`。包管理器 `chmm` 独立维护在 [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) 仓库中，安装 `chpp` 时会自动安装 `chmm`。`chpp` 默认使用英文界面，设置 `CHPP_LANG=zh` 可切换为中文。
+上面的命令在 PowerShell 中同样适用；Windows 上生成的是 `chpp.exe`。包管理器 `chmm` 独立维护在 [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) 仓库中。启动 `chpp` 时会检查 `chmm`，缺少时自动安装最新版；Windows MSI/便携 ZIP 和 Linux deb 包也包含 `chmm`。`chpp` 默认使用英文界面，设置 `CHPP_LANG=zh` 可切换为中文。
 
 ## 使用示例
 
@@ -247,7 +247,7 @@ chpp cbe app.chpp --cc /path/to/gcc
 
 ## 包管理与内置模块
 
-`chmm` 独立维护在 [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) 仓库中，并会随 `chpp` 自动安装。它默认使用英文界面，`chmm --install` 接受包名、本地 `.chm` 路径或 URL：
+`chmm` 独立维护在 [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) 仓库中。启动 `chpp` 时会检查 `chmm`，缺少时自动安装最新版。`chmm` 默认使用英文界面，`chmm --install` 接受包名、本地 `.chm` 路径或 URL：
 
 ```bash
 chmm --install string

@@ -56,6 +56,7 @@ func main() {
 	if script, ok := selfPayload(); ok {
 		os.Exit(runEmbedded(script))
 	}
+	ensureChmm(os.Stderr)
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 

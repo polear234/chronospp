@@ -1,5 +1,13 @@
 # 更新日志
 
+## 未发布 —— chpp 启动时自动检查并安装 chmm
+
+- **启动自检**：`chpp` 启动时检查 PATH、自身目录和用户目录中的 `chmm`；缺少时用 Go 代码直接下载 chronospp-model-manager 最新 Release 的对应二进制，校验 `--version` 后安装到 chpp 所在目录（无权限时回退到 `~/.chronos/bin`，Windows 回退到 `%LOCALAPPDATA%\chmm`）；下载失败只警告，不阻止 chpp 运行
+- **安装脚本**：`scripts/install.sh` 与 `scripts/install.ps1` 移除 chmm 下载逻辑，只负责安装 chpp；启动 chpp 时会自动完成 chmm 检查
+- **可关闭**：设置 `CHPP_NO_CHMM_AUTOINSTALL=1` 可跳过启动自检；`CHPP_CHMM_URL` 可覆盖下载地址
+- **测试**：新增 `chmm_bootstrap_test.go`（资源名、目录查找、下载与空响应/404 错误、环境开关）；`examples_test.go` 调用 chpp 时关闭自检
+- **README**：Chronospp README 顶部 logo 宽度从 800 调整为 220
+
 ## 未发布 —— chmm 安装包与最新版自动安装
 
 - **chmm 安装包**：chronospp-model-manager v0.2.0 为 Windows 提供 amd64/arm64 MSI 安装包（安装到 `Program Files\Chronospp Model Manager`、自动写入系统 PATH、支持升级/卸载），为 Linux 提供 amd64/arm64 deb 安装包（安装到 `/usr/local/bin/chmm`）；同时保留原有便携二进制

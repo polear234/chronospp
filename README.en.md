@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/logo.png" alt="Chronospp" width="800" />
+  <img src="docs/logo.png" alt="Chronospp" width="220" />
 </p>
 
 ---
@@ -64,7 +64,7 @@ go build -o chpp .
 go test ./...
 ```
 
-The same commands work in PowerShell; on Windows the output is `chpp.exe`. The package manager `chmm` lives in the standalone [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) repository, and the Chronospp installer installs it automatically alongside `chpp`. `chpp` uses English CLI output by default; set `CHPP_LANG=zh` for the Chinese interface.
+The same commands work in PowerShell; on Windows the output is `chpp.exe`. The package manager `chmm` lives in the standalone [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) repository. When `chpp` starts, it checks for `chmm` and installs the latest release automatically if it is missing; the Windows MSI/portable ZIP and Linux deb packages also include `chmm`. `chpp` uses English CLI output by default; set `CHPP_LANG=zh` for the Chinese interface.
 
 ## Usage
 
@@ -247,7 +247,7 @@ chpp cbe app.chpp --cc /path/to/gcc
 
 ## Packages and Built-in Modules
 
-`chmm` is maintained in [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) and installed automatically with `chpp`. It uses English CLI output by default, and `chmm --install` accepts a package name, a local `.chm` path, or a URL:
+`chmm` is maintained in [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager). Starting `chpp` checks for `chmm` and installs the latest release when it is missing. `chmm` uses English CLI output by default, and `chmm --install` accepts a package name, a local `.chm` path, or a URL:
 
 ```bash
 chmm --install string

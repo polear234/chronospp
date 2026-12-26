@@ -42,6 +42,7 @@ func TestExamplesRun(t *testing.T) {
 		t.Run(filepath.Base(f), func(t *testing.T) {
 			cmd := exec.Command(bin, "run", f)
 			cmd.Dir = filepath.Join(root, "examples")
+			cmd.Env = append(os.Environ(), "CHPP_NO_CHMM_AUTOINSTALL=1")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Errorf("示例运行失败: %v\n输出:\n%s", err, out)
