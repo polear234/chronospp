@@ -1298,7 +1298,7 @@ func (g *aotGen) prepareTopLevel(prog *ast.Program) (string, error) {
 		return "", err
 	}
 	// 未声明直接赋值在当前（顶层）env 隐式创建变量（对齐 evalAssignTarget → env.Set）。
-	// 给顶层函数名赋值本轮仍不支持（保持下面的显式编译错误）。
+	// 给顶层函数名赋值仍不支持（保持下面的显式编译错误）。
 	implicitGlobals := map[string]bool{}
 	for _, name := range g.scannedAssigns[assignStart:] {
 		if name == "" || seen[name] {

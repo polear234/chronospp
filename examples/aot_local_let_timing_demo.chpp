@@ -1,4 +1,4 @@
-// 局部 let/const/import 声明的运行时绑定时机（AOT 第 42 轮）：
+// 局部 let/const/import 声明的运行时绑定时机（AOT）：
 // 声明执行前读取/赋值沿作用域链回退到外层绑定（或报 identifier not found），执行后才遮蔽外层。
 fn readBefore() {
     try { print("no outer:", a) } catch (e) { print("no outer err:", e) }

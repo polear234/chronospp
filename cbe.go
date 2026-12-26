@@ -63,10 +63,10 @@ const 只读（赋值/复合赋值在运行时抛可 catch 的 cannot reassign t
 字典字面量（let dict d = {} 造空字典）、字典下标读写、for k in 字典 遍历键、
 字典 keys/values/has/remove/get/length 方法、
 顶层函数引用、匿名函数 fn(...) {...}、闭包捕获（按引用捕获外层局部变量）、函数作为参数/返回值/数组或字典元素、
-无类型顶层函数名统一为全局活绑定（第 57 轮：声明执行前读取/调用/闭包提前调用运行期报可捕获的 identifier not found，
+无类型顶层函数名统一为全局活绑定（声明执行前读取/调用/闭包提前调用运行期报可捕获的 identifier not found，
 声明点在当前 cell 写入函数闭包后可用；可声明前/后赋值、覆盖为闭包/非函数、嵌套函数更新全局、经绑定递归、声明点重定义；
 读取/调用用当前绑定，mark/restore 按变量 cell 单次快照；
-带参数类型标注的顶层函数（第 62 轮）：同样有全局隐式活绑定 + 声明门控；声明先点亮门控，再仅在普通绑定未定义时写入函数值（不覆盖已有赋值/let）；
+带参数类型标注的顶层函数：同样有全局隐式活绑定 + 声明门控；声明先点亮门控，再仅在普通绑定未定义时写入函数值（不覆盖已有赋值/let）；
 赋值只改普通绑定；顶层调用按实参类型查重载表（精确/可隐式转换/any）后回退普通绑定并第二次求值实参，函数/闭包/for/catch 子环境只走普通绑定；同名带参数类型标注顶层函数重载仍编译期拒绝；
 try/catch/finally/throw（catch 绑定错误消息字符串，运行时错误可捕获；catch 环境独立、finally 总是执行）、
 transaction { ... } 事务块（入口快照当前环境非 const 变量，throw/运行时错误时回滚并原样重抛；成功/return/
@@ -74,9 +74,9 @@ break/continue 不回滚；浅快照；嵌套逐层回滚；外层环境变量�
 未声明直接赋值隐式创建变量（当前运行时环境内创建；首次赋值前读取/复合赋值报运行时可 catch 的 identifier not found；
 首次赋值不记历史、后续赋值记历史；闭包/for 每轮/catch 独立，if/while 共享；mark/restore 与 transaction 按 cell 的
 defined 状态处理尚未赋值的隐式变量；普通内置函数名的隐式遮蔽已支持（赋值前读取/调用回退内置函数值，首次赋值后使用
-  变量值，闭包共享同一 cell；第 52 轮）；求值器特殊全局名中 mark/restore/diff/withSnapshot/Timeline 与 prints 的
-  隐式赋值已支持（第 55 轮；读取走同名变量，时间旅行 API 调用仍特殊拦截）；start/close/startTime/inputs 与全局高阶
-  函数名 map/filter/forEach/reduce/find/sort 的隐式赋值已支持（第 59 轮；HOF 调用在绑定未定义时回退特殊形式，首次赋值后调用绑定值）；无类型顶层函数名赋值已支持，带参数类型标注的
+  变量值，闭包共享同一 cell）；求值器特殊全局名中 mark/restore/diff/withSnapshot/Timeline 与 prints 的
+  隐式赋值已支持（读取走同名变量，时间旅行 API 调用仍特殊拦截）；start/close/startTime/inputs 与全局高阶
+  函数名 map/filter/forEach/reduce/find/sort 的隐式赋值已支持（HOF 调用在绑定未定义时回退特殊形式，首次赋值后调用绑定值）；无类型顶层函数名赋值已支持，带参数类型标注的
   顶层函数名赋值仍编译期拒绝）、
 完全未声明的标识符读取/函数调用在当前语句运行时报 identifier not found（可 catch）、
 变量历史与 traveller（每次成功赋值在当前 cell 记录旧值，上限 100 步，声明清空历史；普通变量 x.rollback()；
@@ -92,7 +92,7 @@ class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成
 identifier not found: X（类 C 的字段，这里要写 this.X）或 …的方法，这里要写 this.X()）；非成员仍报通用错误）、
 函数调用求值顺序（未知/未解析 callee 先报标识符错误或成员提示再求值实参；普通非函数变量调用先求值实参再报 not a function）、
 继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
-interface 声明、extends 单/多父接口继承（第 64 轮单父，第 69 轮多父：父接口从左到右按普通标识符求值，
+interface 声明、extends 单/多父接口继承（支持单父和多父接口：父接口从左到右按普通标识符求值，
 方法合并各父接口按顺序在前、自身在后；缺失父接口运行期 identifier not found，非接口父级 interface parent must be an interface, got T）与 implements 校验
 （类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
 函数/闭包/方法参数与返回类型标注（int/float/string/bool/array/dict/any/void、隐式转换/严格检查、
@@ -115,19 +115,19 @@ now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 10
 sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）、
-同名带参数类型标注命名函数重载（第 67 轮：顶层/嵌套/函数/闭包/方法/for 循环体/catch 环境独立重载表；精确 >
+同名带参数类型标注命名函数重载（顶层/嵌套/函数/闭包/方法/for 循环体/catch 环境独立重载表；精确 >
 可隐式转换 > any > 普通绑定回退；回退时实参第二次求值；支持 C 风格函数与表达式位置 typed 命名函数）、
-大数（第 68 轮：超出 int64 的整数字面量；big int/big big int/long/long long 与
+大数（超出 int64 的整数字面量；big int/big big int/long/long long 与
 big float/long double 类型标注、隐式转换与零值；BigInt 任意精度十进制整数、BigFloat 256 位二进制浮点；
 + - * / % == != < <= > >= 与 int/float 混合、str/print/type/bool；格式化与错误文案对齐解释器；
 无独立 big float 字面量，一元 - 按解释器报 unknown operator）、
 暂不支持：super 属性赋值/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
-Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载第 67 轮已支持，单个带类型函数名赋值第 62 轮已支持）；
+Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载已支持，单个带类型函数名赋值已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
-局部命名函数前向引用与互递归（第 61 轮：同环境语句位置局部命名函数在作用域入口预声明为未定义隐式 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 identifier not found，声明执行后可用；含嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；let/const 与表达式位置命名函数不预声明）；
+局部命名函数前向引用与互递归（同环境语句位置局部命名函数在作用域入口预声明为未定义隐式 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 identifier not found，声明执行后可用；含嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；let/const 与表达式位置命名函数不预声明）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部 let/const 变量（let/const 声明前向可见性仍为限制）；
 表达式位置命名函数（let f = fn g... / 调用实参）求值时定义并返回闭包，覆盖已有变量时清除类型约束；
 表达式位置 class/interface（let x = class C {...} / return interface I {...} 等）求值时定义名字
@@ -143,7 +143,7 @@ goto，分支内 try/finally/transaction 以 flow 4/5/6 穿透 finally；函数�
 不解包；嵌套函数体重置 match 上下文；顶层 match 逃逸同样产出值对象）；
 本地模块优先于内置模块（相对路径基于导入文件目录；绝对路径、省略扩展名、index 文件按解释器规则解析）；
 每次 import 执行创建独立模块实例（独立 env/闭包/状态）；循环 import 编译期拒绝；
-模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获/第 61 轮前向引用与互递归支持）；模块顶层 return 编译期拒绝；
+模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获/前向引用与互递归支持）；模块顶层 return 编译期拒绝；
 export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析已支持；其余内置模块暂不支持；
 math.random/randInt 用 C rand 实现（与 Go 随机序列不同，只保证取值范围）；数学函数错误文案与解释器一致；
 json 基于 Go encoding/json 语义：数字先按 float64 解析再转整数值、stringify/pretty 键按字节排序、HTML 字符与
@@ -154,7 +154,7 @@ Go 风格前缀（fs.X 失败: op path），但具体 OS 错误文案与 Go 可�
 符号链接/权限/rename 覆盖已存在目标等边界可能与 Go 不一致；
 os 参数按 Inspect 转字符串（数字/布尔等也可作路径或内容），writeFile/appendFile/writeBinary 自动建父目录，
 writeBinary 字节按低 8 位回绕，readBinary 返回 0-255 整数数组；错误前缀 os.X: 对齐但 OS 文本可能不同；
-os.run/os.exec 已支持（第 60 轮：直接执行/经 shell、返回 {code,out,err} 或 stdout/stderr 字符串，缺参/ENOENT 文案对齐）；环境变量/工作目录修改只影响当前进程；
+os.run/os.exec 已支持（直接执行/经 shell、返回 {code,out,err} 或 stdout/stderr 字符串，缺参/ENOENT 文案对齐）；环境变量/工作目录修改只影响当前进程；
 crypto 哈希/HMAC/base64/hex 为纯 C 标准算法实现；base64 解码忽略 CR/LF、常见非法输入报错位置对齐；
 randomBytes 在 POSIX 读 /dev/urandom，Windows 使用时间种子 rand()（非密码学安全，仅保证长度/十六进制格式）；
 stream 检测运行时名为 stream 的 MODULE 变量（别名导入不算，未导入/错左操作数是可被 catch 的运行时错误）；

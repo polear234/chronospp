@@ -1,4 +1,4 @@
-// CBE 第 37 轮示例：变量历史 rollback 与 traveller 变量
+// CBE示例：变量历史 rollback 与 traveller 变量
 // 普通变量：x.rollback() 依赖每次赋值的旧值历史（上限 100 步）
 let x = 1
 x = 2

@@ -1,4 +1,4 @@
-// CBE 第 38 轮示例：withSnapshot 与 Timeline 版本历史
+// CBE示例：withSnapshot 与 Timeline 版本历史
 // 约定：输出全部为确定性文本（字典多键状态用显式键/长度打印，避免 Go map 打印顺序影响对比）。
 let arr = [1, 2, 3]
 let h = {"k": 1}

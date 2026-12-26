@@ -1,4 +1,4 @@
-// CBE 第 39 轮示例：mark()/restore()/diff() 环境时间点
+// CBE示例：mark()/restore()/diff() 环境时间点
 // 输出保持确定性：diff 结果先 sort（解释器 Go map 顺序不确定），字典不整体打印。
 fn alpha() { return 1 }
 let a = 1
