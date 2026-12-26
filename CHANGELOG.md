@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布 —— window.openFile / window.openHtml（本地文件与内联 HTML）
+
+- 三端新增 `window.openFile(title, width, height, path)` 与 `window.openHtml(title, width, height, html)`：`openFile` 直接把本地 HTML 文件交给宿主（`--html-file`，以 file:// 导航并保留相对 CSS/JS/图片解析）；`openHtml` 把内联 HTML 写入 UTF-8 临时文件后加载，宿主退出后删除；参数校验、宿主缺失/退出码错误与 HTML 文件读取失败文案三端对齐。
+- Windows 宿主 `ChronosWebView.cs` 对 HTML 文件读取失败输出固定错误 `chronos-webview: cannot read HTML file: <path>`，导航失败时设置非零退出码；`bin/` 仍为本地构建产物。
+- 新增示例 `examples/cbe/window_html.chpp`、`examples/cbe/window_html_errors.chpp`、`examples/window_demo.html`，测试 `TestCBackendWindowHtmlExample`、`TestCBackendWindowHtmlErrorsExample`、`TestAOTParityWindowHtmlCBEExample`、`TestAOTParityWindowHtmlErrorsCBEExample`；扩展 `examples/cbe/window_errors.chpp` 覆盖 `openHtml/openFile` 参数校验。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
 ## 未发布 —— 原生 window 模块最小里程碑（Windows WebView2 宿主）
 
 - 新增内置 `window` 模块与 `window.open(title, width, height, url)`，解释器、Go AOT、CBE 三端适配；参数校验与 `window.open 失败: ...` 错误文案对齐。

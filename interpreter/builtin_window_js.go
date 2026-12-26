@@ -10,5 +10,11 @@ func newWindowModule() *object.Module {
 	env.Define("open", &object.Builtin{Fn: func(args ...object.Object) object.Object {
 		return newError("window.open 在浏览器/WASM 环境不可用（需要本机命令行版本）")
 	}})
+	env.Define("openFile", &object.Builtin{Fn: func(args ...object.Object) object.Object {
+		return newError("window.openFile 在浏览器/WASM 环境不可用（需要本机命令行版本）")
+	}})
+	env.Define("openHtml", &object.Builtin{Fn: func(args ...object.Object) object.Object {
+		return newError("window.openHtml 在浏览器/WASM 环境不可用（需要本机命令行版本）")
+	}})
 	return &object.Module{Name: "window", Env: env, Exports: env.Snapshot()}
 }

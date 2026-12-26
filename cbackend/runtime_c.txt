@@ -32,6 +32,9 @@ extern void RT_WINAPI Sleep(uint32_t dwMilliseconds);
 extern void RT_WINAPI GetSystemTimeAsFileTime(RtWinFileTime *lpSystemTimeAsFileTime);
 extern int RT_WINAPI QueryPerformanceCounter(int64_t *lpPerformanceCount);
 extern int RT_WINAPI QueryPerformanceFrequency(int64_t *lpFrequency);
+extern uint32_t RT_WINAPI GetTempPathA(uint32_t nBufferLength, char *lpBuffer);
+extern uint32_t RT_WINAPI GetTempFileNameA(const char *lpPathName, const char *lpPrefixString,
+                                           uint32_t uUnique, char *lpTempFileName);
 extern int RT_WINAPI SetHandleInformation(void *hObject, unsigned long dwMask, unsigned long dwFlags);
 extern void *RT_WINAPI LoadLibraryA(const char *lpLibFileName);
 extern void *RT_WINAPI GetProcAddress(void *hModule, const char *lpProcName);
@@ -7637,6 +7640,8 @@ static RtValue rt_os_chdir(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_os_run(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_os_exec(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_window_open(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_window_open_file(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_window_open_html(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_md5(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_sha1(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_sha256(RtClosure *self, int argc, RtValue *argv);
@@ -11683,6 +11688,8 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "serve", rt_server_serve);
     } else if (strcmp(name, "window") == 0) {
         rt_module_export(exports, "open", rt_window_open);
+        rt_module_export(exports, "openFile", rt_window_open_file);
+        rt_module_export(exports, "openHtml", rt_window_open_html);
     } else {
         rt_errorf("unsupported builtin module: %s", name);
         return rt_nil();
@@ -13616,6 +13623,97 @@ static RtValue rt_os_exec(RtClosure *self, int argc, RtValue *argv) {
 
 /* ---- built-in window module：启动平台 WebView 宿主并等待窗口关闭 ---- */
 
+static void rt_window_launch(const char *name, const char *title, int64_t width, int64_t height,
+                             const char *mode, const char *target, const char *cleanup_path) {
+    char width_buf[32], height_buf[32];
+    snprintf(width_buf, sizeof(width_buf), "%lld", (long long)width);
+    snprintf(height_buf, sizeof(height_buf), "%lld", (long long)height);
+    const char *host = getenv("CHRONOS_WEBVIEW_HOST");
+    if (!host || !*host) host = "chronos-webview";
+    char *cargv[12];
+    int n = 0;
+    cargv[n++] = (char *)host;
+    cargv[n++] = (char *)"--title";
+    cargv[n++] = (char *)title;
+    cargv[n++] = (char *)"--width";
+    cargv[n++] = width_buf;
+    cargv[n++] = (char *)"--height";
+    cargv[n++] = height_buf;
+    cargv[n++] = (char *)mode;
+    cargv[n++] = (char *)target;
+    cargv[n] = NULL;
+    RtValue outv = rt_nil(), errv = rt_nil();
+    int64_t code = 0;
+    int spawn_err = 0;
+    if (rt_os_spawn_capture(cargv, &outv, &errv, &code, &spawn_err) != 0) {
+        if (cleanup_path) remove(cleanup_path);
+        rt_os_spawn_fail(name, host, spawn_err);
+    }
+    if (code != 0) {
+        const char *message = rt_os_cstr(errv);
+        if (cleanup_path) remove(cleanup_path);
+        int mlen = message ? (int)strlen(message) : 0;
+        while (mlen > 0 && (message[mlen - 1] == '\n' || message[mlen - 1] == '\r' ||
+                            message[mlen - 1] == ' ' || message[mlen - 1] == '\t')) {
+            mlen--;
+        }
+        if (mlen > 0) rt_errorf("%s: %.*s", name, mlen, message);
+        rt_errorf("%s: exit status %lld", name, (long long)code);
+    }
+    if (cleanup_path) remove(cleanup_path);
+}
+
+static char *rt_window_write_temp_html(const char *html) {
+#ifdef _WIN32
+    char dir[4096];
+    char path[4096];
+    uint32_t n = GetTempPathA((uint32_t)sizeof(dir), dir);
+    if (n == 0 || n >= (uint32_t)sizeof(dir)) return NULL;
+    if (GetTempFileNameA(dir, "chw", 0, path) == 0) return NULL;
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        remove(path);
+        return NULL;
+    }
+    size_t len = strlen(html);
+    if (len > 0 && fwrite(html, 1, len, f) != len) {
+        fclose(f);
+        remove(path);
+        return NULL;
+    }
+    if (fclose(f) != 0) {
+        remove(path);
+        return NULL;
+    }
+    return rt_ui_strdup(path);
+#else
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) dir = "/tmp";
+    char path[4096];
+    int n = snprintf(path, sizeof(path), "%s/chronos-window-XXXXXX", dir);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NULL;
+    int fd = mkstemp(path);
+    if (fd < 0) return NULL;
+    FILE *f = fdopen(fd, "wb");
+    if (!f) {
+        close(fd);
+        remove(path);
+        return NULL;
+    }
+    size_t len = strlen(html);
+    if (len > 0 && fwrite(html, 1, len, f) != len) {
+        fclose(f);
+        remove(path);
+        return NULL;
+    }
+    if (fclose(f) != 0) {
+        remove(path);
+        return NULL;
+    }
+    return rt_ui_strdup(path);
+#endif
+}
+
 static RtValue rt_window_open(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
     if (argc != 4) rt_errorf("window.open 需要 4 个参数（标题, 宽度, 高度, URL）");
@@ -13623,35 +13721,35 @@ static RtValue rt_window_open(RtClosure *self, int argc, RtValue *argv) {
     if (argv[1].tag != RT_INT || argv[2].tag != RT_INT) rt_errorf("window.open 的宽度和高度必须是正整数");
     if (argv[1].i <= 0 || argv[2].i <= 0) rt_errorf("window.open 的宽度和高度必须是正整数");
     if (argv[3].tag != RT_STRING) rt_errorf("window.open 的 URL 必须是字符串");
-    const char *title = rt_os_cstr(argv[0]);
-    const char *url = rt_os_cstr(argv[3]);
-    char width[32], height[32];
-    snprintf(width, sizeof(width), "%lld", (long long)argv[1].i);
-    snprintf(height, sizeof(height), "%lld", (long long)argv[2].i);
-    const char *host = getenv("CHRONOS_WEBVIEW_HOST");
-    if (!host || !*host) host = "chronos-webview";
-    char *cargv[10];
-    cargv[0] = (char *)host;
-    cargv[1] = (char *)"--title";
-    cargv[2] = (char *)title;
-    cargv[3] = (char *)"--width";
-    cargv[4] = width;
-    cargv[5] = (char *)"--height";
-    cargv[6] = height;
-    cargv[7] = (char *)"--url";
-    cargv[8] = (char *)url;
-    cargv[9] = NULL;
-    RtValue outv = rt_nil(), errv = rt_nil();
-    int64_t code = 0;
-    int spawn_err = 0;
-    if (rt_os_spawn_capture(cargv, &outv, &errv, &code, &spawn_err) != 0) {
-        rt_os_spawn_fail("window.open 失败", host, spawn_err);
-    }
-    if (code != 0) {
-        const char *message = rt_os_cstr(errv);
-        if (message && *message) rt_errorf("window.open 失败: %s", message);
-        rt_errorf("window.open 失败: exit status %lld", (long long)code);
-    }
+    rt_window_launch("window.open 失败", rt_os_cstr(argv[0]), argv[1].i, argv[2].i,
+                     "--url", rt_os_cstr(argv[3]), NULL);
+    return rt_nil();
+}
+
+static RtValue rt_window_open_file(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 4) rt_errorf("window.openFile 需要 4 个参数（标题, 宽度, 高度, HTML 文件路径）");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.openFile 的标题必须是字符串");
+    if (argv[1].tag != RT_INT || argv[2].tag != RT_INT) rt_errorf("window.openFile 的宽度和高度必须是正整数");
+    if (argv[1].i <= 0 || argv[2].i <= 0) rt_errorf("window.openFile 的宽度和高度必须是正整数");
+    if (argv[3].tag != RT_STRING) rt_errorf("window.openFile 的文件路径必须是字符串");
+    rt_window_launch("window.openFile 失败", rt_os_cstr(argv[0]), argv[1].i, argv[2].i,
+                     "--html-file", rt_os_cstr(argv[3]), NULL);
+    return rt_nil();
+}
+
+static RtValue rt_window_open_html(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 4) rt_errorf("window.openHtml 需要 4 个参数（标题, 宽度, 高度, HTML 内容）");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.openHtml 的标题必须是字符串");
+    if (argv[1].tag != RT_INT || argv[2].tag != RT_INT) rt_errorf("window.openHtml 的宽度和高度必须是正整数");
+    if (argv[1].i <= 0 || argv[2].i <= 0) rt_errorf("window.openHtml 的宽度和高度必须是正整数");
+    if (argv[3].tag != RT_STRING) rt_errorf("window.openHtml 的 HTML 内容必须是字符串");
+    char *path = rt_window_write_temp_html(rt_os_cstr(argv[3]));
+    if (!path) rt_errorf("window.openHtml 失败: 创建临时文件失败");
+    rt_window_launch("window.openHtml 失败", rt_os_cstr(argv[0]), argv[1].i, argv[2].i,
+                     "--html-file", path, path);
+    free(path);
     return rt_nil();
 }
 

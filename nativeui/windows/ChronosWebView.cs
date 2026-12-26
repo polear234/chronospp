@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.IO;
-using System.Text;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -112,6 +111,7 @@ namespace ChronosWebView
                     if (!args.IsSuccess)
                     {
                         Console.Error.WriteLine("chronos-webview: navigation failed: " + args.WebErrorStatus);
+                        Environment.ExitCode = 1;
                     }
                 };
                 webView.CoreWebView2.Settings.AreDevToolsEnabled = false;
@@ -119,8 +119,15 @@ namespace ChronosWebView
                 webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 if (!String.IsNullOrEmpty(htmlFile))
                 {
-                    string html = File.ReadAllText(htmlFile, Encoding.UTF8);
-                    webView.CoreWebView2.NavigateToString(html);
+                    string fullPath = Path.GetFullPath(htmlFile);
+                    if (!File.Exists(fullPath))
+                    {
+                        Console.Error.WriteLine("chronos-webview: cannot read HTML file: " + htmlFile);
+                        Environment.ExitCode = 1;
+                        Close();
+                        return;
+                    }
+                    webView.CoreWebView2.Navigate(new Uri(fullPath).AbsoluteUri);
                 }
                 else if (!String.IsNullOrEmpty(pageUrl))
                 {

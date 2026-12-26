@@ -5,4 +5,7 @@ try { window.open("t", 0, 420, "about:blank") } catch (e) { print("width:", e) }
 try { window.open("t", 640, 420) } catch (e) { print("args:", e) }
 try { window.open(42, 640, 420, "about:blank") } catch (e) { print("title:", e) }
 try { window.open("t", 640, 420, "about:blank") } catch (e) { print("spawn:", e) }
+try { window.openHtml("t", 0, 420, "<p>x</p>") } catch (e) { print("html-width:", e) }
+try { window.openHtml("t", 640, 420, 42) } catch (e) { print("html-type:", e) }
+try { window.openFile("t", 640, 420) } catch (e) { print("file-args:", e) }
 print("after")

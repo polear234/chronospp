@@ -57,6 +57,8 @@ make 无初始值声明（int→0、float→0、string→""、bool→false、arr
 import "test"（test.run 校验参数后跳过、test.skip；独立运行不在测试收集器上下文）、
 import "ui"（reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html；
 元素 ID 与回调 ID 共用 Seq、元素方法 update/set/id、type UI_ELEMENT/Inspect、完整 HTML 渲染与错误文案对齐；回调只登记 ID）、
+import "window"（open/openFile/openHtml：启动平台 WebView 宿主并阻塞到关闭；open 传 URL、openFile 传本地 HTML 路径、
+openHtml 写 UTF-8 临时文件后加载并清理；参数校验与宿主失败文案对齐；WASM 不可用）、
 assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格类型相等；assertThrows 捕获 throw/运行时错误）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 const 只读（赋值/复合赋值在运行时抛可 catch 的 cannot reassign to constant: X，检查先于类型转换；import 覆盖已有 const 绑定保留只读标记）、

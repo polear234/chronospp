@@ -157,9 +157,13 @@ os.exec("ls -l | head")    // 走 shell → 输出字符串
 import "window"
 
 window.open("我的应用", 1024, 700, "ui/index.html")
+window.openFile("我的应用", 1024, 700, "ui/index.html")
+window.openHtml("我的应用", 1024, 700, "<h1>Hello</h1>")
 ```
 
-`window.open(title, width, height, url)` 启动平台 WebView 宿主并阻塞到窗口关闭。当前 Windows 宿主为
+`window.open(title, width, height, url)` 启动平台 WebView 宿主并阻塞到窗口关闭；`window.openFile` 直接加载本地
+HTML 文件（以 file:// 导航，相对 CSS/JS/图片可正常解析），`window.openHtml` 把内联 HTML 写入 UTF-8 临时文件后加载
+（窗口关闭后删除；相对资源请改用 `openFile` 或绝对地址）。当前 Windows 宿主为
 `nativeui/windows/bin/chronos-webview.exe`（WinForms + WebView2，用 `nativeui/windows/build.ps1` 构建）；
 可用环境变量 `CHRONOS_WEBVIEW_HOST` 指定宿主路径，默认 `chronos-webview`。Linux WebKit2GTK 与 Android WebView
 宿主、窗口对象与 JS 桥接仍在后续里程碑，详见 [NATIVE_UI.md](NATIVE_UI.md)。

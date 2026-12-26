@@ -888,6 +888,42 @@ func TestAOTParityWindowErrorsCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "window_errors.chpp"))
 }
 
+// TestAOTParityWindowHtmlCBEExample window.openHtml / window.openFile 三端一致。
+func TestAOTParityWindowHtmlCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.openHtml / openFile 端到端测试当前仅覆盖 Windows WebView2 宿主")
+	}
+	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(host); err != nil {
+		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_html.chpp"))
+}
+
+// TestAOTParityWindowHtmlErrorsCBEExample openFile 读取不存在文件时的错误文案对齐。
+func TestAOTParityWindowHtmlErrorsCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.openFile 错误文案测试当前仅覆盖 Windows")
+	}
+	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(host); err != nil {
+		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_html_errors.chpp"))
+}
+
 // TestAOTParityWithSnapshotTimelineCBEExample 锁定 withSnapshot/Timeline 三端一致
 // （含 Timeline 身份相等 true/false 与字典快照恢复）。
 func TestAOTParityWithSnapshotTimelineCBEExample(t *testing.T) {

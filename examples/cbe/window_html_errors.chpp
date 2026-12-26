@@ -1,0 +1,4 @@
+// openFile 读取不存在文件时的错误文案（需要可用的 WebView 宿主）。
+import "window"
+try { window.openFile("t", 640, 420, "examples/no-such-window-file.html") } catch (e) { print("missing:", e) }
+print("after")

@@ -2,7 +2,7 @@
 
 状态：2026-12-27 立项，应用开发暂停，先完成本库。
 
-## 当前进度（2026-12-27 01:31）
+## 当前进度（2026-12-27）
 
 - 已完成 Windows 原型验证：`ChmStudio.exe`（WinForms + WebView2）能创建真实原生窗口并加载 chm-studio 的 Apple Design UI。
 - 环境事实：本机 Edge 使用 `C:\Program Files (x86)\Microsoft\EdgeCore\159.0.4402.78`，WebView2 固定运行时位于
@@ -24,6 +24,14 @@
   `TestCBackendWindowOpenExample`、`TestAOTParityWindowOpenCBEExample`；参数校验与宿主启动失败示例
   `examples/cbe/window_errors.chpp`，测试 `TestCBackendWindowErrorsExample`、`TestAOTParityWindowErrorsCBEExample`。当前宿主只在 Windows 可用；
   Linux WebKit2GTK 与 Android WebView 宿主尚未实现。
+- 三端新增 `window.openFile(title, width, height, path)` 与 `window.openHtml(title, width, height, html)`：
+  `openFile` 直接把本地 HTML 文件交给宿主（`--html-file`，宿主以 file:// 方式导航，保留相对 CSS/JS/图片路径解析）；
+  `openHtml` 先把内联 HTML 写入 UTF-8 临时文件再加载（临时文件不在原页面目录，内联 HTML 的相对资源请改用
+  `openFile` 或绝对地址），
+  宿主关闭后清理临时文件。示例 `examples/cbe/window_html.chpp`、`examples/cbe/window_html_errors.chpp`、
+  `examples/window_demo.html`，测试 `TestCBackendWindowHtmlExample`、`TestCBackendWindowHtmlErrorsExample`、
+  `TestAOTParityWindowHtmlCBEExample`、`TestAOTParityWindowHtmlErrorsCBEExample`。
+  宿主对 HTML 读取失败返回固定错误 `chronos-webview: cannot read HTML file: <path>`，三端错误文案一致。
 
 ## 目标
 
@@ -45,6 +53,16 @@
 ## 模块 API 草案
 
 模块名暂定 `window`（`import "window"`），与现有 `ui`（HTML 字符串生成）分开。
+
+已实现：
+
+```chronos
+window.open(title, width, height, url)       // 加载 URL / file:// 地址
+window.openFile(title, width, height, path)  // 加载本地 HTML 文件
+window.openHtml(title, width, height, html)  // 直接渲染内联 HTML
+```
+
+以下对象式 API 仍在规划中：
 
 ```chronos
 import "window"

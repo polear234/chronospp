@@ -1,0 +1,7 @@
+// window.openHtml / window.openFile 三端示例：直接渲染内联 HTML 与本地 HTML 文件。
+import "window"
+let inline = "<!doctype html><html><body style='margin:0;display:grid;place-items:center;min-height:100vh;background:#0b1020;color:#eef2ff;font-family:sans-serif'><h1>Inline HTML</h1></body></html>"
+window.openHtml("Chronospp Inline HTML", 640, 420, inline)
+print("inline html closed")
+window.openFile("Chronospp HTML File", 640, 420, "examples/window_demo.html")
+print("html file closed")

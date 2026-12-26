@@ -1115,6 +1115,42 @@ func TestCBackendWindowErrorsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_errors.chpp"))
 }
 
+// TestCBackendWindowHtmlExample window.openHtml / window.openFile 加载 HTML 内容与本地文件。
+func TestCBackendWindowHtmlExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.openHtml / openFile 端到端测试当前仅覆盖 Windows WebView2 宿主")
+	}
+	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(host); err != nil {
+		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_html.chpp"))
+}
+
+// TestCBackendWindowHtmlErrorsExample openFile 读取不存在文件时的错误文案对齐。
+func TestCBackendWindowHtmlErrorsExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("window.openFile 错误文案测试当前仅覆盖 Windows")
+	}
+	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(host); err != nil {
+		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_html_errors.chpp"))
+}
+
 // TestCBackendStartTasksExample start() 任务、任务输出缓冲、每任务 else、
 // start(...) else、prints 与 startTime()。
 func TestCBackendStartTasksExample(t *testing.T) {
