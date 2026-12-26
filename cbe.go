@@ -125,7 +125,10 @@ type 为 POINTER、str/打印 <pointer to X>、按指针身份相等、不可作
 big float/long double 类型标注、隐式转换与零值；BigInt 任意精度十进制整数、BigFloat 256 位二进制浮点；
 + - * / % == != < <= > >= 与 int/float 混合、str/print/type/bool；格式化与错误文案对齐解释器；
 无独立 big float 字面量，一元 - 按解释器报 unknown operator）、
-暂不支持：其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
+ffi 模块（load/ptr/str/deref/alloc；FFI_LIB/FFI_PTR 类型与 Inspect；lib.call 整数 ABI 最多 8 参、
+字符串参数保活、符号/参数/声明/方法错误文案；lib.declare/symbols；Windows 浮点调用报注册失败，
+Linux/macOS 单/双浮点参数直接调用）、
+暂不支持：其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui/ffi 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载已支持，单个带类型函数名赋值已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；

@@ -33,14 +33,20 @@ extern void RT_WINAPI GetSystemTimeAsFileTime(RtWinFileTime *lpSystemTimeAsFileT
 extern int RT_WINAPI QueryPerformanceCounter(int64_t *lpPerformanceCount);
 extern int RT_WINAPI QueryPerformanceFrequency(int64_t *lpFrequency);
 extern int RT_WINAPI SetHandleInformation(void *hObject, unsigned long dwMask, unsigned long dwFlags);
+extern void *RT_WINAPI LoadLibraryA(const char *lpLibFileName);
+extern void *RT_WINAPI GetProcAddress(void *hModule, const char *lpProcName);
+extern uint32_t RT_WINAPI GetLastError(void);
+extern uint32_t RT_WINAPI FormatMessageA(uint32_t dwFlags, const void *lpSource, uint32_t dwMessageId,
+                                         uint32_t dwLanguageId, char *lpBuffer, uint32_t nSize, void *Arguments);
 #else
 #include <unistd.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <dlfcn.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19, RT_BIGINT = 20, RT_BIGFLOAT = 21, RT_POINTER = 22 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19, RT_BIGINT = 20, RT_BIGFLOAT = 21, RT_POINTER = 22, RT_FFI_LIB = 23, RT_FFI_PTR = 24 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -58,6 +64,8 @@ typedef struct RtReturnValue RtReturnValue;
 typedef struct RtBigInt RtBigInt;
 typedef struct RtBigFloat RtBigFloat;
 typedef struct RtPointer RtPointer;
+typedef struct RtFfiLib RtFfiLib;
+typedef struct RtFfiPtr RtFfiPtr;
 
 typedef struct {
     RtTag tag;
@@ -82,6 +90,8 @@ typedef struct {
     RtBigInt *bigint;
     RtBigFloat *bigfloat;
     RtPointer *ptr;
+    RtFfiLib *ffilib;
+    RtFfiPtr *ffiptr;
 } RtValue;
 
 struct RtReturnValue {
@@ -183,6 +193,19 @@ struct RtCell {
 struct RtPointer {
     RtCell *cell;
     const char *name;
+};
+
+struct RtFfiLib {
+    const char *name;
+    void *handle;
+    char **declared;
+    int ndeclared;
+    int cap;
+};
+
+struct RtFfiPtr {
+    uint64_t addr;
+    int64_t length;
 };
 
 struct RtClosure {
@@ -323,6 +346,8 @@ static const char *rt_typename(RtValue v) {
     case RT_BIGINT: return "BIGINT";
     case RT_BIGFLOAT: return "BIGFLOAT";
     case RT_POINTER: return "POINTER";
+    case RT_FFI_LIB: return "FFI_LIB";
+    case RT_FFI_PTR: return "FFI_PTR";
     }
     return "UNKNOWN";
 }
@@ -715,6 +740,8 @@ static const char *rt_over_arg_name(RtValue v) {
     case RT_BREAK: return "break";
     case RT_CONTINUE: return "continue";
     case RT_POINTER: return "pointer";
+    case RT_FFI_LIB: return "ffi_lib";
+    case RT_FFI_PTR: return "ffi_ptr";
     }
     return "unknown";
 }
@@ -2699,6 +2726,24 @@ static RtValue rt_repr_string(RtValue v) {
         free(pb);
         return res;
     }
+    case RT_FFI_LIB: {
+        const char *name = (v.ffilib && v.ffilib->name) ? v.ffilib->name : "";
+        size_t n = strlen(name);
+        char *lb = (char *)malloc(n + 16);
+        if (!lb) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        snprintf(lb, n + 16, "<ffi lib %s>", name);
+        RtValue res = rt_strn(lb, strlen(lb));
+        free(lb);
+        return res;
+    }
+    case RT_FFI_PTR: {
+        char pb[64];
+        snprintf(pb, sizeof(pb), "<ptr 0x%llx>", (unsigned long long)(v.ffiptr ? v.ffiptr->addr : 0));
+        return rt_cstr(pb);
+    }
     case RT_STRING: return v;
     case RT_ARRAY: return rt_repr_array(v);
     case RT_HASH: return rt_repr_hash(v);
@@ -3058,6 +3103,12 @@ static void rt_fprint_val(FILE *out, RtValue v) {
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
     }
+    case RT_FFI_LIB:
+    case RT_FFI_PTR: {
+        RtValue s = rt_repr_string(v);
+        if (s.len) fwrite(s.s, 1, s.len, out);
+        break;
+    }
     }
 }
 
@@ -3245,6 +3296,8 @@ static int rt_values_equal(RtValue l, RtValue r) {
       case RT_BIGINT: return l.bigint == r.bigint;
       case RT_BIGFLOAT: return l.bigfloat == r.bigfloat;
       case RT_POINTER: return l.ptr == r.ptr;
+      case RT_FFI_LIB: return l.ffilib == r.ffilib;
+      case RT_FFI_PTR: return l.ffiptr == r.ffiptr;
       case RT_RETURN_VALUE:
       case RT_BREAK:
       case RT_CONTINUE:
@@ -5033,9 +5086,11 @@ static RtValue rt_sort_builtin(int argc, RtValue *argv) {
 }
 
 static RtValue rt_ui_method(RtValue obj, const char *name, int argc, RtValue *argv);
+static RtValue rt_ffi_method(RtValue obj, const char *name, int argc, RtValue *argv);
 
 static RtValue rt_method(RtValue obj, const char *name, int argc, RtValue *argv) {
     if (obj.tag == RT_UI) return rt_ui_method(obj, name, argc, argv);
+    if (obj.tag == RT_FFI_LIB) return rt_ffi_method(obj, name, argc, argv);
     if (obj.tag == RT_TIMELINE) return rt_timeline_method(obj, name, argc, argv);
     if (obj.tag == RT_CLASS) {
         RtValue m = rt_class_find_method(obj, name);
@@ -5881,6 +5936,373 @@ static RtValue rt_ui_ctor(RtClosure *self, int argc, RtValue *argv) {
     return rt_nil();
 }
 
+/* ---- built-in ffi module ---- */
+
+static char *rt_ffi_text(RtValue v) {
+    RtValue s = rt_repr_string(v);
+    if (s.tag != RT_STRING) return rt_ui_strdup("");
+    return rt_ui_copy_cstr(s.s ? s.s : "", s.len);
+}
+
+static void rt_ffi_win_error(char *out, size_t cap, uint32_t code) {
+#ifdef _WIN32
+    out[0] = '\0';
+    uint32_t n = FormatMessageA(0x00001000u | 0x00000200u, NULL, code, 0x0409u, out, (uint32_t)cap, NULL);
+    if (n == 0) {
+        snprintf(out, cap, "error %u", (unsigned)code);
+        return;
+    }
+    while (n > 0 && (out[n - 1] == '\r' || out[n - 1] == '\n' || out[n - 1] == ' ' || out[n - 1] == '\t')) {
+        out[--n] = '\0';
+    }
+#else
+    (void)cap;
+    snprintf(out, cap, "error %u", (unsigned)code);
+#endif
+}
+
+static int rt_ffi_to_int(RtValue v, int64_t *out) {
+    if (v.tag == RT_INT) { *out = v.i; return 1; }
+    if (v.tag == RT_FLOAT) { *out = (int64_t)v.f; return 1; }
+    if (v.tag == RT_STRING) {
+        char *copy = rt_ui_copy_cstr(v.s ? v.s : "", v.len);
+        char *p = copy;
+        while (*p && isspace((unsigned char)*p)) p++;
+        char *end = NULL;
+        long long n = strtoll(p, &end, 0);
+        if (end != p) {
+            while (*end && isspace((unsigned char)*end)) end++;
+            if (*end == '\0') {
+                *out = (int64_t)n;
+                free(copy);
+                return 1;
+            }
+        }
+        free(copy);
+        *out = 0;
+        return 0;
+    }
+    *out = 0;
+    return 0;
+}
+
+static int rt_ffi_addr(RtValue v, uint64_t *out) {
+    if (v.tag == RT_FFI_PTR && v.ffiptr) {
+        *out = v.ffiptr->addr;
+        return 1;
+    }
+    if (v.tag == RT_INT) {
+        *out = (uint64_t)v.i;
+        return 1;
+    }
+    return 0;
+}
+
+static RtValue rt_ffi_make_ptr(uint64_t addr, int64_t length) {
+    RtFfiPtr *p = (RtFfiPtr *)malloc(sizeof(RtFfiPtr));
+    if (!p) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    p->addr = addr;
+    p->length = length;
+    RtValue v = rt_nil();
+    v.tag = RT_FFI_PTR;
+    v.ffiptr = p;
+    return v;
+}
+
+static RtValue rt_ffi_load(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("ffi.load 需要一个库路径或名字");
+        return rt_nil();
+    }
+    char *name = rt_ffi_text(argv[0]);
+#ifdef _WIN32
+    void *h = LoadLibraryA(name);
+    if (!h) {
+        uint32_t code = GetLastError();
+        char msg[512];
+        rt_ffi_win_error(msg, sizeof(msg), code);
+        char inner[1024];
+        snprintf(inner, sizeof(inner), "无法加载 \"%s\": Failed to load %s: %s", name, name, msg);
+        rt_errorf("ffi.load: 无法加载 \"%s\": %s", name, inner);
+        return rt_nil();
+    }
+#else
+    void *h = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
+    if (!h) {
+        const char *e = dlerror();
+        rt_errorf("ffi.load: 无法加载 \"%s\": %s", name, e ? e : "dlopen failed");
+        return rt_nil();
+    }
+#endif
+    RtFfiLib *lib = (RtFfiLib *)calloc(1, sizeof(RtFfiLib));
+    if (!lib) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    lib->name = rt_ui_strdup(name);
+    lib->handle = h;
+    RtValue v = rt_nil();
+    v.tag = RT_FFI_LIB;
+    v.ffilib = lib;
+    return v;
+}
+
+static RtValue rt_ffi_ptr_builtin(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("ffi.ptr 需要一个字符串");
+        return rt_nil();
+    }
+    char *s = rt_ffi_text(argv[0]);
+    size_t n = strlen(s);
+    char *buf = (char *)malloc(n + 1);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    memcpy(buf, s, n + 1);
+    free(s);
+    return rt_ffi_make_ptr((uint64_t)(uintptr_t)buf, (int64_t)(n + 1));
+}
+
+static RtValue rt_ffi_str(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("ffi.str 需要一个指针");
+        return rt_nil();
+    }
+    uint64_t addr = 0;
+    if (!rt_ffi_addr(argv[0], &addr)) {
+        rt_errorf("ffi.str 参数要是指针或整数地址");
+        return rt_nil();
+    }
+    const char *p = (const char *)(uintptr_t)addr;
+    if (argc > 1) {
+        int64_t maxLen = 4096;
+        if (argv[1].tag == RT_INT) maxLen = argv[1].i;
+        if (maxLen < 0) maxLen = 0;
+        int64_t n = 0;
+        while (n < maxLen && p[n] != '\0') n++;
+        return rt_strn(p, (size_t)n);
+    }
+    const int64_t maxCStrLen = 64LL << 20;
+    int64_t n = 0;
+    while (n < maxCStrLen && p[n] != '\0') n++;
+    if (n >= maxCStrLen) {
+        rt_errorf("ffi.str: 字符串超过 64MB 仍未见 NUL 结尾，指针可能无效");
+        return rt_nil();
+    }
+    return rt_strn(p, (size_t)n);
+}
+
+static RtValue rt_ffi_deref(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("ffi.deref 需要一个指针");
+        return rt_nil();
+    }
+    uint64_t addr = 0;
+    if (!rt_ffi_addr(argv[0], &addr)) {
+        rt_errorf("ffi.deref 参数要是指针或整数地址");
+        return rt_nil();
+    }
+    if (addr == 0) {
+        rt_errorf("ffi.deref 收到空指针");
+        return rt_nil();
+    }
+    uint64_t word = *(const uint64_t *)(uintptr_t)addr;
+    return rt_int((int64_t)word);
+}
+
+static RtValue rt_ffi_alloc(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("ffi.alloc 需要大小");
+        return rt_nil();
+    }
+    int64_t size = 0;
+    if (!rt_ffi_to_int(argv[0], &size)) size = 0;
+    if (size <= 0 || size > 64LL * 1024 * 1024) {
+        rt_errorf("ffi.alloc 大小无效: %lld", (long long)size);
+        return rt_nil();
+    }
+    void *buf = calloc(1, (size_t)size);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    return rt_ffi_make_ptr((uint64_t)(uintptr_t)buf, size);
+}
+
+typedef uintptr_t (*RtFfiFn0)(void);
+typedef uintptr_t (*RtFfiFn1)(uintptr_t);
+typedef uintptr_t (*RtFfiFn2)(uintptr_t, uintptr_t);
+typedef uintptr_t (*RtFfiFn3)(uintptr_t, uintptr_t, uintptr_t);
+typedef uintptr_t (*RtFfiFn4)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+typedef uintptr_t (*RtFfiFn5)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+typedef uintptr_t (*RtFfiFn6)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+typedef uintptr_t (*RtFfiFn7)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+typedef uintptr_t (*RtFfiFn8)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+
+static RtValue rt_ffi_call_symbol(RtFfiLib *lib, const char *fnName, void *sym, int argc, RtValue *argv) {
+    int hasFloat = 0;
+    for (int i = 0; i < argc; i++) {
+        if (argv[i].tag == RT_FLOAT) { hasFloat = 1; break; }
+    }
+    if (hasFloat) {
+#ifdef _WIN32
+        rt_errorf("ffi: %s 注册失败", fnName);
+        return rt_nil();
+#else
+        int floatCount = 0, intCount = 0;
+        for (int i = 0; i < argc; i++) {
+            if (argv[i].tag == RT_FLOAT) floatCount++;
+            else intCount++;
+        }
+        if (floatCount == 1 && intCount == 0) {
+            double (*f)(double) = (double (*)(double))sym;
+            double x = argv[0].tag == RT_FLOAT ? argv[0].f : (double)argv[0].i;
+            return rt_float(f(x));
+        }
+        if (floatCount == 2 && intCount == 0) {
+            double (*f)(double, double) = (double (*)(double, double))sym;
+            double x = argv[0].tag == RT_FLOAT ? argv[0].f : (double)argv[0].i;
+            double y = argv[1].tag == RT_FLOAT ? argv[1].f : (double)argv[1].i;
+            return rt_float(f(x, y));
+        }
+#endif
+    }
+    if (argc > 8) return rt_int(0);
+    uintptr_t raw[8] = {0};
+    for (int i = 0; i < argc; i++) {
+        RtValue v = argv[i];
+        if (v.tag == RT_INT) {
+            raw[i] = (uintptr_t)v.i;
+        } else if (v.tag == RT_BOOL) {
+            raw[i] = v.b ? 1u : 0u;
+        } else if (v.tag == RT_STRING) {
+            char *cstr = (char *)malloc(v.len + 1);
+            if (!cstr) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            memcpy(cstr, v.s ? v.s : "", v.len);
+            cstr[v.len] = '\0';
+            raw[i] = (uintptr_t)cstr;
+        } else if (v.tag == RT_FFI_PTR && v.ffiptr) {
+            raw[i] = (uintptr_t)v.ffiptr->addr;
+        } else if (v.tag == RT_FLOAT) {
+            union { double d; uint64_t u; } bits;
+            bits.d = v.f;
+            raw[i] = (uintptr_t)bits.u;
+        } else {
+            rt_errorf("ffi: 参数 %d 不支持类型 %s", i + 1, rt_typename(v));
+            return rt_nil();
+        }
+    }
+    uintptr_t r = 0;
+    switch (argc) {
+    case 0: r = ((RtFfiFn0)sym)(); break;
+    case 1: r = ((RtFfiFn1)sym)(raw[0]); break;
+    case 2: r = ((RtFfiFn2)sym)(raw[0], raw[1]); break;
+    case 3: r = ((RtFfiFn3)sym)(raw[0], raw[1], raw[2]); break;
+    case 4: r = ((RtFfiFn4)sym)(raw[0], raw[1], raw[2], raw[3]); break;
+    case 5: r = ((RtFfiFn5)sym)(raw[0], raw[1], raw[2], raw[3], raw[4]); break;
+    case 6: r = ((RtFfiFn6)sym)(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]); break;
+    case 7: r = ((RtFfiFn7)sym)(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6]); break;
+    case 8: r = ((RtFfiFn8)sym)(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]); break;
+    }
+    (void)lib;
+    return rt_int((int64_t)r);
+}
+
+static RtValue rt_ffi_symbols(RtFfiLib *lib) {
+    RtValue out = rt_array_new(0, NULL);
+    for (int i = 0; i < lib->ndeclared; i++) {
+        RtValue item = rt_cstr(lib->declared[i]);
+        RtArray *a = out.arr;
+        if (a->len >= a->cap) {
+            a->cap = a->cap ? a->cap * 2 : 4;
+            a->items = (RtValue *)realloc(a->items, sizeof(RtValue) * (size_t)a->cap);
+            if (!a->items) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+        }
+        a->items[a->len++] = item;
+    }
+    return out;
+}
+
+static RtValue rt_ffi_method(RtValue obj, const char *name, int argc, RtValue *argv) {
+    RtFfiLib *lib = obj.ffilib;
+    if (!lib) {
+        rt_errorf("ffi lib 不支持方法 %s", name);
+        return rt_nil();
+    }
+    if (strcmp(name, "call") == 0) {
+        if (argc < 1) {
+            rt_errorf("lib.call 需要函数名");
+            return rt_nil();
+        }
+        char *fnName = rt_ffi_text(argv[0]);
+        void *sym = NULL;
+#ifdef _WIN32
+        sym = GetProcAddress(lib->handle, fnName);
+        if (!sym) {
+            uint32_t code = GetLastError();
+            char msg[512];
+            rt_ffi_win_error(msg, sizeof(msg), code);
+            char inner[1024];
+            snprintf(inner, sizeof(inner), "符号 \"%s\" 未找到: Failed to find %s procedure in : %s", fnName, fnName, msg);
+            rt_errorf("ffi: 符号 \"%s\" 未找到: %s", fnName, inner);
+            return rt_nil();
+        }
+#else
+        dlerror();
+        sym = dlsym(lib->handle, fnName);
+        if (!sym) {
+            const char *e = dlerror();
+            rt_errorf("ffi: 符号 \"%s\" 未找到: %s", fnName, e ? e : "symbol not found");
+            return rt_nil();
+        }
+#endif
+        return rt_ffi_call_symbol(lib, fnName, sym, argc - 1, argv + 1);
+    }
+    if (strcmp(name, "declare") == 0) {
+        if (argc < 2) {
+            rt_errorf("lib.declare 需要：函数名、返回类型、参数类型...");
+            return rt_nil();
+        }
+        char *fnName = rt_ffi_text(argv[0]);
+        int exists = 0;
+        for (int i = 0; i < lib->ndeclared; i++) {
+            if (strcmp(lib->declared[i], fnName) == 0) { exists = 1; break; }
+        }
+        if (!exists) {
+            if (lib->ndeclared >= lib->cap) {
+                lib->cap = lib->cap ? lib->cap * 2 : 4;
+                lib->declared = (char **)realloc(lib->declared, sizeof(char *) * (size_t)lib->cap);
+                if (!lib->declared) {
+                    fputs("ERROR: out of memory\n", stderr);
+                    exit(1);
+                }
+            }
+            lib->declared[lib->ndeclared++] = fnName;
+        }
+        return rt_nil();
+    }
+    if (strcmp(name, "symbols") == 0) {
+        return rt_ffi_symbols(lib);
+    }
+    rt_errorf("ffi lib 不支持方法 %s", name);
+    return rt_nil();
+}
+
 
 static RtValue rt_builtin_module(const char *name) {
     if (!name) {
@@ -5985,6 +6407,12 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "card", rt_ui_ctor);
         rt_module_export(exports, "show", rt_ui_ctor);
         rt_module_export(exports, "html", rt_ui_ctor);
+    } else if (strcmp(name, "ffi") == 0) {
+        rt_module_export(exports, "load", rt_ffi_load);
+        rt_module_export(exports, "ptr", rt_ffi_ptr_builtin);
+        rt_module_export(exports, "str", rt_ffi_str);
+        rt_module_export(exports, "deref", rt_ffi_deref);
+        rt_module_export(exports, "alloc", rt_ffi_alloc);
     } else {
         rt_errorf("unsupported builtin module: %s", name);
         return rt_nil();

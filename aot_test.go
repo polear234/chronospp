@@ -412,6 +412,15 @@ func TestAOTParityFFIModuleWindows(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_ffi_cases", "main.chpp"))
 }
 
+// TestAOTParityFFIModuleExtraWindows 对比 ffi 模块补充用例（参数转换、大小解析、
+// 重复声明、指针/字符串读取与错误文案）。
+func TestAOTParityFFIModuleExtraWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("ffi 模块 AOT 实现目前仅 Windows（Linux/macOS 待接 purego）")
+	}
+	aotCompareScript(t, filepath.Join("examples", "cbe", "ffi_module.chpp"))
+}
+
 // TestAOTParityProcessModule 对比 process 模块（Windows 与 Linux 实现）：模块 Inspect/type、list 形状、
 // find 缺失进程 -1、各函数参数校验错误文案、无效 PID 的打开进程/内存映射错误文案。
 // 其它平台（解释器本身不支持 process）跳过。

@@ -1,0 +1,33 @@
+// ffi module (Windows): extra CBE coverage for argument conversion, size parsing,
+// duplicate declarations, pointer/string inspection and error messages.
+import "ffi"
+
+print("mod:", ffi, type(ffi))
+let k = ffi.load("kernel32.dll")
+print("lib:", k, type(k))
+print("symbols0:", k.symbols())
+
+let p = ffi.ptr(123)
+print("ptr123:", type(p), ffi.str(p), ffi.str(p, 2), ffi.str(p, 0), ffi.str(p, -5))
+
+let buf = ffi.alloc("16")
+print("alloc:", type(buf), ffi.deref(buf))
+let s = ffi.ptr("abc")
+print("str:", ffi.str(s), ffi.str(s, 2))
+
+try { ffi.str(123.5) } catch (e) { print("str err:", e) }
+try { ffi.deref("x") } catch (e) { print("deref err:", e) }
+try { ffi.alloc() } catch (e) { print("alloc0:", e) }
+try { ffi.alloc(67108865) } catch (e) { print("alloc big:", e) }
+try { k.declare("GetTickCount") } catch (e) { print("declare err:", e) }
+print("strcall:", k.call("lstrlenA", "hello"))
+try { k.call("lstrlenA", nil) } catch (e) { print("arg err:", e) }
+
+let pid = k.call("GetCurrentProcessId")
+print("pid:", type(pid), pid > 0)
+k.declare("GetTickCount", "int")
+print("symbols:", k.symbols())
+print("symbols2:", k.symbols())
+k.declare("GetTickCount", "int")
+print("symbols3:", k.symbols())
+print("tick:", type(k.call("GetTickCount")), k.call("GetTickCount") > 0)

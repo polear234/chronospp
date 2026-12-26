@@ -309,12 +309,18 @@ func Compile(cSource, outPath, cc string) error {
 		args = append(args, supportFiles...)
 		if runtime.GOOS != "windows" {
 			args = append(args, "-lm")
+			if runtime.GOOS == "linux" {
+				args = append(args, "-ldl")
+			}
 		}
 		cmd = exec.Command(cc, args...)
 	} else {
 		args := append(ccBaseArgs(cc), "-DCONFIG_BIGNUM", "-I", supportDir, "-o", absOut, cPath)
 		args = append(args, supportFiles...)
 		args = append(args, "-lm")
+		if runtime.GOOS == "linux" {
+			args = append(args, "-ldl")
+		}
 		cmd = exec.Command(cc, args...)
 	}
 	cmd.Dir = tmpDir

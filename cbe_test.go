@@ -847,6 +847,24 @@ func TestCBackendUIModuleExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_ui_demo.chpp"))
 }
 
+// TestCBackendFFIExample ffi 模块（Windows）：load/ptr/str/deref/alloc、
+// lib.call 整数 ABI、declare/symbols、Windows 浮点注册失败行为与各类错误文案。
+func TestCBackendFFIExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("ffi 模块 CBE 端到端测试目前仅覆盖 Windows")
+	}
+	cbeCompareScript(t, filepath.Join("examples", "aot_ffi_cases", "main.chpp"))
+}
+
+// TestCBackendFFIModuleExample ffi 模块补充：参数转换、字符串大小解析、
+// 重复声明、指针/字符串读取与错误文案。
+func TestCBackendFFIModuleExample(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("ffi 模块 CBE 端到端测试目前仅覆盖 Windows")
+	}
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "ffi_module.chpp"))
+}
+
 // TestCBackendInterfaceInheritanceExample 接口继承：父接口方法合并、多级继承、
 // 缺失父接口/非接口父级错误、表达式位置父接口、重声明与函数内局部继承。
 func TestCBackendInterfaceInheritanceExample(t *testing.T) {

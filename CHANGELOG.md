@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布 —— ffi 模块（CBE）
+
+- **CBE 补齐 `ffi` 模块**：`import "ffi"`；新增 `RT_FFI_LIB`/`RT_FFI_PTR` 标签与 `RtFfiLib`/`RtFfiPtr`；模块导出 `load/ptr/str/deref/alloc`，库对象支持 `call/declare/symbols`；`type`/`str`/身份相等/hash key 拒绝行为对齐解释器
+- **平台实现**：Windows 用 `LoadLibraryA`/`GetProcAddress`，Linux/macOS 用 `dlopen`/`dlsym`（Linux 链接 `-ldl`）；`lib.call` 整数 ABI 支持 0-8 个参数（Integer/Boolean/String/FFI_PTR，字符串参数保活），Windows 浮点参数报 `ffi: NAME 注册失败`，Linux/macOS 支持 1-2 个纯浮点参数直接调用；符号缺失/参数类型/声明/方法错误文案对齐解释器（Windows 系统错误文本按 Go `syscall` 英文消息拼装）
+- **测试/示例**：新增 `examples/cbe/ffi_module.chpp`、`TestCBackendFFIExample`、`TestCBackendFFIModuleExample`、`TestAOTParityFFIModuleExtraWindows`；既有 `TestAOTParityFFIModuleWindows` 继续覆盖 AOT 侧
+- **文档**：`docs/BACKEND.md` 模块支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步
+
 ## 未发布 —— 指针（三端对齐）
 
 - **语义**：`&变量名` 取地址、`*p` 读取、`*p = v` 与复合赋值；指针持有变量绑定（CBE `RtCell*`，AOT env+名字沿 parent 查找）；写入经过 const 检查、类型转换/校验与历史栈；`type` 为 `POINTER`、`str`/打印 `<pointer to X>`、按指针身份比较、不可作哈希键；支持逃逸局部变量、闭包捕获、嵌套指针、函数名指针读取/重新赋值；未定义取地址、非指针读/写错误文案对齐解释器；函数参数 `int *p` 类型标注接受（与解释器一致不做运行时指针类型检查）
