@@ -61,7 +61,7 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 	}{
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
-		{"import-unsupported-module", "import \"server\"\n", "does not support module import"},
+		{"import-unsupported-module", "import \"nosuchmodule\"\n", "does not support module import"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

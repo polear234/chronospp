@@ -599,8 +599,17 @@ func (g *cgen) emitStmt(st ir.Stmt) {
 			g.w("int %s = 0;", flag)
 		}
 		g.loopElse = append(g.loopElse, flag)
-		g.w("while (rt_truthy(%s)) {", g.expr(s.Cond))
+		g.w("while (1) {")
 		g.indent++
+		g.w("if (rt_task_tick()) {")
+		g.indent++
+		if flag != "" {
+			g.w("%s = 1;", flag)
+		}
+		g.w("break;")
+		g.indent--
+		g.w("}")
+		g.w("if (!rt_truthy(%s)) break;", g.expr(s.Cond))
 		g.emitStmts(s.Body)
 		g.indent--
 		g.w("}")
@@ -960,6 +969,14 @@ func (g *cgen) emitForEach(s *ir.ForEachStmt) {
 	idx := g.newTmp("iteri")
 	g.w("for (int64_t %s = 0; %s < %s; %s++) {", idx, idx, lv, idx)
 	g.indent++
+	g.w("if (rt_task_tick()) {")
+	g.indent++
+	if flag != "" {
+		g.w("%s = 1;", flag)
+	}
+	g.w("break;")
+	g.indent--
+	g.w("}")
 	g.w("%s = rt_cell_new(rt_iter_at(%s, %s));", cVar(s.Var), iv, idx)
 	g.emitLoopEnvCells(s.Var.EnvID, s.Var.ID)
 	ov := g.newTmp("ov")
@@ -1024,6 +1041,14 @@ func (g *cgen) emitForRange(s *ir.ForRangeStmt) {
 	g.w("for (int64_t %s = %s_i; %s_i > 0 ? %s < %s_i : %s > %s_i; %s += %s_i) {",
 		iv, sv, tv, iv, ev, iv, ev, iv, tv)
 	g.indent++
+	g.w("if (rt_task_tick()) {")
+	g.indent++
+	if flag != "" {
+		g.w("%s = 1;", flag)
+	}
+	g.w("break;")
+	g.indent--
+	g.w("}")
 	g.w("%s = rt_cell_new(rt_int(%s));", cVar(s.Var), iv)
 	g.emitLoopEnvCells(s.Var.EnvID, s.Var.ID)
 	ov := g.newTmp("ov")
@@ -1144,6 +1169,27 @@ func (g *cgen) expr(e ir.Expr) string {
 		return fmt.Sprintf("rt_call(%s, 0, NULL)", g.closureExpr(x.Entry))
 	case *ir.ModuleCreateExpr:
 		return g.moduleCreateExpr(x)
+	case *ir.StartExpr:
+		return g.startExpr(x)
+	case *ir.CloseExpr:
+		if x.BadArgs {
+			return "rt_close_bad_args()"
+		}
+		return "rt_close_value(" + g.expr(x.Arg) + ")"
+	case *ir.StartTimeExpr:
+		if x.BadArity {
+			return "rt_start_time_too_many()"
+		}
+		if len(x.Args) == 0 {
+			return "rt_start_time_total()"
+		}
+		return "rt_start_time_one(" + g.expr(x.Args[0]) + ")"
+	case *ir.TaskPrintExpr:
+		args := make([]string, len(x.Args))
+		for i, a := range x.Args {
+			args[i] = g.expr(a)
+		}
+		return g.orderedVariadic("rt_btask_prints", args)
 	case *ir.Unary:
 		v := g.expr(x.X)
 		switch x.Op {
@@ -2098,6 +2144,46 @@ func (g *cgen) orderedVariadic(fn string, args []string) string {
 		fmt.Fprintf(&b, "RtValue %s = %s; ", t, a)
 	}
 	fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; %s(%d, %s); })", arr, len(args), strings.Join(tmps, ", "), fn, len(args), arr)
+	return b.String()
+}
+
+func (g *cgen) startExpr(x *ir.StartExpr) string {
+	var b strings.Builder
+	b.WriteString("({ ")
+	if len(x.Tasks) > 0 {
+		fmt.Fprintf(&b, "RtStartTaskSpec __specs[%d]; ", len(x.Tasks))
+		for i, t := range x.Tasks {
+			if t.Nested {
+				fmt.Fprintf(&b, "__specs[%d].fn = rt_nil(); __specs[%d].named = rt_nil(); __specs[%d].elseFn = rt_nil(); __specs[%d].nested = 1; ",
+					i, i, i, i)
+			} else {
+				fmt.Fprintf(&b, "__specs[%d].fn = %s; ", i, g.expr(t.Fn))
+				if t.Named != nil {
+					fmt.Fprintf(&b, "__specs[%d].named = %s; ", i, g.expr(t.Named))
+				} else if t.IsCall {
+					fmt.Fprintf(&b, "__specs[%d].named = rt_nil(); ", i)
+				} else {
+					fmt.Fprintf(&b, "__specs[%d].named = __specs[%d].fn; ", i, i)
+				}
+				if t.Else != nil {
+					fmt.Fprintf(&b, "__specs[%d].elseFn = %s; ", i, g.expr(t.Else))
+				} else {
+					fmt.Fprintf(&b, "__specs[%d].elseFn = rt_nil(); ", i)
+				}
+				fmt.Fprintf(&b, "__specs[%d].nested = 0; ", i)
+			}
+			fmt.Fprintf(&b, "__specs[%d].line = %d; ", i, t.LineNo)
+		}
+	}
+	if len(x.Tasks) > 0 {
+		fmt.Fprintf(&b, "RtValue __sr = rt_start_run(%d, __specs); ", len(x.Tasks))
+	} else {
+		b.WriteString("RtValue __sr = rt_start_run(0, NULL); ")
+	}
+	if len(x.Else) > 0 {
+		b.WriteString(g.captureStmts(x.Else))
+	}
+	b.WriteString("__sr; })")
 	return b.String()
 }
 

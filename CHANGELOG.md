@@ -7,6 +7,16 @@
 - **打包集成**：chpp Release 工作流不再从本仓库编译 chmm，改为下载 chronospp-model-manager 最新 Release 的对应二进制；Windows MSI/便携 ZIP 与 Linux deb 包含 `chmm.exe`/`chmm`；`scripts/build-windows.sh` 与 MSI 定义支持 chmm 文件
 - **文档**：README.md / README.en.md 与 `docs/MODULES.md` 说明 chmm 的独立仓库与自动安装；Makefile 移除 chmm 构建目标
 
+## 未发布 —— process / requests / server 模块与 start()/close() 任务（CBE）
+
+- **process 模块**：`import "process"` 导出 `find`/`list`/`maps`/`readBytes`/`writeBytes`/`readInt`/`writeInt`/`readFloat`/`writeFloat`/`scanInt`；Windows 使用 Toolhelp32 快照、`OpenProcess`/`ReadProcessMemory`/`WriteProcessMemory`/`VirtualQueryEx`，Linux 读 `/proc` 并回退 `process_vm_readv/writev`；参数校验、`toInt` 转换、无效 PID 的 OS 错误文案、读写与扫描结果形状对齐解释器
+- **requests 模块**：`import "requests"` 导出 `get`/`post`/`put`/`delete`/`head`/`getJson`/`download`/`quote`；响应哈希 `status/ok/text/url/headers`、默认 UA `Chronospp/1.0`、哈希 body 自动 JSON 与 Content-Type、自定义头覆盖、下载写文件与 404 错误；Windows 使用 WinHTTP 支持 HTTP/HTTPS，Linux/macOS 使用 POSIX socket 支持 HTTP（HTTPS 明确报错）
+- **server 模块**：`import "server"` 导出 `get`/`post`/`put`/`delete`/`getx`/`postx`/`putx`/`deletex`/`route`/`routes`/`listen`/`serve`；路由覆盖规则、`:param` 匹配、请求上下文 `method/path/query/headers/params/body`、响应 nil/哈希/文本/JSON/错误 500、请求串行处理与基本静态文件
+- **start()/close()/startTime() 任务**：Windows `CreateThread` / POSIX `pthread` 并行执行，全局 GIL 串行化脚本执行；`while`/`for` 每 1000 轮与 `sleep` 让出 GIL；任务独立输出缓冲按任务顺序整段刷出、`prints(...)` 任务内无换行、每任务 `else` 与 `start(...) else`、参数/嵌套错误文案；`close(fn)` 取消运行中任务并返回 1/0，循环退出后返回 partial 结果；`startTime()` 总/分任务耗时与错误文案
+- **测试**：新增 `TestCBackendProcessExample`、`TestCBackendRequestsExample`（进程内 httptest 本地服务器）、`TestCBackendServerExample`、`TestCBackendStartTasksExample`、`TestCBackendCloseCancelExample`；`TestCBackendRejectsUnsupported` 改用未知模块；`ir` 拒绝表改用未知模块
+- **已知差异**：任务错误目前存为字符串 `ERROR: ... (line N)`（非 ERROR 值对象，无错误值传播）；嵌套 `start()` 在已持 GIL 的任务内顺序内联；`requests` 在 Linux/macOS 仅 HTTP；`server.serve` 静态文件行为为基本实现
+- **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助、`CHANGELOG.md`
+
 ## 未发布 —— ffi 模块（CBE）
 
 - **CBE 补齐 `ffi` 模块**：`import "ffi"`；新增 `RT_FFI_LIB`/`RT_FFI_PTR` 标签与 `RtFfiLib`/`RtFfiPtr`；模块导出 `load/ptr/str/deref/alloc`，库对象支持 `call/declare/symbols`；`type`/`str`/身份相等/hash key 拒绝行为对齐解释器

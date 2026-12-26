@@ -474,6 +474,69 @@ func (*DiffExpr) exprNode()        {}
 func (e *DiffExpr) Line() int      { return e.LineNo }
 func (e *DiffExpr) ExprType() Type { return e.Typ }
 
+// StartTask describes one start(...) argument. Fn is either the function
+// expression passed directly or a synthetic closure that evaluates a call
+// expression inside the task. Named is the closure registered for close(fn)
+// (nil for direct function values, which use Fn). Else is a synthetic closure
+// for the per-task else branch.
+type StartTask struct {
+	Fn     Expr
+	Named  Expr
+	Else   Expr
+	IsCall bool
+	Nested bool
+	LineNo int
+}
+
+// StartExpr is the start(...) special form with an optional outer else block.
+type StartExpr struct {
+	Tasks  []StartTask
+	Else   []Stmt
+	LineNo int
+	Typ    Type
+}
+
+func (*StartExpr) exprNode()        {}
+func (e *StartExpr) Line() int      { return e.LineNo }
+func (e *StartExpr) ExprType() Type { return e.Typ }
+
+// CloseExpr is close(fn); BadArgs reports an argument-count error without
+// evaluating any arguments.
+type CloseExpr struct {
+	Arg     Expr
+	BadArgs bool
+	LineNo  int
+	Typ     Type
+}
+
+func (*CloseExpr) exprNode()        {}
+func (e *CloseExpr) Line() int      { return e.LineNo }
+func (e *CloseExpr) ExprType() Type { return e.Typ }
+
+// StartTimeExpr reads the total or per-task duration of the latest start().
+type StartTimeExpr struct {
+	Args     []Expr
+	BadArity bool
+	LineNo   int
+	Typ      Type
+}
+
+func (*StartTimeExpr) exprNode()        {}
+func (e *StartTimeExpr) Line() int      { return e.LineNo }
+func (e *StartTimeExpr) ExprType() Type { return e.Typ }
+
+// TaskPrintExpr is prints(...) inside a start() task: it writes arguments
+// separated by spaces without a trailing newline to the task output buffer.
+type TaskPrintExpr struct {
+	Args   []Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*TaskPrintExpr) exprNode()        {}
+func (e *TaskPrintExpr) Line() int      { return e.LineNo }
+func (e *TaskPrintExpr) ExprType() Type { return e.Typ }
+
 // FunctionLit is an anonymous function expression. Name is an internal unique
 // identifier used to associate its locals; Captures are outer local variables
 // (including variables of enclosing function literals) accessed by the body,

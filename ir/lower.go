@@ -963,7 +963,7 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	if l.baseDir != "" {
 		fullPath, foundLocal = resolveLocalModule(l.baseDir, modPath)
 	}
-	isBuiltin := baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test" || baseName == "ui" || baseName == "ffi"
+	isBuiltin := baseName == "math" || baseName == "json" || baseName == "fs" || baseName == "os" || baseName == "crypto" || baseName == "stream" || baseName == "test" || baseName == "ui" || baseName == "ffi" || baseName == "process" || baseName == "requests" || baseName == "server"
 	if !foundLocal && !isBuiltin {
 		if pkgPath, ok := resolvePackageModule(modPath); ok {
 			fullPath, foundLocal = pkgPath, true
@@ -1002,7 +1002,7 @@ func (l *lowerer) lowerImport(s *ast.ImportStatement, line int) (Stmt, error) {
 	} else if isBuiltin {
 		moduleValue = &BuiltinModuleExpr{Name: baseName, LineNo: line, Typ: TypeDyn}
 	} else {
-		return nil, lowerErr(line, "chpp cbe does not support module import: %s (currently supported: local module files, packages in ~/.chronos/packages, and built-in modules math/json/fs/os/crypto/stream/test/ui/ffi)", modPath)
+		return nil, lowerErr(line, "chpp cbe does not support module import: %s (currently supported: local module files, packages in ~/.chronos/packages, and built-in modules math/json/fs/os/crypto/stream/test/ui/ffi/process/requests/server)", modPath)
 	}
 	if v := l.scope.vars[bindName]; v != nil {
 		if v.Const {
@@ -1861,6 +1861,54 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		}
 		return &Binary{Op: x.Operator, L: left, R: right, LineNo: line, Typ: binaryType(x.Operator, left.ExprType(), right.ExprType())}, nil
 	case *ast.CallExpression:
+		if callee, ok := x.Function.(*ast.Identifier); ok {
+			name := callee.Value
+			shadowed := l.scope.lookup(name) != nil
+			if _, ok := l.funcs[name]; ok {
+				shadowed = true
+			}
+			if _, ok := cBuiltins[name]; ok {
+				shadowed = true
+			}
+			if !shadowed {
+				switch name {
+				case "start":
+					return l.lowerStartExpr(x, line)
+				case "close":
+					if len(x.Arguments) != 1 {
+						return &CloseExpr{BadArgs: true, LineNo: line, Typ: TypeDyn}, nil
+					}
+					arg, err := l.lowerExpr(x.Arguments[0])
+					if err != nil {
+						return nil, err
+					}
+					return &CloseExpr{Arg: arg, LineNo: line, Typ: TypeDyn}, nil
+				case "startTime":
+					if len(x.Arguments) > 1 {
+						return &StartTimeExpr{BadArity: true, LineNo: line, Typ: TypeDyn}, nil
+					}
+					args := make([]Expr, 0, len(x.Arguments))
+					for _, a := range x.Arguments {
+						v, err := l.lowerExpr(a)
+						if err != nil {
+							return nil, err
+						}
+						args = append(args, v)
+					}
+					return &StartTimeExpr{Args: args, LineNo: line, Typ: TypeDyn}, nil
+				case "prints":
+					args := make([]Expr, 0, len(x.Arguments))
+					for _, a := range x.Arguments {
+						v, err := l.lowerExpr(a)
+						if err != nil {
+							return nil, err
+						}
+						args = append(args, v)
+					}
+					return &TaskPrintExpr{Args: args, LineNo: line, Typ: TypeDyn}, nil
+				}
+			}
+		}
 		if x.Alternative != nil {
 			return nil, lowerErr(line, "chpp cbe does not support an else branch after a call")
 		}
@@ -2263,6 +2311,81 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	default:
 		return nil, lowerErr(line, "chpp cbe does not support this expression: %T", e)
 	}
+}
+
+// lowerSyntheticFunction lowers a synthetic zero-argument function literal.
+// ret != nil makes the body a single return of ret; otherwise stmts are used
+// as the body (used for per-task else blocks).
+func (l *lowerer) lowerSyntheticFunction(stmts []ast.Statement, ret ast.Expression, line int) (Expr, error) {
+	body := &ast.BlockStatement{}
+	if ret != nil {
+		body.Statements = []ast.Statement{&ast.ReturnStatement{ReturnValue: ret}}
+	} else {
+		body.Statements = stmts
+	}
+	fl := &ast.FunctionLiteral{Token: token.Token{Literal: "fn"}, Body: body}
+	return l.lowerFunctionLit(fl)
+}
+
+func (l *lowerer) lowerStartExpr(x *ast.CallExpression, line int) (Expr, error) {
+	out := &StartExpr{LineNo: line, Typ: TypeDyn}
+	for _, a := range x.Arguments {
+		task := StartTask{LineNo: lineOfExpr(a)}
+		if call, ok := a.(*ast.CallExpression); ok {
+			task.IsCall = true
+			if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "start" {
+				task.Nested = true
+				out.Tasks = append(out.Tasks, task)
+				continue
+			}
+			callCopy := *call
+			callCopy.Alternative = nil
+			fnExpr, err := l.lowerSyntheticFunction(nil, &callCopy, lineOfExpr(a))
+			if err != nil {
+				return nil, err
+			}
+			task.Fn = fnExpr
+			if call.Alternative != nil {
+				elseExpr, err := l.lowerSyntheticFunction(call.Alternative.Statements, nil, lineOfExpr(a))
+				if err != nil {
+					return nil, err
+				}
+				task.Else = elseExpr
+			}
+			if id, ok := call.Function.(*ast.Identifier); ok {
+				if v := l.scope.lookup(id.Value); v == nil {
+					if _, isFn := l.funcs[id.Value]; isFn {
+						named, err := l.lowerExpr(id)
+						if err != nil {
+							return nil, err
+						}
+						task.Named = named
+					}
+				} else if !v.Implicit || l.funcs[id.Value] != nil {
+					named, err := l.lowerExpr(id)
+					if err != nil {
+						return nil, err
+					}
+					task.Named = named
+				}
+			}
+		} else {
+			fn, err := l.lowerExpr(a)
+			if err != nil {
+				return nil, err
+			}
+			task.Fn = fn
+		}
+		out.Tasks = append(out.Tasks, task)
+	}
+	if x.Alternative != nil {
+		elseStmts, err := l.lowerBlockSameScope(x.Alternative)
+		if err != nil {
+			return nil, err
+		}
+		out.Else = elseStmts
+	}
+	return out, nil
 }
 
 func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {

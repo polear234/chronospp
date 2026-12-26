@@ -38,12 +38,67 @@ extern void *RT_WINAPI GetProcAddress(void *hModule, const char *lpProcName);
 extern uint32_t RT_WINAPI GetLastError(void);
 extern uint32_t RT_WINAPI FormatMessageA(uint32_t dwFlags, const void *lpSource, uint32_t dwMessageId,
                                          uint32_t dwLanguageId, char *lpBuffer, uint32_t nSize, void *Arguments);
+extern int RT_WINAPI WideCharToMultiByte(uint32_t CodePage, uint32_t dwFlags, const void *lpWideCharStr,
+                                         int cchWideChar, char *lpMultiByteStr, int cbMultiByte,
+                                         const char *lpDefaultChar, int *lpUsedDefaultChar);
+extern int RT_WINAPI MultiByteToWideChar(uint32_t CodePage, uint32_t dwFlags, const char *lpMultiByteStr,
+                                         int cbMultiByte, void *lpWideCharStr, int cchWideChar);
+extern void *RT_WINAPI OpenProcess(uint32_t dwDesiredAccess, int bInheritHandle, uint32_t dwProcessId);
+extern int RT_WINAPI CloseHandle(void *hObject);
+extern int RT_WINAPI ReadProcessMemory(void *hProcess, const void *lpBaseAddress, void *lpBuffer,
+                                       uintptr_t nSize, uintptr_t *lpNumberOfBytesRead);
+extern int RT_WINAPI WriteProcessMemory(void *hProcess, void *lpBaseAddress, const void *lpBuffer,
+                                        uintptr_t nSize, uintptr_t *lpNumberOfBytesWritten);
+extern uintptr_t RT_WINAPI VirtualQueryEx(void *hProcess, const void *lpAddress, void *lpBuffer, uintptr_t dwLength);
+extern void *RT_WINAPI CreateToolhelp32Snapshot(uint32_t dwFlags, uint32_t th32ProcessID);
+extern int RT_WINAPI Process32FirstW(void *hSnapshot, void *lppe);
+extern int RT_WINAPI Process32NextW(void *hSnapshot, void *lppe);
+extern void *RT_WINAPI CreateMutexA(void *lpMutexAttributes, int bInitialOwner, const char *lpName);
+extern int RT_WINAPI ReleaseMutex(void *hMutex);
+extern void *RT_WINAPI CreateThread(void *lpThreadAttributes, uintptr_t dwStackSize,
+                                    uint32_t (RT_WINAPI *lpStartAddress)(void *), void *lpParameter,
+                                    uint32_t dwCreationFlags, uint32_t *lpThreadId);
+extern uint32_t RT_WINAPI WaitForSingleObject(void *hHandle, uint32_t dwMilliseconds);
+extern uint32_t RT_WINAPI WaitForMultipleObjects(uint32_t nCount, const void *const *lpHandles, int bWaitAll, uint32_t dwMilliseconds);
+
+typedef struct {
+    uint32_t dwSize;
+    uint32_t cntUsage;
+    uint32_t th32ProcessID;
+    uintptr_t th32DefaultHeapID;
+    uint32_t th32ModuleID;
+    uint32_t cntThreads;
+    uint32_t th32ParentProcessID;
+    int32_t pcPriClassBase;
+    uint32_t dwFlags;
+    uint16_t szExeFile[260];
+} RtProcessEntry32W;
+
+typedef struct {
+    uintptr_t BaseAddress;
+    uintptr_t AllocationBase;
+    uint32_t AllocationProtect;
+    uintptr_t RegionSize;
+    uint32_t State;
+    uint32_t Protect;
+    uint32_t Type;
+} RtMemoryBasicInformation;
 #else
 #include <unistd.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <dlfcn.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <signal.h>
+#include <pthread.h>
+#ifdef __linux__
+#include <sys/uio.h>
+#include <sys/syscall.h>
+#endif
 #endif
 
 typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19, RT_BIGINT = 20, RT_BIGFLOAT = 21, RT_POINTER = 22, RT_FFI_LIB = 23, RT_FFI_PTR = 24 } RtTag;
@@ -66,6 +121,7 @@ typedef struct RtBigFloat RtBigFloat;
 typedef struct RtPointer RtPointer;
 typedef struct RtFfiLib RtFfiLib;
 typedef struct RtFfiPtr RtFfiPtr;
+typedef struct RtTask RtTask;
 
 typedef struct {
     RtTag tag;
@@ -3335,12 +3391,510 @@ static RtValue rt_neg(RtValue v) {
     return rt_nil();
 }
 
+static int rt_task_current_active(void);
+static void rt_task_output_append(const char *s, size_t n);
+static RtTask *rt_task_sleep_suspend(void);
+static void rt_task_sleep_resume(RtTask *t);
+
 static RtValue rt_bprint(int argc, RtValue *argv) {
+    if (rt_task_current_active()) {
+        for (int i = 0; i < argc; i++) {
+            if (i) rt_task_output_append(" ", 1);
+            RtValue s = rt_repr_string(argv[i]);
+            rt_task_output_append(s.s ? s.s : "", s.len);
+        }
+        rt_task_output_append("\n", 1);
+        return rt_nil();
+    }
     for (int i = 0; i < argc; i++) {
         if (i) fputc(' ', stdout);
         rt_fprint_val(stdout, argv[i]);
     }
     fputc('\n', stdout);
+    fflush(stdout);
+    return rt_nil();
+}
+
+/* ---- start() / close() / startTime() cooperative tasks ---- */
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} RtTaskBuf;
+
+struct RtTask {
+    RtValue fn;
+    RtValue named;
+    RtValue elseFn;
+    int isCall;
+    int nested;
+    int line;
+    RtValue result;
+    int failed;
+    char *errMsg;
+    int errLine;
+    RtTaskBuf out;
+    int canceled;
+    int done;
+    int ticks;
+    double start_time;
+    double end_time;
+    int saved_line;
+    RtTryFrame *saved_try;
+    char *saved_exc;
+    int saved_exc_line;
+    struct RtTask *next;
+};
+
+typedef struct {
+    RtValue fn;
+    RtValue named;
+    RtValue elseFn;
+    int isCall;
+    int nested;
+    int line;
+} RtStartTaskSpec;
+
+static RtTask *rt_current_task = NULL;
+static RtTask *rt_active_tasks = NULL;
+static double rt_last_start_total = 0.0;
+static double *rt_last_start_durations = NULL;
+static int rt_last_start_count = 0;
+
+static void rt_task_buf_append(RtTaskBuf *b, const char *s, size_t n) {
+    if (b->len + n + 1 > b->cap) {
+        size_t nc = b->cap ? b->cap : 256;
+        while (nc < b->len + n + 1) nc *= 2;
+        char *nd = (char *)realloc(b->data, nc);
+        if (!nd) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        b->data = nd;
+        b->cap = nc;
+    }
+    if (n > 0 && s) memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+
+static char *rt_task_strdup(const char *s) {
+    if (!s) s = "";
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n + 1);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    memcpy(out, s, n + 1);
+    return out;
+}
+
+static double rt_task_now(void) {
+#ifdef _WIN32
+    int64_t freq = 0, cnt = 0;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&cnt);
+    return freq > 0 ? (double)cnt / (double)freq : 0.0;
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+    return (double)time(NULL);
+#endif
+}
+
+static int rt_task_is_function(RtValue v) {
+    return v.tag == RT_FUNCTION && v.cl != NULL && !v.cl->is_bound && !v.cl->is_builtin;
+}
+
+static int rt_task_current_active(void) {
+    return rt_current_task != NULL;
+}
+
+static void rt_task_output_append(const char *s, size_t n) {
+    if (!rt_current_task) return;
+    rt_task_buf_append(&rt_current_task->out, s, n);
+}
+
+#ifdef _WIN32
+static void *rt_gil_mutex = NULL;
+static void rt_gil_init(void) {
+    if (!rt_gil_mutex) rt_gil_mutex = CreateMutexA(NULL, 0, NULL);
+}
+static void rt_gil_acquire(void) {
+    if (rt_gil_mutex) WaitForSingleObject(rt_gil_mutex, 0xFFFFFFFFu);
+}
+static void rt_gil_release(void) {
+    if (rt_gil_mutex) ReleaseMutex(rt_gil_mutex);
+}
+#else
+static pthread_mutex_t rt_gil = PTHREAD_MUTEX_INITIALIZER;
+static void rt_gil_init(void) {}
+static void rt_gil_acquire(void) { pthread_mutex_lock(&rt_gil); }
+static void rt_gil_release(void) { pthread_mutex_unlock(&rt_gil); }
+#endif
+
+static void rt_task_suspend(RtTask *t) {
+    if (!t) return;
+    t->saved_line = rt_line;
+    t->saved_try = rt_try_top;
+    t->saved_exc = rt_exc_msg;
+    rt_exc_msg = NULL;
+    t->saved_exc_line = rt_exc_line;
+    rt_current_task = NULL;
+    rt_gil_release();
+}
+
+static void rt_task_resume(RtTask *t) {
+    rt_gil_acquire();
+    rt_current_task = t;
+    rt_line = t->saved_line;
+    rt_try_top = t->saved_try;
+    if (rt_exc_msg) {
+        free(rt_exc_msg);
+        rt_exc_msg = NULL;
+    }
+    rt_exc_msg = t->saved_exc;
+    t->saved_exc = NULL;
+    rt_exc_line = t->saved_exc_line;
+}
+
+static RtTask *rt_task_sleep_suspend(void) {
+    RtTask *t = rt_current_task;
+    if (t) rt_task_suspend(t);
+    return t;
+}
+
+static void rt_task_sleep_resume(RtTask *t) {
+    if (t) rt_task_resume(t);
+}
+
+static int rt_task_tick(void) {
+    RtTask *t = rt_current_task;
+    if (!t) return 0;
+    if (t->canceled) return 1;
+    t->ticks++;
+    if (t->ticks >= 1000) {
+        t->ticks = 0;
+        rt_task_suspend(t);
+        rt_task_resume(t);
+    }
+    return t->canceled ? 1 : 0;
+}
+
+static void rt_task_unregister(RtTask *t) {
+    RtTask **pp = &rt_active_tasks;
+    while (*pp) {
+        if (*pp == t) {
+            *pp = t->next;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+}
+
+static void rt_task_execute(RtTask *t) {
+    rt_current_task = t;
+    rt_line = t->line > 0 ? t->line : 1;
+    rt_try_top = NULL;
+    rt_exc_line = 0;
+    if (rt_exc_msg) {
+        free(rt_exc_msg);
+        rt_exc_msg = NULL;
+    }
+    t->start_time = rt_task_now();
+    RtTryFrame tf;
+    tf.prev = rt_try_top;
+    rt_try_top = &tf;
+    if (setjmp(tf.jb) == 0) {
+        RtValue r = rt_call(t->fn, 0, NULL);
+        rt_try_top = tf.prev;
+        t->result = r;
+    } else {
+        rt_try_top = tf.prev;
+        t->failed = 1;
+        t->errMsg = rt_task_strdup(rt_exc_msg ? rt_exc_msg : "");
+        t->errLine = rt_exc_line;
+        t->result = rt_nil();
+    }
+    if (rt_exc_msg) {
+        free(rt_exc_msg);
+        rt_exc_msg = NULL;
+    }
+    if (rt_task_is_function(t->elseFn)) {
+        RtTryFrame ef;
+        ef.prev = rt_try_top;
+        rt_try_top = &ef;
+        if (setjmp(ef.jb) == 0) {
+            (void)rt_call(t->elseFn, 0, NULL);
+            rt_try_top = ef.prev;
+        } else {
+            rt_try_top = ef.prev;
+        }
+        if (rt_exc_msg) {
+            free(rt_exc_msg);
+            rt_exc_msg = NULL;
+        }
+    }
+    t->end_time = rt_task_now();
+    t->done = 1;
+    rt_current_task = NULL;
+    rt_try_top = NULL;
+    rt_task_unregister(t);
+}
+
+#ifdef _WIN32
+static uint32_t RT_WINAPI rt_task_thread_win(void *arg) {
+    RtTask *t = (RtTask *)arg;
+    rt_gil_acquire();
+    rt_task_execute(t);
+    rt_gil_release();
+    return 0;
+}
+#else
+static void *rt_task_thread_posix(void *arg) {
+    RtTask *t = (RtTask *)arg;
+    rt_gil_acquire();
+    rt_task_execute(t);
+    rt_gil_release();
+    return NULL;
+}
+#endif
+
+static RtValue rt_start_run(int n, RtStartTaskSpec *specs) {
+    if (n == 0) {
+        rt_errorf("start() 至少需要一个函数或调用");
+        return rt_nil();
+    }
+    for (int i = 0; i < n; i++) {
+        if (specs[i].nested) {
+            rt_errorf("start() 里面不能再嵌套 start()");
+            return rt_nil();
+        }
+        if (!rt_task_is_function(specs[i].fn)) {
+            rt_errorf("start() 第 %d 个参数不是函数或函数调用，收到 %s", i + 1, rt_typename(specs[i].fn));
+            return rt_nil();
+        }
+    }
+    RtTask *tasks = (RtTask *)calloc((size_t)n, sizeof(RtTask));
+    if (!tasks) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int i = 0; i < n; i++) {
+        tasks[i].fn = specs[i].fn;
+        tasks[i].named = rt_task_is_function(specs[i].named) ? specs[i].named : rt_nil();
+        tasks[i].elseFn = specs[i].elseFn;
+        tasks[i].isCall = specs[i].isCall;
+        tasks[i].nested = specs[i].nested;
+        tasks[i].line = specs[i].line;
+        tasks[i].result = rt_nil();
+    }
+    RtValue out = rt_array_new(0, NULL);
+    double totalStart = rt_task_now();
+    RtTask *parent = rt_current_task;
+    if (parent) {
+        /* Nested start runs inline while the parent already holds the GIL. */
+        for (int i = 0; i < n; i++) {
+            RtTryFrame tf;
+            tf.prev = rt_try_top;
+            rt_try_top = &tf;
+            RtValue r = rt_nil();
+            if (setjmp(tf.jb) == 0) {
+                r = rt_call(tasks[i].fn, 0, NULL);
+                rt_try_top = tf.prev;
+            } else {
+                rt_try_top = tf.prev;
+                rt_task_buf_append(&tasks[i].out, "ERROR: ", 7);
+                if (rt_exc_msg) rt_task_buf_append(&tasks[i].out, rt_exc_msg, strlen(rt_exc_msg));
+                r = rt_strn(tasks[i].out.data ? tasks[i].out.data : "", tasks[i].out.len);
+                if (rt_exc_msg) {
+                    free(rt_exc_msg);
+                    rt_exc_msg = NULL;
+                }
+            }
+            if (rt_task_is_function(tasks[i].elseFn)) {
+                RtTryFrame ef;
+                ef.prev = rt_try_top;
+                rt_try_top = &ef;
+                if (setjmp(ef.jb) == 0) {
+                    (void)rt_call(tasks[i].elseFn, 0, NULL);
+                    rt_try_top = ef.prev;
+                } else {
+                    rt_try_top = ef.prev;
+                }
+                if (rt_exc_msg) {
+                    free(rt_exc_msg);
+                    rt_exc_msg = NULL;
+                }
+            }
+            tasks[i].result = r;
+            rt_bpush(out, r);
+        }
+        for (int i = 0; i < n; i++) {
+            if (tasks[i].out.len > 0) fwrite(tasks[i].out.data, 1, tasks[i].out.len, stdout);
+        }
+        fflush(stdout);
+        double total = rt_task_now() - totalStart;
+        rt_last_start_total = total;
+        free(rt_last_start_durations);
+        rt_last_start_durations = (double *)calloc((size_t)n, sizeof(double));
+        for (int i = 0; i < n; i++) {
+            if (rt_last_start_durations) rt_last_start_durations[i] = 0.0;
+            free(tasks[i].out.data);
+            free(tasks[i].errMsg);
+        }
+        rt_last_start_count = n;
+        free(tasks);
+        return out;
+    }
+
+    rt_gil_init();
+    int saved_line = rt_line;
+    RtTryFrame *saved_try = rt_try_top;
+    char *saved_exc = rt_exc_msg;
+    int saved_exc_line = rt_exc_line;
+    rt_exc_msg = NULL;
+    rt_try_top = NULL;
+    rt_exc_line = 0;
+    for (int i = 0; i < n; i++) {
+        tasks[i].next = rt_active_tasks;
+        rt_active_tasks = &tasks[i];
+    }
+#ifdef _WIN32
+    void **handles = (void **)calloc((size_t)n, sizeof(void *));
+    if (!handles) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int i = 0; i < n; i++) {
+        handles[i] = CreateThread(NULL, 0, rt_task_thread_win, &tasks[i], 0, NULL);
+    }
+    int spawned = 0;
+    for (int i = 0; i < n; i++) {
+        if (handles[i]) spawned++;
+    }
+    if (spawned == n) {
+        WaitForMultipleObjects((uint32_t)n, (const void *const *)handles, 1, 0xFFFFFFFFu);
+    } else {
+        for (int i = 0; i < n; i++) {
+            if (handles[i]) WaitForSingleObject(handles[i], 0xFFFFFFFFu);
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (handles[i]) CloseHandle(handles[i]);
+    }
+    free(handles);
+#else
+    pthread_t *threads = (pthread_t *)calloc((size_t)n, sizeof(pthread_t));
+    if (!threads) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    int *started = (int *)calloc((size_t)n, sizeof(int));
+    for (int i = 0; i < n; i++) {
+        if (pthread_create(&threads[i], NULL, rt_task_thread_posix, &tasks[i]) == 0) started[i] = 1;
+    }
+    for (int i = 0; i < n; i++) {
+        if (started[i]) pthread_join(threads[i], NULL);
+    }
+    free(started);
+    free(threads);
+#endif
+    for (int i = 0; i < n; i++) {
+        if (tasks[i].out.len > 0) fwrite(tasks[i].out.data, 1, tasks[i].out.len, stdout);
+    }
+    fflush(stdout);
+    for (int i = 0; i < n; i++) {
+        RtValue rv = tasks[i].result;
+        if (tasks[i].failed) {
+            RtTaskBuf eb;
+            memset(&eb, 0, sizeof(eb));
+            rt_task_buf_append(&eb, "ERROR: ", 7);
+            rt_task_buf_append(&eb, tasks[i].errMsg ? tasks[i].errMsg : "", tasks[i].errMsg ? strlen(tasks[i].errMsg) : 0);
+            if (tasks[i].errLine > 0) {
+                char lb[64];
+                snprintf(lb, sizeof(lb), " (line %d)", tasks[i].errLine);
+                rt_task_buf_append(&eb, lb, strlen(lb));
+            }
+            rv = rt_strn(eb.data ? eb.data : "", eb.len);
+            free(eb.data);
+        }
+        rt_bpush(out, rv);
+    }
+    double total = rt_task_now() - totalStart;
+    rt_last_start_total = total;
+    free(rt_last_start_durations);
+    rt_last_start_durations = (double *)calloc((size_t)n, sizeof(double));
+    for (int i = 0; i < n; i++) {
+        if (rt_last_start_durations) rt_last_start_durations[i] = tasks[i].end_time - tasks[i].start_time;
+        free(tasks[i].out.data);
+        free(tasks[i].errMsg);
+    }
+    rt_last_start_count = n;
+    free(tasks);
+    if (rt_exc_msg) {
+        free(rt_exc_msg);
+        rt_exc_msg = NULL;
+    }
+    rt_line = saved_line;
+    rt_try_top = saved_try;
+    rt_exc_msg = saved_exc;
+    rt_exc_line = saved_exc_line;
+    return out;
+}
+
+static RtValue rt_close_bad_args(void) {
+    rt_errorf("close() 需要一个函数参数");
+    return rt_nil();
+}
+
+static RtValue rt_close_value(RtValue fn) {
+    if (!rt_task_is_function(fn)) {
+        rt_errorf("close() 的参数必须是函数，收到 %s", rt_typename(fn));
+        return rt_nil();
+    }
+    for (RtTask *t = rt_active_tasks; t; t = t->next) {
+        if (t->done || !rt_task_is_function(t->named)) continue;
+        if (t->named.cl == fn.cl) {
+            t->canceled = 1;
+            return rt_int(1);
+        }
+    }
+    return rt_int(0);
+}
+
+static RtValue rt_start_time_too_many(void) {
+    rt_errorf("startTime() 最多接受一个参数");
+    return rt_nil();
+}
+
+static RtValue rt_start_time_total(void) {
+    return rt_float(rt_last_start_total);
+}
+
+static RtValue rt_start_time_one(RtValue idx) {
+    if (idx.tag != RT_INT) {
+        rt_errorf("startTime() 的参数必须是整数，收到 %s", rt_typename(idx));
+        return rt_nil();
+    }
+    if (idx.i < 1 || idx.i > rt_last_start_count) {
+        rt_errorf("startTime(): 没有第 %lld 个任务（共 %d 个）", (long long)idx.i, rt_last_start_count);
+        return rt_nil();
+    }
+    return rt_float(rt_last_start_durations ? rt_last_start_durations[idx.i - 1] : 0.0);
+}
+
+static RtValue rt_btask_prints(int argc, RtValue *argv) {
+    if (!rt_current_task) {
+        rt_errorf("identifier not found: prints");
+        return rt_nil();
+    }
+    for (int i = 0; i < argc; i++) {
+        if (i) rt_task_output_append(" ", 1);
+        RtValue s = rt_repr_string(argv[i]);
+        rt_task_output_append(s.s ? s.s : "", s.len);
+    }
     return rt_nil();
 }
 
@@ -3866,6 +4420,7 @@ static RtValue rt_bsleep(int argc, RtValue *argv) {
     }
     if (sec < 0) rt_errorf("sleep: 秒数不能为负");
     if (sec > 0) {
+        RtTask *sleeper = rt_task_sleep_suspend();
 #ifdef _WIN32
         double msd = sec * 1000.0;
         uint32_t whole = (uint32_t)msd;
@@ -3886,6 +4441,7 @@ static RtValue rt_bsleep(int argc, RtValue *argv) {
         if (ts.tv_nsec < 0) ts.tv_nsec = 0;
         nanosleep(&ts, NULL);
 #endif
+        rt_task_sleep_resume(sleeper);
     }
     return rt_nil();
 }
@@ -6303,6 +6859,2571 @@ static RtValue rt_ffi_method(RtValue obj, const char *name, int argc, RtValue *a
     return rt_nil();
 }
 
+/* ---- built-in process module (Windows / Linux) ---- */
+static int64_t rt_proc_int(RtValue v) {
+    int64_t out = 0;
+    rt_ffi_to_int(v, &out);
+    return out;
+}
+
+static char *rt_proc_lower_dup(const char *s) {
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n + 1);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (size_t i = 0; i < n; i++) out[i] = (char)tolower((unsigned char)s[i]);
+    out[n] = '\0';
+    return out;
+}
+
+static void rt_proc_strip_exe(char *s) {
+    size_t n = strlen(s);
+    if (n >= 4 && strcmp(s + n - 4, ".exe") == 0) s[n - 4] = '\0';
+}
+
+static char *rt_proc_trim_dup(const char *s) {
+    while (*s && isspace((unsigned char)*s)) s++;
+    size_t n = strlen(s);
+    while (n > 0 && isspace((unsigned char)s[n - 1])) n--;
+    char *out = (char *)malloc(n + 1);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    memcpy(out, s, n);
+    out[n] = '\0';
+    return out;
+}
+
+static char *rt_proc_lower_errno(int e) {
+    char buf[256];
+    const char *m = strerror(e);
+    if (!m) m = "error";
+    snprintf(buf, sizeof(buf), "%s", m);
+    return rt_proc_lower_dup(buf);
+}
+
+#ifdef _WIN32
+static void *rt_proc_open_win(uint32_t pid, char *err, size_t cap) {
+    void *h = OpenProcess(0x0010u | 0x0020u | 0x0008u | 0x0400u, 0, pid);
+    if (!h) {
+        uint32_t code = GetLastError();
+        char msg[512];
+        rt_ffi_win_error(msg, sizeof(msg), code);
+        snprintf(err, cap, "无法打开进程 %u（需要管理员权限）: %s", (unsigned)pid, msg);
+    }
+    return h;
+}
+
+static char *rt_proc_wide_to_utf8(const uint16_t *w, int max) {
+    int n = 0;
+    while (n < max && w[n] != 0) n++;
+    int need = WideCharToMultiByte(65001, 0, (const void *)w, n, NULL, 0, NULL, NULL);
+    if (need <= 0) return rt_ui_strdup("");
+    char *out = (char *)malloc((size_t)need + 1);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    WideCharToMultiByte(65001, 0, (const void *)w, n, out, need, NULL, NULL);
+    out[need] = '\0';
+    return out;
+}
+
+static unsigned char *rt_proc_readmem_win(uint32_t pid, uint64_t addr, size_t size,
+                                          size_t *outlen, char *err, size_t cap) {
+    void *h = rt_proc_open_win(pid, err, cap);
+    if (!h) return NULL;
+    unsigned char *buf = (unsigned char *)malloc(size ? size : 1);
+    if (!buf) {
+        CloseHandle(h);
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    uintptr_t got = 0;
+    int ok = ReadProcessMemory(h, (const void *)(uintptr_t)addr, buf, size, &got);
+    CloseHandle(h);
+    if (!ok) {
+        snprintf(err, cap, "读取失败（地址 0x%llx 可能无效）", (unsigned long long)addr);
+        free(buf);
+        return NULL;
+    }
+    *outlen = (size_t)got;
+    return buf;
+}
+
+static int rt_proc_writemem_win(uint32_t pid, uint64_t addr, const unsigned char *data, size_t size,
+                                char *err, size_t cap) {
+    void *h = rt_proc_open_win(pid, err, cap);
+    if (!h) return 0;
+    uintptr_t wrote = 0;
+    int ok = WriteProcessMemory(h, (void *)(uintptr_t)addr, data, size, &wrote);
+    CloseHandle(h);
+    if (!ok) {
+        snprintf(err, cap, "写入失败（地址 0x%llx 可能无效）", (unsigned long long)addr);
+        return 0;
+    }
+    return 1;
+}
+
+static int64_t rt_proc_find_win(const char *name, char *err, size_t cap) {
+    char *target = rt_proc_lower_dup(name);
+    rt_proc_strip_exe(target);
+    void *snap = CreateToolhelp32Snapshot(0x00000002u, 0);
+    if (!snap || snap == (void *)(intptr_t)-1) {
+        snprintf(err, cap, "无法创建进程快照");
+        free(target);
+        return -1;
+    }
+    RtProcessEntry32W entry;
+    memset(&entry, 0, sizeof(entry));
+    entry.dwSize = (uint32_t)sizeof(entry);
+    int ret = Process32FirstW(snap, &entry);
+    while (ret) {
+        char *nameUtf8 = rt_proc_wide_to_utf8(entry.szExeFile, 260);
+        char *lower = rt_proc_lower_dup(nameUtf8);
+        char *noext = rt_proc_lower_dup(lower);
+        rt_proc_strip_exe(noext);
+        if (strcmp(lower, target) == 0 || strcmp(noext, target) == 0) {
+            int64_t pid = (int64_t)entry.th32ProcessID;
+            free(nameUtf8);
+            free(lower);
+            free(noext);
+            free(target);
+            CloseHandle(snap);
+            return pid;
+        }
+        free(nameUtf8);
+        free(lower);
+        free(noext);
+        memset(&entry, 0, sizeof(entry));
+        entry.dwSize = (uint32_t)sizeof(entry);
+        ret = Process32NextW(snap, &entry);
+    }
+    CloseHandle(snap);
+    free(target);
+    return -1;
+}
+
+static RtValue rt_proc_list_win(char *err, size_t cap) {
+    void *snap = CreateToolhelp32Snapshot(0x00000002u, 0);
+    if (!snap || snap == (void *)(intptr_t)-1) {
+        snprintf(err, cap, "无法创建进程快照");
+        return rt_nil();
+    }
+    RtValue out = rt_array_new(0, NULL);
+    RtProcessEntry32W entry;
+    memset(&entry, 0, sizeof(entry));
+    entry.dwSize = (uint32_t)sizeof(entry);
+    int ret = Process32FirstW(snap, &entry);
+    while (ret) {
+        char *name = rt_proc_wide_to_utf8(entry.szExeFile, 260);
+        RtValue item = rt_hash_new();
+        rt_hash_set(item, rt_cstr("pid"), rt_int((int64_t)entry.th32ProcessID));
+        rt_hash_set(item, rt_cstr("name"), rt_cstr(name));
+        rt_bpush(out, item);
+        free(name);
+        memset(&entry, 0, sizeof(entry));
+        entry.dwSize = (uint32_t)sizeof(entry);
+        ret = Process32NextW(snap, &entry);
+    }
+    CloseHandle(snap);
+    return out;
+}
+
+static RtValue rt_proc_maps_win(int64_t pid, char *err, size_t cap) {
+    void *h = rt_proc_open_win((uint32_t)pid, err, cap);
+    if (!h) return rt_nil();
+    RtValue out = rt_array_new(0, NULL);
+    uintptr_t addr = 0;
+    for (;;) {
+        RtMemoryBasicInformation mbi;
+        memset(&mbi, 0, sizeof(mbi));
+        uintptr_t ret = VirtualQueryEx(h, (const void *)addr, &mbi, sizeof(mbi));
+        if (ret == 0) break;
+        if (mbi.State == 0x1000u) {
+            RtValue item = rt_hash_new();
+            rt_hash_set(item, rt_cstr("start"), rt_int((int64_t)mbi.BaseAddress));
+            rt_hash_set(item, rt_cstr("end"), rt_int((int64_t)(mbi.BaseAddress + mbi.RegionSize)));
+            rt_hash_set(item, rt_cstr("size"), rt_int((int64_t)mbi.RegionSize));
+            rt_hash_set(item, rt_cstr("protect"), rt_int((int64_t)mbi.Protect));
+            int writable = (mbi.Protect & 0x04u) != 0 || (mbi.Protect & 0x40u) != 0;
+            RtValue w = rt_nil();
+            w.tag = RT_BOOL;
+            w.b = writable;
+            rt_hash_set(item, rt_cstr("writable"), w);
+            rt_bpush(out, item);
+        }
+        uintptr_t next = mbi.BaseAddress + mbi.RegionSize;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return out;
+}
+
+static RtValue rt_proc_scan_win(int64_t pid, int64_t target, char *err, size_t cap) {
+    void *h = rt_proc_open_win((uint32_t)pid, err, cap);
+    if (!h) return rt_nil();
+    RtValue out = rt_array_new(0, NULL);
+    uintptr_t addr = 0;
+    for (;;) {
+        RtMemoryBasicInformation mbi;
+        memset(&mbi, 0, sizeof(mbi));
+        uintptr_t ret = VirtualQueryEx(h, (const void *)addr, &mbi, sizeof(mbi));
+        if (ret == 0) break;
+        int readable = (mbi.Protect & 0x04u) != 0 || (mbi.Protect & 0x40u) != 0 || (mbi.Protect & 0x08u) != 0;
+        if (mbi.State == 0x1000u && readable && (mbi.Protect & 0x100u) == 0) {
+            size_t size = (size_t)mbi.RegionSize;
+            if (size > 0 && size <= 64u * 1024u * 1024u) {
+                size_t got = 0;
+                char rerr[512];
+                unsigned char *buf = rt_proc_readmem_win((uint32_t)pid, (uint64_t)mbi.BaseAddress, size, &got, rerr, sizeof(rerr));
+                if (buf) {
+                    int32_t want = (int32_t)target;
+                    for (size_t i = 0; i + 4 <= got; i++) {
+                        int32_t val = (int32_t)((uint32_t)buf[i] | ((uint32_t)buf[i + 1] << 8) |
+                                               ((uint32_t)buf[i + 2] << 16) | ((uint32_t)buf[i + 3] << 24));
+                        if (val == want) {
+                            RtValue item = rt_hash_new();
+                            rt_hash_set(item, rt_cstr("addr"), rt_int((int64_t)mbi.BaseAddress + (int64_t)i));
+                            rt_hash_set(item, rt_cstr("value"), rt_int((int64_t)val));
+                            rt_bpush(out, item);
+                            if (out.arr->len > 10000) {
+                                free(buf);
+                                CloseHandle(h);
+                                return out;
+                            }
+                        }
+                    }
+                    free(buf);
+                }
+            }
+        }
+        uintptr_t next = mbi.BaseAddress + mbi.RegionSize;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return out;
+}
+#elif defined(__linux__)
+static int rt_proc_linux_comm(const char *pidText, char **out) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%s/comm", pidText);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    *out = rt_proc_trim_dup(buf);
+    return 1;
+}
+
+static int64_t rt_proc_find_linux(const char *name, char *err, size_t cap) {
+    char *target = rt_proc_lower_dup(name);
+    DIR *d = opendir("/proc");
+    if (!d) {
+        char *es = rt_proc_lower_errno(errno);
+        snprintf(err, cap, "无法读取 /proc: open /proc: %s", es);
+        free(es);
+        free(target);
+        return -1;
+    }
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        char *end = NULL;
+        long pid = strtol(e->d_name, &end, 10);
+        if (!end || *end != '\0' || pid <= 0) continue;
+        char *comm = NULL;
+        if (!rt_proc_linux_comm(e->d_name, &comm)) continue;
+        char *lower = rt_proc_lower_dup(comm);
+        int match = strstr(lower, target) != NULL;
+        free(lower);
+        free(comm);
+        if (match) {
+            closedir(d);
+            free(target);
+            return (int64_t)pid;
+        }
+    }
+    closedir(d);
+    free(target);
+    return -1;
+}
+
+static RtValue rt_proc_list_linux(char *err, size_t cap) {
+    DIR *d = opendir("/proc");
+    if (!d) {
+        char *es = rt_proc_lower_errno(errno);
+        snprintf(err, cap, "open /proc: %s", es);
+        free(es);
+        return rt_nil();
+    }
+    RtValue out = rt_array_new(0, NULL);
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        char *end = NULL;
+        long pid = strtol(e->d_name, &end, 10);
+        if (!end || *end != '\0' || pid <= 0) continue;
+        char *comm = NULL;
+        if (!rt_proc_linux_comm(e->d_name, &comm)) continue;
+        RtValue item = rt_hash_new();
+        rt_hash_set(item, rt_cstr("pid"), rt_int((int64_t)pid));
+        rt_hash_set(item, rt_cstr("name"), rt_cstr(comm));
+        rt_bpush(out, item);
+        free(comm);
+    }
+    closedir(d);
+    return out;
+}
+
+static char *rt_proc_read_all(const char *path, size_t *outLen, char *err, size_t cap) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        char *es = rt_proc_lower_errno(errno);
+        snprintf(err, cap, "open %s: %s", path, es);
+        free(es);
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        snprintf(err, cap, "read %s failed", path);
+        return NULL;
+    }
+    long sz = ftell(f);
+    if (sz < 0) sz = 0;
+    rewind(f);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) {
+        fclose(f);
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t n = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    buf[n] = '\0';
+    *outLen = n;
+    return buf;
+}
+
+static RtValue rt_proc_maps_linux(int64_t pid, char *err, size_t cap) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%lld/maps", (long long)pid);
+    size_t n = 0;
+    char *data = rt_proc_read_all(path, &n, err, cap);
+    if (!data) return rt_nil();
+    RtValue out = rt_array_new(0, NULL);
+    char *save = NULL;
+    for (char *line = strtok_r(data, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *fields[8];
+        int nf = 0;
+        char *p = line;
+        while (*p && nf < 8) {
+            while (*p && isspace((unsigned char)*p)) p++;
+            if (!*p) break;
+            fields[nf++] = p;
+            while (*p && !isspace((unsigned char)*p)) p++;
+            if (*p) *p++ = '\0';
+        }
+        if (nf < 2) continue;
+        char *dash = strchr(fields[0], '-');
+        if (!dash) continue;
+        *dash = '\0';
+        char *endp1 = NULL, *endp2 = NULL;
+        unsigned long long start = strtoull(fields[0], &endp1, 16);
+        unsigned long long end = strtoull(dash + 1, &endp2, 16);
+        if (!endp1 || *endp1 || !endp2 || *endp2) continue;
+        RtValue item = rt_hash_new();
+        rt_hash_set(item, rt_cstr("start"), rt_int((int64_t)start));
+        rt_hash_set(item, rt_cstr("end"), rt_int((int64_t)end));
+        rt_hash_set(item, rt_cstr("size"), rt_int((int64_t)(end - start)));
+        rt_hash_set(item, rt_cstr("perms"), rt_cstr(fields[1]));
+        rt_hash_set(item, rt_cstr("path"), rt_cstr(nf >= 6 ? fields[5] : ""));
+        rt_bpush(out, item);
+    }
+    free(data);
+    return out;
+}
+
+static unsigned char *rt_proc_readmem_linux(uint32_t pid, uint64_t addr, size_t size,
+                                            size_t *outlen, char *err, size_t cap) {
+    unsigned char *buf = (unsigned char *)malloc(size ? size : 1);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%u/mem", (unsigned)pid);
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        ssize_t n = pread(fd, buf, size, (off_t)addr);
+        close(fd);
+        if (n >= 0) {
+            *outlen = (size_t)n;
+            return buf;
+        }
+    }
+    struct iovec local;
+    struct iovec remote;
+    local.iov_base = buf;
+    local.iov_len = size;
+    remote.iov_base = (void *)(uintptr_t)addr;
+    remote.iov_len = size;
+    long r = syscall(SYS_process_vm_readv, (pid_t)pid, &local, 1, &remote, 1, 0);
+    if (r < 0) {
+        int e = errno;
+        char *es = rt_proc_lower_errno(e);
+        snprintf(err, cap, "读取失败（需要 root 或 ptrace 权限）: %s", es);
+        free(es);
+        free(buf);
+        return NULL;
+    }
+    *outlen = (size_t)r;
+    return buf;
+}
+
+static int rt_proc_writemem_linux(uint32_t pid, uint64_t addr, const unsigned char *data, size_t size,
+                                  char *err, size_t cap) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%u/mem", (unsigned)pid);
+    int fd = open(path, O_WRONLY);
+    if (fd >= 0) {
+        ssize_t n = pwrite(fd, data, size, (off_t)addr);
+        close(fd);
+        if (n == (ssize_t)size) return 1;
+    }
+    struct iovec local;
+    struct iovec remote;
+    local.iov_base = (void *)data;
+    local.iov_len = size;
+    remote.iov_base = (void *)(uintptr_t)addr;
+    remote.iov_len = size;
+    long r = syscall(SYS_process_vm_writev, (pid_t)pid, &local, 1, &remote, 1, 0);
+    if (r < 0) {
+        int e = errno;
+        char *es = rt_proc_lower_errno(e);
+        snprintf(err, cap, "写入失败（需要 root 或 ptrace 权限）: %s", es);
+        free(es);
+        return 0;
+    }
+    return 1;
+}
+
+static RtValue rt_proc_scan_linux(int64_t pid, int64_t target, char *err, size_t cap) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%lld/maps", (long long)pid);
+    size_t n = 0;
+    char *data = rt_proc_read_all(path, &n, err, cap);
+    if (!data) {
+        char tmp[768];
+        snprintf(tmp, sizeof(tmp), "无法读取内存映射: %s", err);
+        snprintf(err, cap, "%s", tmp);
+        return rt_nil();
+    }
+    RtValue out = rt_array_new(0, NULL);
+    char *save = NULL;
+    for (char *line = strtok_r(data, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *fields[4];
+        int nf = 0;
+        char *p = line;
+        while (*p && nf < 4) {
+            while (*p && isspace((unsigned char)*p)) p++;
+            if (!*p) break;
+            fields[nf++] = p;
+            while (*p && !isspace((unsigned char)*p)) p++;
+            if (*p) *p++ = '\0';
+        }
+        if (nf < 2 || strncmp(fields[1], "rw", 2) != 0) continue;
+        char *dash = strchr(fields[0], '-');
+        if (!dash) continue;
+        *dash = '\0';
+        char *endp1 = NULL, *endp2 = NULL;
+        unsigned long long start = strtoull(fields[0], &endp1, 16);
+        unsigned long long end = strtoull(dash + 1, &endp2, 16);
+        if (!endp1 || *endp1 || !endp2 || *endp2 || end <= start) continue;
+        unsigned long long size = end - start;
+        if (size > 64ULL * 1024ULL * 1024ULL) continue;
+        const unsigned long long chunk = 1024ULL * 1024ULL;
+        for (unsigned long long off = 0; off < size; off += chunk) {
+            size_t readSize = (size_t)((off + chunk > size) ? (size - off) : chunk);
+            size_t got = 0;
+            char rerr[512];
+            unsigned char *buf = rt_proc_readmem_linux((uint32_t)pid, start + off, readSize, &got, rerr, sizeof(rerr));
+            if (!buf) continue;
+            int32_t want = (int32_t)target;
+            for (size_t i = 0; i + 4 <= got; i++) {
+                int32_t val = (int32_t)((uint32_t)buf[i] | ((uint32_t)buf[i + 1] << 8) |
+                                       ((uint32_t)buf[i + 2] << 16) | ((uint32_t)buf[i + 3] << 24));
+                if (val == want) {
+                    RtValue item = rt_hash_new();
+                    rt_hash_set(item, rt_cstr("addr"), rt_int((int64_t)(start + off + i)));
+                    rt_hash_set(item, rt_cstr("value"), rt_int((int64_t)val));
+                    rt_bpush(out, item);
+                    if (out.arr->len > 10000) {
+                        free(buf);
+                        free(data);
+                        return out;
+                    }
+                }
+            }
+            free(buf);
+        }
+    }
+    free(data);
+    return out;
+}
+#endif
+
+static RtValue rt_proc_find(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("process.find 需要进程名");
+        return rt_nil();
+    }
+    char *name = rt_ffi_text(argv[0]);
+    char err[512];
+    err[0] = '\0';
+#ifdef _WIN32
+    int64_t pid = rt_proc_find_win(name, err, sizeof(err));
+#elif defined(__linux__)
+    int64_t pid = rt_proc_find_linux(name, err, sizeof(err));
+#else
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+    int64_t pid = -1;
+#endif
+    free(name);
+    if (err[0]) {
+        rt_errorf("process.find: %s", err);
+        return rt_nil();
+    }
+    return rt_int(pid);
+}
+
+static RtValue rt_proc_list(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    char err[512];
+    err[0] = '\0';
+#ifdef _WIN32
+    RtValue out = rt_proc_list_win(err, sizeof(err));
+#elif defined(__linux__)
+    RtValue out = rt_proc_list_linux(err, sizeof(err));
+#else
+    RtValue out = rt_nil();
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    if (err[0]) {
+        rt_errorf("process.list: %s", err);
+        return rt_nil();
+    }
+    return out;
+}
+
+static RtValue rt_proc_maps(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("process.maps 需要 PID");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    char err[512];
+    err[0] = '\0';
+#ifdef _WIN32
+    RtValue out = rt_proc_maps_win(pid, err, sizeof(err));
+#elif defined(__linux__)
+    RtValue out = rt_proc_maps_linux(pid, err, sizeof(err));
+#else
+    RtValue out = rt_nil();
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    if (err[0]) {
+        rt_errorf("process.maps: %s", err);
+        return rt_nil();
+    }
+    return out;
+}
+
+static RtValue rt_proc_read_bytes(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 3) {
+        rt_errorf("process.readBytes 需要 PID、地址、长度");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    int64_t addr = rt_proc_int(argv[1]);
+    int64_t size = rt_proc_int(argv[2]);
+#ifdef _WIN32
+    if (size <= 0 || size > 65536) {
+        rt_errorf("process.readBytes 长度无效");
+        return rt_nil();
+    }
+#else
+    if (pid < 0 || addr < 0 || size <= 0 || size > 65536) {
+        rt_errorf("process.readBytes 参数无效");
+        return rt_nil();
+    }
+#endif
+    char err[512];
+    err[0] = '\0';
+    size_t got = 0;
+#ifdef _WIN32
+    unsigned char *buf = rt_proc_readmem_win((uint32_t)pid, (uint64_t)addr, (size_t)size, &got, err, sizeof(err));
+#elif defined(__linux__)
+    unsigned char *buf = rt_proc_readmem_linux((uint32_t)pid, (uint64_t)addr, (size_t)size, &got, err, sizeof(err));
+#else
+    unsigned char *buf = NULL;
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    if (!buf) {
+        rt_errorf("process.readBytes: %s", err);
+        return rt_nil();
+    }
+    RtValue out = rt_array_new(0, NULL);
+    for (size_t i = 0; i < got; i++) rt_bpush(out, rt_int((int64_t)buf[i]));
+    free(buf);
+    return out;
+}
+
+static RtValue rt_proc_write_bytes(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 3) {
+        rt_errorf("process.writeBytes 需要 PID、地址、字节数组");
+        return rt_nil();
+    }
+    if (argv[2].tag != RT_ARRAY) {
+        rt_errorf("process.writeBytes 第三个参数要是字节数组");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    int64_t addr = rt_proc_int(argv[1]);
+    RtArray *arr = argv[2].arr;
+    unsigned char *data = (unsigned char *)malloc((size_t)arr->len ? (size_t)arr->len : 1);
+    if (!data) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    for (int64_t i = 0; i < arr->len; i++) data[i] = (unsigned char)rt_proc_int(arr->items[i]);
+    char err[512];
+    err[0] = '\0';
+    int ok = 0;
+#ifdef _WIN32
+    ok = rt_proc_writemem_win((uint32_t)pid, (uint64_t)addr, data, (size_t)arr->len, err, sizeof(err));
+#elif defined(__linux__)
+    ok = rt_proc_writemem_linux((uint32_t)pid, (uint64_t)addr, data, (size_t)arr->len, err, sizeof(err));
+#else
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    free(data);
+    if (!ok) {
+        rt_errorf("process.writeBytes: %s", err);
+        return rt_nil();
+    }
+    return rt_int(arr->len);
+}
+
+static RtValue rt_proc_read_int(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) {
+        rt_errorf("process.readInt 需要 PID 和地址");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    int64_t addr = rt_proc_int(argv[1]);
+    char err[512];
+    err[0] = '\0';
+    size_t got = 0;
+#ifdef _WIN32
+    unsigned char *buf = rt_proc_readmem_win((uint32_t)pid, (uint64_t)addr, 4, &got, err, sizeof(err));
+#elif defined(__linux__)
+    unsigned char *buf = rt_proc_readmem_linux((uint32_t)pid, (uint64_t)addr, 4, &got, err, sizeof(err));
+#else
+    unsigned char *buf = NULL;
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    if (!buf) {
+        rt_errorf("process.readInt: %s", err);
+        return rt_nil();
+    }
+    if (got < 4) {
+        free(buf);
+        rt_errorf("process.readInt: 读取失败（地址 0x%llx 可能无效）", (unsigned long long)addr);
+        return rt_nil();
+    }
+    int32_t val = (int32_t)((uint32_t)buf[0] | ((uint32_t)buf[1] << 8) |
+                            ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 24));
+    free(buf);
+    return rt_int((int64_t)val);
+}
+
+static RtValue rt_proc_write_int(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 3) {
+        rt_errorf("process.writeInt 需要 PID、地址、值");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    int64_t addr = rt_proc_int(argv[1]);
+    int32_t val = (int32_t)rt_proc_int(argv[2]);
+    unsigned char data[4] = { (unsigned char)val, (unsigned char)(val >> 8),
+                              (unsigned char)(val >> 16), (unsigned char)(val >> 24) };
+    char err[512];
+    err[0] = '\0';
+    int ok = 0;
+#ifdef _WIN32
+    ok = rt_proc_writemem_win((uint32_t)pid, (uint64_t)addr, data, 4, err, sizeof(err));
+#elif defined(__linux__)
+    ok = rt_proc_writemem_linux((uint32_t)pid, (uint64_t)addr, data, 4, err, sizeof(err));
+#else
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    if (!ok) {
+        rt_errorf("process.writeInt: %s", err);
+        return rt_nil();
+    }
+    return rt_nil();
+}
+
+static RtValue rt_proc_read_float(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) {
+        rt_errorf("process.readFloat 需要 PID 和地址");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    int64_t addr = rt_proc_int(argv[1]);
+    char err[512];
+    err[0] = '\0';
+    size_t got = 0;
+#ifdef _WIN32
+    unsigned char *buf = rt_proc_readmem_win((uint32_t)pid, (uint64_t)addr, 4, &got, err, sizeof(err));
+#elif defined(__linux__)
+    unsigned char *buf = rt_proc_readmem_linux((uint32_t)pid, (uint64_t)addr, 4, &got, err, sizeof(err));
+#else
+    unsigned char *buf = NULL;
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    if (!buf) {
+        rt_errorf("process.readFloat: %s", err);
+        return rt_nil();
+    }
+    if (got < 4) {
+        free(buf);
+        rt_errorf("process.readFloat: 读取失败（地址 0x%llx 可能无效）", (unsigned long long)addr);
+        return rt_nil();
+    }
+    uint32_t bits = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) |
+                    ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 24);
+    float f = 0.0f;
+    memcpy(&f, &bits, sizeof(f));
+    free(buf);
+    return rt_float((double)f);
+}
+
+static RtValue rt_proc_write_float(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 3) {
+        rt_errorf("process.writeFloat 需要 PID、地址、值");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    int64_t addr = rt_proc_int(argv[1]);
+    double dv = 0.0;
+    if (argv[2].tag == RT_FLOAT) dv = argv[2].f;
+    else dv = (double)rt_proc_int(argv[2]);
+    float f = (float)dv;
+    uint32_t bits = 0;
+    memcpy(&bits, &f, sizeof(bits));
+    unsigned char data[4] = { (unsigned char)bits, (unsigned char)(bits >> 8),
+                              (unsigned char)(bits >> 16), (unsigned char)(bits >> 24) };
+    char err[512];
+    err[0] = '\0';
+    int ok = 0;
+#ifdef _WIN32
+    ok = rt_proc_writemem_win((uint32_t)pid, (uint64_t)addr, data, 4, err, sizeof(err));
+#elif defined(__linux__)
+    ok = rt_proc_writemem_linux((uint32_t)pid, (uint64_t)addr, data, 4, err, sizeof(err));
+#else
+    snprintf(err, sizeof(err), "暂不支持当前系统");
+#endif
+    if (!ok) {
+        rt_errorf("process.writeFloat: %s", err);
+        return rt_nil();
+    }
+    return rt_nil();
+}
+
+static RtValue rt_proc_scan_int(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) {
+        rt_errorf("process.scanInt 需要 PID 和要查找的值");
+        return rt_nil();
+    }
+    int64_t pid = rt_proc_int(argv[0]);
+    int64_t target = rt_proc_int(argv[1]);
+    char err[512];
+    err[0] = '\0';
+#ifdef _WIN32
+    RtValue out = rt_proc_scan_win(pid, target, err, sizeof(err));
+    if (err[0]) {
+        rt_errorf("process.scanInt: %s", err);
+        return rt_nil();
+    }
+    return out;
+#elif defined(__linux__)
+    RtValue out = rt_proc_scan_linux(pid, target, err, sizeof(err));
+    if (err[0]) {
+        rt_errorf("scanInt: %s", err);
+        return rt_nil();
+    }
+    return out;
+#else
+    (void)target;
+    rt_errorf("process.scanInt 暂不支持当前系统");
+    return rt_nil();
+#endif
+}
+
+/* ---- built-in requests module ---- */
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} RtHttpBuf;
+
+typedef struct {
+    int secure;
+    char host[512];
+    int port;
+    char path[8192];
+} RtHttpUrl;
+
+typedef struct {
+    int status;
+    unsigned char *body;
+    size_t len;
+    RtValue headers;
+    char *url;
+} RtHttpResp;
+
+static void rt_http_buf_init(RtHttpBuf *b) {
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
+}
+
+static void rt_http_buf_append(RtHttpBuf *b, const void *p, size_t n) {
+    if (b->len + n + 1 > b->cap) {
+        size_t nc = b->cap ? b->cap : 256;
+        while (nc < b->len + n + 1) nc *= 2;
+        char *nd = (char *)realloc(b->data, nc);
+        if (!nd) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        b->data = nd;
+        b->cap = nc;
+    }
+    if (n > 0 && p) memcpy(b->data + b->len, p, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+
+static void rt_http_buf_cstr(RtHttpBuf *b, const char *s) {
+    rt_http_buf_append(b, s, strlen(s));
+}
+
+static int rt_http_parse_url(const char *method, const char *url, RtHttpUrl *out, char *err, size_t cap) {
+    memset(out, 0, sizeof(*out));
+    const char *p = strstr(url, "://");
+    if (!p) {
+        snprintf(err, cap, "parse \"%s\": missing protocol scheme", url);
+        return 0;
+    }
+    size_t sl = (size_t)(p - url);
+    if (sl >= 16) {
+        snprintf(err, cap, "parse \"%s\": invalid scheme", url);
+        return 0;
+    }
+    char scheme[16];
+    memcpy(scheme, url, sl);
+    scheme[sl] = '\0';
+    char *lowerScheme = rt_proc_lower_dup(scheme);
+    if (strcmp(lowerScheme, "http") == 0) {
+        out->secure = 0;
+        out->port = 80;
+    } else if (strcmp(lowerScheme, "https") == 0) {
+        out->secure = 1;
+        out->port = 443;
+    } else {
+        snprintf(err, cap, "%s \"%s\": unsupported protocol scheme \"%s\"", method, url, scheme);
+        free(lowerScheme);
+        return 0;
+    }
+    free(lowerScheme);
+    const char *hp = p + 3;
+    const char *authEnd = hp;
+    while (*authEnd && *authEnd != '/' && *authEnd != '?' && *authEnd != '#') authEnd++;
+    const char *hostStart = hp;
+    const char *hostEnd = authEnd;
+    const char *at = NULL;
+    for (const char *q = hp; q < authEnd; q++) {
+        if (*q == '@') at = q;
+    }
+    if (at) hostStart = at + 1;
+    if (hostStart < hostEnd && *hostStart == '[') {
+        const char *close = strchr(hostStart, ']');
+        if (!close || close >= hostEnd) {
+            snprintf(err, cap, "parse \"%s\": missing ']' in host", url);
+            return 0;
+        }
+        size_t hn = (size_t)(close - hostStart - 1);
+        if (hn >= sizeof(out->host)) hn = sizeof(out->host) - 1;
+        memcpy(out->host, hostStart + 1, hn);
+        out->host[hn] = '\0';
+        hostStart = close + 1;
+        if (hostStart < hostEnd && *hostStart == ':') {
+            char *endp = NULL;
+            long pv = strtol(hostStart + 1, &endp, 10);
+            if (!endp || endp != hostEnd || pv <= 0 || pv > 65535) {
+                snprintf(err, cap, "parse \"%s\": invalid port", url);
+                return 0;
+            }
+            out->port = (int)pv;
+        }
+    } else {
+        const char *colon = NULL;
+        for (const char *q = hostStart; q < hostEnd; q++) {
+            if (*q == ':') colon = q;
+        }
+        const char *he = colon ? colon : hostEnd;
+        size_t hn = (size_t)(he - hostStart);
+        if (hn == 0) {
+            snprintf(err, cap, "parse \"%s\": missing host", url);
+            return 0;
+        }
+        if (hn >= sizeof(out->host)) hn = sizeof(out->host) - 1;
+        memcpy(out->host, hostStart, hn);
+        out->host[hn] = '\0';
+        if (colon) {
+            char *endp = NULL;
+            long pv = strtol(colon + 1, &endp, 10);
+            if (!endp || endp != hostEnd || pv <= 0 || pv > 65535) {
+                snprintf(err, cap, "parse \"%s\": invalid port", url);
+                return 0;
+            }
+            out->port = (int)pv;
+        }
+    }
+    const char *pp = authEnd;
+    if (*pp == '\0' || *pp == '#') {
+        snprintf(out->path, sizeof(out->path), "/");
+    } else if (*pp == '?') {
+        snprintf(out->path, sizeof(out->path), "/%s", pp);
+    } else {
+        const char *end = pp;
+        while (*end && *end != '#') end++;
+        size_t pn = (size_t)(end - pp);
+        if (pn >= sizeof(out->path)) pn = sizeof(out->path) - 1;
+        memcpy(out->path, pp, pn);
+        out->path[pn] = '\0';
+    }
+    char *hash = strchr(out->path, '#');
+    if (hash) *hash = '\0';
+    return 1;
+}
+
+static int rt_http_header_name_eq(const char *a, const char *b) {
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static int rt_http_hash_has_header(RtValue headers, const char *name) {
+    if (headers.tag != RT_HASH) return 0;
+    for (int64_t i = 0; i < headers.hash->len; i++) {
+        RtValue k = headers.hash->entries[i].key;
+        if (k.tag != RT_STRING) continue;
+        char *ks = rt_ffi_text(k);
+        int eq = rt_http_header_name_eq(ks, name);
+        free(ks);
+        if (eq) return 1;
+    }
+    return 0;
+}
+
+static void rt_http_append_custom_headers(RtValue headers, RtHttpBuf *out) {
+    if (headers.tag != RT_HASH) return;
+    for (int64_t i = 0; i < headers.hash->len; i++) {
+        RtValue k = headers.hash->entries[i].key;
+        if (k.tag != RT_STRING) continue;
+        char *ks = rt_ffi_text(k);
+        char *vs = rt_ffi_text(headers.hash->entries[i].value);
+        rt_http_buf_cstr(out, ks);
+        rt_http_buf_cstr(out, ": ");
+        rt_http_buf_cstr(out, vs);
+        rt_http_buf_cstr(out, "\r\n");
+        free(ks);
+        free(vs);
+    }
+}
+
+static void rt_http_build_headers(RtValue headers, int defaultUA, int contentTypeJson, RtHttpBuf *out) {
+    rt_http_buf_init(out);
+    if (defaultUA && !rt_http_hash_has_header(headers, "User-Agent")) {
+        rt_http_buf_cstr(out, "User-Agent: Chronospp/1.0\r\n");
+    }
+    if (contentTypeJson && !rt_http_hash_has_header(headers, "Content-Type")) {
+        rt_http_buf_cstr(out, "Content-Type: application/json\r\n");
+    }
+    rt_http_append_custom_headers(headers, out);
+}
+
+static RtValue rt_http_parse_headers(const char *block, size_t len) {
+    RtValue h = rt_hash_new();
+    size_t i = 0;
+    while (i < len) {
+        size_t start = i;
+        while (i < len && block[i] != '\n') i++;
+        size_t end = i;
+        if (i < len) i++;
+        if (end > start && block[end - 1] == '\r') end--;
+        if (end <= start) continue;
+        size_t colon = start;
+        while (colon < end && block[colon] != ':') colon++;
+        if (colon >= end) continue;
+        size_t nend = colon;
+        while (nend > start && isspace((unsigned char)block[nend - 1])) nend--;
+        size_t vstart = colon + 1;
+        while (vstart < end && isspace((unsigned char)block[vstart])) vstart++;
+        size_t vend = end;
+        while (vend > vstart && isspace((unsigned char)block[vend - 1])) vend--;
+        if (nend <= start) continue;
+        char *name = (char *)malloc(nend - start + 1);
+        char *value = (char *)malloc(vend - vstart + 1);
+        if (!name || !value) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        for (size_t j = 0; j < nend - start; j++) name[j] = (char)tolower((unsigned char)block[start + j]);
+        name[nend - start] = '\0';
+        memcpy(value, block + vstart, vend - vstart);
+        value[vend - vstart] = '\0';
+        RtValue key = rt_cstr(name);
+        RtValue existing = rt_hash_get(h, key);
+        if (existing.tag == RT_STRING) {
+            RtHttpBuf merged;
+            rt_http_buf_init(&merged);
+            rt_http_buf_append(&merged, existing.s ? existing.s : "", existing.len);
+            rt_http_buf_cstr(&merged, ", ");
+            rt_http_buf_cstr(&merged, value);
+            rt_hash_set(h, key, rt_strn(merged.data ? merged.data : "", merged.len));
+            free(merged.data);
+        } else {
+            rt_hash_set(h, key, rt_cstr(value));
+        }
+        free(name);
+        free(value);
+    }
+    return h;
+}
+
+static int rt_http_get_header(RtValue headers, const char *name, char *out, size_t cap) {
+    if (headers.tag != RT_HASH) return 0;
+    for (int64_t i = 0; i < headers.hash->len; i++) {
+        RtValue k = headers.hash->entries[i].key;
+        if (k.tag != RT_STRING) continue;
+        char *ks = rt_ffi_text(k);
+        int eq = rt_http_header_name_eq(ks, name);
+        free(ks);
+        if (!eq) continue;
+        RtValue v = headers.hash->entries[i].value;
+        if (v.tag != RT_STRING) return 0;
+        size_t n = v.len < cap - 1 ? v.len : cap - 1;
+        memcpy(out, v.s ? v.s : "", n);
+        out[n] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+static RtValue rt_http_response_value(RtHttpResp *r) {
+    RtValue h = rt_hash_new();
+    rt_hash_set(h, rt_cstr("status"), rt_int((int64_t)r->status));
+    rt_hash_set(h, rt_cstr("ok"), rt_bool(r->status >= 200 && r->status < 300));
+    rt_hash_set(h, rt_cstr("text"), rt_strn((const char *)(r->body ? r->body : (unsigned char *)""), r->len));
+    rt_hash_set(h, rt_cstr("url"), rt_cstr(r->url ? r->url : ""));
+    rt_hash_set(h, rt_cstr("headers"), r->headers);
+    return h;
+}
+
+static RtValue rt_http_make_error(int invalid, const char *prefix, const char *err) {
+    if (invalid) rt_errorf("requests: 无效的 URL: %s", err);
+    else rt_errorf("%s: %s", prefix, err);
+    return rt_nil();
+}
+
+#ifdef _WIN32
+typedef void *RT_WINAPI (*RtWinHttpOpenFn)(const uint16_t *, uint32_t, const uint16_t *, const uint16_t *, uint32_t);
+typedef int RT_WINAPI (*RtWinHttpSetTimeoutsFn)(void *, int, int, int, int);
+typedef void *RT_WINAPI (*RtWinHttpConnectFn)(void *, const uint16_t *, uint16_t, uint32_t);
+typedef void *RT_WINAPI (*RtWinHttpOpenRequestFn)(void *, const uint16_t *, const uint16_t *, const uint16_t *,
+                                                 const uint16_t *, const uint16_t *const *, uint32_t);
+typedef int RT_WINAPI (*RtWinHttpSendRequestFn)(void *, const uint16_t *, uint32_t, void *, uint32_t, uint32_t, uintptr_t);
+typedef int RT_WINAPI (*RtWinHttpReceiveResponseFn)(void *, void *);
+typedef int RT_WINAPI (*RtWinHttpQueryHeadersFn)(void *, uint32_t, const uint16_t *, void *, uint32_t *, uint32_t *);
+typedef int RT_WINAPI (*RtWinHttpQueryDataAvailableFn)(void *, uint32_t *);
+typedef int RT_WINAPI (*RtWinHttpReadDataFn)(void *, void *, uint32_t, uint32_t *);
+typedef int RT_WINAPI (*RtWinHttpCloseHandleFn)(void *);
+
+static struct {
+    int loaded;
+    RtWinHttpOpenFn Open;
+    RtWinHttpSetTimeoutsFn SetTimeouts;
+    RtWinHttpConnectFn Connect;
+    RtWinHttpOpenRequestFn OpenRequest;
+    RtWinHttpSendRequestFn SendRequest;
+    RtWinHttpReceiveResponseFn ReceiveResponse;
+    RtWinHttpQueryHeadersFn QueryHeaders;
+    RtWinHttpQueryDataAvailableFn QueryDataAvailable;
+    RtWinHttpReadDataFn ReadData;
+    RtWinHttpCloseHandleFn CloseHandle;
+} rt_winhttp;
+
+static int rt_winhttp_load(char *err, size_t cap) {
+    if (rt_winhttp.loaded) return 1;
+    void *h = LoadLibraryA("winhttp.dll");
+    if (!h) {
+        uint32_t code = GetLastError();
+        char msg[256];
+        rt_ffi_win_error(msg, sizeof(msg), code);
+        snprintf(err, cap, "无法加载 winhttp.dll: %s", msg);
+        return 0;
+    }
+#define RT_LOAD_WINHTTP(field, name) \
+    rt_winhttp.field = (RtWinHttp##field##Fn)GetProcAddress(h, name); \
+    if (!rt_winhttp.field) { \
+        snprintf(err, cap, "winhttp.dll 缺少符号 %s", name); \
+        return 0; \
+    }
+    RT_LOAD_WINHTTP(Open, "WinHttpOpen");
+    RT_LOAD_WINHTTP(SetTimeouts, "WinHttpSetTimeouts");
+    RT_LOAD_WINHTTP(Connect, "WinHttpConnect");
+    RT_LOAD_WINHTTP(OpenRequest, "WinHttpOpenRequest");
+    RT_LOAD_WINHTTP(SendRequest, "WinHttpSendRequest");
+    RT_LOAD_WINHTTP(ReceiveResponse, "WinHttpReceiveResponse");
+    RT_LOAD_WINHTTP(QueryHeaders, "WinHttpQueryHeaders");
+    RT_LOAD_WINHTTP(QueryDataAvailable, "WinHttpQueryDataAvailable");
+    RT_LOAD_WINHTTP(ReadData, "WinHttpReadData");
+    RT_LOAD_WINHTTP(CloseHandle, "WinHttpCloseHandle");
+#undef RT_LOAD_WINHTTP
+    rt_winhttp.loaded = 1;
+    return 1;
+}
+
+static uint16_t *rt_http_utf8_to_wide(const char *s) {
+    int need = MultiByteToWideChar(65001, 0, s, -1, NULL, 0);
+    if (need <= 0) need = 1;
+    uint16_t *w = (uint16_t *)calloc((size_t)need + 1, sizeof(uint16_t));
+    if (!w) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    MultiByteToWideChar(65001, 0, s, -1, (void *)w, need);
+    return w;
+}
+
+static int rt_http_win_request(const char *method, RtHttpUrl *u, RtValue headers,
+                               const unsigned char *body, size_t bodyLen, RtHttpResp *resp,
+                               char *err, size_t cap) {
+    if (!rt_winhttp_load(err, cap)) return 0;
+    uint16_t *wMethod = rt_http_utf8_to_wide(method);
+    uint16_t *wHost = rt_http_utf8_to_wide(u->host);
+    uint16_t *wPath = rt_http_utf8_to_wide(u->path);
+    RtHttpBuf hdr;
+    rt_http_build_headers(headers, 1, 0, &hdr);
+    uint16_t *wHeaders = NULL;
+    if (hdr.len > 0) wHeaders = rt_http_utf8_to_wide(hdr.data ? hdr.data : "");
+    void *session = rt_winhttp.Open(NULL, 1, NULL, NULL, 0);
+    if (!session) {
+        snprintf(err, cap, "WinHttpOpen 失败 (%u)", (unsigned)GetLastError());
+        goto fail;
+    }
+    rt_winhttp.SetTimeouts(session, 30000, 30000, 30000, 30000);
+    void *conn = rt_winhttp.Connect(session, wHost, (uint16_t)u->port, 0);
+    if (!conn) {
+        snprintf(err, cap, "WinHttpConnect 失败 (%u)", (unsigned)GetLastError());
+        rt_winhttp.CloseHandle(session);
+        goto fail;
+    }
+    void *req = rt_winhttp.OpenRequest(conn, wMethod, wPath, NULL, NULL, NULL, u->secure ? 0x00800000u : 0);
+    if (!req) {
+        snprintf(err, cap, "WinHttpOpenRequest 失败 (%u)", (unsigned)GetLastError());
+        rt_winhttp.CloseHandle(conn);
+        rt_winhttp.CloseHandle(session);
+        goto fail;
+    }
+    int sent = rt_winhttp.SendRequest(req, wHeaders, hdr.len > 0 ? (uint32_t)-1 : 0,
+                                      (void *)body, (uint32_t)bodyLen, (uint32_t)bodyLen, 0);
+    if (!sent) {
+        snprintf(err, cap, "WinHttpSendRequest 失败 (%u)", (unsigned)GetLastError());
+        rt_winhttp.CloseHandle(req);
+        rt_winhttp.CloseHandle(conn);
+        rt_winhttp.CloseHandle(session);
+        goto fail;
+    }
+    if (!rt_winhttp.ReceiveResponse(req, NULL)) {
+        snprintf(err, cap, "WinHttpReceiveResponse 失败 (%u)", (unsigned)GetLastError());
+        rt_winhttp.CloseHandle(req);
+        rt_winhttp.CloseHandle(conn);
+        rt_winhttp.CloseHandle(session);
+        goto fail;
+    }
+    uint32_t status = 0;
+    uint32_t statusLen = sizeof(status);
+    if (!rt_winhttp.QueryHeaders(req, 19u | 0x20000000u, NULL, &status, &statusLen, NULL)) status = 0;
+    uint32_t hlen = 0;
+    RtValue hdrHash = rt_hash_new();
+    if (!rt_winhttp.QueryHeaders(req, 22u, NULL, NULL, &hlen, NULL) && GetLastError() == 122u) {
+        uint16_t *raw = (uint16_t *)calloc(hlen / 2 + 2, sizeof(uint16_t));
+        if (raw && rt_winhttp.QueryHeaders(req, 22u, NULL, raw, &hlen, NULL)) {
+            char *utf8 = rt_proc_wide_to_utf8(raw, (int)(hlen / 2));
+            const char *first = strstr(utf8, "\r\n");
+            if (first) hdrHash = rt_http_parse_headers(first + 2, strlen(first + 2));
+            free(utf8);
+        }
+        free(raw);
+    }
+    RtHttpBuf rb;
+    rt_http_buf_init(&rb);
+    if (strcmp(method, "HEAD") != 0) {
+        for (;;) {
+            uint32_t avail = 0;
+            if (!rt_winhttp.QueryDataAvailable(req, &avail)) {
+                snprintf(err, cap, "WinHttpQueryDataAvailable 失败 (%u)", (unsigned)GetLastError());
+                free(rb.data);
+                rt_winhttp.CloseHandle(req);
+                rt_winhttp.CloseHandle(conn);
+                rt_winhttp.CloseHandle(session);
+                goto fail;
+            }
+            if (avail == 0) break;
+            char tmp[8192];
+            uint32_t got = 0;
+            if (!rt_winhttp.ReadData(req, tmp, avail < sizeof(tmp) ? avail : (uint32_t)sizeof(tmp), &got)) {
+                snprintf(err, cap, "WinHttpReadData 失败 (%u)", (unsigned)GetLastError());
+                free(rb.data);
+                rt_winhttp.CloseHandle(req);
+                rt_winhttp.CloseHandle(conn);
+                rt_winhttp.CloseHandle(session);
+                goto fail;
+            }
+            if (got == 0) break;
+            rt_http_buf_append(&rb, tmp, got);
+        }
+    }
+    rt_winhttp.CloseHandle(req);
+    rt_winhttp.CloseHandle(conn);
+    rt_winhttp.CloseHandle(session);
+    resp->status = (int)status;
+    resp->body = (unsigned char *)rb.data;
+    resp->len = rb.len;
+    resp->headers = hdrHash;
+    resp->url = rt_ui_strdup(u->host);
+    free(resp->url);
+    {
+        RtHttpBuf ub;
+        rt_http_buf_init(&ub);
+        if (u->secure) rt_http_buf_cstr(&ub, "https://");
+        else rt_http_buf_cstr(&ub, "http://");
+        rt_http_buf_cstr(&ub, u->host);
+        if ((u->secure && u->port != 443) || (!u->secure && u->port != 80)) {
+            char ps[32];
+            snprintf(ps, sizeof(ps), ":%d", u->port);
+            rt_http_buf_cstr(&ub, ps);
+        }
+        rt_http_buf_cstr(&ub, u->path);
+        resp->url = ub.data;
+    }
+    free(wMethod);
+    free(wHost);
+    free(wPath);
+    free(wHeaders);
+    free(hdr.data);
+    return 1;
+fail:
+    free(wMethod);
+    free(wHost);
+    free(wPath);
+    free(wHeaders);
+    free(hdr.data);
+    return 0;
+}
+#else
+static int rt_http_posix_request(const char *method, RtHttpUrl *u, RtValue headers,
+                                 const unsigned char *body, size_t bodyLen, RtHttpResp *resp,
+                                 char *err, size_t cap) {
+    if (u->secure) {
+        snprintf(err, cap, "%s \"%s\": https is not supported by the C backend on this platform", method, u->path);
+        return 0;
+    }
+    RtHttpBuf hdr;
+    rt_http_build_headers(headers, 1, 0, &hdr);
+    char hp[600];
+    if (u->port == 80) snprintf(hp, sizeof(hp), "%s", u->host);
+    else snprintf(hp, sizeof(hp), "%s:%d", u->host, u->port);
+    rt_http_buf_cstr(&hdr, "Host: ");
+    rt_http_buf_cstr(&hdr, hp);
+    rt_http_buf_cstr(&hdr, "\r\nConnection: close\r\n");
+    if (bodyLen > 0 || strcmp(method, "POST") == 0) {
+        char cl[64];
+        snprintf(cl, sizeof(cl), "Content-Length: %zu\r\n", bodyLen);
+        rt_http_buf_cstr(&hdr, cl);
+    }
+    RtHttpBuf reqb;
+    rt_http_buf_init(&reqb);
+    rt_http_buf_cstr(&reqb, method);
+    rt_http_buf_cstr(&reqb, " ");
+    rt_http_buf_cstr(&reqb, u->path);
+    rt_http_buf_cstr(&reqb, " HTTP/1.1\r\n");
+    rt_http_buf_append(&reqb, hdr.data ? hdr.data : "", hdr.len);
+    rt_http_buf_cstr(&reqb, "\r\n");
+    if (bodyLen > 0) rt_http_buf_append(&reqb, body, bodyLen);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    char portstr[16];
+    snprintf(portstr, sizeof(portstr), "%d", u->port);
+    struct addrinfo *res = NULL;
+    int gai = getaddrinfo(u->host, portstr, &hints, &res);
+    if (gai != 0) {
+        snprintf(err, cap, "%s \"%s\": dial tcp %s:%d: %s", method, u->path, u->host, u->port, gai_strerror(gai));
+        free(hdr.data);
+        free(reqb.data);
+        return 0;
+    }
+    int fd = -1;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) {
+        snprintf(err, cap, "%s \"%s\": dial tcp %s:%d: connect failed", method, u->path, u->host, u->port);
+        free(hdr.data);
+        free(reqb.data);
+        return 0;
+    }
+    size_t sent = 0;
+    while (sent < reqb.len) {
+        ssize_t n = send(fd, reqb.data + sent, reqb.len - sent, 0);
+        if (n <= 0) break;
+        sent += (size_t)n;
+    }
+    RtHttpBuf raw;
+    rt_http_buf_init(&raw);
+    if (sent == reqb.len) {
+        char tmp[8192];
+        for (;;) {
+            ssize_t n = recv(fd, tmp, sizeof(tmp), 0);
+            if (n <= 0) break;
+            rt_http_buf_append(&raw, tmp, (size_t)n);
+        }
+    }
+    close(fd);
+    free(hdr.data);
+    free(reqb.data);
+    if (sent != reqb.len) {
+        snprintf(err, cap, "%s \"%s\": send failed", method, u->path);
+        free(raw.data);
+        return 0;
+    }
+    char *headerEnd = NULL;
+    if (raw.len >= 4) {
+        for (size_t i = 0; i + 3 < raw.len; i++) {
+            if (raw.data[i] == '\r' && raw.data[i + 1] == '\n' && raw.data[i + 2] == '\r' && raw.data[i + 3] == '\n') {
+                headerEnd = raw.data + i;
+                break;
+            }
+        }
+    }
+    if (!headerEnd) {
+        snprintf(err, cap, "%s \"%s\": malformed HTTP response", method, u->path);
+        free(raw.data);
+        return 0;
+    }
+    const char *lineEnd = strstr(raw.data, "\r\n");
+    if (!lineEnd) {
+        snprintf(err, cap, "%s \"%s\": malformed HTTP response", method, u->path);
+        free(raw.data);
+        return 0;
+    }
+    int status = 0;
+    const char *sp = strchr(raw.data, ' ');
+    if (sp) status = atoi(sp + 1);
+    RtValue hh = rt_http_parse_headers(lineEnd + 2, (size_t)(headerEnd - (lineEnd + 2)));
+    size_t bodyStart = (size_t)(headerEnd - raw.data) + 4;
+    const unsigned char *bodyPtr = (const unsigned char *)raw.data + bodyStart;
+    size_t bodyLenActual = raw.len - bodyStart;
+    char te[64];
+    char clen[64];
+    if (strcmp(method, "HEAD") == 0) {
+        bodyLenActual = 0;
+    } else if (rt_http_get_header(hh, "transfer-encoding", te, sizeof(te)) && strstr(te, "chunked")) {
+        RtHttpBuf decoded;
+        rt_http_buf_init(&decoded);
+        size_t p = 0;
+        while (p < bodyLenActual) {
+            size_t ls = p;
+            while (p < bodyLenActual && bodyPtr[p] != '\n') p++;
+            if (p >= bodyLenActual) break;
+            char hexbuf[64];
+            size_t hn = p - ls;
+            if (hn > 0 && bodyPtr[ls + hn - 1] == '\r') hn--;
+            if (hn >= sizeof(hexbuf)) hn = sizeof(hexbuf) - 1;
+            memcpy(hexbuf, bodyPtr + ls, hn);
+            hexbuf[hn] = '\0';
+            size_t chunkLen = (size_t)strtoull(hexbuf, NULL, 16);
+            p++;
+            if (chunkLen == 0) break;
+            if (p + chunkLen > bodyLenActual) chunkLen = bodyLenActual - p;
+            rt_http_buf_append(&decoded, bodyPtr + p, chunkLen);
+            p += chunkLen;
+            while (p < bodyLenActual && bodyPtr[p] != '\n') p++;
+            if (p < bodyLenActual) p++;
+        }
+        unsigned char *db = (unsigned char *)decoded.data;
+        size_t dl = decoded.len;
+        resp->status = status;
+        resp->body = db;
+        resp->len = dl;
+        resp->headers = hh;
+        RtHttpBuf ub;
+        rt_http_buf_init(&ub);
+        rt_http_buf_cstr(&ub, "http://");
+        rt_http_buf_cstr(&ub, u->host);
+        if (u->port != 80) {
+            char ps[32];
+            snprintf(ps, sizeof(ps), ":%d", u->port);
+            rt_http_buf_cstr(&ub, ps);
+        }
+        rt_http_buf_cstr(&ub, u->path);
+        resp->url = ub.data;
+        free(raw.data);
+        return 1;
+    } else if (rt_http_get_header(hh, "content-length", clen, sizeof(clen))) {
+        size_t cl = (size_t)strtoull(clen, NULL, 10);
+        if (cl < bodyLenActual) bodyLenActual = cl;
+    }
+    unsigned char *copy = (unsigned char *)malloc(bodyLenActual ? bodyLenActual : 1);
+    if (!copy) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    if (bodyLenActual > 0) memcpy(copy, bodyPtr, bodyLenActual);
+    resp->status = status;
+    resp->body = copy;
+    resp->len = bodyLenActual;
+    resp->headers = hh;
+    RtHttpBuf ub;
+    rt_http_buf_init(&ub);
+    rt_http_buf_cstr(&ub, "http://");
+    rt_http_buf_cstr(&ub, u->host);
+    if (u->port != 80) {
+        char ps[32];
+        snprintf(ps, sizeof(ps), ":%d", u->port);
+        rt_http_buf_cstr(&ub, ps);
+    }
+    rt_http_buf_cstr(&ub, u->path);
+    resp->url = ub.data;
+    free(raw.data);
+    return 1;
+}
+#endif
+
+static int rt_http_do_request(const char *method, const char *url, RtValue headers,
+                              const unsigned char *body, size_t bodyLen, RtHttpResp *resp,
+                              int *invalid, char *err, size_t cap) {
+    *invalid = 0;
+    RtHttpUrl u;
+    if (!rt_http_parse_url(method, url, &u, err, cap)) {
+        if (strncmp(err, "parse ", 6) == 0) *invalid = 1;
+        return 0;
+    }
+    memset(resp, 0, sizeof(*resp));
+#ifdef _WIN32
+    return rt_http_win_request(method, &u, headers, body, bodyLen, resp, err, cap);
+#else
+    return rt_http_posix_request(method, &u, headers, body, bodyLen, resp, err, cap);
+#endif
+}
+
+static RtValue rt_http_deliver(const char *prefix, const char *method, const char *url, RtValue headers,
+                               const unsigned char *body, size_t bodyLen, RtHttpResp *resp) {
+    char err[768];
+    err[0] = '\0';
+    int invalid = 0;
+    if (!rt_http_do_request(method, url, headers, body, bodyLen, resp, &invalid, err, sizeof(err))) {
+        if (invalid) rt_errorf("requests: 无效的 URL: %s", err);
+        else rt_errorf("%s: %s", prefix, err);
+        return rt_nil();
+    }
+    return rt_http_response_value(resp);
+}
+
+static RtValue rt_requests_get(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("requests.get 需要 URL");
+        return rt_nil();
+    }
+    char *url = rt_ffi_text(argv[0]);
+    RtValue headers = argc > 1 ? argv[1] : rt_nil();
+    RtHttpResp resp;
+    RtValue out = rt_http_deliver("requests: 请求失败", "GET", url, headers, NULL, 0, &resp);
+    free(url);
+    return out;
+}
+
+static RtValue rt_requests_post(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("requests.post 需要 URL");
+        return rt_nil();
+    }
+    char *url = rt_ffi_text(argv[0]);
+    unsigned char *body = NULL;
+    size_t bodyLen = 0;
+    int jsonCT = 0;
+    if (argc > 1 && argv[1].tag != RT_NIL) {
+        if (argv[1].tag == RT_HASH) {
+            RtValue js = rt_json_stringify(NULL, 1, &argv[1]);
+            if (js.tag != RT_STRING) {
+                rt_errorf("requests.post: 序列化失败: json stringify failed");
+                free(url);
+                return rt_nil();
+            }
+            bodyLen = js.len;
+            body = (unsigned char *)malloc(bodyLen ? bodyLen : 1);
+            if (!body) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            if (bodyLen) memcpy(body, js.s, bodyLen);
+            jsonCT = 1;
+        } else if (argv[1].tag == RT_STRING) {
+            bodyLen = argv[1].len;
+            body = (unsigned char *)malloc(bodyLen ? bodyLen : 1);
+            if (!body) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            if (bodyLen) memcpy(body, argv[1].s, bodyLen);
+        } else {
+            char *s = rt_ffi_text(argv[1]);
+            bodyLen = strlen(s);
+            body = (unsigned char *)s;
+        }
+    }
+    RtValue headers = argc > 2 ? argv[2] : rt_nil();
+    if (jsonCT && !rt_http_hash_has_header(headers, "Content-Type")) {
+        RtValue h = rt_hash_new();
+        if (headers.tag == RT_HASH) {
+            for (int64_t i = 0; i < headers.hash->len; i++) {
+                rt_hash_set(h, headers.hash->entries[i].key, headers.hash->entries[i].value);
+            }
+        }
+        rt_hash_set(h, rt_cstr("Content-Type"), rt_cstr("application/json"));
+        headers = h;
+    }
+    RtHttpResp resp;
+    RtValue out = rt_http_deliver("requests: 请求失败", "POST", url, headers, body, bodyLen, &resp);
+    free(url);
+    free(body);
+    return out;
+}
+
+static RtValue rt_requests_simple(const char *method, const char *prefix, int argc, RtValue *argv) {
+    if (argc < 1) {
+        rt_errorf("requests.%s 需要 URL", prefix);
+        return rt_nil();
+    }
+    char *url = rt_ffi_text(argv[0]);
+    unsigned char *body = NULL;
+    size_t bodyLen = 0;
+    if (argc > 1 && argv[1].tag != RT_NIL && strcmp(method, "HEAD") != 0) {
+        char *s = rt_ffi_text(argv[1]);
+        bodyLen = strlen(s);
+        body = (unsigned char *)s;
+    }
+    RtValue headers = argc > 2 ? argv[2] : rt_nil();
+    RtHttpResp resp;
+    RtValue out = rt_http_deliver("requests: 请求失败", method, url, headers, body, bodyLen, &resp);
+    free(url);
+    free(body);
+    return out;
+}
+
+static RtValue rt_requests_put(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_requests_simple("PUT", "put", argc, argv);
+}
+
+static RtValue rt_requests_delete(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_requests_simple("DELETE", "delete", argc, argv);
+}
+
+static RtValue rt_requests_head(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_requests_simple("HEAD", "head", argc, argv);
+}
+
+static RtValue rt_requests_get_json(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("requests.getJson 需要 URL");
+        return rt_nil();
+    }
+    char *url = rt_ffi_text(argv[0]);
+    RtValue headers = rt_hash_new();
+    rt_hash_set(headers, rt_cstr("Accept"), rt_cstr("application/json"));
+    RtHttpResp resp;
+    RtValue out = rt_http_deliver("requests: 请求失败", "GET", url, headers, NULL, 0, &resp);
+    free(url);
+    if (out.tag != RT_HASH) return out;
+    RtValue text = rt_hash_get(out, rt_cstr("text"));
+    if (text.tag != RT_STRING) {
+        rt_errorf("requests.getJson: 内部错误");
+        return rt_nil();
+    }
+    return rt_json_parse(NULL, 1, &text);
+}
+
+static RtValue rt_requests_download(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 2) {
+        rt_errorf("requests.download 需要 URL 和目标路径");
+        return rt_nil();
+    }
+    char *url = rt_ffi_text(argv[0]);
+    char *path = rt_ffi_text(argv[1]);
+    RtHttpResp resp;
+    char err[768];
+    err[0] = '\0';
+    int invalid = 0;
+    if (!rt_http_do_request("GET", url, rt_nil(), NULL, 0, &resp, &invalid, err, sizeof(err))) {
+        rt_errorf("requests.download: %s", err);
+        free(url);
+        free(path);
+        return rt_nil();
+    }
+    free(url);
+    if (resp.status != 200) {
+        rt_errorf("requests.download: HTTP %d", resp.status);
+        free(path);
+        return rt_nil();
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        rt_errorf("requests.download: open %s: %s", path, strerror(errno));
+        free(path);
+        return rt_nil();
+    }
+    if (resp.len > 0 && fwrite(resp.body, 1, resp.len, f) != resp.len) {
+        fclose(f);
+        rt_errorf("requests.download: write %s failed", path);
+        free(path);
+        return rt_nil();
+    }
+    fclose(f);
+    free(path);
+    return rt_int((int64_t)resp.len);
+}
+
+static RtValue rt_requests_quote(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc < 1) {
+        rt_errorf("requests.quote 需要字符串");
+        return rt_nil();
+    }
+    char *s = rt_ffi_text(argv[0]);
+    RtHttpBuf out;
+    rt_http_buf_init(&out);
+    for (size_t i = 0; s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            char one[2] = { (char)c, '\0' };
+            rt_http_buf_cstr(&out, one);
+        } else if (c == ' ') {
+            rt_http_buf_cstr(&out, "+");
+        } else {
+            char hex[4];
+            snprintf(hex, sizeof(hex), "%%%02X", (unsigned)c);
+            rt_http_buf_cstr(&out, hex);
+        }
+    }
+    free(s);
+    RtValue res = rt_strn(out.data ? out.data : "", out.len);
+    free(out.data);
+    return res;
+}
+
+/* ---- built-in server module ---- */
+typedef struct {
+    char *method;
+    char *path;
+    RtValue handler;
+    int wantsReq;
+} RtServerRoute;
+
+static RtServerRoute *rt_server_routes = NULL;
+static int rt_server_nroutes = 0;
+static int rt_server_route_cap = 0;
+static char *rt_server_static_dir = NULL;
+
+static RtValue rt_server_routes_list(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    RtValue out = rt_array_new(0, NULL);
+    for (int i = 0; i < rt_server_nroutes; i++) {
+        RtHttpBuf b;
+        rt_http_buf_init(&b);
+        rt_http_buf_cstr(&b, rt_server_routes[i].method);
+        rt_http_buf_cstr(&b, " ");
+        rt_http_buf_cstr(&b, rt_server_routes[i].path);
+        rt_bpush(out, rt_strn(b.data ? b.data : "", b.len));
+        free(b.data);
+    }
+    return out;
+}
+
+static RtValue rt_server_register_route(const char *methodUpper, const char *methodLower,
+                                        int argc, RtValue *argv, int wantsReq) {
+    if (argc != 2) {
+        rt_errorf("server.%s 需要 2 个参数（路径, 处理函数）", methodLower);
+        return rt_nil();
+    }
+    if (argv[0].tag != RT_STRING) {
+        rt_errorf("路径必须是字符串");
+        return rt_nil();
+    }
+    if (argv[1].tag != RT_FUNCTION || !argv[1].cl || argv[1].cl->is_bound || argv[1].cl->is_builtin) {
+        rt_errorf("处理函数必须是 fn");
+        return rt_nil();
+    }
+    char *path = rt_ffi_text(argv[0]);
+    int found = -1;
+    for (int i = 0; i < rt_server_nroutes; i++) {
+        if (strcmp(rt_server_routes[i].method, methodUpper) == 0 &&
+            strcmp(rt_server_routes[i].path, path) == 0) {
+            found = i;
+            break;
+        }
+    }
+    if (found >= 0) {
+        if (rt_server_routes[found].wantsReq && !wantsReq) {
+            free(path);
+            return rt_nil();
+        }
+        free(rt_server_routes[found].path);
+        rt_server_routes[found].path = path;
+        rt_server_routes[found].handler = argv[1];
+        rt_server_routes[found].wantsReq = wantsReq;
+        return rt_nil();
+    }
+    if (rt_server_nroutes >= rt_server_route_cap) {
+        int nc = rt_server_route_cap ? rt_server_route_cap * 2 : 8;
+        RtServerRoute *nr = (RtServerRoute *)realloc(rt_server_routes, sizeof(RtServerRoute) * (size_t)nc);
+        if (!nr) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        rt_server_routes = nr;
+        rt_server_route_cap = nc;
+    }
+    rt_server_routes[rt_server_nroutes].method = rt_ui_strdup(methodUpper);
+    rt_server_routes[rt_server_nroutes].path = path;
+    rt_server_routes[rt_server_nroutes].handler = argv[1];
+    rt_server_routes[rt_server_nroutes].wantsReq = wantsReq;
+    rt_server_nroutes++;
+    return rt_nil();
+}
+
+static RtValue rt_server_get(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("GET", "get", argc, argv, 0);
+}
+
+static RtValue rt_server_post(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("POST", "post", argc, argv, 0);
+}
+
+static RtValue rt_server_put(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("PUT", "put", argc, argv, 0);
+}
+
+static RtValue rt_server_delete(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("DELETE", "delete", argc, argv, 0);
+}
+
+static RtValue rt_server_getx(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("GET", "get", argc, argv, 1);
+}
+
+static RtValue rt_server_postx(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("POST", "post", argc, argv, 1);
+}
+
+static RtValue rt_server_putx(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("PUT", "put", argc, argv, 1);
+}
+
+static RtValue rt_server_deletex(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_register_route("DELETE", "delete", argc, argv, 1);
+}
+
+static RtValue rt_server_route(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 3) {
+        rt_errorf("server.route 需要 3 个参数（方法, 路径, 处理函数）");
+        return rt_nil();
+    }
+    if (argv[0].tag != RT_STRING) {
+        rt_errorf("server.route 的方法必须是字符串");
+        return rt_nil();
+    }
+    char *m = rt_ffi_text(argv[0]);
+    char *upper = rt_proc_lower_dup(m);
+    for (char *q = upper; *q; q++) *q = (char)toupper((unsigned char)*q);
+    char *lower = rt_proc_lower_dup(m);
+    RtValue out = rt_server_register_route(upper, lower, argc - 1, argv + 1, 1);
+    free(m);
+    free(upper);
+    free(lower);
+    return out;
+}
+
+#ifdef _WIN32
+typedef struct {
+    uint16_t sin_family;
+    uint16_t sin_port;
+    uint32_t sin_addr;
+    char sin_zero[8];
+} RtSockAddrIn;
+
+typedef int RT_WINAPI (*RtWsaStartupFn)(uint16_t, void *);
+typedef uintptr_t RT_WINAPI (*RtSocketFn)(int, int, int);
+typedef int RT_WINAPI (*RtBindFn)(uintptr_t, const void *, int);
+typedef int RT_WINAPI (*RtListenFn)(uintptr_t, int);
+typedef uintptr_t RT_WINAPI (*RtAcceptFn)(uintptr_t, void *, int *);
+typedef int RT_WINAPI (*RtRecvFn)(uintptr_t, char *, int, int);
+typedef int RT_WINAPI (*RtSendFn)(uintptr_t, const char *, int, int);
+typedef int RT_WINAPI (*RtClosesocketFn)(uintptr_t);
+typedef int RT_WINAPI (*RtSetsockoptFn)(uintptr_t, int, int, const void *, int);
+typedef uint16_t RT_WINAPI (*RtHtonsFn)(uint16_t);
+typedef int RT_WINAPI (*RtWsaGetLastErrorFn)(void);
+
+static struct {
+    int loaded;
+    RtWsaStartupFn WSAStartup;
+    RtSocketFn socket;
+    RtBindFn bind;
+    RtListenFn listen;
+    RtAcceptFn accept;
+    RtRecvFn recv;
+    RtSendFn send;
+    RtClosesocketFn closesocket;
+    RtSetsockoptFn setsockopt;
+    RtHtonsFn htons;
+    RtWsaGetLastErrorFn WSAGetLastError;
+} rt_wsa;
+
+typedef intptr_t RtSock;
+
+static int rt_wsa_load(char *err, size_t cap) {
+    if (rt_wsa.loaded) return 1;
+    void *h = LoadLibraryA("ws2_32.dll");
+    if (!h) {
+        snprintf(err, cap, "无法加载 ws2_32.dll");
+        return 0;
+    }
+#define RT_LOAD_WSA(field, type, name) \
+    rt_wsa.field = (type)GetProcAddress(h, name); \
+    if (!rt_wsa.field) { snprintf(err, cap, "ws2_32.dll 缺少符号 %s", name); return 0; }
+    RT_LOAD_WSA(WSAStartup, RtWsaStartupFn, "WSAStartup");
+    RT_LOAD_WSA(socket, RtSocketFn, "socket");
+    RT_LOAD_WSA(bind, RtBindFn, "bind");
+    RT_LOAD_WSA(listen, RtListenFn, "listen");
+    RT_LOAD_WSA(accept, RtAcceptFn, "accept");
+    RT_LOAD_WSA(recv, RtRecvFn, "recv");
+    RT_LOAD_WSA(send, RtSendFn, "send");
+    RT_LOAD_WSA(closesocket, RtClosesocketFn, "closesocket");
+    RT_LOAD_WSA(setsockopt, RtSetsockoptFn, "setsockopt");
+    RT_LOAD_WSA(htons, RtHtonsFn, "htons");
+    RT_LOAD_WSA(WSAGetLastError, RtWsaGetLastErrorFn, "WSAGetLastError");
+#undef RT_LOAD_WSA
+    unsigned char wsaData[1024];
+    if (rt_wsa.WSAStartup(0x0202u, wsaData) != 0) {
+        snprintf(err, cap, "WSAStartup 失败");
+        return 0;
+    }
+    rt_wsa.loaded = 1;
+    return 1;
+}
+
+static RtSock rt_server_sock_listen(int port, char *err, size_t cap) {
+    if (!rt_wsa_load(err, cap)) return -1;
+    RtSock s = (RtSock)rt_wsa.socket(2, 1, 6);
+    if (s == -1) {
+        snprintf(err, cap, "socket 失败 (%d)", rt_wsa.WSAGetLastError());
+        return -1;
+    }
+    int yes = 1;
+    rt_wsa.setsockopt((uintptr_t)s, 0xffff, 4, &yes, sizeof(yes));
+    RtSockAddrIn addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = 2;
+    addr.sin_port = rt_wsa.htons((uint16_t)port);
+    addr.sin_addr = 0;
+    if (rt_wsa.bind((uintptr_t)s, &addr, sizeof(addr)) != 0) {
+        snprintf(err, cap, "bind 失败 (%d)", rt_wsa.WSAGetLastError());
+        rt_wsa.closesocket((uintptr_t)s);
+        return -1;
+    }
+    if (rt_wsa.listen((uintptr_t)s, 128) != 0) {
+        snprintf(err, cap, "listen 失败 (%d)", rt_wsa.WSAGetLastError());
+        rt_wsa.closesocket((uintptr_t)s);
+        return -1;
+    }
+    return s;
+}
+
+static RtSock rt_server_sock_accept(RtSock s) {
+    return (RtSock)rt_wsa.accept((uintptr_t)s, NULL, NULL);
+}
+
+static int rt_server_sock_recv(RtSock s, char *buf, int len) {
+    return rt_wsa.recv((uintptr_t)s, buf, len, 0);
+}
+
+static int rt_server_sock_send(RtSock s, const char *buf, int len) {
+    return rt_wsa.send((uintptr_t)s, buf, len, 0);
+}
+
+static void rt_server_sock_close(RtSock s) {
+    rt_wsa.closesocket((uintptr_t)s);
+}
+#else
+typedef int RtSock;
+
+static RtSock rt_server_sock_listen(int port, char *err, size_t cap) {
+    static int sigpipe_set = 0;
+    if (!sigpipe_set) {
+        signal(SIGPIPE, SIG_IGN);
+        sigpipe_set = 1;
+    }
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        snprintf(err, cap, "socket 失败: %s", strerror(errno));
+        return -1;
+    }
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        snprintf(err, cap, "bind 失败: %s", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    if (listen(fd, 128) != 0) {
+        snprintf(err, cap, "listen 失败: %s", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static RtSock rt_server_sock_accept(RtSock s) {
+    return accept(s, NULL, NULL);
+}
+
+static int rt_server_sock_recv(RtSock s, char *buf, int len) {
+    return (int)recv(s, buf, (size_t)len, 0);
+}
+
+static int rt_server_sock_send(RtSock s, const char *buf, int len) {
+    return (int)send(s, buf, (size_t)len, 0);
+}
+
+static void rt_server_sock_close(RtSock s) {
+    close(s);
+}
+#endif
+
+static int rt_server_send_all(RtSock s, const char *buf, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        int n = rt_server_sock_send(s, buf + off, (int)(len - off));
+        if (n <= 0) return 0;
+        off += (size_t)n;
+    }
+    return 1;
+}
+
+static const char *rt_http_status_text(int status) {
+    switch (status) {
+    case 200: return "OK";
+    case 201: return "Created";
+    case 202: return "Accepted";
+    case 204: return "No Content";
+    case 301: return "Moved Permanently";
+    case 302: return "Found";
+    case 304: return "Not Modified";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 409: return "Conflict";
+    case 500: return "Internal Server Error";
+    case 502: return "Bad Gateway";
+    case 503: return "Service Unavailable";
+    default: return "Status";
+    }
+}
+
+static void rt_server_send_response_raw(RtSock conn, int status, const char *ctype,
+                                        const unsigned char *body, size_t bodyLen,
+                                        RtValue customHeaders, int addNoSniff) {
+    RtHttpBuf out;
+    rt_http_buf_init(&out);
+    char line[128];
+    snprintf(line, sizeof(line), "HTTP/1.1 %d %s\r\n", status, rt_http_status_text(status));
+    rt_http_buf_cstr(&out, line);
+    int hasCT = 0;
+    if (customHeaders.tag == RT_HASH) {
+        for (int64_t i = 0; i < customHeaders.hash->len; i++) {
+            RtValue k = customHeaders.hash->entries[i].key;
+            RtValue v = customHeaders.hash->entries[i].value;
+            if (k.tag != RT_STRING || v.tag != RT_STRING) continue;
+            char *ks = rt_ffi_text(k);
+            char *vs = rt_ffi_text(v);
+            if (rt_http_header_name_eq(ks, "Content-Type")) hasCT = 1;
+            rt_http_buf_cstr(&out, ks);
+            rt_http_buf_cstr(&out, ": ");
+            rt_http_buf_cstr(&out, vs);
+            rt_http_buf_cstr(&out, "\r\n");
+            free(ks);
+            free(vs);
+        }
+    }
+    if (!hasCT && ctype) {
+        rt_http_buf_cstr(&out, "Content-Type: ");
+        rt_http_buf_cstr(&out, ctype);
+        rt_http_buf_cstr(&out, "\r\n");
+    }
+    if (addNoSniff) rt_http_buf_cstr(&out, "X-Content-Type-Options: nosniff\r\n");
+    snprintf(line, sizeof(line), "Content-Length: %zu\r\n", bodyLen);
+    rt_http_buf_cstr(&out, line);
+    rt_http_buf_cstr(&out, "Connection: close\r\n\r\n");
+    if (bodyLen > 0) rt_http_buf_append(&out, body, bodyLen);
+    rt_server_send_all(conn, out.data ? out.data : "", out.len);
+    free(out.data);
+}
+
+static void rt_server_send_error(RtSock conn, int status, const char *msg) {
+    RtHttpBuf b;
+    rt_http_buf_init(&b);
+    rt_http_buf_cstr(&b, msg ? msg : "");
+    rt_http_buf_cstr(&b, "\n");
+    rt_server_send_response_raw(conn, status, "text/plain; charset=utf-8",
+                                (const unsigned char *)(b.data ? b.data : ""), b.len, rt_nil(), 1);
+    free(b.data);
+}
+
+static int rt_server_match_segments(const char *pattern, const char *path,
+                                    char ***namesOut, char ***valsOut, int *nOut) {
+    if (strcmp(pattern, path) == 0) {
+        *namesOut = NULL;
+        *valsOut = NULL;
+        *nOut = 0;
+        return 1;
+    }
+    char *p1 = rt_ui_strdup(pattern);
+    char *p2 = rt_ui_strdup(path);
+    size_t l1 = strlen(p1);
+    while (l1 > 0 && p1[l1 - 1] == '/') p1[--l1] = '\0';
+    size_t s1 = 0;
+    while (p1[s1] == '/') s1++;
+    size_t l2 = strlen(p2);
+    while (l2 > 0 && p2[l2 - 1] == '/') p2[--l2] = '\0';
+    size_t s2 = 0;
+    while (p2[s2] == '/') s2++;
+    char **ps = NULL, **as = NULL;
+    int np = 0, na = 0;
+    char *q = p1 + s1;
+    while (1) {
+        ps = (char **)realloc(ps, sizeof(char *) * (size_t)(np + 1));
+        ps[np++] = q;
+        char *slash = strchr(q, '/');
+        if (!slash) break;
+        *slash = '\0';
+        q = slash + 1;
+    }
+    q = p2 + s2;
+    while (1) {
+        as = (char **)realloc(as, sizeof(char *) * (size_t)(na + 1));
+        as[na++] = q;
+        char *slash = strchr(q, '/');
+        if (!slash) break;
+        *slash = '\0';
+        q = slash + 1;
+    }
+    int ok = np == na;
+    char **names = NULL, **vals = NULL;
+    int nparams = 0;
+    if (ok) {
+        names = (char **)calloc((size_t)np, sizeof(char *));
+        vals = (char **)calloc((size_t)np, sizeof(char *));
+        for (int i = 0; i < np; i++) {
+            if (ps[i][0] == ':') {
+                if (as[i][0] == '\0') {
+                    ok = 0;
+                    break;
+                }
+                names[nparams] = rt_ui_strdup(ps[i] + 1);
+                vals[nparams] = rt_ui_strdup(as[i]);
+                nparams++;
+            } else if (strcmp(ps[i], as[i]) != 0) {
+                ok = 0;
+                break;
+            }
+        }
+    }
+    free(p1);
+    free(p2);
+    free(ps);
+    free(as);
+    if (!ok) {
+        for (int i = 0; i < nparams; i++) {
+            free(names[i]);
+            free(vals[i]);
+        }
+        free(names);
+        free(vals);
+        return 0;
+    }
+    *namesOut = names;
+    *valsOut = vals;
+    *nOut = nparams;
+    return 1;
+}
+
+static char *rt_server_url_decode(const char *s, int plusSpace) {
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n + 1);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '%' && i + 2 < n && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+            char h[3] = { s[i + 1], s[i + 2], '\0' };
+            out[j++] = (char)strtol(h, NULL, 16);
+            i += 2;
+        } else if (plusSpace && s[i] == '+') {
+            out[j++] = ' ';
+        } else {
+            out[j++] = s[i];
+        }
+    }
+    out[j] = '\0';
+    return out;
+}
+
+static RtValue rt_server_parse_query(const char *q) {
+    RtValue h = rt_hash_new();
+    if (!q || !*q) return h;
+    char *copy = rt_ui_strdup(q);
+    char *part = copy;
+    while (part && *part) {
+        char *amp = strchr(part, '&');
+        if (amp) *amp = '\0';
+        char *eq = strchr(part, '=');
+        char *ks;
+        char *vs;
+        if (eq) {
+            *eq = '\0';
+            ks = rt_server_url_decode(part, 1);
+            vs = rt_server_url_decode(eq + 1, 1);
+        } else {
+            ks = rt_server_url_decode(part, 1);
+            vs = rt_ui_strdup("");
+        }
+        RtValue key = rt_cstr(ks);
+        if (rt_hash_get(h, key).tag == RT_NIL) rt_hash_set(h, key, rt_cstr(vs));
+        free(ks);
+        free(vs);
+        if (!amp) break;
+        part = amp + 1;
+    }
+    free(copy);
+    return h;
+}
+
+static int rt_server_parse_headers_first(const char *block, size_t len, RtValue *out) {
+    RtValue h = rt_hash_new();
+    size_t i = 0;
+    while (i < len) {
+        size_t start = i;
+        while (i < len && block[i] != '\n') i++;
+        size_t end = i;
+        if (i < len) i++;
+        if (end > start && block[end - 1] == '\r') end--;
+        if (end <= start) continue;
+        size_t colon = start;
+        while (colon < end && block[colon] != ':') colon++;
+        if (colon >= end) continue;
+        size_t nend = colon;
+        while (nend > start && isspace((unsigned char)block[nend - 1])) nend--;
+        size_t vstart = colon + 1;
+        while (vstart < end && isspace((unsigned char)block[vstart])) vstart++;
+        size_t vend = end;
+        while (vend > vstart && isspace((unsigned char)block[vend - 1])) vend--;
+        if (nend <= start) continue;
+        char *name = (char *)malloc(nend - start + 1);
+        char *value = (char *)malloc(vend - vstart + 1);
+        if (!name || !value) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        for (size_t j = 0; j < nend - start; j++) name[j] = (char)tolower((unsigned char)block[start + j]);
+        name[nend - start] = '\0';
+        memcpy(value, block + vstart, vend - vstart);
+        value[vend - vstart] = '\0';
+        RtValue key = rt_cstr(name);
+        if (rt_hash_get(h, key).tag == RT_NIL) rt_hash_set(h, key, rt_cstr(value));
+        free(name);
+        free(value);
+    }
+    *out = h;
+    return 1;
+}
+
+static int rt_server_handle_route(RtSock conn, RtServerRoute *rt, RtValue ctx) {
+    RtValue handler = rt->handler;
+    RtValue res = rt_nil();
+    RtTryFrame tf;
+    tf.prev = rt_try_top;
+    rt_try_top = &tf;
+    if (setjmp(tf.jb) == 0) {
+        if (rt->wantsReq) res = rt_call(handler, 1, &ctx);
+        else res = rt_call(handler, 0, NULL);
+        rt_try_top = tf.prev;
+    } else {
+        rt_try_top = tf.prev;
+        RtHttpBuf msg;
+        rt_http_buf_init(&msg);
+        rt_http_buf_cstr(&msg, "ERROR: ");
+        rt_http_buf_cstr(&msg, rt_exc_msg ? rt_exc_msg : "");
+        if (rt_exc_line > 0) {
+            char lb[64];
+            snprintf(lb, sizeof(lb), " (line %d)", rt_exc_line);
+            rt_http_buf_cstr(&msg, lb);
+        }
+        rt_server_send_error(conn, 500, msg.data ? msg.data : "ERROR");
+        free(msg.data);
+        return 0;
+    }
+    if (res.tag == RT_HASH) {
+        int status = 200;
+        RtValue st = rt_hash_get(res, rt_cstr("status"));
+        if (st.tag == RT_INT) status = (int)st.i;
+        RtValue custom = rt_nil();
+        RtValue hv = rt_hash_get(res, rt_cstr("headers"));
+        if (hv.tag == RT_HASH) custom = hv;
+        int hasCT = 0;
+        if (custom.tag == RT_HASH) {
+            for (int64_t i = 0; i < custom.hash->len; i++) {
+                RtValue k = custom.hash->entries[i].key;
+                if (k.tag == RT_STRING) {
+                    char *ks = rt_ffi_text(k);
+                    if (rt_http_header_name_eq(ks, "Content-Type")) hasCT = 1;
+                    free(ks);
+                }
+            }
+        }
+        RtValue bv = rt_hash_get(res, rt_cstr("body"));
+        if (bv.tag == RT_NIL) {
+            rt_server_send_response_raw(conn, status, NULL, NULL, 0, custom, 0);
+        } else if (bv.tag == RT_STRING) {
+            rt_server_send_response_raw(conn, status, hasCT ? NULL : "text/plain; charset=utf-8",
+                                        (const unsigned char *)(bv.s ? bv.s : ""), bv.len, custom, 0);
+        } else {
+            RtValue js = rt_json_stringify(NULL, 1, &bv);
+            if (js.tag != RT_STRING) js = rt_cstr("");
+            rt_server_send_response_raw(conn, status, hasCT ? NULL : "application/json; charset=utf-8",
+                                        (const unsigned char *)(js.s ? js.s : ""), js.len, custom, 0);
+        }
+        return 1;
+    }
+    if (res.tag == RT_NIL) {
+        rt_server_send_response_raw(conn, 200, NULL, NULL, 0, rt_nil(), 0);
+        return 1;
+    }
+    RtValue txt = rt_repr_string(res);
+    rt_server_send_response_raw(conn, 200, "text/plain; charset=utf-8",
+                                (const unsigned char *)(txt.s ? txt.s : ""), txt.len, rt_nil(), 0);
+    return 1;
+}
+
+static int rt_server_static_file(RtSock conn, const char *path) {
+    if (!rt_server_static_dir) return 0;
+    if (strstr(path, "..")) {
+        rt_server_send_error(conn, 404, "404 page not found");
+        return 1;
+    }
+    RtHttpBuf fp;
+    rt_http_buf_init(&fp);
+    rt_http_buf_cstr(&fp, rt_server_static_dir);
+    if (fp.len == 0 || fp.data[fp.len - 1] != '/') rt_http_buf_cstr(&fp, "/");
+    const char *p = path;
+    while (*p == '/') p++;
+    rt_http_buf_cstr(&fp, p);
+    FILE *f = fopen(fp.data ? fp.data : "", "rb");
+    if (!f) {
+        rt_server_send_error(conn, 404, "404 page not found");
+        free(fp.data);
+        return 1;
+    }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    if (sz < 0) sz = 0;
+    rewind(f);
+    unsigned char *buf = (unsigned char *)malloc((size_t)sz ? (size_t)sz : 1);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    const char *ext = strrchr(path, '.');
+    const char *ctype = "application/octet-stream";
+    if (ext) {
+        if (strcmp(ext, ".html") == 0 || strcmp(ext, ".htm") == 0) ctype = "text/html; charset=utf-8";
+        else if (strcmp(ext, ".css") == 0) ctype = "text/css; charset=utf-8";
+        else if (strcmp(ext, ".js") == 0) ctype = "text/javascript; charset=utf-8";
+        else if (strcmp(ext, ".json") == 0) ctype = "application/json";
+        else if (strcmp(ext, ".txt") == 0) ctype = "text/plain; charset=utf-8";
+        else if (strcmp(ext, ".png") == 0) ctype = "image/png";
+        else if (strcmp(ext, ".jpg") == 0 || strcmp(ext, ".jpeg") == 0) ctype = "image/jpeg";
+        else if (strcmp(ext, ".svg") == 0) ctype = "image/svg+xml";
+    }
+    rt_server_send_response_raw(conn, 200, ctype, buf, got, rt_nil(), 0);
+    free(buf);
+    free(fp.data);
+    return 1;
+}
+
+static void rt_server_handle_conn(RtSock conn) {
+    RtHttpBuf raw;
+    rt_http_buf_init(&raw);
+    char tmp[4096];
+    size_t headerEnd = 0;
+    while (raw.len < 65536) {
+        int n = rt_server_sock_recv(conn, tmp, sizeof(tmp));
+        if (n <= 0) break;
+        rt_http_buf_append(&raw, tmp, (size_t)n);
+        for (size_t i = 0; i + 3 < raw.len; i++) {
+            if (raw.data[i] == '\r' && raw.data[i + 1] == '\n' &&
+                raw.data[i + 2] == '\r' && raw.data[i + 3] == '\n') {
+                headerEnd = i;
+                break;
+            }
+        }
+        if (headerEnd) break;
+    }
+    if (!headerEnd) {
+        rt_server_send_error(conn, 400, "400 Bad Request");
+        free(raw.data);
+        return;
+    }
+    char *lineEnd = strstr(raw.data, "\r\n");
+    if (!lineEnd) {
+        rt_server_send_error(conn, 400, "400 Bad Request");
+        free(raw.data);
+        return;
+    }
+    char method[32] = "";
+    char target[8192] = "";
+    if (sscanf(raw.data, "%31s %8191s", method, target) != 2) {
+        rt_server_send_error(conn, 400, "400 Bad Request");
+        free(raw.data);
+        return;
+    }
+    RtValue reqHeaders = rt_hash_new();
+    rt_server_parse_headers_first(lineEnd + 2, headerEnd - (size_t)(lineEnd + 2 - raw.data), &reqHeaders);
+    char clbuf[64];
+    size_t wantBody = 0;
+    if (rt_http_get_header(reqHeaders, "content-length", clbuf, sizeof(clbuf))) {
+        long long cl = strtoll(clbuf, NULL, 10);
+        if (cl > 0) wantBody = (size_t)cl;
+        if (wantBody > 1024u * 1024u) wantBody = 1024u * 1024u;
+    }
+    size_t bodyStart = headerEnd + 4;
+    while (raw.len - bodyStart < wantBody && raw.len < 2u * 1024u * 1024u) {
+        int n = rt_server_sock_recv(conn, tmp, sizeof(tmp));
+        if (n <= 0) break;
+        rt_http_buf_append(&raw, tmp, (size_t)n);
+    }
+    size_t bodyLen = raw.len - bodyStart;
+    if (bodyLen > wantBody) bodyLen = wantBody;
+    RtHttpBuf body;
+    rt_http_buf_init(&body);
+    if (bodyLen > 0) rt_http_buf_append(&body, raw.data + bodyStart, bodyLen);
+    char *targetCopy = rt_ui_strdup(target);
+    char *qmark = strchr(targetCopy, '?');
+    char *query = NULL;
+    if (qmark) {
+        *qmark = '\0';
+        query = qmark + 1;
+    }
+    char *decodedPath = rt_server_url_decode(targetCopy, 0);
+    RtValue queryHash = rt_server_parse_query(query);
+    RtServerRoute *matched = NULL;
+    char **names = NULL, **vals = NULL;
+    int nparams = 0;
+    for (int i = 0; i < rt_server_nroutes; i++) {
+        if (strcmp(rt_server_routes[i].method, method) != 0) continue;
+        if (rt_server_match_segments(rt_server_routes[i].path, decodedPath, &names, &vals, &nparams)) {
+            matched = &rt_server_routes[i];
+            break;
+        }
+    }
+    if (!matched) {
+        if (rt_server_static_file(conn, decodedPath)) {
+            free(targetCopy);
+            free(decodedPath);
+            free(body.data);
+            free(raw.data);
+            return;
+        }
+        RtHttpBuf nf;
+        rt_http_buf_init(&nf);
+        rt_http_buf_cstr(&nf, "not found: ");
+        rt_http_buf_cstr(&nf, decodedPath);
+        rt_server_send_error(conn, 404, nf.data ? nf.data : "not found");
+        free(nf.data);
+    } else {
+        RtValue params = rt_hash_new();
+        for (int i = 0; i < nparams; i++) {
+            rt_hash_set(params, rt_cstr(names[i]), rt_cstr(vals[i]));
+        }
+        RtValue ctx = rt_hash_new();
+        rt_hash_set(ctx, rt_cstr("method"), rt_cstr(method));
+        rt_hash_set(ctx, rt_cstr("path"), rt_cstr(decodedPath));
+        rt_hash_set(ctx, rt_cstr("query"), queryHash);
+        rt_hash_set(ctx, rt_cstr("headers"), reqHeaders);
+        rt_hash_set(ctx, rt_cstr("params"), params);
+        rt_hash_set(ctx, rt_cstr("body"), rt_strn(body.data ? body.data : "", body.len));
+        rt_server_handle_route(conn, matched, ctx);
+    }
+    for (int i = 0; i < nparams; i++) {
+        free(names[i]);
+        free(vals[i]);
+    }
+    free(names);
+    free(vals);
+    free(targetCopy);
+    free(decodedPath);
+    free(body.data);
+    free(raw.data);
+}
+
+static RtValue rt_server_listen_impl(int argc, RtValue *argv, const char *staticDir) {
+    if (argc != 1) {
+        rt_errorf("server.listen 需要 1 个参数（端口）");
+        return rt_nil();
+    }
+    if (argv[0].tag != RT_INT) {
+        rt_errorf("server.listen 的端口必须是整数");
+        return rt_nil();
+    }
+    if (rt_server_nroutes == 0) {
+        rt_errorf("server.listen 之前至少要先注册一个路由（server.get / server.post）");
+        return rt_nil();
+    }
+    int port = (int)argv[0].i;
+    char err[512];
+    err[0] = '\0';
+    RtSock s = rt_server_sock_listen(port, err, sizeof(err));
+    if (s < 0) {
+        rt_errorf("server.listen 失败: %s", err);
+        return rt_nil();
+    }
+    printf("监听 http://localhost:%d（%d 个路由）\n", port, rt_server_nroutes);
+    fflush(stdout);
+    if (staticDir) {
+        free(rt_server_static_dir);
+        rt_server_static_dir = rt_ui_strdup(staticDir);
+    }
+    for (;;) {
+        RtSock c = rt_server_sock_accept(s);
+        if (c < 0) continue;
+        rt_server_handle_conn(c);
+        rt_server_sock_close(c);
+    }
+    rt_server_sock_close(s);
+    return rt_nil();
+}
+
+static RtValue rt_server_listen(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    return rt_server_listen_impl(argc, argv, NULL);
+}
+
+static RtValue rt_server_serve(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 2) {
+        rt_errorf("server.serve 需要 2 个参数（端口, 静态目录）");
+        return rt_nil();
+    }
+    if (argv[1].tag != RT_STRING) {
+        rt_errorf("server.serve 的静态目录必须是字符串");
+        return rt_nil();
+    }
+    char *dir = rt_ffi_text(argv[1]);
+    RtValue out = rt_server_listen_impl(1, argv, dir);
+    free(dir);
+    return out;
+}
+
 
 static RtValue rt_builtin_module(const char *name) {
     if (!name) {
@@ -6413,6 +9534,39 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "str", rt_ffi_str);
         rt_module_export(exports, "deref", rt_ffi_deref);
         rt_module_export(exports, "alloc", rt_ffi_alloc);
+    } else if (strcmp(name, "process") == 0) {
+        rt_module_export(exports, "find", rt_proc_find);
+        rt_module_export(exports, "list", rt_proc_list);
+        rt_module_export(exports, "maps", rt_proc_maps);
+        rt_module_export(exports, "readBytes", rt_proc_read_bytes);
+        rt_module_export(exports, "writeBytes", rt_proc_write_bytes);
+        rt_module_export(exports, "readInt", rt_proc_read_int);
+        rt_module_export(exports, "writeInt", rt_proc_write_int);
+        rt_module_export(exports, "readFloat", rt_proc_read_float);
+        rt_module_export(exports, "writeFloat", rt_proc_write_float);
+        rt_module_export(exports, "scanInt", rt_proc_scan_int);
+    } else if (strcmp(name, "requests") == 0) {
+        rt_module_export(exports, "get", rt_requests_get);
+        rt_module_export(exports, "post", rt_requests_post);
+        rt_module_export(exports, "put", rt_requests_put);
+        rt_module_export(exports, "delete", rt_requests_delete);
+        rt_module_export(exports, "head", rt_requests_head);
+        rt_module_export(exports, "getJson", rt_requests_get_json);
+        rt_module_export(exports, "download", rt_requests_download);
+        rt_module_export(exports, "quote", rt_requests_quote);
+    } else if (strcmp(name, "server") == 0) {
+        rt_module_export(exports, "get", rt_server_get);
+        rt_module_export(exports, "post", rt_server_post);
+        rt_module_export(exports, "put", rt_server_put);
+        rt_module_export(exports, "delete", rt_server_delete);
+        rt_module_export(exports, "getx", rt_server_getx);
+        rt_module_export(exports, "postx", rt_server_postx);
+        rt_module_export(exports, "putx", rt_server_putx);
+        rt_module_export(exports, "deletex", rt_server_deletex);
+        rt_module_export(exports, "route", rt_server_route);
+        rt_module_export(exports, "routes", rt_server_routes_list);
+        rt_module_export(exports, "listen", rt_server_listen);
+        rt_module_export(exports, "serve", rt_server_serve);
     } else {
         rt_errorf("unsupported builtin module: %s", name);
         return rt_nil();

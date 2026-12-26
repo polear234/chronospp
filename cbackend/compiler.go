@@ -312,6 +312,7 @@ func Compile(cSource, outPath, cc string) error {
 			if runtime.GOOS == "linux" {
 				args = append(args, "-ldl")
 			}
+			args = append(args, "-pthread")
 		}
 		cmd = exec.Command(cc, args...)
 	} else {
@@ -320,6 +321,9 @@ func Compile(cSource, outPath, cc string) error {
 		args = append(args, "-lm")
 		if runtime.GOOS == "linux" {
 			args = append(args, "-ldl")
+		}
+		if runtime.GOOS != "windows" {
+			args = append(args, "-pthread")
 		}
 		cmd = exec.Command(cc, args...)
 	}

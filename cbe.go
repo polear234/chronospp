@@ -128,8 +128,21 @@ big float/long double 类型标注、隐式转换与零值；BigInt 任意精度
 ffi 模块（load/ptr/str/deref/alloc；FFI_LIB/FFI_PTR 类型与 Inspect；lib.call 整数 ABI 最多 8 参、
 字符串参数保活、符号/参数/声明/方法错误文案；lib.declare/symbols；Windows 浮点调用报注册失败，
 Linux/macOS 单/双浮点参数直接调用）、
-暂不支持：其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui/ffi 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
-start()/close() 并发等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
+process 模块（find/list/maps/readBytes/writeBytes/readInt/writeInt/readFloat/writeFloat/scanInt；
+Windows 用 Toolhelp32/OpenProcess/ReadProcessMemory/WriteProcessMemory/VirtualQueryEx，Linux 读 /proc 并
+经 /proc/pid/mem 回退 process_vm_readv/writev；参数校验与错误文案对齐）、
+requests 模块（get/post/put/delete/head/getJson/download/quote；响应哈希 status/ok/text/url/headers，
+默认 UA Chronospp/1.0，哈希 body 转 JSON 并带 Content-Type，下载写文件；Windows 用 WinHTTP 支持 HTTP/HTTPS，
+Linux/macOS 用 POSIX socket 支持 HTTP（HTTPS 报错））、
+server 模块（get/post/put/delete/route/getx/postx/putx/deletex 路由注册与覆盖规则、:param 匹配、routes()、
+listen(port)、serve(port, staticDir) 静态文件；请求上下文 method/path/query/headers/params/body；
+响应 nil/错误/哈希/其它值的状态、Content-Type 与 JSON 序列化；请求串行处理）、
+start()/close()/startTime() 任务（Windows CreateThread / POSIX pthread 并行执行；全局 GIL 串行化脚本执行，
+while/for 每 1000 轮与 sleep 让出；任务独立输出缓冲按任务顺序整段刷出；每任务 else、start(...) else、
+prints(...) 任务内无换行；close(fn) 取消运行中任务，循环退出并返回 partial 结果；startTime() 总/分任务耗时；
+任务错误目前存为字符串（无 ERROR 值传播），嵌套 start 顺序内联执行）、
+所有内置模块（math/json/fs/os/crypto/stream/test/ui/ffi/process/requests/server）与本地模块文件、
+~/.chronos/packages 第三方包均已支持（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载已支持，单个带类型函数名赋值已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
@@ -150,7 +163,7 @@ goto，分支内 try/finally/transaction 以 flow 4/5/6 穿透 finally；函数�
 本地模块优先于内置模块（相对路径基于导入文件目录；绝对路径、省略扩展名、index 文件按解释器规则解析）；
 每次 import 执行创建独立模块实例（独立 env/闭包/状态）；循环 import 编译期拒绝；
 模块顶层函数按语句顺序作为局部闭包处理（自递归/闭包捕获/前向引用与互递归支持）；模块顶层 return 编译期拒绝；
-export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析已支持；其余内置模块暂不支持；
+export 关键字不筛选模块导出，模块根环境的全部绑定可访问；第三方包解析已支持；内置模块已全部支持；
 math.random/randInt 用 C rand 实现（与 Go 随机序列不同，只保证取值范围）；数学函数错误文案与解释器一致；
 json 基于 Go encoding/json 语义：数字先按 float64 解析再转整数值、stringify/pretty 键按字节排序、HTML 字符与
 U+2028/U+2029 转义、非 JSON 值序列化为 null、NaN/Inf 报错文案对齐；极端深层嵌套/非法 UTF-8 与部分畸形 JSON

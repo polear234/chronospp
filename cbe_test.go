@@ -639,7 +639,7 @@ func TestCBackendEmitCOnly(t *testing.T) {
 func TestCBackendRejectsUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let a = 1\nimport \"server\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let a = 1\nimport \"nosuchmodule\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad_out")
@@ -863,6 +863,31 @@ func TestCBackendFFIModuleExample(t *testing.T) {
 		t.Skip("ffi 模块 CBE 端到端测试目前仅覆盖 Windows")
 	}
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "ffi_module.chpp"))
+}
+
+// TestCBackendProcessExample process 模块（Windows/Linux）：模块 Inspect/type、
+// list/find 形状、参数校验与无效 PID 的 OS 错误文案。
+func TestCBackendProcessExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("process 模块仅 Windows/Linux 有实现")
+	}
+	cbeCompareScript(t, filepath.Join("examples", "aot_process_cases", "main.chpp"))
+}
+
+// TestCBackendServerExample server 模块路由注册、覆盖规则、routes 计数与参数错误文案。
+func TestCBackendServerExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_server_demo.chpp"))
+}
+
+// TestCBackendStartTasksExample start() 任务、任务输出缓冲、每任务 else、
+// start(...) else、prints 与 startTime()。
+func TestCBackendStartTasksExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_start_demo.chpp"))
+}
+
+// TestCBackendCloseCancelExample close(fn) 取消运行中任务、sleep 让出 GIL。
+func TestCBackendCloseCancelExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_close_demo.chpp"))
 }
 
 // TestCBackendInterfaceInheritanceExample 接口继承：父接口方法合并、多级继承、

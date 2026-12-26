@@ -165,6 +165,33 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		for _, a := range x.Args {
 			walkExprRefs(a, refs)
 		}
+	case *StartExpr:
+		for _, t := range x.Tasks {
+			if t.Fn != nil {
+				walkExprRefs(t.Fn, refs)
+			}
+			if t.Named != nil {
+				walkExprRefs(t.Named, refs)
+			}
+			if t.Else != nil {
+				walkExprRefs(t.Else, refs)
+			}
+		}
+		for _, st := range x.Else {
+			walkStmtRefs(st, refs)
+		}
+	case *CloseExpr:
+		if x.Arg != nil {
+			walkExprRefs(x.Arg, refs)
+		}
+	case *StartTimeExpr:
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
+	case *TaskPrintExpr:
+		for _, a := range x.Args {
+			walkExprRefs(a, refs)
+		}
 	case *CompoundAssign:
 		if x.Var != nil {
 			refs[x.Var] = true
