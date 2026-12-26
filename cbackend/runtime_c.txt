@@ -10597,6 +10597,7 @@ static const char *rt_http_status_text(int status) {
     case 201: return "Created";
     case 202: return "Accepted";
     case 204: return "No Content";
+    case 206: return "Partial Content";
     case 301: return "Moved Permanently";
     case 302: return "Found";
     case 304: return "Not Modified";
@@ -10606,6 +10607,7 @@ static const char *rt_http_status_text(int status) {
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
     case 409: return "Conflict";
+    case 416: return "Requested Range Not Satisfiable";
     case 500: return "Internal Server Error";
     case 502: return "Bad Gateway";
     case 503: return "Service Unavailable";
@@ -10613,9 +10615,9 @@ static const char *rt_http_status_text(int status) {
     }
 }
 
-static void rt_server_send_response_raw(RtSock conn, int status, const char *ctype,
-                                        const unsigned char *body, size_t bodyLen,
-                                        RtValue customHeaders, int addNoSniff) {
+static void rt_server_send_response_raw_ex(RtSock conn, int status, const char *ctype,
+                                           const unsigned char *body, size_t bodyLen,
+                                           RtValue customHeaders, int addNoSniff, int suppressBody) {
     RtHttpBuf out;
     rt_http_buf_init(&out);
     char line[128];
@@ -10644,22 +10646,34 @@ static void rt_server_send_response_raw(RtSock conn, int status, const char *cty
         rt_http_buf_cstr(&out, "\r\n");
     }
     if (addNoSniff) rt_http_buf_cstr(&out, "X-Content-Type-Options: nosniff\r\n");
-    snprintf(line, sizeof(line), "Content-Length: %zu\r\n", bodyLen);
-    rt_http_buf_cstr(&out, line);
+    if (status != 304) {
+        snprintf(line, sizeof(line), "Content-Length: %zu\r\n", bodyLen);
+        rt_http_buf_cstr(&out, line);
+    }
     rt_http_buf_cstr(&out, "Connection: close\r\n\r\n");
-    if (bodyLen > 0) rt_http_buf_append(&out, body, bodyLen);
+    if (!suppressBody && bodyLen > 0) rt_http_buf_append(&out, body, bodyLen);
     rt_server_send_all(conn, out.data ? out.data : "", out.len);
     free(out.data);
 }
 
-static void rt_server_send_error(RtSock conn, int status, const char *msg) {
+static void rt_server_send_response_raw(RtSock conn, int status, const char *ctype,
+                                        const unsigned char *body, size_t bodyLen,
+                                        RtValue customHeaders, int addNoSniff) {
+    rt_server_send_response_raw_ex(conn, status, ctype, body, bodyLen, customHeaders, addNoSniff, 0);
+}
+
+static void rt_server_send_error_ex(RtSock conn, int status, const char *msg, int suppressBody) {
     RtHttpBuf b;
     rt_http_buf_init(&b);
     rt_http_buf_cstr(&b, msg ? msg : "");
     rt_http_buf_cstr(&b, "\n");
-    rt_server_send_response_raw(conn, status, "text/plain; charset=utf-8",
-                                (const unsigned char *)(b.data ? b.data : ""), b.len, rt_nil(), 1);
+    rt_server_send_response_raw_ex(conn, status, "text/plain; charset=utf-8",
+                                   (const unsigned char *)(b.data ? b.data : ""), b.len, rt_nil(), 1, suppressBody);
     free(b.data);
+}
+
+static void rt_server_send_error(RtSock conn, int status, const char *msg) {
+    rt_server_send_error_ex(conn, status, msg, 0);
 }
 
 static int rt_server_match_segments(const char *pattern, const char *path,
@@ -10949,7 +10963,7 @@ static void rt_server_append_url_escaped(RtHttpBuf *b, const char *s) {
     }
 }
 
-static void rt_server_static_redirect(RtSock conn, const char *location, const char *query) {
+static void rt_server_static_redirect(RtSock conn, const char *location, const char *query, const char *method) {
     RtHttpBuf loc;
     rt_http_buf_init(&loc);
     rt_http_buf_cstr(&loc, location ? location : "./");
@@ -10959,16 +10973,168 @@ static void rt_server_static_redirect(RtSock conn, const char *location, const c
     }
     RtValue h = rt_hash_new();
     rt_hash_set(h, rt_cstr("Location"), rt_cstr(loc.data ? loc.data : "./"));
-    rt_server_send_response_raw(conn, 301, NULL, NULL, 0, h, 0);
+    rt_server_send_response_raw_ex(conn, 301, NULL, NULL, 0, h, 0, strcmp(method, "HEAD") == 0);
     free(loc.data);
 }
 
-static int rt_server_send_static_file(RtSock conn, const char *filePath, const char *nameForType) {
+static int rt_server_month_index(const char *m) {
+    static const char *names[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    for (int i = 0; i < 12; i++) {
+        if (strncmp(m, names[i], 3) == 0) return i;
+    }
+    return -1;
+}
+
+static int64_t rt_server_days_from_civil(int y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (int64_t)era * 146097 + (int64_t)doe - 719468;
+}
+
+static void rt_server_format_http_date(int64_t t, char *out, size_t cap) {
+    static const char *wd[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char *mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    time_t tt = (time_t)t;
+    struct tm *tm = gmtime(&tt);
+    if (!tm) {
+        snprintf(out, cap, "Thu, 01 Jan 1970 00:00:00 GMT");
+        return;
+    }
+    int w = tm->tm_wday;
+    int m = tm->tm_mon;
+    if (w < 0 || w > 6) w = 0;
+    if (m < 0 || m > 11) m = 0;
+    snprintf(out, cap, "%s, %02d %s %04d %02d:%02d:%02d GMT",
+             wd[w], tm->tm_mday, mon[m], tm->tm_year + 1900,
+             tm->tm_hour, tm->tm_min, tm->tm_sec);
+}
+
+static int rt_server_parse_http_date(const char *s, int64_t *out) {
+    if (!s) return 0;
+    char a[16] = "";
+    char b[16] = "";
+    int day = 0, year = 0, hh = 0, mm = 0, ss = 0;
+    int n = sscanf(s, "%15[^,], %d %15s %d %d:%d:%d", a, &day, b, &year, &hh, &mm, &ss);
+    if (n != 7) {
+        n = sscanf(s, "%15s %15s %d %d:%d:%d %d", a, b, &day, &hh, &mm, &ss, &year);
+    }
+    if (n != 7) {
+        n = sscanf(s, "%15[^,], %d-%15[^-]-%d %d:%d:%d", a, &day, b, &year, &hh, &mm, &ss);
+    }
+    if (n != 7) return 0;
+    int mo = rt_server_month_index(b);
+    if (mo < 0) return 0;
+    if (year < 100) year += (year < 70 ? 2000 : 1900);
+    if (day < 1 || day > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 60) return 0;
+    int64_t days = rt_server_days_from_civil(year, (unsigned)(mo + 1), (unsigned)day);
+    *out = days * 86400 + (int64_t)hh * 3600 + (int64_t)mm * 60 + ss;
+    return 1;
+}
+
+typedef struct {
+    int64_t start;
+    int64_t end;
+} RtByteRange;
+
+static int rt_server_parse_u64(const char *s, int64_t *out) {
+    if (!s || !*s) return 0;
+    int64_t v = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p < '0' || *p > '9') return 0;
+        int d = *p - '0';
+        if (v > (INT64_MAX - d) / 10) return 0;
+        v = v * 10 + d;
+    }
+    *out = v;
+    return 1;
+}
+
+/* 解析 Range 头中的单个或多个字节范围；返回 0 表示语法错误，*count 为可满足范围数。 */
+static int rt_server_parse_ranges(const char *header, int64_t size, RtByteRange *ranges,
+                                  int maxRanges, int *count) {
+    *count = 0;
+    if (!header || strncmp(header, "bytes=", 6) != 0) return 0;
+    const char *p = header + 6;
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        const char *comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+        if (len == 0) return 0;
+        char part[128];
+        if (len >= sizeof(part)) return 0;
+        memcpy(part, p, len);
+        part[len] = '\0';
+        char *dash = strchr(part, '-');
+        if (!dash) return 0;
+        *dash = '\0';
+        const char *a = part;
+        const char *b = dash + 1;
+        int64_t start = 0, end = 0;
+        int satisfiable = 1;
+        if (*a == '\0') {
+            if (*b == '\0' || !rt_server_parse_u64(b, &end) || end <= 0) return 0;
+            if (end > size) end = size;
+            start = size - end;
+            end = size - 1;
+        } else {
+            if (!rt_server_parse_u64(a, &start)) return 0;
+            if (*b == '\0') {
+                end = size - 1;
+            } else {
+                if (!rt_server_parse_u64(b, &end)) return 0;
+            }
+            if (end < start) return 0;
+            if (start >= size) {
+                satisfiable = 0;
+            } else if (end >= size) {
+                end = size - 1;
+            }
+        }
+        if (size <= 0 || start < 0 || start >= size) satisfiable = 0;
+        if (satisfiable && *count < maxRanges) {
+            ranges[*count].start = start;
+            ranges[*count].end = end;
+            (*count)++;
+        }
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return 1;
+}
+
+static unsigned long long rt_server_boundary_seq = 0;
+
+static void rt_server_make_boundary(char *out, size_t cap) {
+    unsigned long long x = (unsigned long long)time(NULL) ^
+                           ((++rt_server_boundary_seq) * 0x9e3779b97f4a7c15ULL);
+    size_t i = 0;
+    for (int k = 0; k < 3 && i + 16 < cap; k++) {
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        unsigned long long v = x * 2685821657736338717ULL;
+        snprintf(out + i, cap - i, "%016llx", v);
+        i += 16;
+    }
+}
+
+static int rt_server_send_static_file(RtSock conn, const char *filePath, const char *nameForType,
+                                      const char *method, RtValue reqHeaders) {
+    int isHead = strcmp(method, "HEAD") == 0;
+    int isGetOrHead = isHead || strcmp(method, "GET") == 0;
     FILE *f = fopen(filePath, "rb");
     if (!f) {
-        rt_server_send_error(conn, 404, "404 page not found");
+        rt_server_send_error_ex(conn, 404, "404 page not found", isHead);
         return 1;
     }
+    struct stat st;
+    int haveStat = stat(filePath, &st) == 0;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     if (sz < 0) sz = 0;
@@ -10980,20 +11146,116 @@ static int rt_server_send_static_file(RtSock conn, const char *filePath, const c
     }
     size_t got = fread(buf, 1, (size_t)sz, f);
     fclose(f);
-    rt_server_send_response_raw(conn, 200, rt_server_mime_type(nameForType), buf, got, rt_nil(), 0);
+    const char *ctype = rt_server_mime_type(nameForType);
+    char lastMod[64];
+    rt_server_format_http_date(haveStat ? (int64_t)st.st_mtime : 0, lastMod, sizeof(lastMod));
+    RtValue hdr = rt_hash_new();
+    rt_hash_set(hdr, rt_cstr("Accept-Ranges"), rt_cstr("bytes"));
+    rt_hash_set(hdr, rt_cstr("Last-Modified"), rt_cstr(lastMod));
+    if (isGetOrHead) {
+        char ims[128];
+        if (rt_http_get_header(reqHeaders, "if-modified-since", ims, sizeof(ims))) {
+            int64_t t = 0;
+            if (rt_server_parse_http_date(ims, &t) && haveStat && (int64_t)st.st_mtime <= t) {
+                RtValue h304 = rt_hash_new();
+                rt_hash_set(h304, rt_cstr("Last-Modified"), rt_cstr(lastMod));
+                rt_server_send_response_raw_ex(conn, 304, NULL, NULL, 0, h304, 0, 1);
+                free(buf);
+                return 1;
+            }
+        }
+    }
+    if (isGetOrHead && got > 0) {
+        char rangeHdr[512];
+        if (rt_http_get_header(reqHeaders, "range", rangeHdr, sizeof(rangeHdr))) {
+            int useRange = 1;
+            char ir[128];
+            if (rt_http_get_header(reqHeaders, "if-range", ir, sizeof(ir))) {
+                int64_t t = 0;
+                if (!rt_server_parse_http_date(ir, &t) || !haveStat || (int64_t)st.st_mtime != t) {
+                    useRange = 0;
+                }
+            }
+            if (useRange) {
+                RtByteRange ranges[8];
+                int count = 0;
+                if (!rt_server_parse_ranges(rangeHdr, (int64_t)got, ranges, 8, &count)) {
+                    RtValue h416 = rt_hash_new();
+                    rt_hash_set(h416, rt_cstr("Last-Modified"), rt_cstr(lastMod));
+                    const char *msg = "invalid range\n";
+                    rt_server_send_response_raw_ex(conn, 416, "text/plain; charset=utf-8",
+                                                   (const unsigned char *)msg, strlen(msg), h416, 1, isHead);
+                    free(buf);
+                    return 1;
+                }
+                if (count == 0) {
+                    RtValue h416 = rt_hash_new();
+                    rt_hash_set(h416, rt_cstr("Last-Modified"), rt_cstr(lastMod));
+                    char cr[96];
+                    snprintf(cr, sizeof(cr), "bytes */%zu", got);
+                    rt_hash_set(h416, rt_cstr("Content-Range"), rt_cstr(cr));
+                    const char *msg = "invalid range: failed to overlap\n";
+                    rt_server_send_response_raw_ex(conn, 416, "text/plain; charset=utf-8",
+                                                   (const unsigned char *)msg, strlen(msg), h416, 1, isHead);
+                    free(buf);
+                    return 1;
+                }
+                if (count == 1) {
+                    size_t start = (size_t)ranges[0].start;
+                    size_t end = (size_t)ranges[0].end;
+                    char cr[96];
+                    snprintf(cr, sizeof(cr), "bytes %zu-%zu/%zu", start, end, got);
+                    rt_hash_set(hdr, rt_cstr("Content-Range"), rt_cstr(cr));
+                    rt_server_send_response_raw_ex(conn, 206, ctype, buf + start, end - start + 1,
+                                                   hdr, 0, isHead);
+                    free(buf);
+                    return 1;
+                }
+                char boundary[64];
+                rt_server_make_boundary(boundary, sizeof(boundary));
+                RtHttpBuf mb;
+                rt_http_buf_init(&mb);
+                for (int i = 0; i < count; i++) {
+                    size_t start = (size_t)ranges[i].start;
+                    size_t end = (size_t)ranges[i].end;
+                    char partHdr[256];
+                    snprintf(partHdr, sizeof(partHdr),
+                             "--%s\r\nContent-Range: bytes %zu-%zu/%zu\r\nContent-Type: %s\r\n\r\n",
+                             boundary, start, end, got, ctype);
+                    rt_http_buf_cstr(&mb, partHdr);
+                    rt_http_buf_append(&mb, buf + start, end - start + 1);
+                    rt_http_buf_cstr(&mb, "\r\n");
+                }
+                rt_http_buf_cstr(&mb, "--");
+                rt_http_buf_cstr(&mb, boundary);
+                rt_http_buf_cstr(&mb, "--\r\n");
+                char mctype[160];
+                snprintf(mctype, sizeof(mctype), "multipart/byteranges; boundary=%s", boundary);
+                rt_server_send_response_raw_ex(conn, 206, mctype,
+                                               (const unsigned char *)(mb.data ? mb.data : ""), mb.len,
+                                               hdr, 0, isHead);
+                free(mb.data);
+                free(buf);
+                return 1;
+            }
+        }
+    }
+    rt_server_send_response_raw_ex(conn, 200, ctype, buf, got, hdr, 0, isHead);
     free(buf);
     return 1;
 }
 
-static int rt_server_static_file(RtSock conn, const char *path, const char *query) {
+static int rt_server_static_file(RtSock conn, const char *path, const char *query,
+                                 const char *method, RtValue reqHeaders) {
     if (!rt_server_static_dir) return 0;
+    int isHead = strcmp(method, "HEAD") == 0;
     if (strstr(path, "..")) {
-        rt_server_send_error(conn, 404, "404 page not found");
+        rt_server_send_error_ex(conn, 404, "404 page not found", isHead);
         return 1;
     }
     size_t pathLen = strlen(path);
     if (pathLen >= 11 && strcmp(path + pathLen - 11, "/index.html") == 0) {
-        rt_server_static_redirect(conn, "./", query);
+        rt_server_static_redirect(conn, "./", query, method);
         return 1;
     }
     RtHttpBuf fp;
@@ -11024,7 +11286,7 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
             rt_http_buf_init(&loc);
             rt_http_buf_cstr(&loc, name);
             rt_http_buf_cstr(&loc, "/");
-            rt_server_static_redirect(conn, loc.data ? loc.data : "./", query);
+            rt_server_static_redirect(conn, loc.data ? loc.data : "./", query, method);
             free(loc.data);
             free(statPath);
             free(fp.data);
@@ -11037,7 +11299,7 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
         rt_http_buf_cstr(&idx, "index.html");
         struct stat ist;
         if (stat(idx.data ? idx.data : "", &ist) == 0 && !rt_fs_mode_isdir(&ist)) {
-            int ok = rt_server_send_static_file(conn, idx.data ? idx.data : "", "index.html");
+            int ok = rt_server_send_static_file(conn, idx.data ? idx.data : "", "index.html", method, reqHeaders);
             free(idx.data);
             free(statPath);
             free(fp.data);
@@ -11047,7 +11309,7 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
         char **names = NULL;
         int n = 0;
         if (rt_fs_list_names(statPath, &names, &n) != 0) {
-            rt_server_send_error(conn, 500, "Error reading directory");
+            rt_server_send_error_ex(conn, 500, "Error reading directory", isHead);
             free(statPath);
             free(fp.data);
             return 1;
@@ -11073,8 +11335,9 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
             rt_http_buf_cstr(&body, "</a>\n");
         }
         rt_http_buf_cstr(&body, "</pre>\n");
-        rt_server_send_response_raw(conn, 200, "text/html; charset=utf-8",
-                                    (const unsigned char *)(body.data ? body.data : ""), body.len, rt_nil(), 0);
+        rt_server_send_response_raw_ex(conn, 200, "text/html; charset=utf-8",
+                                       (const unsigned char *)(body.data ? body.data : ""), body.len,
+                                       rt_nil(), 0, isHead);
         free(body.data);
         rt_fs_free_names(names, n);
         free(statPath);
@@ -11089,13 +11352,13 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
         const char *base2 = strrchr(statPath, '\\');
         if (base2 && (!base || base2 > base)) base = base2;
         rt_http_buf_cstr(&loc, base ? base + 1 : statPath);
-        rt_server_static_redirect(conn, loc.data ? loc.data : "../", query);
+        rt_server_static_redirect(conn, loc.data ? loc.data : "../", query, method);
         free(loc.data);
         free(statPath);
         free(fp.data);
         return 1;
     }
-    int ok = rt_server_send_static_file(conn, fp.data ? fp.data : "", path);
+    int ok = rt_server_send_static_file(conn, fp.data ? fp.data : "", path, method, reqHeaders);
     free(statPath);
     free(fp.data);
     return ok;
@@ -11177,7 +11440,7 @@ static void rt_server_handle_conn(RtSock conn) {
         }
     }
     if (!matched) {
-        if (rt_server_static_file(conn, decodedPath, query)) {
+        if (rt_server_static_file(conn, decodedPath, query, method, reqHeaders)) {
             free(targetCopy);
             free(decodedPath);
             free(body.data);
@@ -11188,7 +11451,7 @@ static void rt_server_handle_conn(RtSock conn) {
         rt_http_buf_init(&nf);
         rt_http_buf_cstr(&nf, "not found: ");
         rt_http_buf_cstr(&nf, decodedPath);
-        rt_server_send_error(conn, 404, nf.data ? nf.data : "not found");
+        rt_server_send_error_ex(conn, 404, nf.data ? nf.data : "not found", strcmp(method, "HEAD") == 0);
         free(nf.data);
     } else {
         RtValue params = rt_hash_new();

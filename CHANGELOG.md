@@ -1,5 +1,11 @@
 # 更新日志
 
+## 未发布 —— server.serve 静态 HEAD/Range/条件请求（CBE）
+
+- **CBE `server.serve` 静态文件**：响应补齐 `Accept-Ranges: bytes` 与 `Last-Modified`；支持 `HEAD` 无响应体（含文件/目录/错误/重定向）；支持 `If-Modified-Since` 304、单段与多段 `Range`（206 `Content-Range` / `multipart/byteranges`，越界或非法 Range 返回 416 及对齐 Go FileServer 的错误文案）、`If-Range` 日期校验
+- **测试**：`TestCBackendServerStaticExample` 新增 HEAD、单段/后缀/开放范围、多段范围、416、If-Range 与 If-Modified-Since 用例；既有静态目录/重定向/MIME/404 用例继续通过
+- **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步；AOT_PARITY 旧的任务错误“字符串”说明一并更正为 ERROR 值对象
+
 ## 2.6.0 —— CBE 后端正式版
 
 自研 C 后端（`chpp cbe`）经过持续补齐，现已与解释器和 Go AOT 的核心语义、内置模块及错误行为对齐，并作为正式版发布。

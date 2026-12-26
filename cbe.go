@@ -135,7 +135,8 @@ requests 模块（get/post/put/delete/head/getJson/download/quote；响应哈希
 默认 UA Chronospp/1.0，哈希 body 转 JSON 并带 Content-Type，下载写文件；Windows 用 WinHTTP 支持 HTTP/HTTPS，
 Linux/macOS 用 POSIX socket 支持 HTTP（HTTPS 报错））、
 server 模块（get/post/put/delete/route/getx/postx/putx/deletex 路由注册与覆盖规则、:param 匹配、routes()、
-listen(port)、serve(port, staticDir) 静态文件（index.html、目录 301 重定向、目录列表、常见 MIME、/index.html 重定向）；
+listen(port)、serve(port, staticDir) 静态文件（index.html、目录 301 重定向、目录列表、常见 MIME、/index.html 重定向；
+Accept-Ranges/Last-Modified、HEAD 无响应体、If-Modified-Since 304、单段/多段 Range 与 If-Range）；
 请求上下文 method/path/query/headers/params/body；响应 nil/错误/哈希/其它值的状态、Content-Type 与 JSON 序列化；
 请求串行处理；handler 错误 500 带 ERROR 行号与调用栈）、
 start()/close()/startTime() 任务（Windows CreateThread / POSIX pthread 并行执行；全局 GIL 串行化脚本执行，

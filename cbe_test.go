@@ -917,6 +917,10 @@ func TestCBackendServerStaticExample(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	modTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(site, "hello.txt"), modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1011,6 +1015,75 @@ func TestCBackendServerStaticExample(t *testing.T) {
 		if string(b) != c.body {
 			t.Errorf("%s: body=%q want %q", c.path, b, c.body)
 		}
+	}
+	doReq := func(method, path string, headers map[string]string) (*http.Response, string) {
+		t.Helper()
+		req, err := http.NewRequest(method, base+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: request failed: %v", method, path, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b)
+	}
+	// HEAD、Range、If-Modified-Since 与 If-Range 对齐 Go http.FileServer。
+	lastMod := modTime.Format(http.TimeFormat)
+	var specialBody string
+	resp, specialBody = doReq("HEAD", "/hello.txt", nil)
+	if resp.StatusCode != 200 || specialBody != "" || resp.ContentLength != 10 ||
+		resp.Header.Get("Accept-Ranges") != "bytes" || resp.Header.Get("Last-Modified") != lastMod {
+		t.Errorf("HEAD /hello.txt: status=%d body=%q len=%d accept=%q lastmod=%q", resp.StatusCode, specialBody, resp.ContentLength,
+			resp.Header.Get("Accept-Ranges"), resp.Header.Get("Last-Modified"))
+	}
+	rangeCases := []struct {
+		name, method, path, rangeHdr, ifRange string
+		status                                int
+		body, contentRange                    string
+		length                                int64
+	}{
+		{"single", "GET", "/hello.txt", "bytes=0-4", "", 206, "hello", "bytes 0-4/10", 5},
+		{"suffix", "GET", "/hello.txt", "bytes=-4", "", 206, "txt\n", "bytes 6-9/10", 4},
+		{"open", "GET", "/hello.txt", "bytes=6-", "", 206, "txt\n", "bytes 6-9/10", 4},
+		{"head-range", "HEAD", "/hello.txt", "bytes=0-4", "", 206, "", "bytes 0-4/10", 5},
+		{"overlap", "GET", "/hello.txt", "bytes=99-100", "", 416, "invalid range: failed to overlap\n", "bytes */10", 33},
+		{"malformed", "GET", "/hello.txt", "bytes=x-y", "", 416, "invalid range\n", "", 14},
+		{"if-range-ok", "GET", "/hello.txt", "bytes=0-4", lastMod, 206, "hello", "bytes 0-4/10", 5},
+		{"if-range-old", "GET", "/hello.txt", "bytes=0-4", modTime.Add(-time.Hour).Format(http.TimeFormat), 200, "hello txt\n", "", 10},
+	}
+	for _, c := range rangeCases {
+		headers := map[string]string{"Range": c.rangeHdr}
+		if c.ifRange != "" {
+			headers["If-Range"] = c.ifRange
+		}
+		resp, specialBody = doReq(c.method, c.path, headers)
+		if resp.StatusCode != c.status || specialBody != c.body || resp.ContentLength != c.length ||
+			resp.Header.Get("Content-Range") != c.contentRange {
+			t.Errorf("%s: status=%d body=%q len=%d content-range=%q; want %d %q %d %q",
+				c.name, resp.StatusCode, specialBody, resp.ContentLength, resp.Header.Get("Content-Range"),
+				c.status, c.body, c.length, c.contentRange)
+		}
+	}
+	resp, specialBody = doReq("GET", "/hello.txt", map[string]string{"If-Modified-Since": lastMod})
+	if resp.StatusCode != 304 || specialBody != "" || resp.Header.Get("Last-Modified") != lastMod {
+		t.Errorf("If-Modified-Since same: status=%d body=%q lastmod=%q", resp.StatusCode, specialBody, resp.Header.Get("Last-Modified"))
+	}
+	resp, specialBody = doReq("GET", "/hello.txt", map[string]string{"If-Modified-Since": modTime.Add(-time.Hour).Format(http.TimeFormat)})
+	if resp.StatusCode != 200 || specialBody != "hello txt\n" {
+		t.Errorf("If-Modified-Since old: status=%d body=%q", resp.StatusCode, specialBody)
+	}
+	// 多段 Range：Go 返回 multipart/byteranges；边界随机，只检查结构与两段内容。
+	resp, specialBody = doReq("GET", "/hello.txt", map[string]string{"Range": "bytes=0-1, 3-4"})
+	if resp.StatusCode != 206 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "multipart/byteranges; boundary=") ||
+		!strings.Contains(specialBody, "Content-Range: bytes 0-1/10") || !strings.Contains(specialBody, "Content-Range: bytes 3-4/10") ||
+		!strings.Contains(specialBody, "\r\n\r\nhe\r\n") || !strings.Contains(specialBody, "\r\n\r\nlo\r\n") {
+		t.Errorf("multi-range: status=%d ctype=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Type"), specialBody)
 	}
 }
 
