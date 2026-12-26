@@ -473,6 +473,205 @@ static RtValue rt_cell_define_if_undefined(RtCell *c, RtValue v) {
     return v;
 }
 
+/* ── 运行时环境的重载表（对齐 object.Environment.overloads）── */
+
+static const char *rt_over_arg_name(RtValue v);
+static int rt_over_can_convert(RtValue v, const char *target);
+static RtValue rt_call(RtValue callee, int argc, RtValue *argv);
+
+typedef struct {
+    const char *name;
+    const char *sig;
+    int arity;
+    RtValue fn;
+} RtOverloadEntry;
+
+typedef struct {
+    RtOverloadEntry *items;
+    int count;
+    int cap;
+} RtOverloadTable;
+
+static int rt_overload_sig_arity(const char *sig) {
+    if (!sig || !sig[0]) return 0;
+    int n = 1;
+    for (const char *p = sig; *p; p++) {
+        if (*p == ',') n++;
+    }
+    return n;
+}
+
+/* 注册/替换当前环境的重载；仅当普通绑定未定义时写入 binding（对齐 DefineOverload + Define-if-absent）。 */
+static RtValue rt_overload_define(RtOverloadTable *t, const char *name, const char *sig, RtValue fn, RtCell *binding) {
+    if (t) {
+        for (int i = 0; i < t->count; i++) {
+            RtOverloadEntry *e = &t->items[i];
+            if (strcmp(e->name, name) == 0 && strcmp(e->sig, sig) == 0) {
+                e->fn = fn;
+                if (binding && !binding->defined) {
+                    binding->value = fn;
+                    binding->defined = 1;
+                    binding->vtype = NULL;
+                    binding->nhist = 0;
+                }
+                return fn;
+            }
+        }
+        if (t->count >= t->cap) {
+            int nc = t->cap ? t->cap * 2 : 8;
+            RtOverloadEntry *ni = (RtOverloadEntry *)realloc(t->items, (size_t)nc * sizeof(RtOverloadEntry));
+            if (!ni) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            t->items = ni;
+            t->cap = nc;
+        }
+        RtOverloadEntry *e = &t->items[t->count++];
+        e->name = name;
+        e->sig = sig;
+        e->arity = rt_overload_sig_arity(sig);
+        e->fn = fn;
+    }
+    if (binding && !binding->defined) {
+        binding->value = fn;
+        binding->defined = 1;
+        binding->vtype = NULL;
+        binding->nhist = 0;
+    }
+    return fn;
+}
+
+static int rt_overload_has(RtOverloadTable *t, const char *name) {
+    if (!t) return 0;
+    for (int i = 0; i < t->count; i++) {
+        if (strcmp(t->items[i].name, name) == 0) return 1;
+    }
+    return 0;
+}
+
+static char *rt_overload_args_sig(int argc, RtValue *argv) {
+    size_t cap = 32, len = 0;
+    char *s = (char *)malloc(cap);
+    if (!s) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    s[0] = '\0';
+    for (int i = 0; i < argc; i++) {
+        const char *an = rt_over_arg_name(argv[i]);
+        size_t al = strlen(an);
+        if (len + al + 2 > cap) {
+            cap = (len + al + 2) * 2;
+            char *ns = (char *)realloc(s, cap);
+            if (!ns) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            s = ns;
+        }
+        if (i > 0) s[len++] = ',';
+        memcpy(s + len, an, al);
+        len += al;
+    }
+    s[len] = '\0';
+    return s;
+}
+
+static int rt_overload_cmp_sig(const void *a, const void *b) {
+    const RtOverloadEntry *ea = *(const RtOverloadEntry *const *)a;
+    const RtOverloadEntry *eb = *(const RtOverloadEntry *const *)b;
+    return strcmp(ea->sig, eb->sig);
+}
+
+static int rt_overload_hints_ok(const char *sig, int argc, RtValue *argv) {
+    const char *p = sig;
+    for (int i = 0; i < argc; i++) {
+        const char *end = strchr(p, ',');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        char hint[64];
+        if (len >= sizeof(hint)) len = sizeof(hint) - 1;
+        memcpy(hint, p, len);
+        hint[len] = '\0';
+        if (hint[0] && strcmp(hint, "any") != 0 && !rt_over_can_convert(argv[i], hint)) {
+            return 0;
+        }
+        if (!end) {
+            if (i != argc - 1) return 0;
+            p += len;
+        } else {
+            p = end + 1;
+        }
+    }
+    return *p == '\0';
+}
+
+/* 在当前重载表中按「精确 > 可隐式转换（签名排序，对齐 AOT）> 全 any」查找并调用。
+ * 返回 1 表示已命中并写入 *out；返回 0 表示未命中（调用方回退普通绑定）。 */
+static int rt_overload_try(RtOverloadTable *t, const char *name, int argc, RtValue *argv, RtValue *out) {
+    if (!t) return 0;
+    char *exact = rt_overload_args_sig(argc, argv);
+    for (int i = 0; i < t->count; i++) {
+        RtOverloadEntry *e = &t->items[i];
+        if (strcmp(e->name, name) == 0 && e->arity == argc && strcmp(e->sig, exact) == 0) {
+            free(exact);
+            *out = rt_call(e->fn, argc, argv);
+            return 1;
+        }
+    }
+    free(exact);
+    RtOverloadEntry **cands = NULL;
+    int nc = 0, cap = 0;
+    for (int i = 0; i < t->count; i++) {
+        RtOverloadEntry *e = &t->items[i];
+        if (strcmp(e->name, name) != 0 || e->arity != argc) continue;
+        if (nc >= cap) {
+            cap = cap ? cap * 2 : 8;
+            RtOverloadEntry **ncs = (RtOverloadEntry **)realloc(cands, (size_t)cap * sizeof(RtOverloadEntry *));
+            if (!ncs) {
+                fputs("ERROR: out of memory\n", stderr);
+                exit(1);
+            }
+            cands = ncs;
+        }
+        cands[nc++] = e;
+    }
+    if (nc > 1) qsort(cands, (size_t)nc, sizeof(RtOverloadEntry *), rt_overload_cmp_sig);
+    for (int i = 0; i < nc; i++) {
+        if (rt_overload_hints_ok(cands[i]->sig, argc, argv)) {
+            RtValue fn = cands[i]->fn;
+            free(cands);
+            *out = rt_call(fn, argc, argv);
+            return 1;
+        }
+    }
+    free(cands);
+    size_t anylen = (size_t)argc * 4 + 1;
+    char *anySig = (char *)malloc(anylen);
+    if (!anySig) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    anySig[0] = '\0';
+    size_t alen = 0;
+    for (int i = 0; i < argc; i++) {
+        if (i > 0) anySig[alen++] = ',';
+        memcpy(anySig + alen, "any", 3);
+        alen += 3;
+    }
+    anySig[alen] = '\0';
+    for (int i = 0; i < t->count; i++) {
+        RtOverloadEntry *e = &t->items[i];
+        if (strcmp(e->name, name) == 0 && e->arity == argc && strcmp(e->sig, anySig) == 0) {
+            free(anySig);
+            *out = rt_call(e->fn, argc, argv);
+            return 1;
+        }
+    }
+    free(anySig);
+    return 0;
+}
+
 /* ── 顶层带参数类型函数的重载匹配（对齐 Environment.LookupOverload）── */
 
 static const char *rt_over_arg_name(RtValue v) {

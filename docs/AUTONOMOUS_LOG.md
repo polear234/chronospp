@@ -6,6 +6,50 @@
 
 ---
 
+## 2026-12-26（第一百一十四轮 / 自研后端第 67 轮）同名带参数类型标注函数重载（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `5aa4110`（远程 `9e755990`、tag `v2.5.1-preview118`，CI 14 作业成功、22 资产），
+  `git status` 干净；第 66 轮赋值表达式/求值顺序已发布。继续处理 `docs/BACKEND.md` 的显式缺口：
+  同名带参数类型标注函数重载（第 62 轮起仅支持单个带类型函数名赋值，重载仍编译期拒绝）。
+- **IR/lowerer**：`Assign` 增加 `OverloadName`/`OverloadSig`；`collectFunc` 不再拒绝同名顶层函数，
+  每个 AST 声明对应独立 `Function`；顶层 typed 声明保留门控并改为注册重载 + `DefineIfUndefined` 普通绑定；
+  `lowerLocalNamedFunc`/`lowerNamedFuncExpr` 对 typed 命名函数注册重载、仅普通绑定未定义时写入（untyped 保持 Define 覆盖）；
+  新增 `scanOverloadNames` 扫描当前运行时环境可注册的命名函数（跳过嵌套函数体/方法体/for 循环体/catch，
+  递归 if/while/try 体/finally/match/transaction/表达式位置）；顶层、每个函数/闭包、for 每轮循环体、catch 块分别设置当前重载名集合；
+  调用点对当前环境重载名生成带普通绑定回退的 `Call.OverloadVar`。
+- **C 运行时**：新增 `RtOverloadTable`/`RtOverloadEntry`、`rt_overload_define`（同签名替换、普通绑定仅未定义时写入）、
+  `rt_overload_has`、`rt_overload_try`（精确签名 > 可隐式转换按签名排序 > 全 any；未命中返回 0）；
+  `rt_overload_arg_sig`/`rt_overload_hints_ok` 复用 `rt_over_arg_name`/`rt_over_can_convert`。
+- **C 后端**：`cgen` 增加 `overloadTable` 上下文；main、每个顶层函数、每个闭包/方法/模块入口、for 循环体每轮、
+  catch 块声明独立局部表并切换；`Assign` 的 `OverloadName` 生成 `rt_overload_define`；
+  `overloadCallExpr` 重写为“表有名字条目→实参一次→分派→未命中解析普通绑定→实参第二次调用；表无条目→先普通绑定再实参一次”。
+- **测试**：新增 `TestCBackendFunctionOverloadExample`、`TestCBackendNestedOverloadExample`、
+  `TestCBackendNestedOverloadLoopExample`、`TestLowerTopLevelFunctionOverloads`；删除旧编译期拒绝断言/用例。
+- **文档**：`docs/BACKEND.md` 第 67 轮、`docs/AOT_PARITY.md` 第 67 轮补充、`cbe.go` 帮助、`CHANGELOG.md`、本日志。
+- **旁支发现（留待后续）**：`examples/aot_fn_assign_demo.chpp` 中函数内给尚未声明的顶层函数名赋值时，CBE 更新了全局
+  fnVars cell 而解释器在当前函数 env 隐式创建局部变量，导致 `late outer` 输出不同（非本轮重载改动引入；未纳入现有 CBE 测试）。
+
+**验证**
+
+- 三端示例：`examples/aot_overload_demo.chpp`、`examples/aot_nested_overload_demo.chpp`、
+  `examples/aot_nested_overload_loop_demo.chpp` 解释器/AOT/CBE stdout 逐字节一致。
+- 定向：`go test ./ir` 通过；`TestCBackendFunctionOverloadExample`、`TestCBackendNestedOverloadExample`、
+  `TestCBackendNestedOverloadLoopExample`、`TestCBackendTypedFunctionAssignExample`、`TestCBackendFunctionAssignExample`、
+  `TestCBackendTypedPredeclCallExample` 全部通过（root 定向测试 12.241s）。
+- 全量：`gofmt -l` 触碰文件无输出；`go build -o chpp.exe .`（Chronospp 2.5.1）、`go vet ./...`、
+  `GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 通过（总 581.7s：chronospp 526.775s、
+  cmd/chmm 1.727s、interpreter 2.826s、ir 0.260s、lexer 0.195s、parser 0.080s）。
+
+**下轮建议**
+
+- 继续剩余显式缺口：大整数/大浮点（`big int`/`big float`/`long`/`long double` 类型标注与大数字面量）、
+  指针类型标注、`server`/`requests`/`process`/`ffi` 内置模块、`start()`/`close()` 并发。
+- 后续可处理 `aot_fn_assign_demo` 暴露的“函数内给未来顶层函数名赋值”作用域差异。
+
+---
+
 ## 2026-12-26（第一百一十三轮 / 自研后端第 66 轮）赋值表达式与操作数求值顺序三端对齐
 
 **做了什么**

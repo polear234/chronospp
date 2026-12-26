@@ -87,6 +87,16 @@ type cgen struct {
 	// Continue escapes in those branches become runtime value objects and jump
 	// to the match expression's result label, matching interpreter/AOT.
 	matchStack []matchCtx
+	// overloadTable 是当前运行时环境的重载表变量名（C 局部/全局变量）。
+	// 函数/闭包/循环体/catch 各有独立表，顶层 main 使用 main 内局部表。
+	overloadTable string
+}
+
+func (g *cgen) overloadTablePtr() string {
+	if g.overloadTable == "" {
+		return "NULL"
+	}
+	return "&" + g.overloadTable
 }
 
 type matchCtx struct {
@@ -241,6 +251,9 @@ func (g *cgen) emitFunction(fn *ir.Function) {
 	g.indent++
 	g.w("RtValue _res = rt_nil();")
 	g.w("(void)_res;")
+	ov := g.newTmp("ov")
+	g.w("RtOverloadTable %s = {0};", ov)
+	g.w("(void)%s;", ov)
 	for _, p := range fn.Params {
 		g.w("RtCell *%s = rt_cell_new(%s);", cVar(p), cArg(p))
 		if p.TypeHint != "" {
@@ -257,7 +270,10 @@ func (g *cgen) emitFunction(fn *ir.Function) {
 			g.w("RtCell *%s = NULL;", cVar(v))
 		}
 	}
+	oldOv := g.overloadTable
+	g.overloadTable = ov
 	g.emitFunctionBody(fn.Body, fn.Alternative)
+	g.overloadTable = oldOv
 	g.indent--
 	g.w("}")
 }
@@ -367,6 +383,9 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 	g.w("(void)self; (void)argc; (void)argv;")
 	g.w("RtValue _res = rt_nil();")
 	g.w("(void)_res;")
+	ov := g.newTmp("ov")
+	g.w("RtOverloadTable %s = {0};", ov)
+	g.w("(void)%s;", ov)
 	for i, cv := range lit.Captures {
 		g.w("RtCell *%s = self->caps[%d];", cVar(cv), i)
 	}
@@ -392,7 +411,10 @@ func (g *cgen) emitClosure(lit *ir.FunctionLit) {
 	if lit.SuperVar != nil {
 		g.w("rt_cell_set(%s, rt_class_value(self->def_class));", cVar(lit.SuperVar))
 	}
+	oldOv := g.overloadTable
+	g.overloadTable = ov
 	g.emitFunctionBody(lit.Body, lit.Alternative)
+	g.overloadTable = oldOv
 	g.indent--
 	g.w("}")
 }
@@ -405,6 +427,11 @@ func (g *cgen) emitMain() {
 	g.w("rt_init_io();")
 	g.w("RtValue _res = rt_nil();")
 	g.w("(void)_res;")
+	ov := g.newTmp("ov")
+	g.w("RtOverloadTable %s = {0};", ov)
+	g.w("(void)%s;", ov)
+	oldOv := g.overloadTable
+	g.overloadTable = ov
 	for _, v := range g.p.Vars {
 		if v.Global || v.Owner != "" {
 			continue
@@ -425,6 +452,7 @@ func (g *cgen) emitMain() {
 			pt, pn, retMetaArg(fn.ReturnType))
 	}
 	g.emitStmts(g.p.Stmts)
+	g.overloadTable = oldOv
 	g.w("return 0;")
 	g.indent--
 	g.w("}")
@@ -749,7 +777,13 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 		}
 		g.w("_res = rt_nil();")
 		g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: finallyLabel, frameVar: frame})
+		ov := g.newTmp("ov")
+		g.w("RtOverloadTable %s = {0};", ov)
+		g.w("(void)%s;", ov)
+		oldOv := g.overloadTable
+		g.overloadTable = ov
 		g.emitStmts(s.Catch)
+		g.overloadTable = oldOv
 		g.tryStack = g.tryStack[:len(g.tryStack)-1]
 	}
 	g.w("%s = 2;", state)
@@ -928,7 +962,13 @@ func (g *cgen) emitForEach(s *ir.ForEachStmt) {
 	g.indent++
 	g.w("%s = rt_cell_new(rt_iter_at(%s, %s));", cVar(s.Var), iv, idx)
 	g.emitLoopEnvCells(s.Var.EnvID, s.Var.ID)
+	ov := g.newTmp("ov")
+	g.w("RtOverloadTable %s = {0};", ov)
+	g.w("(void)%s;", ov)
+	oldOv := g.overloadTable
+	g.overloadTable = ov
 	g.emitStmts(s.Body)
+	g.overloadTable = oldOv
 	g.indent--
 	g.w("}")
 	g.loopElse = g.loopElse[:len(g.loopElse)-1]
@@ -986,7 +1026,13 @@ func (g *cgen) emitForRange(s *ir.ForRangeStmt) {
 	g.indent++
 	g.w("%s = rt_cell_new(rt_int(%s));", cVar(s.Var), iv)
 	g.emitLoopEnvCells(s.Var.EnvID, s.Var.ID)
+	ov := g.newTmp("ov")
+	g.w("RtOverloadTable %s = {0};", ov)
+	g.w("(void)%s;", ov)
+	oldOv := g.overloadTable
+	g.overloadTable = ov
 	g.emitStmts(s.Body)
+	g.overloadTable = oldOv
 	g.indent--
 	g.w("}")
 	g.loopElse = g.loopElse[:len(g.loopElse)-1]
@@ -1117,6 +1163,11 @@ func (g *cgen) expr(e ir.Expr) string {
 		t2 := g.newTmp("r")
 		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; %s(%s, %s); })", t1, l, t2, r, fn, t1, t2)
 	case *ir.Assign:
+		if x.OverloadName != "" {
+			return fmt.Sprintf("rt_overload_define(%s, %s, %s, %s, %s)",
+				g.overloadTablePtr(), cQuoteBytes(x.OverloadName), cQuoteBytes(x.OverloadSig),
+				g.expr(x.Value), cVar(x.Var))
+		}
 		if x.DefineIfUndefined {
 			return fmt.Sprintf("rt_cell_define_if_undefined(%s, %s)", cVar(x.Var), g.expr(x.Value))
 		}
@@ -1689,23 +1740,12 @@ func (g *cgen) dynamicCallExpr(x *ir.Call) string {
 // evaluated a second time (interpreter fallback path). Before the declaration the
 // ordinary binding is resolved first, then arguments are evaluated once.
 func (g *cgen) overloadCallExpr(x *ir.Call) string {
-	fnVal := g.fnValName(x.Fn)
-	gate := cVar(x.Gate)
 	binding := cVar(x.OverloadVar)
 	name := cQuoteBytes(x.Name)
-	sigParts := make([]string, 0, len(x.Fn.Params))
-	for _, p := range x.Fn.Params {
-		if p.TypeHint != "" {
-			sigParts = append(sigParts, p.TypeHint)
-		} else {
-			sigParts = append(sigParts, "any")
-		}
-	}
-	sig := cQuoteBytes(strings.Join(sigParts, ","))
+	table := g.overloadTablePtr()
 	var b strings.Builder
 	res := g.newTmp("ores")
-	active := g.newTmp("oactive")
-	fmt.Fprintf(&b, "({ RtValue %s = rt_nil(); int %s = rt_cell_is_defined(%s); ", res, active, gate)
+	fmt.Fprintf(&b, "({ RtValue %s = rt_nil(); ", res)
 	writeArgs := func() string {
 		if len(x.Args) == 0 {
 			return "NULL"
@@ -1720,10 +1760,14 @@ func (g *cgen) overloadCallExpr(x *ir.Call) string {
 		fmt.Fprintf(&b, "RtValue %s[%d] = {%s}; ", arr, len(names), strings.Join(names, ", "))
 		return arr
 	}
-	fmt.Fprintf(&b, "if (%s) { ", active)
+	// 对齐解释器 evalCallExpression：
+	// - 当前环境有该名字的重载条目：先求值一次实参并尝试分派；未命中则解析普通绑定
+	//   （失败时不求值第二遍实参），再第二次求值实参并调用普通绑定。
+	// - 尚无重载条目：先解析普通绑定，再求值一次实参并调用。
+	fmt.Fprintf(&b, "if (rt_overload_has(%s, %s)) { ", table, name)
 	argv1 := writeArgs()
-	fmt.Fprintf(&b, "if (rt_overload_matches(%s, %s, %d, %s)) { %s = rt_call(%s, %d, %s); } else { ",
-		fnVal, sig, len(x.Args), argv1, res, fnVal, len(x.Args), argv1)
+	fmt.Fprintf(&b, "if (!rt_overload_try(%s, %s, %d, %s, &%s)) { ",
+		table, name, len(x.Args), argv1, res)
 	callee1 := g.newTmp("ocallee")
 	fmt.Fprintf(&b, "RtValue %s = rt_cell_get_checked(%s, %s); ", callee1, binding, name)
 	argv2 := writeArgs()

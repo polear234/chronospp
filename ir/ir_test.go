@@ -59,7 +59,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"typed-overload", "fn foo(int x) { return x }\nfn foo(string x) { return x }\n", "function overloading/redefinition"},
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
 		{"type-annotation", "let big int x = 1\n", "type annotations"},
@@ -2266,5 +2265,46 @@ let d = arr[0]--
 	postDec, ok := letVal(5).(*IndexCompoundAssign)
 	if !ok || !postDec.Postfix || postDec.Op != "-" {
 		t.Fatalf("d = %#v, want postfix IndexCompoundAssign -", letVal(5))
+	}
+}
+
+func TestLowerTopLevelFunctionOverloads(t *testing.T) {
+	src := `fn foo(int x) { return x }
+fn foo(string x) { return x }
+let r = foo(1)
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Funcs) != 2 || prog.Funcs[0].Name != "foo" || prog.Funcs[1].Name != "foo" {
+		t.Fatalf("expected two foo functions, got %d", len(prog.Funcs))
+	}
+	sigs := map[string]bool{}
+	var letR *LetStmt
+	for _, st := range prog.Stmts {
+		switch s := st.(type) {
+		case *ExprStmt:
+			if a, ok := s.X.(*Assign); ok && a.OverloadName == "foo" {
+				sigs[a.OverloadSig] = true
+				if !a.DefineIfUndefined {
+					t.Errorf("typed overload declaration should define ordinary binding only if undefined")
+				}
+			}
+		case *LetStmt:
+			if s.Var != nil && s.Var.Name == "r" {
+				letR = s
+			}
+		}
+	}
+	if !sigs["int"] || !sigs["string"] || len(sigs) != 2 {
+		t.Fatalf("expected int/string overload registrations, got %v", sigs)
+	}
+	if letR == nil {
+		t.Fatal("let r statement not found")
+	}
+	call, ok := letR.Value.(*Call)
+	if !ok || call.Name != "foo" || call.OverloadVar == nil {
+		t.Fatalf("foo(1) should lower to overload call with ordinary binding fallback, got %#v", letR.Value)
 	}
 }

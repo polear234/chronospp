@@ -396,36 +396,21 @@ func TestCBackendAOTImplicitVarDemo(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_implicit_var_demo.chpp"))
 }
 
-// TestCBackendRejectsFunctionOverload 同名带参数类型标注的顶层函数重载仍编译期带行号拒绝。
-func TestCBackendRejectsFunctionOverload(t *testing.T) {
-	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
-	cases := []struct {
-		name string
-		src  string
-		want string
-	}{
-		{"typed-overload", "fn foo(int x) { return x }\nfn foo(string x) { return x }\n", "does not support function overloading/redefinition: foo (line 2)"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			srcPath := filepath.Join(dir, "bad.chpp")
-			if err := os.WriteFile(srcPath, []byte(tc.src), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			outPath := filepath.Join(dir, "bad_out")
-			var stdout, stderr bytes.Buffer
-			if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code == 0 {
-				t.Fatal("unsupported script should fail")
-			}
-			if !strings.Contains(stderr.String(), tc.want) {
-				t.Errorf("stderr should contain %q, got: %s", tc.want, stderr.String())
-			}
-			if _, err := os.Stat(outPath); err == nil {
-				t.Fatal("output should not be produced on lowering failure")
-			}
-		})
-	}
+// TestCBackendFunctionOverloadExample 对比顶层带参数类型标注函数重载：
+// 精确 > 可隐式转换 > any > 普通绑定兜底；函数/闭包/方法内走普通绑定；重载表保留。
+func TestCBackendFunctionOverloadExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_overload_demo.chpp"))
+}
+
+// TestCBackendNestedOverloadExample 对比函数/闭包/方法体内的嵌套重载：
+// 每个运行时环境独立重载表、if 块共享、递归与 let 遮蔽；三端输出一致。
+func TestCBackendNestedOverloadExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_nested_overload_demo.chpp"))
+}
+
+// TestCBackendNestedOverloadLoopExample 对比 for 循环体每轮独立重载表与表达式位置 typed 命名函数。
+func TestCBackendNestedOverloadLoopExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_nested_overload_loop_demo.chpp"))
 }
 
 // TestCBackendTypedFunctionAssignExample 带参数类型标注的顶层函数名赋值：

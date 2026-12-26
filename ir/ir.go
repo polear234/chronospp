@@ -761,6 +761,11 @@ type Assign struct {
 	// DefineIfUndefined 为 true 时对齐 evalFunctionLiteral 的带参数类型函数声明：
 	// 仅当普通绑定尚未存在（undefined）时写入，不覆盖已有赋值/声明。
 	DefineIfUndefined bool
+	// OverloadName 非空时对齐 evalFunctionLiteral 的带参数类型命名函数：
+	// 把 Value 注册到当前运行时环境的重载表（OverloadSig 为参数签名，未标注参数记 any），
+	// 仅当普通绑定未定义时写入 Var，表达式结果为函数值。
+	OverloadName string
+	OverloadSig  string
 }
 
 func (*Assign) exprNode()        {}

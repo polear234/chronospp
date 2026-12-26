@@ -114,11 +114,13 @@ range([start,] end[, step]) 返回惰性 RANGE 对象（type RANGE、len/for/str
 now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 100ns 换算 Unix 秒，Linux/macOS 用 clock_gettime）；
 sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
-else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）。
+else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）、
+同名带参数类型标注命名函数重载（第 67 轮：顶层/嵌套/函数/闭包/方法/for 循环体/catch 环境独立重载表；精确 >
+可隐式转换 > any > 普通绑定回退；回退时实参第二次求值；支持 C 风格函数与表达式位置 typed 命名函数）、
 暂不支持：super 属性赋值/多父接口（extends A, B 解析期拒绝）/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/大数或指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
-Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层函数重载仍编译期拒绝，单个带类型函数名赋值第 62 轮已支持）；
+Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载第 67 轮已支持，单个带类型函数名赋值第 62 轮已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 局部命名函数前向引用与互递归（第 61 轮：同环境语句位置局部命名函数在作用域入口预声明为未定义隐式 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 identifier not found，声明执行后可用；含嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；let/const 与表达式位置命名函数不预声明）；

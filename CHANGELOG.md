@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 67 轮：同名带参数类型标注函数重载（CBE）
+
+- **IR/lowerer**：`Assign` 增加 `OverloadName`/`OverloadSig`；`collectFunc` 允许同名顶层函数并保存每个声明对应的 `Function`；顶层 typed 声明改为点亮声明门控 + 注册重载 + 普通绑定仅在未定义时写入；局部语句位置/表达式位置 typed 命名函数同样注册重载并仅在普通绑定未定义时写入；新增重载名扫描（覆盖 if/while/try/finally/match/transaction 与表达式位置 typed 命名函数，for 循环体/catch/嵌套函数体作为独立环境单独扫描）；每个函数/闭包/for 每轮/catch 环境维护当前重载名集合，调用点据此生成重载分派
+- **C 运行时**：新增 `RtOverloadTable`、`rt_overload_define`、`rt_overload_has`、`rt_overload_try`；按精确签名 > 可隐式转换（签名排序，对齐 AOT）> 全 any 分派；注册时替换同签名并在普通绑定未定义时写入；`rt_overload_try` 不命中返回 0
+- **C 后端**：顶层 main、每个顶层函数、每个闭包/方法/模块入口、每个 for 循环体与 catch 块各自声明独立 `RtOverloadTable` 并在对应代码生成上下文切换；`overloadCallExpr` 重写为：表中有该名字条目时先求值一次实参并尝试分派，未命中则解析普通绑定（失败不再求值实参）后第二次求值实参调用；表为空时先解析普通绑定再求值一次实参；`Assign` 的 `OverloadName` 生成 `rt_overload_define`
+- **测试**：新增 `TestCBackendFunctionOverloadExample`、`TestCBackendNestedOverloadExample`、`TestCBackendNestedOverloadLoopExample`（复用既有 AOT 示例锁定三端一致）；新增 `TestLowerTopLevelFunctionOverloads`；移除旧的编译期重载拒绝测试/IR 用例
+- **文档**：`docs/BACKEND.md` 第 67 轮支持表/不支持清单/已知限制/测试清单、`docs/AOT_PARITY.md` 第 67 轮补充、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+
+验证：`examples/aot_overload_demo.chpp`、`examples/aot_nested_overload_demo.chpp`、`examples/aot_nested_overload_loop_demo.chpp` 三端 stdout 逐字节一致；定向测试通过；本地 `gofmt` 干净，`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`go test ./...` 全部通过（总 581.7s：chronospp 526.775s、cmd/chmm 1.727s、interpreter 2.826s、ir 0.260s、lexer 0.195s、parser 0.080s）。
+
 ## 未发布 —— 自研后端第 66 轮：赋值表达式与操作数求值顺序三端对齐
 
 - **解释器**：`evalAssignExpression` 复合赋值与 `evalIncDecExpression` 改用 `evalAssignTargetRef` 缓存目标（环境变量、实例字段、数组/字典下标、指针），目标对象与下标只求值一次，读取旧值→运算→写回共用同一目标；简单赋值保持 RHS 先求值再求值目标（原本如此）；数组写入时重新检查边界，字典键/数组索引校验与错误文案沿用既有语义

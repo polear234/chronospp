@@ -37,6 +37,8 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		definedFuncs: map[string]bool{},
 		fnVars:       map[string]*Var{},
 		typedGates:   map[*Function]*Var{},
+		funcDecls:    map[*ast.FunctionLiteral]*Function{},
+		topOverloads: map[string]bool{},
 		baseDir:      baseDir,
 		moduleCache:  map[string]*FunctionLit{},
 		importChain:  map[string]bool{},
@@ -63,21 +65,30 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 	l.inTop = true
 	// 带参数类型标注的顶层函数在解释器里另有 overloads 表：声明同时建立普通绑定
 	// （仅首次、未存在时）并注册重载，赋值只改普通绑定，顶层调用走重载表后回退普通绑定。
+	gates := map[string]*Var{}
 	for _, fn := range l.fnOrder {
-		if topFuncHasTypedParams(fn) {
-			gate := l.newVar("$fn_gate_"+fn.Name, false, true, "", TypeBool)
-			gate.Implicit = true
-			l.typedGates[fn] = gate
+		if _, ok := l.fnVars[fn.Name]; !ok {
 			l.fnVars[fn.Name] = l.newImplicitVar(fn.Name)
-			continue
 		}
-		l.fnVars[fn.Name] = l.newImplicitVar(fn.Name)
+		if topFuncHasTypedParams(fn) {
+			gate := gates[fn.Name]
+			if gate == nil {
+				gate = l.newVar("$fn_gate_"+fn.Name, false, true, "", TypeBool)
+				gate.Implicit = true
+				gates[fn.Name] = gate
+			}
+			l.typedGates[fn] = gate
+		}
 	}
+	for name := range scanOverloadNames(p.Statements) {
+		l.topOverloads[name] = true
+	}
+	l.overloads = l.topOverloads
 	l.predeclareImplicits(p.Statements)
 	for _, st := range p.Statements {
 		if fl := topLevelFuncDecl(st); fl != nil {
 			l.definedFuncs[fl.Name] = true
-			if fn := l.funcs[fl.Name]; fn != nil {
+			if fn := l.funcDecls[fl]; fn != nil {
 				line := lineOfExpr(fl)
 				if gate := l.typedGates[fn]; gate != nil {
 					// 解释器 evalFunctionLiteral：先 DefineOverload（门控点亮），
@@ -94,6 +105,7 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 							X: &Assign{
 								Var: v, Value: &FuncRef{Func: fn, LineNo: line},
 								LineNo: line, Typ: TypeDyn, DefineIfUndefined: true,
+								OverloadName: fl.Name, OverloadSig: overloadSigFromVars(fn.Params),
 							},
 							LineNo: line,
 						})
@@ -128,6 +140,7 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		l.curFn = fn
 		l.loopDepth = 0
 		oldEnv := l.envID
+		oldOverloads := l.overloads
 		l.envID = fn.EnvID
 		l.scope = newScope(l.global)
 		for _, pv := range fn.Params {
@@ -136,8 +149,15 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 		body := l.fnAST[fn]
 		if body == nil {
 			l.envID = oldEnv
+			l.overloads = oldOverloads
 			continue
 		}
+		var ovStmts []ast.Statement
+		ovStmts = append(ovStmts, body.Statements...)
+		if alt := l.fnAltAST[fn]; alt != nil {
+			ovStmts = append(ovStmts, alt.Statements...)
+		}
+		l.overloads = scanOverloadNames(ovStmts)
 		if alt := l.fnAltAST[fn]; alt != nil {
 			all := make([]ast.Statement, 0, len(body.Statements)+len(alt.Statements))
 			all = append(all, body.Statements...)
@@ -171,6 +191,7 @@ func LowerWithBase(p *ast.Program, baseDir string) (*Program, error) {
 			}
 		}
 		l.envID = oldEnv
+		l.overloads = oldOverloads
 	}
 	l.curFn = nil
 	l.scope = l.global
@@ -207,6 +228,169 @@ func topLevelFuncDecl(st ast.Statement) *ast.FunctionLiteral {
 	return nil
 }
 
+func functionLiteralHasTypedParams(fl *ast.FunctionLiteral) bool {
+	if fl == nil {
+		return false
+	}
+	for _, p := range fl.Parameters {
+		if p != nil && p.TypeHint != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func overloadSigFromAST(params []*ast.Identifier) string {
+	parts := make([]string, len(params))
+	for i, p := range params {
+		if p != nil && p.TypeHint != "" {
+			parts[i] = p.TypeHint
+		} else {
+			parts[i] = "any"
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func overloadSigFromVars(params []*Var) string {
+	parts := make([]string, len(params))
+	for i, p := range params {
+		if p != nil && p.TypeHint != "" {
+			parts[i] = p.TypeHint
+		} else {
+			parts[i] = "any"
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// scanOverloadNames 收集当前运行时环境内会被 evalFunctionLiteral 注册到
+// overloads 表的命名函数（任意参数带类型标注），用于调用点决定是否生成重载分派。
+// 不进入嵌套函数体/类方法体/for 循环体/catch 块（它们各自是独立运行时环境）；
+// if/while/try 体/finally/match 分支共享当前环境，递归扫描。
+func scanOverloadNames(stmts []ast.Statement) map[string]bool {
+	set := map[string]bool{}
+	for _, st := range stmts {
+		scanOverloadStmt(st, set)
+	}
+	return set
+}
+
+func scanOverloadBlock(block *ast.BlockStatement, set map[string]bool) {
+	if block == nil {
+		return
+	}
+	for _, st := range block.Statements {
+		scanOverloadStmt(st, set)
+	}
+}
+
+func scanOverloadStmt(st ast.Statement, set map[string]bool) {
+	if st == nil {
+		return
+	}
+	switch s := st.(type) {
+	case *ast.ExpressionStatement:
+		scanOverloadExpr(s.Expression, set)
+	case *ast.LetStatement:
+		scanOverloadExpr(s.Value, set)
+	case *ast.ConstStatement:
+		scanOverloadExpr(s.Value, set)
+	case *ast.ReturnStatement:
+		scanOverloadExpr(s.ReturnValue, set)
+	case *ast.ThrowStatement:
+		scanOverloadExpr(s.Value, set)
+	case *ast.ExportStatement:
+		scanOverloadExpr(s.Value, set)
+	case *ast.TryStatement:
+		scanOverloadBlock(s.Body, set)
+		// catch 有独立环境，由 lowerTry 单独扫描。
+		scanOverloadBlock(s.FinallyBody, set)
+	case *ast.TransactionStatement:
+		scanOverloadBlock(s.Body, set)
+	}
+}
+
+func scanOverloadExpr(e ast.Expression, set map[string]bool) {
+	if e == nil {
+		return
+	}
+	switch x := e.(type) {
+	case *ast.FunctionLiteral:
+		if x.Name != "" && functionLiteralHasTypedParams(x) {
+			set[x.Name] = true
+		}
+		// 函数体是独立环境，不扫描其内部重载名。
+	case *ast.CallExpression:
+		scanOverloadExpr(x.Function, set)
+		for _, a := range x.Arguments {
+			scanOverloadExpr(a, set)
+		}
+		scanOverloadBlock(x.Alternative, set)
+	case *ast.InfixExpression:
+		scanOverloadExpr(x.Left, set)
+		scanOverloadExpr(x.Right, set)
+	case *ast.PrefixExpression:
+		scanOverloadExpr(x.Right, set)
+	case *ast.PostfixExpression:
+		scanOverloadExpr(x.Operand, set)
+	case *ast.IndexExpression:
+		scanOverloadExpr(x.Left, set)
+		scanOverloadExpr(x.Index, set)
+		scanOverloadExpr(x.Upper, set)
+	case *ast.PropertyExpression:
+		scanOverloadExpr(x.Object, set)
+	case *ast.MethodCallExpression:
+		scanOverloadExpr(x.Object, set)
+		for _, a := range x.Arguments {
+			scanOverloadExpr(a, set)
+		}
+	case *ast.ArrayLiteral:
+		for _, el := range x.Elements {
+			scanOverloadExpr(el, set)
+		}
+	case *ast.HashLiteral:
+		for k, v := range x.Pairs {
+			scanOverloadExpr(k, set)
+			scanOverloadExpr(v, set)
+		}
+	case *ast.AssignExpression:
+		scanOverloadExpr(x.Left, set)
+		scanOverloadExpr(x.Value, set)
+	case *ast.IfExpression:
+		scanOverloadExpr(x.Condition, set)
+		scanOverloadBlock(x.Consequence, set)
+		scanOverloadBlock(x.Alternative, set)
+	case *ast.WhileExpression:
+		scanOverloadExpr(x.Condition, set)
+		scanOverloadBlock(x.Body, set)
+		scanOverloadBlock(x.Alternative, set)
+	case *ast.ForExpression:
+		scanOverloadExpr(x.Iterable, set)
+		// 循环体每轮是独立环境，由 lowerFor 单独扫描；else 共享当前环境。
+		scanOverloadBlock(x.Alternative, set)
+	case *ast.MatchExpression:
+		scanOverloadExpr(x.Value, set)
+		for _, c := range x.Cases {
+			if c != nil {
+				scanOverloadExpr(c.Condition, set)
+				scanOverloadBlock(c.Body, set)
+			}
+		}
+		scanOverloadBlock(x.Default, set)
+	case *ast.NewExpression:
+		scanOverloadExpr(x.Class, set)
+		for _, a := range x.Arguments {
+			scanOverloadExpr(a, set)
+		}
+	case *ast.ClassLiteral:
+		// 属性初值在当前环境求值；方法体是独立环境。
+		for _, v := range x.Properties {
+			scanOverloadExpr(v, set)
+		}
+	}
+}
+
 type scope struct {
 	parent *scope
 	vars   map[string]*Var
@@ -233,7 +417,10 @@ type lowerer struct {
 	fnAST        map[*Function]*ast.BlockStatement
 	fnAltAST     map[*Function]*ast.BlockStatement
 	fnOrder      []*Function
+	funcDecls    map[*ast.FunctionLiteral]*Function
 	definedFuncs map[string]bool
+	topOverloads map[string]bool
+	overloads    map[string]bool
 	scope        *scope
 	global       *scope
 	curFn        *Function
@@ -625,9 +812,6 @@ func (l *lowerer) scanLocalFuncExpr(e ast.Expression) {
 
 func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 	line := lineOfExpr(fl)
-	if _, dup := l.funcs[fl.Name]; dup {
-		return lowerErr(line, "chpp cbe does not support function overloading/redefinition: %s", fl.Name)
-	}
 	if err := validateTypeHint(fl.ReturnType, line); err != nil {
 		return err
 	}
@@ -650,7 +834,13 @@ func (l *lowerer) collectFunc(fl *ast.FunctionLiteral) error {
 		pv.TypeHint = p.TypeHint
 		fn.Params = append(fn.Params, pv)
 	}
-	l.funcs[fl.Name] = fn
+	l.funcDecls[fl] = fn
+	if _, exists := l.funcs[fl.Name]; !exists {
+		l.funcs[fl.Name] = fn
+	}
+	if topFuncHasTypedParams(fn) {
+		l.topOverloads[fl.Name] = true
+	}
 	l.fnAST[fn] = fl.Body
 	l.fnAltAST[fn] = fl.Alternative
 	l.fnOrder = append(l.fnOrder, fn)
@@ -946,6 +1136,7 @@ func (l *lowerer) lowerModuleEntry(p *ast.Program, absPath, displayName string, 
 	oldModuleTop := l.moduleTop
 	oldScope := l.scope
 	oldEnv := l.envID
+	oldOverloads := l.overloads
 	oldFuncs := l.funcs
 	oldGlobal := l.global
 	oldDefined := l.definedFuncs
@@ -961,6 +1152,7 @@ func (l *lowerer) lowerModuleEntry(p *ast.Program, absPath, displayName string, 
 		l.moduleTop = oldModuleTop
 		l.scope = oldScope
 		l.envID = oldEnv
+		l.overloads = oldOverloads
 		l.funcs = oldFuncs
 		l.global = oldGlobal
 		l.definedFuncs = oldDefined
@@ -986,6 +1178,7 @@ func (l *lowerer) lowerModuleEntry(p *ast.Program, absPath, displayName string, 
 	l.baseDir = filepath.Dir(absPath)
 	l.thisVar = nil
 	l.superVar = nil
+	l.overloads = scanOverloadNames(p.Statements)
 
 	l.predeclareLocalFuncs(p.Statements)
 	for _, st := range p.Statements {
@@ -1042,6 +1235,17 @@ func (l *lowerer) lowerLocalNamedFunc(fl *ast.FunctionLiteral, line int) (Stmt, 
 	if err != nil {
 		return nil, err
 	}
+	typed := functionLiteralHasTypedParams(fl)
+	if typed {
+		if l.overloads == nil {
+			l.overloads = map[string]bool{}
+		}
+		l.overloads[name] = true
+		return &ExprStmt{X: &Assign{
+			Var: v, Value: x, LineNo: line, Typ: TypeDyn, DefineIfUndefined: true,
+			OverloadName: name, OverloadSig: overloadSigFromAST(fl.Parameters),
+		}, LineNo: line}, nil
+	}
 	// A named function declaration is an expression statement in the
 	// interpreter: its result is the function value. Assign through ExprStmt
 	// so implicit returns and block result values stay aligned.
@@ -1071,6 +1275,16 @@ func (l *lowerer) lowerNamedFuncExpr(fl *ast.FunctionLiteral, line int) (Expr, e
 	lit, err := l.lowerFunctionLit(fl)
 	if err != nil {
 		return nil, err
+	}
+	if functionLiteralHasTypedParams(fl) {
+		if l.overloads == nil {
+			l.overloads = map[string]bool{}
+		}
+		l.overloads[name] = true
+		return &Assign{
+			Var: v, Value: lit, LineNo: line, Typ: TypeDyn, DefineIfUndefined: true,
+			OverloadName: name, OverloadSig: overloadSigFromAST(fl.Parameters),
+		}, nil
 	}
 	return &Assign{Var: v, Value: lit, LineNo: line, Typ: TypeDyn, Define: true}, nil
 }
@@ -1372,9 +1586,11 @@ func (l *lowerer) lowerTry(ts *ast.TryStatement) (Stmt, error) {
 	if ts.CatchBody != nil {
 		oldScope := l.scope
 		oldEnv := l.envID
+		oldOverloads := l.overloads
 		catchEnv := l.newEnvID()
 		l.scope = newScope(oldScope)
 		l.envID = catchEnv
+		l.overloads = scanOverloadNames(ts.CatchBody.Statements)
 		owner := ""
 		if l.curFn != nil {
 			owner = l.curFn.Name
@@ -1393,6 +1609,7 @@ func (l *lowerer) lowerTry(ts *ast.TryStatement) (Stmt, error) {
 		catchBody, cerr := l.lowerBlockSameScope(ts.CatchBody)
 		l.scope = oldScope
 		l.envID = oldEnv
+		l.overloads = oldOverloads
 		if cerr != nil {
 			return nil, cerr
 		}
@@ -1431,9 +1648,15 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 		}
 		loopEnv := l.newEnvID()
 		oldEnv := l.envID
+		oldOverloads := l.overloads
 		l.envID = loopEnv
 		child := newScope(l.scope)
 		l.scope = child
+		if fe.Body != nil {
+			l.overloads = scanOverloadNames(fe.Body.Statements)
+		} else {
+			l.overloads = map[string]bool{}
+		}
 		l.loopDepth++
 		owner := ""
 		if l.curFn != nil {
@@ -1446,6 +1669,7 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 		l.loopDepth--
 		l.scope = l.scope.parent
 		l.envID = oldEnv
+		l.overloads = oldOverloads
 		if err != nil {
 			return nil, err
 		}
@@ -1471,9 +1695,15 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	}
 	loopEnv := l.newEnvID()
 	oldEnv := l.envID
+	oldOverloads := l.overloads
 	l.envID = loopEnv
 	child := newScope(l.scope)
 	l.scope = child
+	if fe.Body != nil {
+		l.overloads = scanOverloadNames(fe.Body.Statements)
+	} else {
+		l.overloads = map[string]bool{}
+	}
 	l.loopDepth++
 	owner := ""
 	if l.curFn != nil {
@@ -1485,6 +1715,7 @@ func (l *lowerer) lowerFor(fe *ast.ForExpression) (Stmt, error) {
 	l.loopDepth--
 	l.scope = l.scope.parent
 	l.envID = oldEnv
+	l.overloads = oldOverloads
 	if err != nil {
 		return nil, err
 	}
@@ -1631,14 +1862,17 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			if name == "diff" {
 				return &DiffExpr{Args: args, Vars: l.currentEnvVars(), Funcs: l.currentEnvFuncs(), LineNo: line, Typ: TypeDyn}, nil
 			}
-			// 顶层带参数类型标注函数：解释器在当前 env 的 overloads 表中按实参类型
-			// 分派，未匹配时回退普通绑定（赋值只改普通绑定，重载表保留）。函数/闭包/
-			// for/catch 等子环境看不到顶层 overloads 表，走下面的普通动态调用。
-			if fn, ok := l.funcs[name]; ok && l.curFn == nil && l.scope == l.global {
-				if gate := l.typedGates[fn]; gate != nil {
-					if v := l.fnVars[name]; v != nil {
-						return &Call{Name: name, Fn: fn, Gate: gate, OverloadVar: v, Args: args, LineNo: line, Typ: TypeDyn}, nil
+			// 当前运行时环境有带参数类型标注的命名函数时（顶层或函数/闭包/方法/
+			// 循环体/catch 环境），解释器先查当前 env 的 overloads 表，再按实参类型
+			// 分派；未匹配时回退普通绑定。表为空时按普通调用路径解析 callee 后求值实参。
+			if l.overloads != nil && l.overloads[name] {
+				if v := l.scope.lookup(name); v != nil {
+					fn := l.funcs[name]
+					var gate *Var
+					if fn != nil {
+						gate = l.typedGates[fn]
 					}
+					return &Call{Name: name, Fn: fn, Gate: gate, OverloadVar: v, Args: args, LineNo: line, Typ: TypeDyn}, nil
 				}
 			}
 			// Variables (including local named functions) shadow top-level
@@ -1989,6 +2223,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	oldModuleTop := l.moduleTop
 	oldScope := l.scope
 	oldEnv := l.envID
+	oldOverloads := l.overloads
 	defer func() {
 		l.curFn = oldFn
 		l.inTop = oldTop
@@ -1998,6 +2233,7 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 		l.moduleTop = oldModuleTop
 		l.scope = oldScope
 		l.envID = oldEnv
+		l.overloads = oldOverloads
 	}()
 	l.curFn = &Function{Name: name}
 	l.inTop = false
@@ -2007,6 +2243,14 @@ func (l *lowerer) lowerFunctionLit(x *ast.FunctionLiteral) (Expr, error) {
 	l.moduleTop = false
 	l.scope = newScope(oldScope)
 	l.envID = lit.EnvID
+	var ovStmts []ast.Statement
+	if x.Body != nil {
+		ovStmts = append(ovStmts, x.Body.Statements...)
+	}
+	if x.Alternative != nil {
+		ovStmts = append(ovStmts, x.Alternative.Statements...)
+	}
+	l.overloads = scanOverloadNames(ovStmts)
 
 	seen := map[string]bool{}
 	for _, p := range x.Parameters {

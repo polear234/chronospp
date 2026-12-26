@@ -1,6 +1,8 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-26（自研后端第 66 轮：赋值表达式与操作数求值顺序三端对齐）
+最后更新：2026-12-26（自研后端第 67 轮：CBE 支持同名带参数类型标注函数重载，顶层与嵌套环境对齐）
+
+> 自研后端第 67 轮补充：CBE 运行时为每个环境独立维护重载表（顶层 main、每个函数/闭包/方法调用、for 每轮循环体、catch 块），注册/替换同签名函数并仅在普通绑定未定义时写入；调用按精确 > 可隐式转换（签名排序）> 全 any > 普通绑定回退，未命中回退时实参第二次求值；支持顶层/嵌套命名函数、C 风格函数与表达式位置 typed 命名函数。测试 `TestCBackendFunctionOverloadExample`、`TestCBackendNestedOverloadExample`、`TestCBackendNestedOverloadLoopExample`、`TestLowerTopLevelFunctionOverloads`；复用既有 `examples/aot_overload_demo.chpp`、`examples/aot_nested_overload_demo.chpp`、`examples/aot_nested_overload_loop_demo.chpp`，三端逐字节一致。
 
 > 自研后端第 66 轮补充：三端统一赋值表达式与求值顺序。解释器复合赋值/自增自减使用 `evalAssignTargetRef` 缓存目标（环境变量/实例字段/数组或字典下标/指针），目标对象与下标只求值一次；AOT 新增 `emitAssignExpr`（纯 Go IIFE，复用 `emitAssign`，表达式返回新值；支持嵌套/条件/调用实参/局部/隐式/下标/属性/复合赋值），下标简单/复合赋值改为先求值 RHS 再求值对象与下标，标识符复合赋值先求值 RHS 再读旧值；CBE `IndexAssign` 改为先求值 RHS 再求值对象与下标；属性简单/复合赋值三端均 RHS 先行。测试 `TestCBackendAssignmentOrderExample`、`TestAOTParityAssignmentOrderCBEExample`（`examples/assignment_order_demo.chpp` 三端逐字节一致）。
 
