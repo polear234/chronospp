@@ -1731,6 +1731,94 @@ func TestLowerInterfaceMultipleExtends(t *testing.T) {
 	}
 }
 
+func TestLowerSuperPropertyAssignment(t *testing.T) {
+	src := `class A { x = 1 }
+class B extends A {
+    fn set(v) { super.x = v }
+    fn bump() { super.x += 2; return super.x }
+    fn closureSet(v) { let f = fn() { super.x = v }; return f() }
+}`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	bStmt, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	cls, ok := bStmt.Value.(*ClassLit)
+	if !ok || cls.Name != "B" {
+		t.Fatalf("class B unexpected: %#v", bStmt.Value)
+	}
+	methods := map[string]*MethodDef{}
+	for i := range cls.Methods {
+		methods[cls.Methods[i].Name] = &cls.Methods[i]
+	}
+	setMethod := methods["set"]
+	if setMethod == nil {
+		t.Fatal("method set missing")
+	}
+	setStmt, ok := setMethod.Lit.Body[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("set body[0] not ExprStmt: %T", setMethod.Lit.Body[0])
+	}
+	setAssign, ok := setStmt.X.(*SuperAssign)
+	if !ok {
+		t.Fatalf("set body[0] not SuperAssign: %T", setStmt.X)
+	}
+	if setAssign.Name != "x" || setAssign.Op != "" || setAssign.ThisVar != setMethod.Lit.ThisVar || setAssign.SuperVar != setMethod.Lit.SuperVar {
+		t.Fatalf("unexpected simple SuperAssign: %#v", setAssign)
+	}
+	if ident, ok := setAssign.Value.(*Ident); !ok || ident.Var != setMethod.Lit.Params[0] {
+		t.Fatalf("super assignment value should reference param v: %#v", setAssign.Value)
+	}
+
+	bumpMethod := methods["bump"]
+	if bumpMethod == nil {
+		t.Fatal("method bump missing")
+	}
+	bumpStmt, ok := bumpMethod.Lit.Body[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("bump body[0] not ExprStmt: %T", bumpMethod.Lit.Body[0])
+	}
+	bumpAssign, ok := bumpStmt.X.(*SuperAssign)
+	if !ok || bumpAssign.Op != "+" || bumpAssign.Name != "x" {
+		t.Fatalf("unexpected compound SuperAssign: %#v", bumpStmt.X)
+	}
+
+	closureMethod := methods["closureSet"]
+	if closureMethod == nil {
+		t.Fatal("method closureSet missing")
+	}
+	closureLet, ok := closureMethod.Lit.Body[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("closureSet body[0] not LetStmt: %T", closureMethod.Lit.Body[0])
+	}
+	closure, ok := closureLet.Value.(*FunctionLit)
+	if !ok {
+		t.Fatalf("closureSet let value not FunctionLit: %T", closureLet.Value)
+	}
+	closureStmt, ok := closure.Body[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("closure body[0] not ExprStmt: %T", closure.Body[0])
+	}
+	if _, ok := closureStmt.X.(*SuperAssign); !ok {
+		t.Fatalf("closure body[0] not SuperAssign: %T", closureStmt.X)
+	}
+	var gotThis, gotSuper bool
+	for _, cap := range closure.Captures {
+		if cap == closureMethod.Lit.ThisVar {
+			gotThis = true
+		}
+		if cap == closureMethod.Lit.SuperVar {
+			gotSuper = true
+		}
+	}
+	if !gotThis || !gotSuper {
+		t.Fatalf("closure should capture this/super for super assignment: %#v", closure.Captures)
+	}
+}
+
 func TestLowerTypedFunctionsAndMethods(t *testing.T) {
 	src := "fn add(int a, int b) { return a + b }\n" +
 		"let f = fn(string s) { return s }\n" +

@@ -552,6 +552,23 @@ func (*SuperGet) exprNode()        {}
 func (e *SuperGet) Line() int      { return e.LineNo }
 func (e *SuperGet) ExprType() Type { return e.Typ }
 
+// SuperAssign writes the direct superclass's default property `super.name`.
+// Op is empty for a plain assignment or one of + - * / % for a compound
+// assignment. The value expression is evaluated before the target is resolved.
+type SuperAssign struct {
+	ThisVar  *Var
+	SuperVar *Var
+	Name     string
+	Value    Expr
+	Op       string
+	LineNo   int
+	Typ      Type
+}
+
+func (*SuperAssign) exprNode()        {}
+func (e *SuperAssign) Line() int      { return e.LineNo }
+func (e *SuperAssign) ExprType() Type { return e.Typ }
+
 type NewExpr struct {
 	Class    Expr
 	Args     []Expr

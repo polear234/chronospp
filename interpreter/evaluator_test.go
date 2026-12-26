@@ -1557,6 +1557,25 @@ o.m() + o.r() + o.n()`
 	}
 }
 
+func TestSuperPropertyAssignment(t *testing.T) {
+	src := `class A { x = 1 }
+class B extends A {
+    fn set(v) { super.x = v }
+    fn bump() { super.x += 2; return super.x }
+    fn get() { return super.x }
+    fn assignExpr(v) { return (super.x = v) }
+}
+let old = new A()
+let b = new B()
+b.set(5)
+let fresh = new A()
+let r = b.assignExpr(9)
+old.x + fresh.x + b.get() + b.bump() + r`
+	if r := testEval(t, src); r.Inspect() != "35" {
+		t.Fatalf("unexpected super property assignment result: %s", r.Inspect())
+	}
+}
+
 func TestFunctionOverload(t *testing.T) {
 	tests := []struct {
 		input    string

@@ -1987,7 +1987,23 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return &IndexAssign{Left: base, Index: idx, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.PropertyExpression:
 			if _, isSuper := target.Object.(*ast.SuperExpression); isSuper {
-				return nil, lowerErr(line, "chpp cbe does not support super property assignment")
+				val, err := l.lowerExpr(x.Value)
+				if err != nil {
+					return nil, err
+				}
+				typ := TypeDyn
+				if compound == "" {
+					typ = val.ExprType()
+				}
+				return &SuperAssign{
+					ThisVar:  l.thisVar,
+					SuperVar: l.superVar,
+					Name:     target.Property,
+					Value:    val,
+					Op:       compound,
+					LineNo:   line,
+					Typ:      typ,
+				}, nil
 			}
 			obj, err := l.lowerExpr(target.Object)
 			if err != nil {

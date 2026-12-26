@@ -1061,6 +1061,56 @@ static RtValue rt_super_get(RtValue thisObj, RtValue superCls, const char *name)
     return rt_nil();
 }
 
+static RtClass *rt_super_parent_class(RtValue thisObj, RtValue superCls) {
+    if (superCls.tag != RT_CLASS || thisObj.tag != RT_INSTANCE) {
+        rt_errorf("'super' used outside of method");
+        return NULL;
+    }
+    RtClass *cur = superCls.clazz;
+    if (cur->super == NULL) {
+        rt_errorf("class %s has no superclass", cur->name);
+        return NULL;
+    }
+    return cur->super;
+}
+
+static RtValue rt_super_prop_get(RtValue thisObj, RtValue superCls, const char *name) {
+    RtClass *parent = rt_super_parent_class(thisObj, superCls);
+    if (parent == NULL) return rt_nil();
+    int at = rt_field_find(parent->fields, parent->nfields, name);
+    if (at < 0) {
+        rt_errorf("superclass has no member: %s", name);
+        return rt_nil();
+    }
+    return parent->fields[at].value;
+}
+
+static RtValue rt_super_prop_set(RtValue thisObj, RtValue superCls, const char *name, RtValue val) {
+    RtClass *parent = rt_super_parent_class(thisObj, superCls);
+    if (parent == NULL) return rt_nil();
+    int at = rt_field_find(parent->fields, parent->nfields, name);
+    if (at < 0) {
+        rt_errorf("superclass has no member: %s", name);
+        return rt_nil();
+    }
+    for (int i = 0; i < parent->nfield_types; i++) {
+        if (strcmp(parent->field_types[i].name, name) == 0) {
+            const char *ft = parent->field_types[i].type;
+            if (ft && ft[0] && strcmp(ft, "any") != 0) {
+                RtValue converted = rt_coerce_type(val, ft);
+                if (!rt_type_ok(ft, converted)) {
+                    rt_errorf("字段 %s 声明为 %s，收到 %s", name, ft, rt_typename(val));
+                    return rt_nil();
+                }
+                val = converted;
+            }
+            break;
+        }
+    }
+    parent->fields[at].value = val;
+    return val;
+}
+
 static RtValue rt_new_interface(const char *name) {
     RtValue v = rt_nil();
     v.tag = RT_INTERFACE;

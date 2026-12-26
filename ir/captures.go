@@ -257,6 +257,14 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		if x.SuperVar != nil {
 			refs[x.SuperVar] = true
 		}
+	case *SuperAssign:
+		if x.ThisVar != nil {
+			refs[x.ThisVar] = true
+		}
+		if x.SuperVar != nil {
+			refs[x.SuperVar] = true
+		}
+		walkExprRefs(x.Value, refs)
 	case *ClassLit:
 		walkExprRefs(x.Super, refs)
 		for _, ref := range x.Interfaces {

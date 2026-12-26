@@ -2074,11 +2074,13 @@ type assignTargetRef struct {
 	hashKey   object.HashKey
 	hashIndex object.Object
 	ptr       *object.Pointer
+	class     *object.Class
 }
 
 const (
 	refIdentifier = iota
 	refProperty
+	refSuperProperty
 	refIndexArray
 	refIndexHash
 	refPointer
@@ -2102,6 +2104,13 @@ func evalAssignTargetRef(left ast.Expression, env *object.Environment) (*assignT
 	case *ast.Identifier:
 		return &assignTargetRef{kind: refIdentifier, env: env, name: l.Value}, nil
 	case *ast.PropertyExpression:
+		if _, isSuper := l.Object.(*ast.SuperExpression); isSuper {
+			parent, errObj := superPropertyAssignTarget(l.Property, env)
+			if errObj != nil {
+				return nil, errObj
+			}
+			return &assignTargetRef{kind: refSuperProperty, class: parent, prop: l.Property}, nil
+		}
 		obj := Eval(l.Object, env)
 		if isError(obj) {
 			return nil, obj
@@ -2162,6 +2171,11 @@ func (r *assignTargetRef) read() object.Object {
 			return val
 		}
 		return NIL
+	case refSuperProperty:
+		if val, ok := r.class.Properties[r.prop]; ok {
+			return val
+		}
+		return newError("superclass has no member: %s", r.prop)
 	case refIndexArray:
 		r.arr.RLock()
 		if r.arrIdx < 0 || r.arrIdx >= int64(len(r.arr.Elements)) {
@@ -2221,6 +2235,13 @@ func (r *assignTargetRef) write(newVal object.Object) object.Object {
 		}
 		r.inst.Fields[r.prop] = newVal
 		return newVal
+	case refSuperProperty:
+		converted, errObj := coerceSuperPropertyValue(r.class, r.prop, newVal)
+		if errObj != nil {
+			return errObj
+		}
+		r.class.Properties[r.prop] = converted
+		return converted
 	case refIndexArray:
 		r.arr.Lock()
 		if r.arrIdx < 0 || r.arrIdx >= int64(len(r.arr.Elements)) {
@@ -2346,6 +2367,21 @@ func evalAssignTarget(left ast.Expression, env *object.Environment, newVals ...o
 		return newError("identifier not found: %s", l.Value)
 
 	case *ast.PropertyExpression:
+		if _, isSuper := l.Object.(*ast.SuperExpression); isSuper {
+			parent, errObj := superPropertyAssignTarget(l.Property, env)
+			if errObj != nil {
+				return errObj
+			}
+			if assigning {
+				converted, cerr := coerceSuperPropertyValue(parent, l.Property, newVal)
+				if cerr != nil {
+					return cerr
+				}
+				parent.Properties[l.Property] = converted
+				return converted
+			}
+			return parent.Properties[l.Property]
+		}
 		obj := Eval(l.Object, env)
 		if isError(obj) {
 			return obj
@@ -3161,6 +3197,54 @@ func evalSuperProperty(name string, env *object.Environment) object.Object {
 		return val
 	}
 	return newError("superclass has no member: %s", name)
+}
+
+// resolveSuperAssignParent returns the direct superclass whose default property
+// is the target of a `super.name = ...` assignment.
+func resolveSuperAssignParent(env *object.Environment) (*object.Class, object.Object) {
+	thisObj, ok := env.Get(thisKey)
+	if !ok {
+		return nil, newError("'super' used outside of method")
+	}
+	inst, ok := thisObj.(*object.Instance)
+	if !ok {
+		return nil, newError("'super' used outside of instance method")
+	}
+	var curClass *object.Class
+	if c, ok := env.Get(superKey); ok {
+		if cc, ok := c.(*object.Class); ok {
+			curClass = cc
+		}
+	}
+	if curClass == nil {
+		curClass = inst.Class
+	}
+	if curClass.SuperClass == nil {
+		return nil, newError("class %s has no superclass", curClass.Name)
+	}
+	return curClass.SuperClass, nil
+}
+
+func superPropertyAssignTarget(name string, env *object.Environment) (*object.Class, object.Object) {
+	parent, errObj := resolveSuperAssignParent(env)
+	if errObj != nil {
+		return nil, errObj
+	}
+	if _, ok := parent.Properties[name]; !ok {
+		return nil, newError("superclass has no member: %s", name)
+	}
+	return parent, nil
+}
+
+func coerceSuperPropertyValue(parent *object.Class, name string, newVal object.Object) (object.Object, object.Object) {
+	if ft := parent.FieldTypes[name]; ft != "" && ft != "any" {
+		converted := coerceToType(newVal, ft)
+		if err := checkVarType(ft, converted); err != nil {
+			return nil, newError("字段 %s 声明为 %s，收到 %s", name, ft, newVal.Type())
+		}
+		return converted, nil
+	}
+	return newVal, nil
 }
 
 func evalImportStatement(is *ast.ImportStatement, env *object.Environment) object.Object {

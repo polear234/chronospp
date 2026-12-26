@@ -1,6 +1,8 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-26（自研后端：三端支持多父接口继承 `interface C extends A, B`）
+最后更新：2026-12-26（支持 `super` 属性赋值与多父接口继承）
+
+> 自研后端补充：三端支持 `super` 属性赋值（`super.x = v` 及复合赋值）。赋值目标为直接父类声明的默认属性（与 `super.x` 读取同一位置），不修改实例自身字段；RHS 先求值；支持赋值表达式与闭包捕获 this/super；方法外/无父类/父类无成员错误文案对齐；父类字段类型约束存在时转换/检查。测试 `TestCBackendSuperPropertyAssignExample`、`TestAOTParitySuperPropertyAssignCBEExample`（`examples/cbe/super_property_assign.chpp` 三端逐字节一致）、`TestSuperPropertyAssignment`、`TestLowerSuperPropertyAssignment`。
 
 > 自研后端补充：三端共享解析器支持 `interface C extends A, B { ... }`（AST `InterfaceLiteral.Extends []*Identifier`）。父接口从左到右求值，每个父接口在求值后立即按接口类型检查（非接口报 `interface parent must be an interface, got T`，缺失按普通标识符报 `identifier not found`，前面的错误会阻止后续父接口求值）；方法集合按父接口顺序合并（各父接口自身方法顺序保留），最后追加自身方法；`implements` 校验覆盖全部合并方法。IR `InterfaceLit.Parents []Expr`，CBE 对每个父接口依次 `rt_interface_extend`，AOT 生成顺序求值/类型检查/方法追加代码。新增 `examples/cbe/interface_multi_parent.chpp`、`TestCBackendInterfaceMultiParentExample`、`TestAOTParityInterfaceMultiParentCBEExample`、`TestParseInterfaceMultipleExtends`、`TestLowerInterfaceMultipleExtends`、解释器 `TestInterfaceMultipleInheritance`。
 
@@ -69,7 +71,7 @@
 | 泛型函数（`fn id<T>(x)`：解释器忽略 TypeParams，AOT 同样忽略） | ✅ | `TestAOTParityTypedTransaction` |
 | 函数参数个数不匹配（运行时错误，参数先求值，可被 catch） | ✅ | `TestAOTParityTypedTransaction` |
 | 把函数当值传递 / 调用变量里的函数（命名函数、匿名函数、内置函数值） | ✅ | `TestAOTParityClosures`；内置函数值 type 为 BUILTIN、Inspect 为 builtin function；`sort`/`map` 等求值器特判名字不能当值（与解释器一致） |
-| 类 `class` / 继承 / 方法 / `this` / `super` / 接口 `interface`（含 `extends` 单/多父接口继承）/ implements 检查 / 继承环检测 / 泛型类特化 | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp）；方法 else、绑定方法值、未绑定 `C.m`、方法参数类型提示；接口继承 `TestAOTParityInterfaceInheritanceCBEExample`、`TestAOTParityInterfaceMultiParentCBEExample` |
+| 类 `class` / 继承 / 方法 / `this` / `super`（含 `super` 属性赋值）/ 接口 `interface`（含 `extends` 单/多父接口继承）/ implements 检查 / 继承环检测 / 泛型类特化 | ✅ | `TestAOTParityClasses`（examples/aot_class_demo.chpp）；方法 else、绑定方法值、未绑定 `C.m`、方法参数类型提示；接口继承 `TestAOTParityInterfaceInheritanceCBEExample`、`TestAOTParityInterfaceMultiParentCBEExample`；super 属性赋值 `TestAOTParitySuperPropertyAssignCBEExample` |
 | 实例属性访问、实例方法调用、字段赋值/复合赋值、字段上的可调用值 | ✅ | `TestAOTParityClasses` |
 | `new` 实例化、直接 `C(args)` 构造、`new C<T>(args)` | ✅ | `TestAOTParityClasses` |
 | 未捕获运行错误的行号与调用栈（输出 `ERROR: msg (line N)` + 从内到外的 `at fn() line 定义行` + CLI 尾行 `error: runtime error`；语句级行号近似；方法调用不压帧；`throw` 不补行号；`start()` 任务错误对象见下方一行） | ✅ | `TestAOTParityErrorStacks`（examples/aot_error_cases/error_stack_demo.chpp） |

@@ -1090,6 +1090,8 @@ func (g *cgen) expr(e ir.Expr) string {
 		return fmt.Sprintf("rt_builtin_value(%s)", cQuoteBytes(x.Name))
 	case *ir.SuperGet:
 		return g.superGetExpr(x)
+	case *ir.SuperAssign:
+		return g.superAssignExpr(x)
 	case *ir.ClassLit:
 		return g.classLitExpr(x)
 	case *ir.InterfaceLit:
@@ -1654,6 +1656,27 @@ func (g *cgen) superGetExpr(x *ir.SuperGet) string {
 	tSup := g.newTmp("ssuper")
 	return fmt.Sprintf("({ RtValue %s = rt_cell_get(%s); RtValue %s = rt_cell_get(%s); rt_super_get(%s, %s, %s); })",
 		tThis, cVar(x.ThisVar), tSup, cVar(x.SuperVar), tThis, tSup, cQuoteBytes(x.Name))
+}
+
+func (g *cgen) superAssignExpr(x *ir.SuperAssign) string {
+	tVal := g.newTmp("sval")
+	if x.ThisVar == nil || x.SuperVar == nil {
+		return fmt.Sprintf("({ RtValue %s = %s; (void)%s; rt_errorf(\"'super' used outside of method\"); rt_nil(); })",
+			tVal, g.expr(x.Value), tVal)
+	}
+	tThis := g.newTmp("sthis")
+	tSup := g.newTmp("ssuper")
+	if x.Op == "" {
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = rt_cell_get(%s); RtValue %s = rt_cell_get(%s); rt_super_prop_set(%s, %s, %s, %s); })",
+			tVal, g.expr(x.Value), tThis, cVar(x.ThisVar), tSup, cVar(x.SuperVar), tThis, tSup, cQuoteBytes(x.Name), tVal)
+	}
+	fn := arithFunc(x.Op)
+	tOld := g.newTmp("sold")
+	tNew := g.newTmp("snew")
+	return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = rt_cell_get(%s); RtValue %s = rt_cell_get(%s); RtValue %s = rt_super_prop_get(%s, %s, %s); RtValue %s = %s(%s, %s); rt_super_prop_set(%s, %s, %s, %s); })",
+		tVal, g.expr(x.Value), tThis, cVar(x.ThisVar), tSup, cVar(x.SuperVar),
+		tOld, tThis, tSup, cQuoteBytes(x.Name), tNew, fn, tOld, tVal,
+		tThis, tSup, cQuoteBytes(x.Name), tNew)
 }
 
 func (g *cgen) newExpr(x *ir.NewExpr) string {

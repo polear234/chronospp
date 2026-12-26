@@ -859,6 +859,12 @@ func TestCBackendInterfaceMultiParentExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "interface_multi_parent.chpp"))
 }
 
+// TestCBackendSuperPropertyAssignExample 验证 super 属性赋值更新直接父类默认属性、
+// 不影响实例自身字段，并覆盖复合赋值、赋值表达式与错误路径。
+func TestCBackendSuperPropertyAssignExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "super_property_assign.chpp"))
+}
+
 // TestCBackendFunctionElseErrorsExample 函数 else 的返回值/throw/运行时错误被忽略，
 // 函数体错误保留且 else 仍运行（含闭包、方法、init、类型标注函数）。
 func TestCBackendFunctionElseErrorsExample(t *testing.T) {

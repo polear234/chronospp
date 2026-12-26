@@ -4378,6 +4378,52 @@ func aotSuperLookup(thisVal any, superVal any, name string) any {
 	return nil
 }
 
+func aotSuperParent(thisVal any, superVal any) *aotClass {
+	if thisVal == nil {
+		aotFail("'super' used outside of method")
+	}
+	inst, ok := thisVal.(*aotInstance)
+	if !ok {
+		aotFail("'super' used outside of instance method")
+	}
+	var curClass *aotClass
+	if sc, ok := superVal.(*aotClass); ok {
+		curClass = sc
+	}
+	if curClass == nil {
+		curClass = inst.class
+	}
+	if curClass.super == nil {
+		aotFail(fmt.Sprintf("class %s has no superclass", curClass.name))
+	}
+	return curClass.super
+}
+
+func aotSuperPropGet(thisVal any, superVal any, name string) any {
+	parent := aotSuperParent(thisVal, superVal)
+	if val, ok := parent.properties[name]; ok {
+		return val
+	}
+	aotFail("superclass has no member: " + name)
+	return nil
+}
+
+func aotSuperSet(thisVal any, superVal any, name string, val any) any {
+	parent := aotSuperParent(thisVal, superVal)
+	if _, ok := parent.properties[name]; !ok {
+		aotFail("superclass has no member: " + name)
+	}
+	if ft := parent.fieldTypes[name]; ft != "" && ft != "any" {
+		converted := aotCoerceType(ft, val)
+		if !aotTypeOK(ft, converted) {
+			aotFail(fmt.Sprintf("字段 %s 声明为 %s，收到 %s", name, ft, aotTypeName(val)))
+		}
+		val = converted
+	}
+	parent.properties[name] = val
+	return val
+}
+
 func aotSuperCall(thisVal any, superVal any, name string, args ...any) any {
 	m := aotSuperLookup(thisVal, superVal, name)
 	if bm, ok := m.(*aotBoundMethod); ok {

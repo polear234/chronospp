@@ -1,0 +1,62 @@
+// super property assignment updates the direct superclass default property.
+// It does not change the subclass instance's own fields (this.x).
+class A {
+    x = 1
+    s = "a"
+}
+class B extends A {
+    y = 10
+    fn set(v) { super.x = v }
+    fn get() { return super.x }
+    fn bump() { super.x += 2; return super.x }
+    fn setSuffix(v) { super.s += v }
+    fn getSuffix() { return super.s }
+    fn assignExpr(v) { return (super.x = v) }
+    fn closureSet(v) { let f = fn() { super.x = v }; return f() }
+}
+class Own extends A {
+    x = 100
+    fn setParent(v) { super.x = v }
+    fn getParent() { return super.x }
+}
+class Root {
+    fn bad(v) { super.x = v }
+}
+class NoProp extends A {
+    fn bad(v) { super.nope = v }
+}
+
+let aOld = new A()
+let b = new B()
+print("initial:", b.get(), b.x, b.y, type(b.x))
+
+b.set(5)
+let aNew = new A()
+print("set:", b.get(), b.x, type(b.x), aOld.x, aNew.x)
+
+print("bump:", b.bump(), b.get())
+let r = b.assignExpr(9)
+print("expr:", r, b.get())
+b.setSuffix("!")
+let aAfter = new A()
+print("suffix:", b.getSuffix(), aAfter.s, aOld.s)
+
+let o = new Own()
+let aBeforeOwn = new A()
+print("own before:", o.x, o.getParent(), aBeforeOwn.x)
+o.setParent(42)
+let aAfterOwn = new A()
+print("own after:", o.x, o.getParent(), aAfterOwn.x)
+
+let rc = b.closureSet(11)
+let aAfterClosure = new A()
+print("closure:", rc, b.get(), aAfterClosure.x)
+
+try { print("outside:", super.x) } catch (e) { print("outside err:", e) }
+try { super.x = 7 } catch (e) { print("outside assign err:", e) }
+let root = new Root()
+try { root.bad(1) } catch (e) { print("root err:", e) }
+let np = new NoProp()
+try { np.bad(1) } catch (e) { print("noprop err:", e) }
+
+print("done")

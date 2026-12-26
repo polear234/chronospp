@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布 —— `super` 属性赋值（三端对齐）
+
+- **语义**：`super.x = v` 与复合赋值（`+=` 等）更新直接父类声明的默认属性（与 `super.x` 读取同一位置）；不修改实例自身字段；父类已有实例保留旧值，新实例使用更新后的默认值；支持赋值表达式与嵌套闭包中的 `super`；父类无该属性报 `superclass has no member: X`，无父类/方法外错误对齐；父类字段类型约束存在时转换/检查
+- **解释器**：`evalAssignTarget`/`evalAssignTargetRef` 新增父类默认属性目标（`refSuperProperty`），RHS 先求值，再解析父类并检查属性存在
+- **AOT**：新增运行时 `aotSuperParent`/`aotSuperPropGet`/`aotSuperSet`，`emitAssign` 对 super 目标生成 RHS 先求值、复合赋值读旧值后写回
+- **CBE**：新增 IR `SuperAssign`（captures 采集 this/super 与 value）、运行时 `rt_super_parent_class`/`rt_super_prop_get`/`rt_super_prop_set`，`superAssignExpr` 生成 RHS 先求值
+- **测试/示例**：新增 `examples/cbe/super_property_assign.chpp`、`TestCBackendSuperPropertyAssignExample`、`TestAOTParitySuperPropertyAssignCBEExample`、`TestSuperPropertyAssignment`、`TestLowerSuperPropertyAssignment`；覆盖基本/复合赋值、赋值表达式、闭包捕获、父类/子类字段分离、父类新实例与旧实例、方法外/无父类/父类无成员错误
+- **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`cbe.go` 帮助
+
 ## 未发布 —— 多父接口继承（三端对齐）
 
 - **AST/解析器**：`InterfaceLiteral.Extends` 从单个 `*Identifier` 改为 `[]*Identifier`；`interface C extends A, B { ... }` 支持逗号分隔父接口列表，String 输出 `extends A, B`；缺名/空项/尾逗号在解析期报错

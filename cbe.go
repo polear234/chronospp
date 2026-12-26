@@ -91,7 +91,7 @@ class 声明与实例（属性/方法/this/new/类调用、方法绑定、类成
 类方法/闭包漏写 this. 的未知标识符提示（thisMemberHint 对齐解释器：按实例实际类的自身字段/方法提示
 identifier not found: X（类 C 的字段，这里要写 this.X）或 …的方法，这里要写 this.X()）；非成员仍报通用错误）、
 函数调用求值顺序（未知/未解析 callee 先报标识符错误或成员提示再求值实参；普通非函数变量调用先求值实参再报 not a function）、
-继承 extends 与 super（父类链方法/init 查找、super 方法/属性、多级继承、嵌套闭包中的 super）、
+继承 extends 与 super（父类链方法/init 查找、super 方法/属性、super 属性赋值更新直接父类默认属性（支持复合赋值与赋值表达式，不修改实例自身字段）、多级继承、嵌套闭包中的 super）、
 interface 声明、extends 单/多父接口继承（支持单父和多父接口：父接口从左到右按普通标识符求值，
 方法合并各父接口按顺序在前、自身在后；缺失父接口运行期 identifier not found，非接口父级 interface parent must be an interface, got T）与 implements 校验
 （类声明时校验接口存在/类型/方法名，局部接口与接口对象类型）、
@@ -121,8 +121,7 @@ else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结�
 big float/long double 类型标注、隐式转换与零值；BigInt 任意精度十进制整数、BigFloat 256 位二进制浮点；
 + - * / % == != < <= > >= 与 int/float 混合、str/print/type/bool；格式化与错误文案对齐解释器；
 无独立 big float 字面量，一元 - 按解释器报 unknown operator）、
-暂不支持：super 属性赋值/
-其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
+暂不支持：其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
 start()/close() 并发/指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载已支持，单个带类型函数名赋值已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；

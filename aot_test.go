@@ -1124,3 +1124,8 @@ func TestAOTParityInterfaceInheritanceCBEExample(t *testing.T) {
 func TestAOTParityInterfaceMultiParentCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "interface_multi_parent.chpp"))
 }
+
+// TestAOTParitySuperPropertyAssignCBEExample 验证 super 属性赋值三端逐字节一致。
+func TestAOTParitySuperPropertyAssignCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "super_property_assign.chpp"))
+}

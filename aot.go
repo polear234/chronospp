@@ -3950,7 +3950,25 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		return nil
 	case *ast.PropertyExpression:
 		if _, isSuper := target.Object.(*ast.SuperExpression); isSuper {
-			return &aotError{line: aotNodeLine(ae), msg: "AOT 暂不支持给 super 属性赋值"}
+			thisExpr, superExpr := "nil", "nil"
+			if len(g.thisStack) > 0 {
+				thisExpr = g.thisStack[len(g.thisStack)-1]
+				superExpr = g.superStack[len(g.superStack)-1]
+			}
+			rhsVar := g.newName("__rhs")
+			g.line("%s := %s", rhsVar, rhs)
+			if ae.Token.Type == token.ASSIGN {
+				g.line("_res = aotSuperSet(%s, %s, %q, %s)", thisExpr, superExpr, target.Property, rhsVar)
+				return nil
+			}
+			op := aotCompoundHelper(ae.Token.Type)
+			if op == "" {
+				return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
+			}
+			newVar := g.newName("__new")
+			g.line("%s := %s(aotSuperPropGet(%s, %s, %q), %s)", newVar, op, thisExpr, superExpr, target.Property, rhsVar)
+			g.line("_res = aotSuperSet(%s, %s, %q, %s)", thisExpr, superExpr, target.Property, newVar)
+			return nil
 		}
 		objExpr, err := g.emitExpr(target.Object)
 		if err != nil {
