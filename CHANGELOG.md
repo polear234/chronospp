@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— 自研后端第 68 轮：大数 big int / big float（CBE）
+
+- **大数运行时**：新增 `RT_BIGINT`/`RT_BIGFLOAT`；`big int` 用 base 1e9 limbs 的任意精度十进制整数（`+ - * / %` 精确、向零截断除法、余数符号随被除数）；`big float` 用内嵌 libbf（MIT，`cbackend/third_party/libbf/`）的 256 位二进制浮点（`BF_RNDN`）；`rt_big_infix` 统一处理大数运算、比较与错误文案，`rt_values_equal`/`rt_match_values_equal` 对大数保持指针身份（与解释器 `objectsEqual` 一致），`==`/`!=` 走数值比较
+- **解析与格式化**：BigInt 十进制解析/输出；BigFloat 解析对齐 Go `big.Float.SetString` 的常用形式（十进制/指数、`Inf`、十六进制浮点、合法下划线；拒绝 `Infinity`/`NaN`），格式化对齐 Go `big.Float.Text('g',-1)`（指数 < -4 或 >= 6 用科学计数法 `e±NN`，否则定点；处理 `-0`/`±Inf`）
+- **IR/lowerer**：新增 `BigIntLit`；`validateTypeHint`/`lowerLet` 接受 `big int`/`big big int`/`long`/`long long`/`big float`/`long double`；`make big int/big float` 生成大数零值；函数参数/返回/字段/traveller 的类型约束经 `rt_coerce_type`/`rt_type_ok` 支持大数
+- **C 运行时类型与内置**：`rt_typename`/`rt_repr_string`/`rt_fprint_val`/`rt_bbool`/`rt_bstr`/`rt_btype` 支持大数；`bool(big)` 按符号，`if`/`&&`/`||` 的 truthiness 保持解释器的“非 nil/false 即真”；`int(big)`/`float(big)` 保持 `cannot convert BIGINT to ...`；一元 `-`/`**` 按解释器报 unknown operator
+- **构建/emit-c**：`cbackend/compiler.go` 嵌入 libbf/cutils 支持文件；按支持源码、目标平台与编译器路径的哈希缓存编译后的 `chpp_libbf.o`/`chpp_cutils.o`/`chpp_big_support.o`（缓存不可用时回退到临时目录源码编译），再与生成的 C 链接；GCC/Clang 与 TinyCC 均以 `-DCONFIG_BIGNUM` 编译支持文件（TinyCC 补 `__builtin_clz*` 与 Windows `log2` 回退，Windows TinyCC 不链接 `-lm`）；`chpp cbe --emit-c`/`--emit-c-only` 把 `chpp_libbf.c/h`、`chpp_cutils.c/h`、`chpp_big_support.c` 写到输出 C 旁边；`--emit-c-only` 测试检查这些文件存在
+- **示例/测试**：新增 `examples/cbe/big_numbers_extra.chpp`；`TestCBackendBigNumbersExample`（`examples/aot_big_demo.chpp`）、`TestCBackendBigNumbersExtraExample`、`TestLowerBigNumbers`、`TestAOTParityBigNumbersExtra`；`TestCBackendRejectsUnsupported` 改用仍不支持的 `import "server"`，IR 拒绝表移除大数条目；本机另用固定随机种子生成 40 组大整数 + 25 组大浮点差分脚本，解释器/AOT/CBE 输出一致；GCC 与内嵌 TinyCC 两条路径均实际编译运行大数示例
+- **文档**：`docs/BACKEND.md` 第 68 轮支持表/不支持清单/已知限制/实现细节/测试清单、`docs/AOT_PARITY.md` 第 68 轮补充、`cbe.go` 帮助、`docs/AUTONOMOUS_LOG.md`
+
+验证：`examples/aot_big_demo.chpp`、`examples/cbe/big_numbers_extra.chpp` 解释器/AOT/CBE 三端 stdout 逐字节一致；GCC 与 TinyCC 编译运行均通过；本地 `gofmt` 干净，`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；`go test ./...` 因单次工具 10 分钟上限拆成三组执行并全部通过（`TestCBackend*` 367.882s、`TestAOT*` 299.990s、其余主包测试 12.003s；`interpreter`/`ir`/`lexer`/`parser`/`cmd/chmm` 等包通过）。
+
 ## 未发布 —— 自研后端第 67 轮：同名带参数类型标注函数重载（CBE）
 
 - **IR/lowerer**：`Assign` 增加 `OverloadName`/`OverloadSig`；`collectFunc` 允许同名顶层函数并保存每个声明对应的 `Function`；顶层 typed 声明改为点亮声明门控 + 注册重载 + 普通绑定仅在未定义时写入；局部语句位置/表达式位置 typed 命名函数同样注册重载并仅在普通绑定未定义时写入；新增重载名扫描（覆盖 if/while/try/finally/match/transaction 与表达式位置 typed 命名函数，for 循环体/catch/嵌套函数体作为独立环境单独扫描）；每个函数/闭包/for 每轮/catch 环境维护当前重载名集合，调用点据此生成重载分派

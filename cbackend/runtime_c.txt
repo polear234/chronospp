@@ -14,6 +14,7 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include "chpp_libbf.h"
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
@@ -39,7 +40,7 @@ extern int RT_WINAPI SetHandleInformation(void *hObject, unsigned long dwMask, u
 #include <sys/wait.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19, RT_BIGINT = 20, RT_BIGFLOAT = 21 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -54,6 +55,8 @@ typedef struct RtTimeline RtTimeline;
 typedef struct RtMark RtMark;
 typedef struct RtUi RtUi;
 typedef struct RtReturnValue RtReturnValue;
+typedef struct RtBigInt RtBigInt;
+typedef struct RtBigFloat RtBigFloat;
 
 typedef struct {
     RtTag tag;
@@ -75,6 +78,8 @@ typedef struct {
     RtMark *mark;
     RtUi *ui;
     RtReturnValue *retval;
+    RtBigInt *bigint;
+    RtBigFloat *bigfloat;
 } RtValue;
 
 struct RtReturnValue {
@@ -308,6 +313,8 @@ static const char *rt_typename(RtValue v) {
     case RT_RETURN_VALUE: return "RETURN_VALUE";
     case RT_BREAK: return "BREAK";
     case RT_CONTINUE: return "CONTINUE";
+    case RT_BIGINT: return "BIGINT";
+    case RT_BIGFLOAT: return "BIGFLOAT";
     }
     return "UNKNOWN";
 }
@@ -1847,6 +1854,763 @@ static void rt_buf_add(char **p, size_t *len, size_t *cap, const char *s, size_t
     (*p)[*len] = '\0';
 }
 
+/* ---- big numbers: arbitrary precision integers and 256-bit floats ---- */
+
+struct RtBigInt {
+    int sign; /* -1, 0, 1 */
+    size_t len;
+    uint32_t *d; /* little-endian base 1e9 limbs */
+};
+
+struct RtBigFloat {
+    bf_t v;
+};
+
+#define RT_BI_BASE 1000000000u
+
+static RtBigInt *rt_bi_new(size_t len) {
+    RtBigInt *b = (RtBigInt *)calloc(1, sizeof(RtBigInt));
+    if (!b) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    if (len > 0) {
+        b->d = (uint32_t *)calloc(len, sizeof(uint32_t));
+        if (!b->d) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+    }
+    b->len = len;
+    return b;
+}
+
+static void rt_bi_norm(RtBigInt *b) {
+    while (b->len > 0 && b->d[b->len - 1] == 0) b->len--;
+    if (b->len == 0) b->sign = 0;
+}
+
+static RtBigInt *rt_bi_from_u64(uint64_t mag, int sign) {
+    size_t n = 0;
+    uint64_t t = mag;
+    while (t > 0) {
+        n++;
+        t /= RT_BI_BASE;
+    }
+    RtBigInt *b = rt_bi_new(n);
+    t = mag;
+    for (size_t i = 0; i < n; i++) {
+        b->d[i] = (uint32_t)(t % RT_BI_BASE);
+        t /= RT_BI_BASE;
+    }
+    b->sign = n == 0 ? 0 : (sign < 0 ? -1 : 1);
+    return b;
+}
+
+static RtBigInt *rt_bi_from_i64(int64_t v) {
+    if (v < 0) {
+        uint64_t mag = (uint64_t)(-(v + 1)) + 1u;
+        return rt_bi_from_u64(mag, -1);
+    }
+    return rt_bi_from_u64((uint64_t)v, 1);
+}
+
+static int rt_is_dec_digit(char c) { return c >= '0' && c <= '9'; }
+static int rt_is_hex_digit(char c) {
+    return rt_is_dec_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static RtBigInt *rt_bi_from_string_n(const char *s, size_t n) {
+    size_t i = 0;
+    int sign = 1;
+    if (n == 0) return NULL;
+    if (s[i] == '+' || s[i] == '-') {
+        sign = s[i] == '-' ? -1 : 1;
+        i++;
+    }
+    if (i >= n) return NULL;
+    for (size_t p = i; p < n; p++) {
+        if (!rt_is_dec_digit(s[p])) return NULL;
+    }
+    size_t digits = n - i;
+    size_t limbs = (digits + 8) / 9;
+    RtBigInt *b = rt_bi_new(limbs);
+    size_t limb = 0;
+    size_t end = n;
+    while (end > i) {
+        size_t start = end >= i + 9 ? end - 9 : i;
+        uint32_t v = 0;
+        for (size_t p = start; p < end; p++) v = v * 10u + (uint32_t)(s[p] - '0');
+        b->d[limb++] = v;
+        end = start;
+    }
+    b->len = limb;
+    rt_bi_norm(b);
+    b->sign = b->len == 0 ? 0 : sign;
+    return b;
+}
+
+static RtBigInt *rt_bi_from_string_trim(const char *s, size_t n) {
+    size_t a = 0, b = n;
+    while (a < b && isspace((unsigned char)s[a])) a++;
+    while (b > a && isspace((unsigned char)s[b - 1])) b--;
+    return rt_bi_from_string_n(s + a, b - a);
+}
+
+static char *rt_bi_cstr(const RtBigInt *b) {
+    if (!b || b->len == 0) {
+        char *z = (char *)malloc(2);
+        if (!z) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        z[0] = '0';
+        z[1] = '\0';
+        return z;
+    }
+    size_t cap = b->len * 9 + 3;
+    char *s = (char *)malloc(cap);
+    if (!s) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    char *p = s;
+    if (b->sign < 0) *p++ = '-';
+    p += snprintf(p, cap - (size_t)(p - s), "%u", b->d[b->len - 1]);
+    for (size_t i = b->len - 1; i > 0; i--) {
+        p += snprintf(p, cap - (size_t)(p - s), "%09u", b->d[i - 1]);
+    }
+    return s;
+}
+
+static RtBigInt *rt_bi_copy(const RtBigInt *a) {
+    RtBigInt *r = rt_bi_new(a->len);
+    if (a->len) memcpy(r->d, a->d, a->len * sizeof(uint32_t));
+    r->sign = a->sign;
+    return r;
+}
+
+static int rt_bi_cmp_abs(const RtBigInt *a, const RtBigInt *b) {
+    if (a->len != b->len) return a->len < b->len ? -1 : 1;
+    for (size_t i = a->len; i > 0; i--) {
+        if (a->d[i - 1] != b->d[i - 1]) return a->d[i - 1] < b->d[i - 1] ? -1 : 1;
+    }
+    return 0;
+}
+
+static int rt_bi_cmp(const RtBigInt *a, const RtBigInt *b) {
+    if (a->sign != b->sign) return a->sign < b->sign ? -1 : 1;
+    if (a->sign == 0) return 0;
+    int c = rt_bi_cmp_abs(a, b);
+    return a->sign < 0 ? -c : c;
+}
+
+static RtBigInt *rt_bi_add_abs(const RtBigInt *a, const RtBigInt *b) {
+    size_t n = a->len > b->len ? a->len : b->len;
+    RtBigInt *r = rt_bi_new(n + 1);
+    uint64_t carry = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint64_t cur = carry;
+        if (i < a->len) cur += a->d[i];
+        if (i < b->len) cur += b->d[i];
+        r->d[i] = (uint32_t)(cur % RT_BI_BASE);
+        carry = cur / RT_BI_BASE;
+    }
+    if (carry) r->d[n] = (uint32_t)carry;
+    else r->len = n;
+    r->sign = 1;
+    rt_bi_norm(r);
+    return r;
+}
+
+static RtBigInt *rt_bi_sub_abs(const RtBigInt *a, const RtBigInt *b) {
+    /* requires |a| >= |b| */
+    RtBigInt *r = rt_bi_new(a->len);
+    int64_t borrow = 0;
+    for (size_t i = 0; i < a->len; i++) {
+        int64_t cur = (int64_t)a->d[i] - borrow - (i < b->len ? (int64_t)b->d[i] : 0);
+        if (cur < 0) {
+            cur += (int64_t)RT_BI_BASE;
+            borrow = 1;
+        } else {
+            borrow = 0;
+        }
+        r->d[i] = (uint32_t)cur;
+    }
+    r->sign = 1;
+    rt_bi_norm(r);
+    return r;
+}
+
+static RtBigInt *rt_bi_add(const RtBigInt *a, const RtBigInt *b) {
+    if (a->sign == 0) return rt_bi_copy(b);
+    if (b->sign == 0) return rt_bi_copy(a);
+    if (a->sign == b->sign) {
+        RtBigInt *r = rt_bi_add_abs(a, b);
+        r->sign = a->sign;
+        return r;
+    }
+    int c = rt_bi_cmp_abs(a, b);
+    if (c == 0) return rt_bi_new(0);
+    if (c > 0) {
+        RtBigInt *r = rt_bi_sub_abs(a, b);
+        r->sign = a->sign;
+        return r;
+    }
+    RtBigInt *r = rt_bi_sub_abs(b, a);
+    r->sign = b->sign;
+    return r;
+}
+
+static RtBigInt *rt_bi_neg(const RtBigInt *a) {
+    RtBigInt *r = rt_bi_copy(a);
+    r->sign = -r->sign;
+    return r;
+}
+
+static RtBigInt *rt_bi_sub(const RtBigInt *a, const RtBigInt *b) {
+    RtBigInt *nb = rt_bi_neg(b);
+    return rt_bi_add(a, nb);
+}
+
+static RtBigInt *rt_bi_mul(const RtBigInt *a, const RtBigInt *b) {
+    if (a->len == 0 || b->len == 0) return rt_bi_new(0);
+    RtBigInt *r = rt_bi_new(a->len + b->len);
+    for (size_t i = 0; i < a->len; i++) {
+        uint64_t carry = 0;
+        for (size_t j = 0; j < b->len; j++) {
+            uint64_t cur = (uint64_t)r->d[i + j] + (uint64_t)a->d[i] * b->d[j] + carry;
+            r->d[i + j] = (uint32_t)(cur % RT_BI_BASE);
+            carry = cur / RT_BI_BASE;
+        }
+        size_t k = i + b->len;
+        while (carry) {
+            uint64_t cur = (uint64_t)r->d[k] + carry;
+            r->d[k] = (uint32_t)(cur % RT_BI_BASE);
+            carry = cur / RT_BI_BASE;
+            k++;
+        }
+    }
+    r->sign = a->sign * b->sign;
+    rt_bi_norm(r);
+    return r;
+}
+
+static RtBigInt *rt_bi_mul_small(const RtBigInt *a, uint32_t q) {
+    if (a->len == 0 || q == 0) return rt_bi_new(0);
+    RtBigInt *r = rt_bi_new(a->len + 1);
+    uint64_t carry = 0;
+    for (size_t i = 0; i < a->len; i++) {
+        uint64_t cur = (uint64_t)a->d[i] * q + carry;
+        r->d[i] = (uint32_t)(cur % RT_BI_BASE);
+        carry = cur / RT_BI_BASE;
+    }
+    if (carry) r->d[a->len] = (uint32_t)carry;
+    else r->len = a->len;
+    r->sign = 1;
+    rt_bi_norm(r);
+    return r;
+}
+
+static void rt_bi_sub_inplace(RtBigInt *a, const RtBigInt *b) {
+    /* requires a >= b (same sign, absolute values) */
+    int64_t borrow = 0;
+    for (size_t i = 0; i < a->len; i++) {
+        int64_t cur = (int64_t)a->d[i] - borrow - (i < b->len ? (int64_t)b->d[i] : 0);
+        if (cur < 0) {
+            cur += (int64_t)RT_BI_BASE;
+            borrow = 1;
+        } else {
+            borrow = 0;
+        }
+        a->d[i] = (uint32_t)cur;
+    }
+    rt_bi_norm(a);
+}
+
+static void rt_bi_divmod(const RtBigInt *a, const RtBigInt *b, RtBigInt **qout, RtBigInt **rout) {
+    if (b->len == 0) {
+        *qout = NULL;
+        *rout = NULL;
+        return;
+    }
+    if (rt_bi_cmp_abs(a, b) < 0) {
+        *qout = rt_bi_new(0);
+        *rout = rt_bi_copy(a);
+        return;
+    }
+    RtBigInt *q = rt_bi_new(a->len);
+    RtBigInt *rem = rt_bi_new(b->len + 2);
+    rem->len = 0;
+    rem->sign = 1;
+    for (size_t idx = a->len; idx > 0; idx--) {
+        /* rem = rem * base + a->d[idx-1] */
+        if (rem->len == 0) {
+            rem->d[0] = a->d[idx - 1];
+            rem->len = 1;
+        } else {
+            for (size_t j = rem->len; j > 0; j--) rem->d[j] = rem->d[j - 1];
+            rem->d[0] = a->d[idx - 1];
+            rem->len++;
+        }
+        rt_bi_norm(rem);
+        if (rem->len == 0) continue;
+        uint32_t lo = 0, hi = RT_BI_BASE - 1u, best = 0;
+        while (lo <= hi) {
+            uint32_t mid = lo + (hi - lo) / 2u;
+            RtBigInt *prod = rt_bi_mul_small(b, mid);
+            int c = rt_bi_cmp_abs(prod, rem);
+            if (c <= 0) {
+                best = mid;
+                if (mid == RT_BI_BASE - 1u) break;
+                lo = mid + 1u;
+            } else {
+                if (mid == 0) break;
+                hi = mid - 1u;
+            }
+        }
+        q->d[idx - 1] = best;
+        if (best != 0) {
+            RtBigInt *prod = rt_bi_mul_small(b, best);
+            rt_bi_sub_inplace(rem, prod);
+        }
+    }
+    q->sign = 1;
+    rt_bi_norm(q);
+    rem->sign = 1;
+    rt_bi_norm(rem);
+    q->sign = q->len == 0 ? 0 : a->sign * b->sign;
+    rem->sign = rem->len == 0 ? 0 : a->sign;
+    *qout = q;
+    *rout = rem;
+}
+
+static RtValue rt_bigint_value(RtBigInt *b) {
+    RtValue v = rt_nil();
+    v.tag = RT_BIGINT;
+    v.bigint = b;
+    return v;
+}
+
+static RtValue rt_bigint_literal(const char *s) {
+    RtBigInt *b = rt_bi_from_string_trim(s, strlen(s));
+    if (!b) {
+        rt_errorf("invalid big integer literal: %s", s);
+        return rt_nil();
+    }
+    return rt_bigint_value(b);
+}
+
+static RtValue rt_bigint_repr(RtValue v) {
+    char *s = rt_bi_cstr(v.bigint);
+    RtValue r = rt_strn(s, strlen(s));
+    free(s);
+    return r;
+}
+
+/* ---- 256-bit binary floating point via libbf ---- */
+
+static bf_context_t rt_bf_ctx;
+static int rt_bf_ctx_ready = 0;
+
+static void *rt_bf_realloc(void *opaque, void *ptr, size_t size) {
+    (void)opaque;
+    if (size == 0) {
+        free(ptr);
+        return NULL;
+    }
+    return realloc(ptr, size);
+}
+
+static bf_context_t *rt_bf_context(void) {
+    if (!rt_bf_ctx_ready) {
+        bf_context_init(&rt_bf_ctx, rt_bf_realloc, NULL);
+        rt_bf_ctx_ready = 1;
+    }
+    return &rt_bf_ctx;
+}
+
+static RtBigFloat *rt_bf_new(void) {
+    RtBigFloat *f = (RtBigFloat *)calloc(1, sizeof(RtBigFloat));
+    if (!f) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    bf_init(rt_bf_context(), &f->v);
+    return f;
+}
+
+static RtBigFloat *rt_bf_from_i64(int64_t v) {
+    RtBigFloat *f = rt_bf_new();
+    bf_set_si(&f->v, v);
+    return f;
+}
+
+static RtBigFloat *rt_bf_from_float64(double v) {
+    RtBigFloat *f = rt_bf_new();
+    bf_set_float64(&f->v, v);
+    return f;
+}
+
+static RtBigFloat *rt_bf_from_bigint(const RtBigInt *b) {
+    char *s = rt_bi_cstr(b);
+    RtBigFloat *f = rt_bf_new();
+    bf_atof(&f->v, s, NULL, 10, 256, BF_RNDN);
+    free(s);
+    return f;
+}
+
+static int rt_bf_parse_trimmed(const char *s, size_t n, RtBigFloat *out) {
+    if (n == 0) return 0;
+    size_t i = 0;
+    int neg = 0, has_sign = 0;
+    if (s[0] == '+' || s[0] == '-') {
+        has_sign = 1;
+        neg = s[0] == '-';
+        i = 1;
+    }
+    size_t rest = n - i;
+    if (rest == 3 && (memcmp(s + i, "inf", 3) == 0 || memcmp(s + i, "Inf", 3) == 0)) {
+        bf_set_inf(&out->v, neg);
+        return 1;
+    }
+    int ishex = rest >= 2 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X');
+    size_t start = i + (ishex ? 2 : 0);
+    if (start >= n) return 0;
+    char *buf = (char *)malloc(n + 2);
+    if (!buf) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t bi = 0;
+    if (has_sign) buf[bi++] = neg ? '-' : '+';
+    int seen_dot = 0, seen_exp = 0, seen_digit = 0, exp_digit = 0;
+    int prev_digit = 0, prev_exp = 0;
+    for (size_t p = start; p < n; p++) {
+        char c = s[p];
+        if (c == '_') {
+            if (!prev_digit || p + 1 >= n) {
+                free(buf);
+                return 0;
+            }
+            char nx = s[p + 1];
+            int oknext = ishex ? (seen_exp ? rt_is_dec_digit(nx) : rt_is_hex_digit(nx))
+                               : rt_is_dec_digit(nx);
+            if (!oknext) {
+                free(buf);
+                return 0;
+            }
+            prev_digit = 0;
+            prev_exp = 0;
+            continue;
+        }
+        if ((!ishex && (c == 'e' || c == 'E')) || (ishex && (c == 'p' || c == 'P'))) {
+            if (seen_exp || !seen_digit) {
+                free(buf);
+                return 0;
+            }
+            seen_exp = 1;
+            exp_digit = 0;
+            prev_digit = 0;
+            prev_exp = 1;
+            buf[bi++] = c;
+            continue;
+        }
+        if (c == '+' || c == '-') {
+            if (!seen_exp || !prev_exp) {
+                free(buf);
+                return 0;
+            }
+            prev_exp = 0;
+            prev_digit = 0;
+            buf[bi++] = c;
+            continue;
+        }
+        if (c == '.') {
+            if (seen_dot || seen_exp) {
+                free(buf);
+                return 0;
+            }
+            seen_dot = 1;
+            prev_digit = 0;
+            prev_exp = 0;
+            buf[bi++] = c;
+            continue;
+        }
+        int isd = ishex ? rt_is_hex_digit(c) : rt_is_dec_digit(c);
+        if (!isd) {
+            free(buf);
+            return 0;
+        }
+        if (seen_exp) exp_digit = 1;
+        else seen_digit = 1;
+        prev_digit = 1;
+        prev_exp = 0;
+        buf[bi++] = c;
+    }
+    if (!seen_digit || (seen_exp && !exp_digit)) {
+        free(buf);
+        return 0;
+    }
+    buf[bi] = '\0';
+    const char *end = NULL;
+    int ret = bf_atof(&out->v, buf, &end, ishex ? 16 : 10, 256, BF_RNDN);
+    int ok = end == buf + bi && !(ret & (BF_ST_INVALID_OP | BF_ST_MEM_ERROR));
+    free(buf);
+    return ok;
+}
+
+static RtBigFloat *rt_bf_from_string_trim(RtValue sv) {
+    size_t a = 0, b = sv.len;
+    while (a < b && isspace((unsigned char)sv.s[a])) a++;
+    while (b > a && isspace((unsigned char)sv.s[b - 1])) b--;
+    RtBigFloat *f = rt_bf_new();
+    if (!rt_bf_parse_trimmed(sv.s + a, b - a, f)) return NULL;
+    return f;
+}
+
+static char *rt_bf_format_go(const bf_t *v) {
+    if (bf_is_nan(v)) {
+        char *s = (char *)malloc(4);
+        memcpy(s, "NaN", 4);
+        return s;
+    }
+    if (!bf_is_finite(v)) {
+        const char *s = v->sign ? "-Inf" : "+Inf";
+        size_t n = strlen(s);
+        char *r = (char *)malloc(n + 1);
+        memcpy(r, s, n + 1);
+        return r;
+    }
+    if (bf_is_zero(v)) {
+        const char *s = v->sign ? "-0" : "0";
+        size_t n = strlen(s);
+        char *r = (char *)malloc(n + 1);
+        memcpy(r, s, n + 1);
+        return r;
+    }
+    size_t len = 0;
+    char *sci = bf_ftoa(&len, v, 10, 256, BF_FTOA_FORMAT_FREE_MIN | BF_FTOA_FORCE_EXP);
+    if (!sci) {
+        char *z = (char *)malloc(2);
+        z[0] = '0';
+        z[1] = '\0';
+        return z;
+    }
+    int neg = sci[0] == '-';
+    const char *p = sci + (neg ? 1 : 0);
+    const char *ep = strchr(p, 'e');
+    if (!ep) ep = strchr(p, 'E');
+    long exp10 = 0;
+    size_t mlen = 0;
+    if (ep) {
+        mlen = (size_t)(ep - p);
+        exp10 = strtol(ep + 1, NULL, 10);
+    } else {
+        mlen = strlen(p);
+    }
+    char *digits = (char *)malloc(mlen + 1);
+    if (!digits) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t dn = 0, before = 0;
+    int seen_dot = 0;
+    for (size_t i = 0; i < mlen; i++) {
+        char c = p[i];
+        if (c == '.') {
+            seen_dot = 1;
+            before = dn;
+        } else if (c >= '0' && c <= '9') {
+            digits[dn++] = c;
+        }
+    }
+    if (!seen_dot) before = dn;
+    if (dn == 0) {
+        digits[dn++] = '0';
+        before = 1;
+    }
+    while (dn > 1 && digits[dn - 1] == '0') dn--;
+    long e = exp10 + (long)before - 1;
+    char *out = NULL;
+    size_t olen = 0, ocap = 0;
+    if (neg) rt_buf_add(&out, &olen, &ocap, "-", 1);
+    if (e < -4 || e >= 6) {
+        rt_buf_add(&out, &olen, &ocap, digits, 1);
+        if (dn > 1) {
+            rt_buf_add(&out, &olen, &ocap, ".", 1);
+            rt_buf_add(&out, &olen, &ocap, digits + 1, dn - 1);
+        }
+        char eb[48];
+        int ae = e < 0 ? (int)-e : (int)e;
+        snprintf(eb, sizeof(eb), "e%c%02d", e < 0 ? '-' : '+', ae);
+        rt_buf_add(&out, &olen, &ocap, eb, strlen(eb));
+    } else if (e >= 0) {
+        size_t ip = (size_t)e + 1;
+        for (size_t i = 0; i < ip; i++) {
+            char c = i < dn ? digits[i] : '0';
+            rt_buf_add(&out, &olen, &ocap, &c, 1);
+        }
+        if (dn > ip) {
+            rt_buf_add(&out, &olen, &ocap, ".", 1);
+            rt_buf_add(&out, &olen, &ocap, digits + ip, dn - ip);
+        }
+    } else {
+        rt_buf_add(&out, &olen, &ocap, "0.", 2);
+        for (long k = 0; k < -e - 1; k++) rt_buf_add(&out, &olen, &ocap, "0", 1);
+        rt_buf_add(&out, &olen, &ocap, digits, dn);
+    }
+    free(digits);
+    bf_free(rt_bf_context(), sci);
+    return out;
+}
+
+static RtValue rt_bigfloat_value(RtBigFloat *f) {
+    RtValue v = rt_nil();
+    v.tag = RT_BIGFLOAT;
+    v.bigfloat = f;
+    return v;
+}
+
+static RtValue rt_bigfloat_repr(RtValue v) {
+    char *s = rt_bf_format_go(&v.bigfloat->v);
+    RtValue r = rt_strn(s, strlen(s));
+    free(s);
+    return r;
+}
+
+static int rt_is_big_value(RtValue v) {
+    return v.tag == RT_BIGINT || v.tag == RT_BIGFLOAT;
+}
+
+static int rt_is_big_num(RtValue v) {
+    return v.tag == RT_INT || v.tag == RT_FLOAT || v.tag == RT_BIGINT || v.tag == RT_BIGFLOAT;
+}
+
+static int rt_value_bf_operand(RtValue v, bf_t *tmp, bf_t **out) {
+    if (v.tag == RT_BIGFLOAT) {
+        *out = &v.bigfloat->v;
+        return 1;
+    }
+    bf_init(rt_bf_context(), tmp);
+    if (v.tag == RT_BIGINT) {
+        char *s = rt_bi_cstr(v.bigint);
+        bf_atof(tmp, s, NULL, 10, 256, BF_RNDN);
+        free(s);
+        *out = tmp;
+        return 1;
+    }
+    if (v.tag == RT_INT) {
+        bf_set_si(tmp, v.i);
+        *out = tmp;
+        return 1;
+    }
+    if (v.tag == RT_FLOAT) {
+        bf_set_float64(tmp, v.f);
+        *out = tmp;
+        return 1;
+    }
+    return 0;
+}
+
+static RtBigInt *rt_value_bigint_operand(RtValue v) {
+    if (v.tag == RT_BIGINT) return v.bigint;
+    if (v.tag == RT_INT) return rt_bi_from_i64(v.i);
+    return NULL;
+}
+
+static RtValue rt_big_cmp_result(int cmp, const char *op) {
+    if (strcmp(op, "==") == 0) return rt_bool(cmp == 0);
+    if (strcmp(op, "!=") == 0) return rt_bool(cmp != 0);
+    if (strcmp(op, "<") == 0) return rt_bool(cmp < 0);
+    if (strcmp(op, "<=") == 0) return rt_bool(cmp <= 0);
+    if (strcmp(op, ">") == 0) return rt_bool(cmp > 0);
+    if (strcmp(op, ">=") == 0) return rt_bool(cmp >= 0);
+    return rt_nil();
+}
+
+static RtValue rt_big_infix(const char *op, RtValue l, RtValue r) {
+    if (!rt_is_big_num(l) || !rt_is_big_num(r)) {
+        rt_errorf("unsupported operand types for %s: %s and %s", op, rt_typename(l), rt_typename(r));
+        return rt_nil();
+    }
+    RtBigInt *li = rt_value_bigint_operand(l);
+    RtBigInt *ri = rt_value_bigint_operand(r);
+    if (li && ri) {
+        if (strcmp(op, "+") == 0) return rt_bigint_value(rt_bi_add(li, ri));
+        if (strcmp(op, "-") == 0) return rt_bigint_value(rt_bi_sub(li, ri));
+        if (strcmp(op, "*") == 0) return rt_bigint_value(rt_bi_mul(li, ri));
+        if (strcmp(op, "/") == 0) {
+            if (ri->len == 0) {
+                rt_errorf("division by zero");
+                return rt_nil();
+            }
+            RtBigInt *q = NULL, *rem = NULL;
+            rt_bi_divmod(li, ri, &q, &rem);
+            return rt_bigint_value(q);
+        }
+        if (strcmp(op, "%") == 0) {
+            if (ri->len == 0) {
+                rt_errorf("modulo by zero");
+                return rt_nil();
+            }
+            RtBigInt *q = NULL, *rem = NULL;
+            rt_bi_divmod(li, ri, &q, &rem);
+            return rt_bigint_value(rem);
+        }
+        if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0 || strcmp(op, "<") == 0 ||
+            strcmp(op, "<=") == 0 || strcmp(op, ">") == 0 || strcmp(op, ">=") == 0) {
+            return rt_big_cmp_result(rt_bi_cmp(li, ri), op);
+        }
+        rt_errorf("unknown operator: %s %s %s", rt_typename(l), op, rt_typename(r));
+        return rt_nil();
+    }
+    bf_t lt, rt;
+    bf_t *lf = NULL, *rf = NULL;
+    if (!rt_value_bf_operand(l, &lt, &lf) || !rt_value_bf_operand(r, &rt, &rf)) {
+        rt_errorf("unsupported operand types for %s: %s and %s", op, rt_typename(l), rt_typename(r));
+        return rt_nil();
+    }
+    if (strcmp(op, "+") == 0) {
+        RtBigFloat *out = rt_bf_new();
+        bf_add(&out->v, lf, rf, 256, BF_RNDN);
+        return rt_bigfloat_value(out);
+    }
+    if (strcmp(op, "-") == 0) {
+        RtBigFloat *out = rt_bf_new();
+        bf_sub(&out->v, lf, rf, 256, BF_RNDN);
+        return rt_bigfloat_value(out);
+    }
+    if (strcmp(op, "*") == 0) {
+        RtBigFloat *out = rt_bf_new();
+        bf_mul(&out->v, lf, rf, 256, BF_RNDN);
+        return rt_bigfloat_value(out);
+    }
+    if (strcmp(op, "/") == 0) {
+        if (bf_is_zero(rf)) {
+            rt_errorf("division by zero");
+            return rt_nil();
+        }
+        RtBigFloat *out = rt_bf_new();
+        bf_div(&out->v, lf, rf, 256, BF_RNDN);
+        return rt_bigfloat_value(out);
+    }
+    if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0 || strcmp(op, "<") == 0 ||
+        strcmp(op, "<=") == 0 || strcmp(op, ">") == 0 || strcmp(op, ">=") == 0) {
+        return rt_big_cmp_result(bf_cmp(lf, rf), op);
+    }
+    rt_errorf("unknown operator: %s %s %s", rt_typename(l), op, rt_typename(r));
+    return rt_nil();
+}
+
+static int rt_bigint_truthy(const RtBigInt *b) {
+    return b && b->len != 0;
+}
+
+static int rt_bigfloat_truthy(const RtBigFloat *f) {
+    return f && !bf_is_zero(&f->v);
+}
+
 static RtValue rt_repr_array(RtValue v);
 static RtValue rt_repr_hash(RtValue v);
 
@@ -1861,6 +2625,8 @@ static RtValue rt_repr_string(RtValue v) {
     case RT_FLOAT:
         rt_format_double(v.f, buf, sizeof(buf));
         return rt_cstr(buf);
+    case RT_BIGINT: return rt_bigint_repr(v);
+    case RT_BIGFLOAT: return rt_bigfloat_repr(v);
     case RT_STRING: return v;
     case RT_ARRAY: return rt_repr_array(v);
     case RT_HASH: return rt_repr_hash(v);
@@ -2208,7 +2974,9 @@ static void rt_fprint_val(FILE *out, RtValue v) {
     case RT_UI:
     case RT_RETURN_VALUE:
     case RT_BREAK:
-    case RT_CONTINUE: {
+    case RT_CONTINUE:
+    case RT_BIGINT:
+    case RT_BIGFLOAT: {
         RtValue s = rt_repr_string(v);
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
@@ -2236,6 +3004,7 @@ static int rt_try_operator(const char *op, RtValue left, RtValue right, RtValue 
 }
 
 static RtValue rt_add(RtValue l, RtValue r) {
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix("+", l, r);
     if (l.tag == RT_INT && r.tag == RT_INT) {
         return rt_int((int64_t)((uint64_t)l.i + (uint64_t)r.i));
     }
@@ -2264,6 +3033,7 @@ static RtValue rt_add(RtValue l, RtValue r) {
 }
 
 static RtValue rt_sub(RtValue l, RtValue r) {
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix("-", l, r);
     if (l.tag == RT_INT && r.tag == RT_INT) {
         return rt_int((int64_t)((uint64_t)l.i - (uint64_t)r.i));
     }
@@ -2296,6 +3066,7 @@ static RtValue rt_repeat(RtValue s, int64_t count) {
 }
 
 static RtValue rt_mul(RtValue l, RtValue r) {
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix("*", l, r);
     if (l.tag == RT_STRING && r.tag == RT_INT) return rt_repeat(l, r.i);
     if (l.tag == RT_INT && r.tag == RT_STRING) return rt_repeat(r, l.i);
     if (l.tag == RT_INT && r.tag == RT_INT) {
@@ -2314,6 +3085,7 @@ static RtValue rt_mul(RtValue l, RtValue r) {
 }
 
 static RtValue rt_div(RtValue l, RtValue r) {
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix("/", l, r);
     if (l.tag == RT_INT && r.tag == RT_INT) {
         if (r.i == 0) rt_errorf("division by zero");
         return rt_int(l.i / r.i);
@@ -2330,6 +3102,7 @@ static RtValue rt_div(RtValue l, RtValue r) {
 }
 
 static RtValue rt_mod(RtValue l, RtValue r) {
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix("%", l, r);
     if (l.tag == RT_INT && r.tag == RT_INT) {
         if (r.i == 0) rt_errorf("modulo by zero");
         return rt_int(l.i % r.i);
@@ -2357,6 +3130,7 @@ static int rt_str_cmp(RtValue a, RtValue b) {
 
 #define RT_CMP_BODY(NAME, OP) \
 static RtValue NAME(RtValue l, RtValue r) { \
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix(#OP, l, r); \
     if (rt_is_num(l) && rt_is_num(r)) return rt_bool(rt_num(l) OP rt_num(r)); \
     if (l.tag == RT_STRING && r.tag == RT_STRING) return rt_bool(rt_str_cmp(l, r) OP 0); \
     RtValue out; \
@@ -2391,6 +3165,8 @@ static int rt_values_equal(RtValue l, RtValue r) {
       case RT_TIMELINE: return l.timeline == r.timeline;
       case RT_MARK: return l.mark == r.mark;
       case RT_UI: return l.ui == r.ui;
+      case RT_BIGINT: return l.bigint == r.bigint;
+      case RT_BIGFLOAT: return l.bigfloat == r.bigfloat;
       case RT_RETURN_VALUE:
       case RT_BREAK:
       case RT_CONTINUE:
@@ -2398,8 +3174,14 @@ static int rt_values_equal(RtValue l, RtValue r) {
       }
     return 0;
 }
-static RtValue rt_eq(RtValue l, RtValue r) { return rt_bool(rt_values_equal(l, r)); }
-static RtValue rt_ne(RtValue l, RtValue r) { return rt_bool(!rt_values_equal(l, r)); }
+static RtValue rt_eq(RtValue l, RtValue r) {
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix("==", l, r);
+    return rt_bool(rt_values_equal(l, r));
+}
+static RtValue rt_ne(RtValue l, RtValue r) {
+    if (rt_is_big_value(l) || rt_is_big_value(r)) return rt_big_infix("!=", l, r);
+    return rt_bool(!rt_values_equal(l, r));
+}
 
 /* match compares via interpreter objectsEqual: different tags are never equal
    (notably int 1 and float 1.0 must not match). */
@@ -2486,6 +3268,8 @@ static RtValue rt_bbool(RtValue v) {
     case RT_STRING: return rt_bool(v.len > 0);
     case RT_ARRAY: return rt_bool(v.arr && v.arr->len > 0);
     case RT_NIL: return rt_bool(0);
+    case RT_BIGINT: return rt_bool(rt_bigint_truthy(v.bigint));
+    case RT_BIGFLOAT: return rt_bool(rt_bigfloat_truthy(v.bigfloat));
     }
     return rt_bool(1);
 }
@@ -3268,6 +4052,13 @@ static int rt_type_ok(const char *typ, RtValue v) {
     if (strcmp(typ, "bool") == 0) return v.tag == RT_BOOL;
     if (strcmp(typ, "array") == 0) return v.tag == RT_ARRAY;
     if (strcmp(typ, "dict") == 0) return v.tag == RT_HASH;
+    if (strcmp(typ, "big int") == 0 || strcmp(typ, "big big int") == 0 ||
+        strcmp(typ, "long") == 0 || strcmp(typ, "long long") == 0) {
+        return v.tag == RT_BIGINT || v.tag == RT_INT;
+    }
+    if (strcmp(typ, "big float") == 0 || strcmp(typ, "long double") == 0) {
+        return v.tag == RT_BIGFLOAT || v.tag == RT_FLOAT || v.tag == RT_INT || v.tag == RT_BIGINT;
+    }
     // 自定义类名、泛型参数 T 等未知类型：对齐 checkVarType 默认不校验。
     return 1;
 }
@@ -3329,6 +4120,28 @@ static RtValue rt_coerce_type(RtValue v, const char *typ) {
             if (ok) return rt_float(fv);
         } else if (v.tag == RT_INT) {
             return rt_float((double)v.i);
+        }
+        return v;
+    }
+    if (strcmp(typ, "big int") == 0 || strcmp(typ, "big big int") == 0 ||
+        strcmp(typ, "long") == 0 || strcmp(typ, "long long") == 0) {
+        if (v.tag == RT_BIGINT) return v;
+        if (v.tag == RT_INT) return rt_bigint_value(rt_bi_from_i64(v.i));
+        if (v.tag == RT_FLOAT) return rt_bigint_value(rt_bi_from_i64((int64_t)v.f));
+        if (v.tag == RT_STRING) {
+            RtBigInt *b = rt_bi_from_string_trim(v.s, v.len);
+            if (b) return rt_bigint_value(b);
+        }
+        return v;
+    }
+    if (strcmp(typ, "big float") == 0 || strcmp(typ, "long double") == 0) {
+        if (v.tag == RT_BIGFLOAT) return v;
+        if (v.tag == RT_FLOAT) return rt_bigfloat_value(rt_bf_from_float64(v.f));
+        if (v.tag == RT_INT) return rt_bigfloat_value(rt_bf_from_i64(v.i));
+        if (v.tag == RT_BIGINT) return rt_bigfloat_value(rt_bf_from_bigint(v.bigint));
+        if (v.tag == RT_STRING) {
+            RtBigFloat *f = rt_bf_from_string_trim(v);
+            if (f) return rt_bigfloat_value(f);
         }
         return v;
     }

@@ -117,9 +117,13 @@ sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（P
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）、
 同名带参数类型标注命名函数重载（第 67 轮：顶层/嵌套/函数/闭包/方法/for 循环体/catch 环境独立重载表；精确 >
 可隐式转换 > any > 普通绑定回退；回退时实参第二次求值；支持 C 风格函数与表达式位置 typed 命名函数）、
+大数（第 68 轮：超出 int64 的整数字面量；big int/big big int/long/long long 与
+big float/long double 类型标注、隐式转换与零值；BigInt 任意精度十进制整数、BigFloat 256 位二进制浮点；
++ - * / % == != < <= > >= 与 int/float 混合、str/print/type/bool；格式化与错误文案对齐解释器；
+无独立 big float 字面量，一元 - 按解释器报 unknown operator）、
 暂不支持：super 属性赋值/多父接口（extends A, B 解析期拒绝）/
 其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
-start()/close() 并发/大数或指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
+start()/close() 并发/指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载第 67 轮已支持，单个带类型函数名赋值第 62 轮已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
@@ -167,8 +171,8 @@ struct 与 class 同等支持（字段由解析器按类型置零值；struct �
 
 选项:
   -o, --output <文件>   输出可执行文件名（默认取脚本名）
-  --emit-c <文件>       同时写出生成的 C 源码
-  --emit-c-only <文件>  只生成 C 源码，不编译
+  --emit-c <文件>       同时写出生成的 C 源码（大数支持文件 chpp_libbf/cutils/big_support 也写到旁边）
+  --emit-c-only <文件>  只生成 C 源码，不编译（同时写出大数支持文件）
   --cc <路径>           指定 C 编译器（默认内置 TinyCC / 系统编译器）
   --target, -t <os> [架构]  目标平台；CBE 仅支持当前宿主目标（如 windows/amd64），
                         跨目标请使用 chpp aot（内置 TinyCC 不能交叉编译）
@@ -319,6 +323,10 @@ func cmdCBE(args []string, stdout, stderr io.Writer) int {
 	if emitCPath != "" {
 		if err := os.WriteFile(emitCPath, []byte(cSrc), 0o644); err != nil {
 			fmt.Fprintf(stderr, "error: failed to write generated source: %v\n", err)
+			return 1
+		}
+		if err := cbackend.WriteBigSupportFiles(filepath.Dir(emitCPath)); err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
 	}

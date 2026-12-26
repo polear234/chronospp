@@ -239,6 +239,17 @@ func (*FloatLit) exprNode()      {}
 func (e *FloatLit) Line() int    { return e.LineNo }
 func (*FloatLit) ExprType() Type { return TypeFloat }
 
+// BigIntLit is a decimal integer literal that does not fit in int64. The C
+// backend constructs an arbitrary precision BIGINT value from Value.
+type BigIntLit struct {
+	Value  string
+	LineNo int
+}
+
+func (*BigIntLit) exprNode()      {}
+func (e *BigIntLit) Line() int    { return e.LineNo }
+func (*BigIntLit) ExprType() Type { return TypeDyn }
+
 type StringLit struct {
 	Value  string
 	LineNo int

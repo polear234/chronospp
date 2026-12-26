@@ -6,6 +6,54 @@
 
 ---
 
+## 2026-12-26（第一百一十五轮 / 自研后端第 68 轮）大数 big int / big float（CBE）
+
+**做了什么**
+
+- **未竟项检查**：开始时本地 HEAD `534a3b2`（远程 `d4f0523`、tag `v2.5.1-preview119`，CI 成功 22 资产），
+  `git status` 干净（仅交接检查点在仓库外）。继续处理 `docs/BACKEND.md` 显式缺口：大数类型标注与整数字面量。
+- **大数运行时**：新增 `RT_BIGINT`/`RT_BIGFLOAT` 与 `RtBigInt`（base 1e9 limbs，任意精度十进制整数）/
+  `RtBigFloat`（libbf `bf_t`，256 位 `BF_RNDN`）。`rt_big_infix` 实现与解释器 `evalBigNumberInfixExpression` 一致的
+  分派（整数类 BigInt 精确运算、混合或 BigFloat 用 256 位、`%` 仅整数类支持、除零/模零、unsupported operand types、
+  unknown operator）；`rt_add/sub/mul/div/mod`、比较宏、`rt_eq/rt_ne` 在任一操作数为大数时优先走大数路径；
+  `rt_values_equal`/`rt_match_values_equal` 对大数保持指针身份；`rt_typename`/`rt_repr_string`/`rt_fprint_val`/
+  `rt_bbool`/`rt_bstr`/`rt_btype` 支持大数；`bool(big)` 按符号，条件/logical truthiness 保持解释器语义。
+- **解析与格式化**：BigInt 十进制解析/输出；BigFloat 字符串解析支持 Go `SetString` 常用形式（十进制/指数、`Inf`、
+  十六进制浮点、合法下划线；拒绝 `Infinity`/`NaN`），格式化用 libbf 最短科学表示再按 Go `Text('g',-1)` 规则
+  （指数 < -4 或 >= 6 用 `e±NN`，否则定点，处理 `-0`/`±Inf`）。
+- **IR/lowerer**：新增 `BigIntLit`；`validateTypeHint`/`lowerLet` 接受 `big int`/`big big int`/`long`/`long long`/
+  `big float`/`long double`；`make big int/big float` 生成大数零值；`rt_coerce_type`/`rt_type_ok` 支持大数转换与检查
+  （字符串 trim、解析失败保留原值供类型错误；`big float` 可由 int/float/big int/string 转换；`big int` 可由 int/float/string 转换）。
+- **构建/emit-c**：`cbackend/compiler.go` 嵌入 `third_party/libbf` 的 libbf/cutils（MIT，来源提交
+  `f521e7f4a7c7a5414e392aeada61954dbafa2d29`）；按支持源码、目标平台与编译器路径的哈希预编译并缓存
+  `chpp_libbf.o`/`chpp_cutils.o`/`chpp_big_support.o`（缓存不可用时回退到临时目录源码编译），以 `-DCONFIG_BIGNUM`
+  编译支持文件；TinyCC 补 `__builtin_clz*` 与 Windows `log2` 回退，Windows TinyCC 不链接 `-lm`；
+  `--emit-c`/`--emit-c-only` 把 `chpp_libbf.c/h`、`chpp_cutils.c/h`、`chpp_big_support.c` 写到输出 C 旁边。
+- **测试**：新增 `examples/cbe/big_numbers_extra.chpp`、`TestCBackendBigNumbersExample`、
+  `TestCBackendBigNumbersExtraExample`、`TestLowerBigNumbers`、`TestAOTParityBigNumbersExtra`；
+  `TestCBackendRejectsUnsupported` 改用 `import "server"`；IR 拒绝表移除大数条目；`TestCBackendEmitCOnly`
+  检查支持文件写出。本机另用固定随机种子生成 40 组大整数 + 25 组大浮点差分脚本，解释器/AOT/CBE 输出一致；
+  GCC 与 TinyCC 两条路径均编译运行 `examples/aot_big_demo.chpp` 且输出一致。
+- **文档**：`docs/BACKEND.md` 第 68 轮、`docs/AOT_PARITY.md` 第 68 轮补充、`cbe.go` 帮助、`CHANGELOG.md`、本日志。
+
+**验证**
+
+- 定向：`TestCBackendBigNumbersExample`、`TestCBackendBigNumbersExtraExample`、`TestLowerBigNumbers`、
+  `TestAOTParityBigNumbersExtra`、`TestCBackendRejectsUnsupported`、`TestLowerRejectsUnsupportedWithLine`、
+  `TestCBackendEmitCOnly` 通过；`examples/aot_big_demo.chpp` 与 `examples/cbe/big_numbers_extra.chpp` 三端输出一致；
+  GCC 与 TinyCC 编译大数示例一致；随机差分脚本三端 105 行输出一致。
+- 全量：`gofmt` 干净；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全绿；
+  `go test ./...` 因单次工具 10 分钟上限拆成三组执行并全部通过：`TestCBackend*` 367.882s、`TestAOT*` 299.990s、
+  其余主包测试 12.003s（`REST_GROUP exit=0`），`interpreter`/`ir`/`lexer`/`parser`/`cmd/chmm` 等包通过。
+
+**下轮建议**
+
+- 指针（`&x`/`*p`/`*p = v`、指针类型标注）三端对齐；随后处理 `super` 属性赋值对齐、`process`/`requests`/`server`/`ffi` 模块、
+  `start()`/`close()` 并发；清理剩余已知差异（AOT traveller 特殊方法实参顺序、CBE 函数内未声明顶层函数名赋值作用域、
+  Unicode upper/lower、错误调用栈等）。
+
+---
+
 ## 2026-12-26（第一百一十四轮 / 自研后端第 67 轮）同名带参数类型标注函数重载（CBE）
 
 **做了什么**

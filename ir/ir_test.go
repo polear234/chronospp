@@ -61,8 +61,6 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 	}{
 		{"top-return", "return 1\n", "return"},
 		{"break-outside-loop", "break\n", "break"},
-		{"type-annotation", "let big int x = 1\n", "type annotations"},
-		{"typed-big-param", "fn f(big int a) { return a }\n", "big number type annotation"},
 		{"import-unsupported-module", "import \"server\"\n", "does not support module import"},
 	}
 	for _, tt := range cases {
@@ -75,6 +73,56 @@ func TestLowerRejectsUnsupportedWithLine(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestLowerBigNumbers(t *testing.T) {
+	src := "let big int x = 123456789012345678901234567890\nlet big float y = 1.5\nmake big int z\nfn f(big float b) { return b }\n"
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(prog.Stmts) < 3 {
+		t.Fatalf("expected at least 3 statements, got %d", len(prog.Stmts))
+	}
+	letX, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 is %T, want *LetStmt", prog.Stmts[0])
+	}
+	cx, ok := letX.Value.(*TypeCoerceExpr)
+	if !ok || cx.TypeName != "big int" {
+		t.Fatalf("x value = %#v, want TypeCoerceExpr big int", letX.Value)
+	}
+	if lit, ok := cx.Value.(*BigIntLit); !ok || lit.Value != "123456789012345678901234567890" {
+		t.Fatalf("x literal = %#v, want BigIntLit", cx.Value)
+	}
+	letY, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 is %T, want *LetStmt", prog.Stmts[1])
+	}
+	cy, ok := letY.Value.(*TypeCoerceExpr)
+	if !ok || cy.TypeName != "big float" {
+		t.Fatalf("y value = %#v, want TypeCoerceExpr big float", letY.Value)
+	}
+	letZ, ok := prog.Stmts[2].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 2 is %T, want *LetStmt", prog.Stmts[2])
+	}
+	cz, ok := letZ.Value.(*TypeCoerceExpr)
+	if !ok || cz.TypeName != "big int" {
+		t.Fatalf("z value = %#v, want TypeCoerceExpr big int", letZ.Value)
+	}
+	if _, ok := cz.Value.(*IntLit); !ok {
+		t.Fatalf("z zero value = %#v, want IntLit", cz.Value)
+	}
+	var fn *Function
+	for _, f := range prog.Funcs {
+		if f.Name == "f" {
+			fn = f
+		}
+	}
+	if fn == nil || len(fn.Params) != 1 || fn.Params[0].TypeHint != "big float" {
+		t.Fatalf("function f = %#v, want big float param", fn)
 	}
 }
 

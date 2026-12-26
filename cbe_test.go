@@ -98,6 +98,14 @@ func TestCBackendBasicExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "basic.chpp"))
 }
 
+func TestCBackendBigNumbersExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_big_demo.chpp"))
+}
+
+func TestCBackendBigNumbersExtraExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "big_numbers_extra.chpp"))
+}
+
 func TestCBackendCollectionsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "collections.chpp"))
 }
@@ -616,9 +624,14 @@ func TestCBackendEmitCOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"rt_add", "cbfn_", "int main(void)"} {
+	for _, want := range []string{"rt_add", "cbfn_", "int main(void)", "chpp_libbf.h"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("generated C should contain %q", want)
+		}
+	}
+	for _, name := range []string{"chpp_libbf.c", "chpp_libbf.h", "chpp_cutils.c", "chpp_cutils.h", "chpp_big_support.c"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("emit-c-only should write big-number support file %s: %v", name, err)
 		}
 	}
 }
@@ -626,7 +639,7 @@ func TestCBackendEmitCOnly(t *testing.T) {
 func TestCBackendRejectsUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "bad.chpp")
-	if err := os.WriteFile(srcPath, []byte("let a = 1\nlet big int x = 2\n"), 0o644); err != nil {
+	if err := os.WriteFile(srcPath, []byte("let a = 1\nimport \"server\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(dir, "bad_out")

@@ -4,7 +4,7 @@ Chronospp 的自研编译器后端正在独立建设中。现有 `chpp aot`（Ch
 保留为**语义 oracle 与回归基线**；自研后端不复用 Go 代码生成，最终目标是让 `chpp` 不依赖 Go
 工具链也能产出原生可执行文件。
 
-## 当前状态（第 67 轮）
+## 当前状态（第 68 轮）
 
 **已有骨架（实验性）**：
 
@@ -22,6 +22,13 @@ Chronospp AST
 - `cbackend/`：C 代码生成器 + 内嵌 C 运行时（`runtime_c.txt`）+ C 编译器驱动（`compiler.go`）；
   Windows 优先使用已安装的 gcc/clang（含常见 MinGW 路径），找不到时回退到内嵌 TinyCC 0.9.27 win64
   （`tcc-win64.zip`，首次使用自动解压到 `~/.chronos/toolchains/tcc-0.9.27-win64/`）
+- 大数支持（第 68 轮）：`big int` 用运行时自带的十进制任意精度整数（base 1e9 limbs）；
+  `big float` 用内嵌的 libbf（`cbackend/third_party/libbf/`，MIT，来源与提交见 README）做 256 位二进制浮点。
+  支持文件 `chpp_libbf.c/h`、`chpp_cutils.c/h`、`chpp_big_support.c` 内嵌在 `cbackend/compiler.go`；
+  编译驱动按支持源码、目标平台与编译器路径的哈希把它们预编译成目标文件并缓存（缓存不可用时回退到临时目录源码编译），
+  再与生成的 C 链接（`-DCONFIG_BIGNUM`，TinyCC 下补 `__builtin_clz*` 与 Windows `log2` 回退）；
+  `--emit-c`/`--emit-c-only` 也会把这些支持文件写到输出 C 旁边，需用
+  `gcc -std=gnu11 -O0 -DCONFIG_BIGNUM -I. out.c chpp_libbf.c chpp_cutils.c chpp_big_support.c -lm -o out` 编译
 - `chpp cbe`：实验性 CLI 入口（不改变默认 Go AOT）
 
 ```bash
@@ -76,6 +83,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 | 表达式位置命名函数 | `let f = fn g(...) {...}`、作为参数/返回值/调用/print 值；求值时在当前环境定义/覆盖绑定并返回函数值，覆盖已有绑定时清除其类型约束（`rt_cell_redefine`，对齐解释器 `Environment.Define`）；支持自递归、后续按名调用、局部遮蔽外层、函数/闭包内定义、类型标注、共享外层变量；同名重定义复用当前绑定 |
 | 表达式位置 class/interface | `let c = class C {...}`、`return interface I {...}` 等表达式位置求值时定义名字（覆盖绑定清类型约束，`rt_cell_redefine`）并返回类/接口对象；属性/接口先于新名字绑定求值（与 `evalClassLiteral` 一致），支持方法/泛型/继承/implements/后续 `new` 与 `type`/`str`；第 45 轮 AOT 同步修复表达式扫描（`scanNamedFuncLits` 识别 ClassLiteral/InterfaceLiteral 并扫描父类与属性） |
 | 类型标注 | 函数、闭包、类方法的参数与返回类型标注（含 C 风格返回类型 `int f(...)`）；支持 `int/float/string/bool/array/dict/any/void` 与未知自定义/泛型类型名；数值字符串/`float→int`/`int→float`/字符串→`float` 隐式转换；返回类型转换与 void/类型检查；`nil` 参数跳过检查；泛型函数的类型参数被忽略（与解释器一致）；**带初始值的 `let int/float/bool/string/any/array/dict` 变量类型标注**：初值按 Go 规则转换（字符串数字→int/float、float→int、int→float），不匹配报 `type mismatch: declared T, got U`；无标注 let 的字面量初值推断类型元数据（供 `inputs >>`），其他初值运行时按值推断；未标注变量其余行为仍动态 |
+| 大数（第 68 轮） | 超出 int64 的整数字面量（`BigIntLit`）；`big int`/`big big int`/`long`/`long long` 与 `big float`/`long double` 类型标注（`let`/`make`/`const`/参数/返回/字段/traveller）、隐式转换与零值；`big int` 为任意精度十进制整数（`+ - * / %` 精确，`/` 向零截断、`%` 符号随被除数），`big float` 为 256 位二进制浮点（`BF_RNDN`）；整数类（Integer/BigInt）运算得 BIGINT，混合或 BigFloat 得 BIGFLOAT；`== != < <= > >=`、与 int/float 混合、`type`/`str`/`print`/`bool`；格式对齐 Go `big.Float.Text('g',-1)`（指数 < -4 或 >= 6 用科学计数法，`e±NN` 至少两位）；字符串转换支持 Go 形式（十进制/指数、`Inf`、十六进制浮点、合法下划线），`big int` 字符串按 base 10 解析（不接受下划线）；错误文案对齐解释器（除零/模零、`unsupported operand types for op: T and U`、`unknown operator: T op U`、`cannot convert BIGINT to int/float`、`type mismatch: declared big ..., got ...`）；`==`/`!=` 在大数路径数值比较，`objectsEqual`（match/indexOf/contains/unique）保持指针身份；无独立 big float 字面量，一元 `-`/`**` 按解释器报 unknown operator；BigInt/BigFloat 可作哈希键时报 `unusable as hash key` |
 | 类 | `class Name { field = expr; fn method(...) {...} }` 声明（顶层或函数/闭包内局部类）；属性默认值在类声明时求值、实例构造时浅拷贝（与解释器一致，数组/字典默认值跨实例共享）；`new C(args)` 与 `C(args)` 构造（调用/继承 `init`，参数按解释器语义缺省 nil/多余忽略）；`this` 字段读写、属性访问/动态新增字段、属性复合赋值；实例方法与字段函数调用；方法绑定 `let f = obj.method`（`type` 为 `METHOD`、打印 `<method name>`、调用允许缺省/多余参数）；类成员访问 `C.method`（未绑定 `FUNCTION`）；`type`/`str` 输出 `CLASS`/`INSTANCE` 与 `<class Name>`/`<instance of Name>`；方法体内闭包按引用捕获 `this` |
 | 继承 | `class B extends A`；方法/`init` 沿父类链查找；`super.method(...)` 与 `super.method` 绑定到当前实例（从当前方法所属类的父类开始查找）；`super.property` 读取直接父类声明的默认属性；多级继承与嵌套闭包中的 `super`；父子类字段默认值语义、继承方法绑定、`super` 错误文案对齐解释器（父类字段默认值不自动复制到子类实例、类成员访问只查自身） |
 | 接口 | `interface Name { fn method(params)... }` / `interface B extends A { ... }`（第 64 轮，单父接口；父接口按普通标识符在声明点求值，方法集合 = 父接口方法（在前）+ 自身方法（在后）；缺失父接口运行期 `identifier not found`，非接口父级 `interface parent must be an interface, got T`；`class C implements I, J` 在类声明时按名称校验：接口对象存在、类型为接口、类（含继承链）具备接口要求的全部方法名（含继承来的方法）；多父接口 `extends A, B` 解析期拒绝；重声明时父接口取声明前旧绑定）；接口对象 `type`/`str` 为 `INTERFACE`/`<interface Name>`；错误文案对齐解释器（接口不存在/不是接口/缺少方法，均可被 try/catch 捕获）；与解释器一致不校验方法参数签名 |
@@ -182,8 +190,8 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
   接口对象不可调用、不可访问属性；重复声明接口复用绑定并覆盖（第 43 轮）
 - 运算符重载仅支持左操作数为实例、方法名 `operator+ - * / % < <= > >=` 的路径；不支持一元运算符重载、`operator==`/`operator!=`、`operator**`（解析器不支持）；运算符方法不做参数个数/类型检查与返回类型检查（对齐解释器），
   方法多于一个参数时只用右操作数填首参（其余 nil），参数类型标注不强制转换；仅查类继承链，不查实例字段上的函数
-- 类型标注限制：`big int`/`big big int`/`long`/`long long`/`big float`/`long double` 与指针类型标注编译期明确拒绝；
-  变量类型标注支持带初值的 `let int/float/bool/string/any/array/dict` 与无初始值的 `make`（`make int/float/string/bool/array/dict` 取对应零值，`make any x` / 无类型 `make x` 为 nil；`big`/指针等类型标注仍拒绝）；
+- 类型标注限制：指针类型标注编译期明确拒绝（大数类型自第 68 轮起支持）；
+  变量类型标注支持带初值的 `let int/float/bool/string/any/array/dict/big int/big float` 与无初始值的 `make`（`make int/float/string/bool/array/dict/big int/big float` 取对应零值，`make any x` / 无类型 `make x` 为 nil；指针等类型标注仍拒绝）；
   不带标注的 let 用字面量初值静态推断流输入类型，其它初值使用运行时推断；标量初值的无标注 let 同时按运行时值推断类型约束
   （int/float/string/bool，对应解释器 `inferVarType`）；`=` / 复合赋值对类型化变量执行与解释器一致的
   `coerceToType` + `checkVarType`（运行时 cell 记录类型约束，错误可捕获且不改原值）；`inputs >>` 直接写入已解析值；
@@ -221,6 +229,7 @@ chpp cbe app.chpp --cc /path/to/gcc  # 指定 C 编译器（也可用 CHPP_CC）
 - 表达式位置 `++`/`--`（第 65 轮，三端共享解析器/解释器/AOT/CBE）：AST 新增 `PostfixExpression`，`PrefixExpression` 扩展 `++`/`--`；目标限变量、数组下标或实例属性（排除 `super` 属性），非法目标解析期带行号报错；后缀 `x++`/`x--` 返回旧值，前缀 `++x`/`--x` 返回新值；整条语句 `x++`/`x--` 仍转换为 `x += 1`/`x -= 1`（结果为新值，保留原语句级糖语义）；解释器复用 `evalAssignTarget` 读旧值→`+/- 1`→写回；IR 在 `CompoundAssign`/`IndexCompoundAssign`/`PropertyCompoundAssign` 增加 `Postfix` 标志（lowerer 合成复合赋值，嵌套赋值不继承标志），CBE 在写入新值后返回旧值；AOT 以纯 Go IIFE 生成 `++`/`--`（可安全用于 `while` 条件等每次重新求值的上下文，覆盖顶层/局部声明门控/隐式变量/闭包/traveller/函数名绑定与下标/属性目标）；第 66 轮已统一目标子表达式只求值一次，见下一条
 - 赋值表达式与操作数求值顺序（第 66 轮，三端对齐）：解释器 `evalAssignExpression` 复合赋值与 `evalIncDecExpression` 改用 `evalAssignTargetRef` 缓存目标（环境变量/实例字段/数组或字典下标/指针），目标对象与下标只求值一次，读旧值→运算→写回复用同一目标；AOT 支持赋值表达式（`emitAssignExpr` 生成纯 Go IIFE，声明局部 `_res`、复用 `emitAssign`、返回新值，支持嵌套/条件/实参/局部/隐式/下标/属性/复合赋值）；AOT 下标简单/复合赋值改为先求值 RHS 再求值目标对象与下标（各一次），标识符复合赋值先把 RHS 存入临时变量再读旧值（函数名/局部声明门控分支此前已如此）；CBE `IndexAssign` 改为先求值 RHS 再求值对象与下标（属性/标识符/复合赋值原本即 RHS 先行）；属性简单/复合赋值三端均为 RHS 先行；示例 `examples/assignment_order_demo.chpp` 锁定三端一致
 - 同名带参数类型标注命名函数重载（第 67 轮，三端对齐）：运行时每个环境独立重载表（顶层 main、每个函数/闭包/方法调用、for 每轮循环体、catch 块）；`rt_overload_define` 注册/替换同签名（未标注参数记 any）并仅在普通绑定未定义时写入；调用按精确签名 > 可隐式转换（签名排序，对齐 AOT）> 全 any > 普通绑定回退；表为空或未命中时按解释器顺序解析普通绑定后求值实参（有重载条目但未命中时实参求值两次）；顶层/嵌套命名函数声明、C 风格函数、表达式位置 typed 命名函数均支持；`rt_overload_has/try` 与 AOT `aotOverTryCall` 语义一致
+- 大数（第 68 轮，三端对齐）：IR 增加 `BigIntLit`（超出 int64 的十进制整数字面量）；`validateTypeHint` 与 `lowerLet` 接受 `big int`/`big big int`/`long`/`long long`/`big float`/`long double`，`make big int/big float` 生成 `IntegerLiteral(0)` 后经 `TypeCoerceExpr` 转为对应大数零值；C 运行时新增 `RT_BIGINT`/`RT_BIGFLOAT`、`RtBigInt`（base 1e9 limbs）与 `RtBigFloat`（libbf `bf_t`，256 位 `BF_RNDN`）、`rt_bigint_literal`；`rt_coerce_type`/`rt_type_ok` 按解释器 `coerceToType`/`checkVarType` 支持大数（字符串 trim 后解析，失败返回原值供类型检查报错）；`rt_add/sub/mul/div/mod`、比较宏、`rt_eq/rt_ne` 在任一操作数为大数时走 `rt_big_infix`（整数类 BigInt 精确运算、混合/BigFloat 转 256 位；除零/模零、`unsupported operand types`、`unknown operator` 文案对齐）；`rt_typename`/`rt_repr_string`/`rt_fprint_val`/`rt_bbool`/`rt_bstr`/`rt_btype` 支持大数；`rt_values_equal`/`rt_match_values_equal` 对大数按指针身份（对齐 `objectsEqual`），而 `==`/`!=` 走数值比较；BigFloat 字符串解析支持十进制/指数、`Inf`、十六进制浮点与 Go 风格下划线，格式按 Go `Text('g',-1)` 规则（指数 < -4 或 >= 6 用 `e±NN`）；`int()`/`float()` 对大数保持 `cannot convert BIGINT to int/float`，一元 `-`/`**` 报 unknown operator，与解释器一致
 - 带类型注解的变量/函数与隐式返回值在循环/复杂分支末尾的精确语义后续补齐
 - Windows 优先使用系统 gcc/clang（含常见 MinGW 路径），回退内置 TinyCC 0.9.27（支持 GNU statement expressions）；
   Linux/macOS 使用系统 gcc/clang/tcc；MSVC 直接编译暂不支持。已知：内置 TinyCC 回退路径在
@@ -261,6 +270,7 @@ GOOS=js GOARCH=wasm go build -o /tmp/chronos.wasm .
 - 第 65 轮表达式位置 `++`/`--`：`TestCBackendIncDecExprExample`、`TestAOTParityIncDecExpr`（`examples/incdec_expr_demo.chpp` 三端逐字节一致：变量/数组下标/字典下标/实例字段、前缀/后缀返回值、循环条件、优先级、float/字符串、局部变量、闭包、隐式变量、方法内 `this.n++`、语句级糖保持、缺失变量与 const 错误）；`parser` 的 `TestParseIncDecExpressions`/`TestParseIncDecRejectsInvalidForms`；`interpreter` 的 `TestIncDecExpressionForms`/`TestIncDecExpressionErrors`；`ir` 的 `TestLowerIncDecExpressions`（`Postfix` 标志与前缀/后缀 Op）
 - 第 66 轮赋值表达式与求值顺序：`TestCBackendAssignmentOrderExample`、`TestAOTParityAssignmentOrderCBEExample`（`examples/assignment_order_demo.chpp` 三端逐字节一致：简单/复合赋值先 RHS 再目标对象与下标各一次、属性赋值、下标自增、标识符 RHS 副作用、赋值表达式新值、嵌套/局部/隐式赋值表达式、if 条件与调用实参）
 - 第 67 轮函数重载：`TestCBackendFunctionOverloadExample`、`TestCBackendNestedOverloadExample`、`TestCBackendNestedOverloadLoopExample`（复用 `examples/aot_overload_demo.chpp`、`examples/aot_nested_overload_demo.chpp`、`examples/aot_nested_overload_loop_demo.chpp` 锁定三端逐字节一致）；`TestLowerTopLevelFunctionOverloads`（两个同名 typed Function、OverloadName/Sig 声明与 OverloadVar 调用）；原有 `TestAOTParityFunctionOverloads`/`TestAOTParityNestedOverloads`/`TestAOTParityNestedOverloadsLoop` 继续覆盖 AOT
+- 第 68 轮大数：`TestCBackendBigNumbersExample`、`TestCBackendBigNumbersExtraExample`（复用 `examples/aot_big_demo.chpp` 与新增 `examples/cbe/big_numbers_extra.chpp` 锁定三端逐字节一致：字面量/类型别名/零值、字符串/整数/浮点转换与失败、精确除法与模符号、混合运算、比较、除零/模零/不支持类型/unknown operator 错误、bool/truthiness、十六进制浮点/下划线/Inf 解析、match 身份比较、函数参数/返回值、traveller、BigFloat 格式化边界）；`TestLowerBigNumbers`（`BigIntLit`、`TypeCoerceExpr` big int/big float、`make` 零值、函数参数标注）；`TestAOTParityBigNumbersExtra`（解释器 vs AOT）；`TestCBackendRejectsUnsupported` 改用仍不支持的 `import "server"`，IR 拒绝表移除大数条目
 - `ir/ir_test.go`：typed IR 类型推断、作用域解析、带行号拒绝不支持构造
 - `cbe_test.go`：`examples/cbe/` 下 basic/collections/slices/control_assign/methods/dict/closures/exceptions/classes/inheritance/interfaces/typed_functions/generics/export/match/math_module/json_module/fs_module/os_module/os_run_exec/crypto_module/stream_module/test_module/slice_assign/named_func_expr/operator_overload/traveller/traveller_arg_order/time_snapshot/mark_restore_diff/const_assign/time_win 解释器 vs C 后端输出对比（`TestCBackendTimeWinExample` 覆盖 `now()/elapsed()` 亚秒精度、`sleep(0.05)` 实际耗时范围与负数/非数字错误；`TestAOTParityTimeWinCBEExample` 锁定三端一致；`TestCBackendTravellerHistoryExample` 覆盖普通/常量/未赋值回滚错误、traveller 属性与方法（含 `.changes()` 哈希数组与 `.changes` 二维数组差异）、闭包共享 cell 历史、traveller 字典代理、普通变量与 traveller 的 100 步上限截断；`TestCBackendTravellerArgOrderExample` 覆盖特殊方法实参不被求值的顺序；`TestAOTParityTravellerCBEExample` 锁定三端一致，并修正 AOT `.changes()` 方法返回哈希数组与解释器一致；`TestCBackendWithSnapshotTimelineExample` 覆盖 withSnapshot 数组截断/字典全量恢复/回调抛错恢复重抛/回调表达式求值抛错不恢复/参数错误文案与 Timeline 类型、身份相等、数组与字典 commit/undo/错误文案；`TestAOTParityWithSnapshotTimelineCBEExample` 锁定三端一致并修正 AOT Timeline 身份相等；`TestCBackendMarkRestoreDiffExample` 覆盖环境变量/顶层函数快照计数与恢复、差异（含 mark 后新增变量与函数）、MARK 类型/str/身份相等、多余/缺失实参求值顺序、函数参数/闭包局部环境、恢复不改历史；`TestAOTParityMarkRestoreDiffCBEExample` 锁定三端一致并修正 AOT 三者参数求值顺序；`TestCBackendConstAssignExample` 覆盖顶层/局部 const、复合赋值、跨函数赋值、类型不匹配优先报只读、mark 快照不含 const、import 覆盖 const 后仍只读；`TestCBackendTimeTravelDemoExample` 与 `TestAOTParityTimeTravelCBEExample` 用既有 `examples/aot_time_travel_demo.chpp` 综合锁定三端一致）；`TestCBackendSliceAssignExample` 覆盖切片赋值上下界/无下界/哈希键/复合赋值旧值读取错误文案；`TestCBackendNamedFuncExprExample` 与 `TestCBackendAOTNamedFuncExprExample` 覆盖表达式位置命名函数的递归、后续引用、覆盖已绑定变量并清除类型约束、局部遮蔽、调用实参与类型标注；`TestCBackendOperatorOverloadExample` 覆盖类运算符重载兜底、复合赋值、继承链、==/!= 原生相等、错误文案与运算符参数原始值；`TestCBackendStreamInput` 向解释器与 C 后端二进制提供同一组 stdin 行，对比显式/推断类型、解析错误、未导入/未声明/bad-right/数组无类型/函数内输入/float 解析错误；`examples/aot_local_modules/main.chpp` 与 `examples/aot_module_reimport/main.chpp` 本地模块/重复导入/嵌套模块对比；临时目录本地 math.chpp 遮蔽内置模块、模块导出/活绑定/错误文案；
   `--emit-c-only`；不支持语法拒绝；运行时除零错误；

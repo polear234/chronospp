@@ -1294,7 +1294,8 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 		return nil, lowerErr(line, "chpp cbe does not support unnamed declarations")
 	}
 	switch varType {
-	case "", "int", "float", "bool", "string", "any", "array", "dict":
+	case "", "int", "float", "bool", "string", "any", "array", "dict",
+		"big int", "big big int", "long", "long long", "big float", "long double":
 	default:
 		return nil, lowerErr(line, "chpp cbe does not support type annotations: %s %s", varType, name.Value)
 	}
@@ -1313,6 +1314,10 @@ func (l *lowerer) lowerLet(name *ast.Identifier, value ast.Expression, isConst b
 			value = &ast.ArrayLiteral{Elements: []ast.Expression{}}
 		case "dict":
 			value = &ast.HashLiteral{Pairs: map[ast.Expression]ast.Expression{}}
+		case "big int", "big big int", "long", "long long":
+			value = &ast.IntegerLiteral{Value: 0}
+		case "big float", "long double":
+			value = &ast.IntegerLiteral{Value: 0}
 		default:
 			// 无类型标注（或 any）的 make/let：解释器零值为 nil。
 			value = &ast.NilLiteral{}
@@ -1773,7 +1778,7 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 	case *ast.NilLiteral:
 		return &NilLit{LineNo: line}, nil
 	case *ast.BigIntLiteral:
-		return nil, lowerErr(line, "chpp cbe does not support big integer literals")
+		return &BigIntLit{Value: x.Value, LineNo: line}, nil
 	case *ast.Identifier:
 		v := l.scope.lookup(x.Value)
 		if v == nil {
@@ -2707,7 +2712,7 @@ func validateTypeHint(hint string, line int) error {
 	}
 	switch hint {
 	case "big int", "big big int", "long", "long long", "big float", "long double":
-		return lowerErr(line, "chpp cbe does not support big number type annotation: %s", hint)
+		return nil
 	}
 	if strings.Contains(hint, "*") {
 		return lowerErr(line, "chpp cbe does not support pointer type annotation: %s", hint)

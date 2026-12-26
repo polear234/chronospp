@@ -1059,6 +1059,8 @@ func (g *cgen) expr(e ir.Expr) string {
 			s += ".0"
 		}
 		return "rt_float(" + s + ")"
+	case *ir.BigIntLit:
+		return fmt.Sprintf("rt_bigint_literal(%s)", cQuoteBytes(x.Value))
 	case *ir.StringLit:
 		return fmt.Sprintf("rt_strn(%s, %d)", cQuoteBytes(x.Value), len([]byte(x.Value)))
 	case *ir.BoolLit:

@@ -1,6 +1,8 @@
 # AOT 功能对齐清单（feature parity checklist）
 
-最后更新：2026-12-26（自研后端第 67 轮：CBE 支持同名带参数类型标注函数重载，顶层与嵌套环境对齐）
+最后更新：2026-12-26（自研后端第 68 轮：CBE 支持大数 big int / big float，三端对齐）
+
+> 自研后端第 68 轮补充：CBE 支持大数（`big int`/`big big int`/`long`/`long long` 与 `big float`/`long double` 类型标注、超出 int64 的整数字面量、隐式转换与零值）。`big int` 用运行时十进制任意精度整数，`big float` 用内嵌 libbf 的 256 位二进制浮点；算术/比较/格式化/错误文案对齐解释器，`==`/`!=` 走数值比较而 `objectsEqual`（match/indexOf/contains/unique）保持指针身份。新增 `TestCBackendBigNumbersExample`、`TestCBackendBigNumbersExtraExample`、`TestLowerBigNumbers`、`TestAOTParityBigNumbersExtra`（`examples/aot_big_demo.chpp`、`examples/cbe/big_numbers_extra.chpp` 三端逐字节一致）；`chpp cbe --emit-c` 同时写出 `chpp_libbf.c/h`、`chpp_cutils.c/h`、`chpp_big_support.c`。
 
 > 自研后端第 67 轮补充：CBE 运行时为每个环境独立维护重载表（顶层 main、每个函数/闭包/方法调用、for 每轮循环体、catch 块），注册/替换同签名函数并仅在普通绑定未定义时写入；调用按精确 > 可隐式转换（签名排序）> 全 any > 普通绑定回退，未命中回退时实参第二次求值；支持顶层/嵌套命名函数、C 风格函数与表达式位置 typed 命名函数。测试 `TestCBackendFunctionOverloadExample`、`TestCBackendNestedOverloadExample`、`TestCBackendNestedOverloadLoopExample`、`TestLowerTopLevelFunctionOverloads`；复用既有 `examples/aot_overload_demo.chpp`、`examples/aot_nested_overload_demo.chpp`、`examples/aot_nested_overload_loop_demo.chpp`，三端逐字节一致。
 
@@ -25,7 +27,7 @@
 | 整数 / 浮点 / 字符串 / 布尔 / nil 字面量 | ✅ | `TestAOTBuildAndRun` |
 | 数组字面量 `[a, b]` | ✅ | `TestAOTBuildAndRun` |
 | 字典字面量 `{"a": 1}` | ✅ | `TestAOTParityDictTypesMethods`（examples/aot_dict_demo.chpp） |
-| 大整数 `big int` / 大浮点 `big float`（超出 int64 的字面量、类型标注 `let big int`/`let big float`、隐式转换、零值声明、`+ - * / % == != < > <= >=`、与 int/float 混合、str/bool） | ✅ | `TestAOTParityBigNumbers`（examples/aot_big_demo.chpp）；一元 `-` 与 `**` 按解释器报 unknown operator；无独立 big float 字面量（解释器也没有） |
+| 大整数 `big int` / 大浮点 `big float`（超出 int64 的字面量、类型标注 `let big int`/`let big float`、隐式转换、零值声明、`+ - * / % == != < > <= >=`、与 int/float 混合、str/bool） | ✅ | `TestAOTParityBigNumbers`（examples/aot_big_demo.chpp）；CBE：`TestCBackendBigNumbersExample`、`TestCBackendBigNumbersExtraExample`（examples/cbe/big_numbers_extra.chpp）、`TestAOTParityBigNumbersExtra`；一元 `-` 与 `**` 按解释器报 unknown operator；无独立 big float 字面量（解释器也没有）；BigFloat 字符串解析支持十进制/指数/Inf/十六进制浮点/合法下划线，格式化对齐 Go `Text('g',-1)` |
 | `let` / `make` 变量声明（含无类型标注） | ✅ | |
 | 类型标注 `int/float/string/bool/array/dict/big int/big float/any`（含隐式转换、零值声明 `make int x`；`any` 不做类型检查） | ✅ | `TestAOTParityDictTypesMethods`、`TestAOTParityBigNumbers`、`TestAOTParityStreamInput`、`TestAOTParityLooseTypesAndIndexAssign`（白名单外类型名如 let money x=1 / make custom v=5 同样允许，解释器不校验未知类型，AOT 透传 env.types 不做强制检查） |
 | `let` 变量重新声明（同环境覆盖） | ✅ | Go 赋值 |

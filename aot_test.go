@@ -263,6 +263,10 @@ func TestAOTParityBigNumbers(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "aot_big_demo.chpp"))
 }
 
+func TestAOTParityBigNumbersExtra(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "big_numbers_extra.chpp"))
+}
+
 // TestAOTParityTryThrowMatch 对比 try/catch/finally/throw 与 match：
 // 错误消息/类型、finally 覆盖、嵌套 try、finally 中 return 被忽略、break/continue 穿过 try、
 // match 匹配严格相等与求值顺序、值形式与语句形式、分支里的 return。

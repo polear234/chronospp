@@ -1,0 +1,48 @@
+// big number edge probe
+fn make_big_zero() { make big int z; return z }
+print("lit", type(99999999999999999999), 99999999999999999999)
+let big int bi = 123456789012345678901234567890
+print("div", bi / 7, bi % 7)
+let big int neg = -7
+let big int pos = 2
+print("divsign", neg / pos, neg % pos, pos / neg, pos % neg)
+print("aliases", type(1))
+try { print(int(bi)) } catch (e) { print("intbig:", e) }
+try { print(float(bi)) } catch (e) { print("floatbig:", e) }
+try { print(bi + "x") } catch (e) { print("addstr:", e) }
+try { print(bi % 2.5) } catch (e) { print("modmix:", e) }
+let big float bf = 1.5
+try { print(bf % bf) } catch (e) { print("modbf:", e) }
+try { print(bi == "x") } catch (e) { print("eqstr:", e) }
+print("truthy", bool(bi), bool(make_big_zero()), bool(bf))
+let big float h = "0x1.8p1"
+print("hex", h)
+let big float u = "1_000.5"
+print("underscore", u)
+let big float inf = "-inf"
+print("inf", inf)
+try { let big float bad = "Infinity"; print("bad", bad) } catch (e) { print("bad:", e) }
+try { let big float nan = "NaN"; print("nan", nan) } catch (e) { print("nan:", e) }
+let big int ubi = "1000"
+print("ubi", ubi)
+try { let big int ubad = "1_000"; print("ubad", ubad) } catch (e) { print("ubad:", e) }
+print("match", match (bi) { case bi: { print("sameid") } default: { print("diff") } })
+print("eq", bi == bi, bi == 123456789012345678901234567890)
+let big float f1 = "0.1"
+let big float f2 = 0.2
+print("floatops", f1 + f2, f1 * f2, f1 / 3, type(f1 + f2), type(f1 / 3))
+print("cmp", f1 < f2, bi > f1, bi == 123456789012345678901234567890.0)
+let big float z = 0
+print("zero", type(z), z, bool(z), !z)
+if z { print("ztruthy") } else { print("zfalse") }
+print("str", str(bi), str(f1))
+let big float e1 = 1
+print("intcoerce", type(e1), e1)
+let big int fromf = 3.9
+print("fromf", fromf)
+let big int fromf2 = -3.9
+print("fromf2", fromf2)
+fn f(big int a, big float b) { return a + b }
+print("fn", f(bi, f1))
+let big int tv = 1
+print("trav", type(tv), tv)
