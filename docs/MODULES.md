@@ -212,7 +212,7 @@ math.inf              // +Inf
 
 ## 打包成 .chm
 
-`chmm` 包管理器独立维护在 [polear234/chronospp-model-manager](https://github.com/polear234/chronospp-model-manager)；安装 `chpp` 时会自动安装 `chmm`，也可以从该仓库的 Releases 单独下载。
+`chmm` 包管理器独立维护在 [polear234/chronospp-model-manager](https://github.com/polear234/chronospp-model-manager)；安装 `chpp` 时会自动安装最新版 `chmm`，也可以从该仓库的 Releases 下载 Windows MSI、Linux deb 或便携二进制单独安装。
 
 `.chm` 是 Chronospp 的第三方包格式，本质是 **ZIP**（旧的 tar.gz 包仍然可以安装）。压缩包**根目录必须有 `chm.json`**，否则安装会失败（旧包里的 `manifest.json` 只为已安装包保留兼容读取）。
 

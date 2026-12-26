@@ -147,22 +147,30 @@ if ($NoChmm) {
     $ArchLower = $Arch.ToLower()
     $ChmmBinary = "chmm-windows-$ArchLower.exe"
     $ChmmDest = Join-Path $InstallDir "chmm.exe"
-    $ChmmSrc = ""
-    foreach ($cand in @((Join-Path $BinDir $ChmmBinary), (Join-Path $ScriptDir $ChmmBinary))) {
-        if (Test-Path $cand) { $ChmmSrc = $cand; break }
-    }
+    $ChmmUrl = "https://github.com/polear234/chronospp-model-manager/releases/latest/download/$ChmmBinary"
+    $ChmmOrigin = ""
     try {
-        if ($ChmmSrc -ne "") {
-            Copy-Item -Path $ChmmSrc -Destination $ChmmDest -Force
-        } else {
-            $ChmmUrl = "https://github.com/polear234/chronospp-model-manager/releases/latest/download/$ChmmBinary"
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Write-Host "==> Downloading chmm from $ChmmUrl" -ForegroundColor Cyan
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Write-Host "==> Downloading latest chmm from $ChmmUrl" -ForegroundColor Cyan
+        try {
             Invoke-WebRequest -UseBasicParsing -Uri $ChmmUrl -OutFile $ChmmDest
+            $ChmmOrigin = "latest release"
+        } catch {
+            $DownloadError = $_
+            if (Test-Path $ChmmDest) { Remove-Item $ChmmDest -Force -ErrorAction SilentlyContinue }
+            foreach ($cand in @((Join-Path $BinDir $ChmmBinary), (Join-Path $ScriptDir $ChmmBinary))) {
+                if (Test-Path $cand) {
+                    Copy-Item -Path $cand -Destination $ChmmDest -Force
+                    $ChmmOrigin = "local binary"
+                    break
+                }
+            }
+            if ($ChmmOrigin -eq "") { throw "download failed: $DownloadError" }
+            Write-Host "⚠ Could not download latest chmm; using a local binary" -ForegroundColor Yellow
         }
         $ChmmVersion = (& $ChmmDest --version 2>$null | Select-Object -First 1)
         if (-not $ChmmVersion) { throw "chmm binary did not run" }
-        Write-Host "✓ chmm installed: $ChmmDest ($ChmmVersion)" -ForegroundColor Green
+        Write-Host "✓ chmm installed: $ChmmDest ($ChmmVersion, $ChmmOrigin)" -ForegroundColor Green
     } catch {
         Write-Host "✗ chpp installed, but chmm installation failed: $_" -ForegroundColor Red
         Write-Host "  Install chmm manually from https://github.com/polear234/chronospp-model-manager/releases" -ForegroundColor Yellow

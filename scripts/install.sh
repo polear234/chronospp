@@ -155,26 +155,38 @@ if [ "$NO_CHMM" = "1" ]; then
     echo "==> 已跳过 chmm（--no-chmm）"
 else
     CHMM_BIN="chmm-linux-$ARCH"
+    CHMM_URL="https://github.com/polear234/chronospp-model-manager/releases/latest/download/$CHMM_BIN"
     CHMM_SRC=""
     CHMM_TMP=""
-    for cand in "$BIN_DIR/$CHMM_BIN" "$SCRIPT_DIR/$CHMM_BIN"; do
-        if [ -f "$cand" ]; then CHMM_SRC="$cand"; break; fi
-    done
-    if [ -z "$CHMM_SRC" ]; then
-        CHMM_URL="https://github.com/polear234/chronospp-model-manager/releases/latest/download/$CHMM_BIN"
+    CHMM_ORIGIN=""
+    if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
         CHMM_TMP="$(mktemp)"
         if command -v curl >/dev/null 2>&1; then
             curl -fsSL --retry 2 -o "$CHMM_TMP" "$CHMM_URL" 2>/dev/null || true
         elif command -v wget >/dev/null 2>&1; then
             wget -q -O "$CHMM_TMP" "$CHMM_URL" 2>/dev/null || true
         fi
-        if [ ! -s "$CHMM_TMP" ]; then
+        if [ -s "$CHMM_TMP" ]; then
+            CHMM_SRC="$CHMM_TMP"
+            CHMM_ORIGIN="最新 Release"
+        else
             rm -f "$CHMM_TMP"
-            echo "✗ chpp 已安装，但 chmm 下载失败: $CHMM_URL" >&2
-            echo "  请手动从 https://github.com/polear234/chronospp-model-manager/releases 安装 chmm" >&2
-            exit 1
+            CHMM_TMP=""
         fi
-        CHMM_SRC="$CHMM_TMP"
+    fi
+    if [ -z "$CHMM_SRC" ]; then
+        for cand in "$BIN_DIR/$CHMM_BIN" "$SCRIPT_DIR/$CHMM_BIN"; do
+            if [ -f "$cand" ]; then
+                CHMM_SRC="$cand"
+                CHMM_ORIGIN="本地 chmm 二进制"
+                break
+            fi
+        done
+    fi
+    if [ -z "$CHMM_SRC" ]; then
+        echo "✗ chpp 已安装，但无法获取最新 chmm: $CHMM_URL" >&2
+        echo "  请手动从 https://github.com/polear234/chronospp-model-manager/releases 安装 chmm" >&2
+        exit 1
     fi
     chmod +x "$CHMM_SRC" 2>/dev/null || true
     CHMM_VERSION="$("$CHMM_SRC" --version 2>/dev/null | head -n1 | tr -d '\r' || true)"
@@ -193,7 +205,7 @@ else
     fi
     [ -n "$CHMM_TMP" ] && rm -f "$CHMM_TMP"
     echo ""
-    echo "✓ chmm 安装成功: $INSTALL_BIN_DIR/chmm ($CHMM_VERSION)"
+    echo "✓ chmm 安装成功: $INSTALL_BIN_DIR/chmm ($CHMM_VERSION，来源: $CHMM_ORIGIN)"
 fi
 
 echo ""

@@ -1,5 +1,11 @@
 # 更新日志
 
+## 未发布 —— chmm 安装包与最新版自动安装
+
+- **chmm 安装包**：chronospp-model-manager v0.2.0 为 Windows 提供 amd64/arm64 MSI 安装包（安装到 `Program Files\Chronospp Model Manager`、自动写入系统 PATH、支持升级/卸载），为 Linux 提供 amd64/arm64 deb 安装包（安装到 `/usr/local/bin/chmm`）；同时保留原有便携二进制
+- **安装集成**：`scripts/install.sh` 与 `scripts/install.ps1` 在安装 `chpp` 后优先下载 chronospp-model-manager 的最新 Release 安装 `chmm`；下载失败时回退到同目录的本地二进制，均不可用时明确报错；仍支持 `--no-chmm` / `-NoChmm`
+- **文档**：README / README.en / docs/MODULES 与 chronospp-model-manager README 同步安装说明
+
 ## 未发布 —— chmm 独立仓库与安装集成
 
 - **独立仓库**：`chmm` 包管理器源码与测试迁到 [polear234/chronospp-model-manager](https://github.com/polear234/chronospp-model-manager)（`cmd/chmm`，Go 标准库，无外部依赖）；独立仓库提供 Makefile、跨平台 Release 工作流、MIT 许可证与英文 README，首个版本 `v0.1.0` 发布 linux/darwin/windows amd64/arm64 六个二进制与 SHA256SUMS
