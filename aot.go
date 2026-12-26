@@ -1113,6 +1113,12 @@ func collectAssignedValue(v reflect.Value, funcs map[string]*ast.FunctionLiteral
 					out[id.Value] = true
 				}
 			}
+			// 取顶层函数地址后可能通过 *p = ... 改写该函数绑定，关闭静态直调快路径。
+			if pe, ok := v.Interface().(*ast.PrefixExpression); ok && pe.Operator == "&" {
+				if id, ok := pe.Right.(*ast.Identifier); ok && funcs[id.Value] != nil {
+					out[id.Value] = true
+				}
+			}
 		}
 		collectAssignedValue(v.Elem(), funcs, out)
 	case reflect.Struct:
@@ -3910,6 +3916,31 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		}
 		g.line("_res = %s", goVar)
 		return nil
+	case *ast.PrefixExpression:
+		if target.Operator != "*" {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 只支持给变量、属性、下标或指针解引用赋值"}
+		}
+		ptrExpr, err := g.emitExpr(target.Right)
+		if err != nil {
+			return err
+		}
+		rhsVar := g.newName("__rhs")
+		ptrVar := g.newName("__ptr")
+		// 对齐解释器：先求值 RHS，再求值指针表达式；指针表达式只求值一次。
+		g.line("%s := %s", rhsVar, rhs)
+		g.line("%s := %s", ptrVar, ptrExpr)
+		if ae.Token.Type == token.ASSIGN {
+			g.line("_res = aotPointerSet(%s, %s)", ptrVar, rhsVar)
+			return nil
+		}
+		op := aotCompoundHelper(ae.Token.Type)
+		if op == "" {
+			return &aotError{line: aotNodeLine(ae), msg: "AOT 不支持这种复合赋值运算符"}
+		}
+		newVar := g.newName("__new")
+		g.line("%s := %s(aotPointerGet(%s), %s)", newVar, op, ptrVar, rhsVar)
+		g.line("_res = aotPointerSet(%s, %s)", ptrVar, newVar)
+		return nil
 	case *ast.IndexExpression:
 		// 对齐解释器 evalAssignExpression：切片赋值也按 l.Index（下界）当普通下标赋值（Upper 被忽略；
 		// `a[:] = x` 下标为 nil → 运行时 array index must be integer）；下标支持 = 与 += -= *= /= 复合赋值。
@@ -4252,6 +4283,13 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		if x.Operator == "++" || x.Operator == "--" {
 			return g.emitIncDec(x.Right, x.Operator, false)
 		}
+		if x.Operator == "&" {
+			ident, ok := x.Right.(*ast.Identifier)
+			if !ok {
+				return "", &aotError{line: aotNodeLine(x), msg: "取地址要写成 &变量名"}
+			}
+			return "aotNewPointer(" + g.currentEnv() + ", " + strconv.Quote(ident.Value) + ")", nil
+		}
 		right, err := g.emitExpr(x.Right)
 		if err != nil {
 			return "", err
@@ -4261,6 +4299,8 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 			return "aotNeg(" + right + ")", nil
 		case "!", "not":
 			return "aotNot(" + right + ")", nil
+		case "*":
+			return "aotPointerGet(" + right + ")", nil
 		}
 		return "", &aotError{line: aotNodeLine(x), msg: "AOT 不支持的前缀运算符: " + x.Operator}
 	case *ast.PostfixExpression:

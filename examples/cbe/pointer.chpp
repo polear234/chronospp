@@ -1,0 +1,67 @@
+// Pointer demo: &x, *p reads/writes, typed targets, functions, closures, and errors.
+let x = 5
+let p = &x
+print("type", type(p), "str", str(p))
+print("deref", *p)
+*p = 7
+print("x", x)
+*p += 3
+print("compound", x, *p)
+print("identity", p == p, p == &x)
+let q = p
+print("alias", *q)
+
+let int n = 10
+let pn = &n
+*pn = "12"
+print("coerced", n, type(n))
+try { *pn = "bad" } catch (e) { print("typed", e) }
+
+const c = 9
+let pc = &c
+try { *pc = 1 } catch (e) { print("const", e) }
+
+fn inc(int *p) { *p = *p + 1; return *p }
+print("inc", inc(&x), x)
+
+fn getter() { return *p }
+print("closure", getter())
+
+fn makePtr() { let a = 42; return &a }
+let lp = makePtr()
+print("escaped", *lp)
+*lp = 43
+print("escaped2", *lp)
+
+let y = 20
+let py = &y
+let pp = &py
+print("nested", *(*pp), type(*pp))
+*pp = &x
+print("repoint", *py, *(*pp))
+
+fn f(a) { return a + 1 }
+let pf = &f
+print("fn", str(pf), (*pf)(4))
+*pf = fn(a) { return a + 10 }
+print("fn2", f(4), (*pf)(4))
+
+try { print("undef", &missing) } catch (e) { print("undef", e) }
+try { print("badread", *42) } catch (e) { print("badread", e) }
+try { *42 = 1 } catch (e) { print("badwrite", e) }
+try { print("lenptr", &len) } catch (e) { print("lenptr", e) }
+
+fn rhs() { print("rhs"); return 2 }
+let r = 1
+let pr = &r
+*pr += rhs()
+print("order", r)
+
+let arr = [1, 2]
+let pa = &arr
+*pa = [3, 4]
+print("array", arr)
+let d = {"a": 1}
+let pd = &d
+*pd = {"a": 2}
+print("dict", d)

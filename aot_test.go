@@ -1129,3 +1129,7 @@ func TestAOTParityInterfaceMultiParentCBEExample(t *testing.T) {
 func TestAOTParitySuperPropertyAssignCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "super_property_assign.chpp"))
 }
+
+func TestAOTParityPointerCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "pointer.chpp"))
+}

@@ -449,6 +449,8 @@ func aotTypeName(v any) string {
 		return "METHOD"
 	case *aotRange:
 		return "RANGE"
+	case *aotPointer:
+		return "POINTER"
 	}
 	return "UNKNOWN"
 }
@@ -533,6 +535,8 @@ func aotInspect(v any) string {
 			parts = append(parts, strconv.FormatInt(x.At(i), 10))
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
+	case *aotPointer:
+		return "<pointer to " + x.name + ">"
 	}
 	return fmt.Sprintf("%v", v)
 }
@@ -1019,6 +1023,10 @@ func aotEqVal(a, b any) bool {
 		if bv, ok := b.(*aotBoundMethod); ok {
 			return av == bv
 		}
+	case *aotPointer:
+		if bv, ok := b.(*aotPointer); ok {
+			return av == bv
+		}
 	}
 	return false
 }
@@ -1086,6 +1094,8 @@ func aotObjectsEqual(a, b any) bool {
 		return av == b.(*aotTimeline)
 	case *aotMark:
 		return av == b.(*aotMark)
+	case *aotPointer:
+		return av == b.(*aotPointer)
 	}
 	return false
 }
@@ -2801,6 +2811,60 @@ func aotEnvAssignName(env *aotEnv, name string, val any) any {
 		delete(env.types, name)
 	}
 	return val
+}
+
+// ── 指针：指向某个运行时变量绑定（对齐解释器 object.Pointer）──
+
+type aotPointer struct {
+	env  *aotEnv
+	name string
+}
+
+func aotPointerCell(env *aotEnv, name string) (*aotEnv, *any) {
+	for e := env; e != nil; e = e.parent {
+		if e.vars != nil {
+			if p, ok := e.vars[name]; ok && p != nil {
+				return e, p
+			}
+		}
+	}
+	return nil, nil
+}
+
+func aotNewPointer(env *aotEnv, name string) any {
+	if _, cell := aotPointerCell(env, name); cell == nil {
+		aotFail("变量 " + name + " 还没定义，不能取地址")
+	}
+	return &aotPointer{env: env, name: name}
+}
+
+func aotPointerGet(v any) any {
+	p, ok := v.(*aotPointer)
+	if !ok || p == nil {
+		aotFail("* 只能用于指针，收到 " + aotTypeName(v))
+	}
+	_, cell := aotPointerCell(p.env, p.name)
+	if cell == nil {
+		aotFail("指针指向的变量 " + p.name + " 已不存在")
+	}
+	return *cell
+}
+
+func aotPointerSet(v any, val any) any {
+	p, ok := v.(*aotPointer)
+	if !ok || p == nil {
+		aotFail("* 左边只能是指针，收到 " + aotTypeName(v))
+	}
+	scope, cell := aotPointerCell(p.env, p.name)
+	if cell == nil {
+		aotFail("指针指向的变量 " + p.name + " 已不存在")
+	}
+	res := aotEnvAssign(scope, p.name, cell, val)
+	// 解释器通过 env.Set 写入时会替换 traveller 对象本身；AOT 同步注销 traveller 登记。
+	if aotTravMap[cell] != nil {
+		delete(aotTravMap, cell)
+	}
+	return res
 }
 
 // aotEnvRollback 对齐 evalMethodCallExpression 里的普通变量 x.rollback()

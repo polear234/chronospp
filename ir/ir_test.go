@@ -1819,6 +1819,118 @@ class B extends A {
 	}
 }
 
+func TestLowerPointerExpressions(t *testing.T) {
+	src := `let x = 1
+let p = &x
+let y = *p
+*p = 2
+*p += 3
+fn makePtr() {
+    let inner = 7
+    let f = fn() { return &inner }
+    return f()
+}
+fn inc(int *p) { *p = *p + 1; return *p }
+`
+	prog, err := Lower(parseForIR(t, src))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	xLet, ok := prog.Stmts[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 0 not LetStmt: %T", prog.Stmts[0])
+	}
+	pLet, ok := prog.Stmts[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 1 not LetStmt: %T", prog.Stmts[1])
+	}
+	ptrOf, ok := pLet.Value.(*PointerOf)
+	if !ok || ptrOf.Var != xLet.Var || ptrOf.Name != "x" {
+		t.Fatalf("let p value should be PointerOf x: %#v", pLet.Value)
+	}
+	yLet, ok := prog.Stmts[2].(*LetStmt)
+	if !ok {
+		t.Fatalf("stmt 2 not LetStmt: %T", prog.Stmts[2])
+	}
+	deref, ok := yLet.Value.(*Deref)
+	if !ok {
+		t.Fatalf("let y value not Deref: %T", yLet.Value)
+	}
+	if id, ok := deref.X.(*Ident); !ok || id.Var != pLet.Var {
+		t.Fatalf("Deref should reference p: %#v", deref.X)
+	}
+	setStmt, ok := prog.Stmts[3].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 3 not ExprStmt: %T", prog.Stmts[3])
+	}
+	ptrAssign, ok := setStmt.X.(*PointerAssign)
+	if !ok || ptrAssign.Ptr.(*Ident).Var != pLet.Var {
+		t.Fatalf("stmt 3 not PointerAssign p: %#v", setStmt.X)
+	}
+	if lit, ok := ptrAssign.Value.(*IntLit); !ok || lit.Value != 2 {
+		t.Fatalf("pointer assign value should be 2: %#v", ptrAssign.Value)
+	}
+	compStmt, ok := prog.Stmts[4].(*ExprStmt)
+	if !ok {
+		t.Fatalf("stmt 4 not ExprStmt: %T", prog.Stmts[4])
+	}
+	ptrComp, ok := compStmt.X.(*PointerCompoundAssign)
+	if !ok || ptrComp.Op != "+" || ptrComp.Ptr.(*Ident).Var != pLet.Var {
+		t.Fatalf("stmt 4 not PointerCompoundAssign p += : %#v", compStmt.X)
+	}
+	var makeFn *Function
+	var inc *Function
+	for _, fn := range prog.Funcs {
+		if fn.Name == "makePtr" {
+			makeFn = fn
+		}
+		if fn.Name == "inc" {
+			inc = fn
+		}
+	}
+	if makeFn == nil || len(makeFn.Body) != 3 {
+		t.Fatalf("make function unexpected: %#v", makeFn)
+	}
+	innerLet, ok := makeFn.Body[0].(*LetStmt)
+	if !ok {
+		t.Fatalf("make body[0] not LetStmt: %T", makeFn.Body[0])
+	}
+	capLet, ok := makeFn.Body[1].(*LetStmt)
+	if !ok {
+		t.Fatalf("make body[1] not LetStmt: %T", makeFn.Body[1])
+	}
+	capLit, ok := capLet.Value.(*FunctionLit)
+	if !ok {
+		t.Fatalf("capture value not FunctionLit: %T", capLet.Value)
+	}
+	var gotInner bool
+	for _, cap := range capLit.Captures {
+		if cap == innerLet.Var {
+			gotInner = true
+		}
+	}
+	if !gotInner {
+		t.Fatalf("closure should capture inner for &inner: %#v", capLit.Captures)
+	}
+	if inc == nil || len(inc.Params) != 1 || inc.Params[0].TypeHint != "int*" {
+		t.Fatalf("pointer parameter type hint not lowered: %#v", inc)
+	}
+	if len(inc.Body) != 2 {
+		t.Fatalf("inc body should have 2 statements, got %d", len(inc.Body))
+	}
+	incAssign, ok := inc.Body[0].(*ExprStmt)
+	if !ok {
+		t.Fatalf("inc body[0] not ExprStmt: %T", inc.Body[0])
+	}
+	incPtrAssign, ok := incAssign.X.(*PointerAssign)
+	if !ok {
+		t.Fatalf("inc body[0] not PointerAssign: %T", incAssign.X)
+	}
+	if id, ok := incPtrAssign.Ptr.(*Ident); !ok || id.Var != inc.Params[0] {
+		t.Fatalf("inc pointer assignment should target parameter p: %#v", incPtrAssign.Ptr)
+	}
+}
+
 func TestLowerTypedFunctionsAndMethods(t *testing.T) {
 	src := "fn add(int a, int b) { return a + b }\n" +
 		"let f = fn(string s) { return s }\n" +

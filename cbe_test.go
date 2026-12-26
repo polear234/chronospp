@@ -865,6 +865,10 @@ func TestCBackendSuperPropertyAssignExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "super_property_assign.chpp"))
 }
 
+func TestCBackendPointerExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "pointer.chpp"))
+}
+
 // TestCBackendFunctionElseErrorsExample 函数 else 的返回值/throw/运行时错误被忽略，
 // 函数体错误保留且 else 仍运行（含闭包、方法、init、类型标注函数）。
 func TestCBackendFunctionElseErrorsExample(t *testing.T) {

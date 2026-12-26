@@ -30,6 +30,7 @@ Go 工具链查找顺序：
 |---|---|
 | 字面量 | 整数（int64）、浮点（float64）、字符串、布尔、nil、数组 `[...]`、字典 `{...}`、**大整数字面量（超出 int64 的整数，BIGINT）**；大浮点无独立字面量，经类型标注/运算产生 |
 | 变量 | `let` / `make` / `const`（const 只读，重新赋值报 `cannot reassign to constant`）、`let/make traveller ...` 时间旅行变量；支持类型标注（int/float/string/bool/array/dict/**big int/big float/any**，含隐式转换与零值声明 `make int x`） |
+| 指针 | `&x`（右侧须为变量名；未定义报 `变量 X 还没定义，不能取地址`）、`*p` 读取（非指针报 `* 只能用于指针，收到 T`）、`*p = v` / `*p += v` 等复合赋值（非指针目标报 `* 左边只能是指针，收到 T`）；指针持有运行时 env 绑定（env+名字，沿 parent 查找），写入经过 const 检查、类型转换/校验与历史栈；`type` 为 `POINTER`、`str`/打印 `<pointer to X>`、按指针身份比较、不可作哈希键；支持逃逸局部变量、闭包捕获、嵌套指针、函数名指针读取/重新赋值（`&f` 会关闭该函数的静态直调快路径）；函数参数 `int *p` 标注接受（运行时不做指针类型检查，对齐解释器）；指针指向 traveller 时的历史/rollback 细节见 BACKEND 已知限制 |
 | 宽松类型标注 | `let money x = 1` / `make custom v = 5`（白名单外类型名）：与解释器一致，未知类型不做校验（env.types 存类型名，赋值校验对未知类型放行），不报编译错误 |
 | 运算符 | `+ - * / % **`、`< <= > >= == !=`、`&& \|\| and or`、`!`、一元 `-` |
 | 控制流 | `if/else`、`while`、`for x in range(...)`、`for x in 数组/字符串/字典键`、`break`、`continue`、`while/for ... else`；函数 `else` 已支持（见 AOT_PARITY 函数行） |
@@ -105,6 +106,7 @@ Go 工具链查找顺序：
   运行时错误/控制信号全部被忽略：外层先 `recover()` 函数体原始错误，else 在独立恢复帧内运行（只吞掉
   `aotThrown`），随后重新抛出原始错误（对齐解释器对 else 求值结果与错误的忽略）。
   `match` 表达式分支内若含匿名函数，里面的 return 属于该函数自身，不受限制。
+- 指针用运行时 `*aotPointer` 承载（保存创建时的 env 与变量名，解引用/写入沿 env.parent 查找当前绑定）；`&x` 不要求静态解析成功，未定义时在运行时按解释器文案报错；`*p` 读取、`*p = v` 与复合赋值先求值 RHS 再求值指针表达式且指针表达式只求值一次；`aotPointerSet` 复用 `aotEnvAssign` 的 const/类型/历史逻辑。指针指向 traveller 并写入时 AOT 会注销 traveller 登记，但 traveller 历史/rollback 细节仍与解释器有差异（见 BACKEND 已知限制）。
 
 ## 限制（v1 已知差异）
 
@@ -123,6 +125,7 @@ Go 工具链查找顺序：
 - `Timeline(target)` 的 `commit()` 记录快照、`undo()` 恢复最近一次（同样遵循上述数组截断语义）。
 - 运行时报错主路径的文案、行号与调用栈已对齐解释器（`TestAOTParityErrorStacks`）；多行表达式内部的语句级行号近似、方法调用不压帧、`throw` 不补行号等边界差异见 [AOT_PARITY.md](AOT_PARITY.md) 第 6 节。
 - 内存管理交给 Go。
+- 指针指向 traveller 变量并写入时，解释器会替换 traveller 对象；AOT 的 traveller 历史、`.history()`/`.rollback()` 细节仍与解释器有差异（核心值读写一致），后续对齐；CBE 对未执行分支中局部变量声明按静态 cell 视为已定义，`&local` 可能不报未定义（AOT 已对齐解释器）。
 
 ## 生成代码长什么样
 
@@ -180,6 +183,7 @@ print("sum(300000) =", sum(300000))
   - `TestAOTRejectsUnsupported`：逐条验证不支持的构造报错且带提示
   - `TestAOTGeneratedSource`：检查生成的 Go 源码结构
   - `TestAOTBuildAndRun`：真实调用 `go build` 并运行产物，断言输出与解释器一致
+  - `TestAOTParityPointerCBEExample`：指针示例 `examples/cbe/pointer.chpp` 解释器/AOT 输出一致（另有 CBE 侧 `TestCBackendPointerExample`）
   - `TestAOTCommandUnsupported`：不支持时不产出文件
 - `examples/aot_demo.chpp`：`chpp run` 与 `chpp aot` 输出一致性示例
 - `scripts/aot_bench.chpp`：性能对比脚本

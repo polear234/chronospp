@@ -115,6 +115,10 @@ now/elapsed 在三端均为亚秒精度（Windows 用 GetSystemTimeAsFileTime 10
 sleep 在 Windows 上用 Sleep 挂起整毫秒 + QPC 忙等不足 1ms 余数（POSIX 用 nanosleep）；random 序列与解释器不同。
 函数/方法/init/闭包/局部命名函数 else 分支（函数体执行完——含提前 return/抛错——后运行，共享环境可读参数/局部/this；
 else 的返回值/控制流/错误被忽略，函数返回值仍为函数体结果）、
+指针（&变量名 取地址、*p 读取、*p = v / 复合赋值；指针持有变量 cell，写入经 const/类型转换校验与历史栈；
+type 为 POINTER、str/打印 <pointer to X>、按指针身份相等、不可作哈希键；支持逃逸局部变量、闭包捕获、嵌套指针、
+函数名指针读取/重新赋值；函数参数指针标注 int *p 接受，运行时不做指针类型检查；未定义取地址与非指针读/写错误文案对齐；
+限制：指针指向 traveller 的历史细节与未执行 if/while 分支中局部变量按静态 cell 视为已定义）、
 同名带参数类型标注命名函数重载（顶层/嵌套/函数/闭包/方法/for 循环体/catch 环境独立重载表；精确 >
 可隐式转换 > any > 普通绑定回退；回退时实参第二次求值；支持 C 风格函数与表达式位置 typed 命名函数）、
 大数（超出 int64 的整数字面量；big int/big big int/long/long long 与
@@ -122,7 +126,7 @@ big float/long double 类型标注、隐式转换与零值；BigInt 任意精度
 + - * / % == != < <= > >= 与 int/float 混合、str/print/type/bool；格式化与错误文案对齐解释器；
 无独立 big float 字面量，一元 - 按解释器报 unknown operator）、
 暂不支持：其他内置模块（当前内置 math/json/fs/os/crypto/stream/test/ui 可用；本地模块文件与 ~/.chronos/packages 第三方包已支持）/
-start()/close() 并发/指针类型标注等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
+start()/close() 并发等（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载已支持，单个带类型函数名赋值已支持）；
 限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；

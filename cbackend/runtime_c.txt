@@ -40,7 +40,7 @@ extern int RT_WINAPI SetHandleInformation(void *hObject, unsigned long dwMask, u
 #include <sys/wait.h>
 #endif
 
-typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19, RT_BIGINT = 20, RT_BIGFLOAT = 21 } RtTag;
+typedef enum { RT_NIL = 0, RT_BOOL = 1, RT_INT = 2, RT_FLOAT = 3, RT_STRING = 4, RT_ARRAY = 5, RT_HASH = 6, RT_FUNCTION = 7, RT_CLASS = 8, RT_INSTANCE = 9, RT_INTERFACE = 10, RT_MODULE = 11, RT_CELL = 12, RT_RANGE = 13, RT_TIMELINE = 14, RT_MARK = 15, RT_UI = 16, RT_RETURN_VALUE = 17, RT_BREAK = 18, RT_CONTINUE = 19, RT_BIGINT = 20, RT_BIGFLOAT = 21, RT_POINTER = 22 } RtTag;
 
 typedef struct RtArray RtArray;
 typedef struct RtHash RtHash;
@@ -57,6 +57,7 @@ typedef struct RtUi RtUi;
 typedef struct RtReturnValue RtReturnValue;
 typedef struct RtBigInt RtBigInt;
 typedef struct RtBigFloat RtBigFloat;
+typedef struct RtPointer RtPointer;
 
 typedef struct {
     RtTag tag;
@@ -80,6 +81,7 @@ typedef struct {
     RtReturnValue *retval;
     RtBigInt *bigint;
     RtBigFloat *bigfloat;
+    RtPointer *ptr;
 } RtValue;
 
 struct RtReturnValue {
@@ -176,6 +178,11 @@ struct RtCell {
     RtValue *hist;     /* previous values (oldest -> newest), capped at 100 */
     int nhist;
     int hist_cap;
+};
+
+struct RtPointer {
+    RtCell *cell;
+    const char *name;
 };
 
 struct RtClosure {
@@ -315,6 +322,7 @@ static const char *rt_typename(RtValue v) {
     case RT_CONTINUE: return "CONTINUE";
     case RT_BIGINT: return "BIGINT";
     case RT_BIGFLOAT: return "BIGFLOAT";
+    case RT_POINTER: return "POINTER";
     }
     return "UNKNOWN";
 }
@@ -706,6 +714,7 @@ static const char *rt_over_arg_name(RtValue v) {
     case RT_RETURN_VALUE: return "return_value";
     case RT_BREAK: return "break";
     case RT_CONTINUE: return "continue";
+    case RT_POINTER: return "pointer";
     }
     return "unknown";
 }
@@ -2677,6 +2686,19 @@ static RtValue rt_repr_string(RtValue v) {
         return rt_cstr(buf);
     case RT_BIGINT: return rt_bigint_repr(v);
     case RT_BIGFLOAT: return rt_bigfloat_repr(v);
+    case RT_POINTER: {
+        const char *name = (v.ptr && v.ptr->name) ? v.ptr->name : "";
+        size_t n = strlen(name);
+        char *pb = (char *)malloc(n + 16);
+        if (!pb) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        snprintf(pb, n + 16, "<pointer to %s>", name);
+        RtValue res = rt_strn(pb, strlen(pb));
+        free(pb);
+        return res;
+    }
     case RT_STRING: return v;
     case RT_ARRAY: return rt_repr_array(v);
     case RT_HASH: return rt_repr_hash(v);
@@ -3031,6 +3053,11 @@ static void rt_fprint_val(FILE *out, RtValue v) {
         if (s.len) fwrite(s.s, 1, s.len, out);
         break;
     }
+    case RT_POINTER: {
+        RtValue s = rt_repr_string(v);
+        if (s.len) fwrite(s.s, 1, s.len, out);
+        break;
+    }
     }
 }
 
@@ -3217,6 +3244,7 @@ static int rt_values_equal(RtValue l, RtValue r) {
       case RT_UI: return l.ui == r.ui;
       case RT_BIGINT: return l.bigint == r.bigint;
       case RT_BIGFLOAT: return l.bigfloat == r.bigfloat;
+      case RT_POINTER: return l.ptr == r.ptr;
       case RT_RETURN_VALUE:
       case RT_BREAK:
       case RT_CONTINUE:
@@ -4465,6 +4493,50 @@ static RtValue rt_cell_assign(RtCell *c, RtValue v) {
         c->value = v;
     }
     return v;
+}
+
+static RtValue rt_pointer_missing(const char *name) {
+    rt_errorf("变量 %s 还没定义，不能取地址", name ? name : "");
+    return rt_nil();
+}
+
+static RtValue rt_pointer_of(RtCell *c, const char *name) {
+    if (!c || !c->defined) return rt_pointer_missing(name);
+    RtPointer *p = (RtPointer *)malloc(sizeof(RtPointer));
+    if (!p) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    p->cell = c;
+    p->name = name;
+    RtValue v = rt_nil();
+    v.tag = RT_POINTER;
+    v.ptr = p;
+    return v;
+}
+
+static RtValue rt_pointer_get(RtValue v) {
+    if (v.tag != RT_POINTER || !v.ptr) {
+        rt_errorf("* 只能用于指针，收到 %s", rt_typename(v));
+        return rt_nil();
+    }
+    if (!v.ptr->cell || !v.ptr->cell->defined) {
+        rt_errorf("指针指向的变量 %s 已不存在", v.ptr->name ? v.ptr->name : "");
+        return rt_nil();
+    }
+    return v.ptr->cell->value;
+}
+
+static RtValue rt_pointer_set(RtValue v, RtValue val) {
+    if (v.tag != RT_POINTER || !v.ptr) {
+        rt_errorf("* 左边只能是指针，收到 %s", rt_typename(v));
+        return rt_nil();
+    }
+    if (!v.ptr->cell || !v.ptr->cell->defined) {
+        rt_errorf("指针指向的变量 %s 已不存在", v.ptr->name ? v.ptr->name : "");
+        return rt_nil();
+    }
+    return rt_cell_assign(v.ptr->cell, val);
 }
 
 static RtValue rt_cell_rollback(RtCell *c, const char *name, int argc, RtValue *argv) {

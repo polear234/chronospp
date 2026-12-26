@@ -1799,6 +1799,30 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 		if x.Operator == "++" || x.Operator == "--" {
 			return l.lowerIncDecExpr(x.Right, x.Operator, false, line)
 		}
+		if x.Operator == "&" {
+			ident, ok := x.Right.(*ast.Identifier)
+			if !ok {
+				return nil, lowerErr(line, "取地址要写成 &变量名")
+			}
+			v := l.scope.lookup(ident.Value)
+			if v == nil {
+				if ident.Value == "this" && l.thisVar != nil {
+					v = l.thisVar
+				} else if ident.Value == "super" && l.superVar != nil {
+					v = l.superVar
+				} else if fv := l.fnVars[ident.Value]; fv != nil {
+					v = fv
+				}
+			}
+			return &PointerOf{Var: v, Name: ident.Value, LineNo: line, Typ: TypeDyn}, nil
+		}
+		if x.Operator == "*" {
+			right, err := l.lowerExpr(x.Right)
+			if err != nil {
+				return nil, err
+			}
+			return &Deref{X: right, LineNo: line, Typ: TypeDyn}, nil
+		}
 		if x.Operator != "-" && x.Operator != "!" && x.Operator != "not" {
 			return nil, lowerErr(line, "chpp cbe does not support prefix operator: %s", x.Operator)
 		}
@@ -1941,6 +1965,22 @@ func (l *lowerer) lowerExpr(e ast.Expression) (Expr, error) {
 			return nil, lowerErr(line, "chpp cbe does not support compound assignment: %s", x.Token.Literal)
 		}
 		switch target := x.Left.(type) {
+		case *ast.PrefixExpression:
+			if target.Operator != "*" {
+				return nil, lowerErr(line, "chpp cbe supports assignment only to variables, array indices, properties, and pointer dereferences")
+			}
+			val, err := l.lowerExpr(x.Value)
+			if err != nil {
+				return nil, err
+			}
+			ptr, err := l.lowerExpr(target.Right)
+			if err != nil {
+				return nil, err
+			}
+			if compound != "" {
+				return &PointerCompoundAssign{Ptr: ptr, Op: compound, Value: val, LineNo: line, Typ: TypeDyn, Postfix: postfix}, nil
+			}
+			return &PointerAssign{Ptr: ptr, Value: val, LineNo: line, Typ: val.ExprType()}, nil
 		case *ast.Identifier:
 			v := l.scope.lookup(target.Value)
 			if v == nil {
@@ -2731,7 +2771,9 @@ func validateTypeHint(hint string, line int) error {
 		return nil
 	}
 	if strings.Contains(hint, "*") {
-		return lowerErr(line, "chpp cbe does not support pointer type annotation: %s", hint)
+		// Pointer annotations are accepted like the interpreter (checkVarType has
+		// no pointer-specific branch, so the runtime type check is permissive).
+		return nil
 	}
 	return nil
 }

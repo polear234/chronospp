@@ -111,6 +111,12 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		if x.Var != nil {
 			refs[x.Var] = true
 		}
+	case *PointerOf:
+		if x.Var != nil {
+			refs[x.Var] = true
+		}
+	case *Deref:
+		walkExprRefs(x.X, refs)
 	case *Unary:
 		walkExprRefs(x.X, refs)
 	case *Binary:
@@ -163,6 +169,12 @@ func walkExprRefs(e Expr, refs map[*Var]bool) {
 		if x.Var != nil {
 			refs[x.Var] = true
 		}
+		walkExprRefs(x.Value, refs)
+	case *PointerAssign:
+		walkExprRefs(x.Ptr, refs)
+		walkExprRefs(x.Value, refs)
+	case *PointerCompoundAssign:
+		walkExprRefs(x.Ptr, refs)
 		walkExprRefs(x.Value, refs)
 	case *ArrayLit:
 		for _, el := range x.Elems {

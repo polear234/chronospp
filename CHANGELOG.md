@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布 —— 指针（三端对齐）
+
+- **语义**：`&变量名` 取地址、`*p` 读取、`*p = v` 与复合赋值；指针持有变量绑定（CBE `RtCell*`，AOT env+名字沿 parent 查找）；写入经过 const 检查、类型转换/校验与历史栈；`type` 为 `POINTER`、`str`/打印 `<pointer to X>`、按指针身份比较、不可作哈希键；支持逃逸局部变量、闭包捕获、嵌套指针、函数名指针读取/重新赋值；未定义取地址、非指针读/写错误文案对齐解释器；函数参数 `int *p` 类型标注接受（与解释器一致不做运行时指针类型检查）
+- **IR/CBE**：新增 `PointerOf`/`Deref`/`PointerAssign`/`PointerCompoundAssign` 与 captures 遍历；C 运行时新增 `RT_POINTER`/`RtPointer` 与 `rt_pointer_of/get/set/missing`，类型名/字符串/打印/相等/hash key 处理；`*p` 赋值先求值 RHS 再求值指针表达式且只求值一次；`validateTypeHint` 接受指针参数标注
+- **AOT**：新增 `aotPointer` 与 `aotNewPointer/aotPointerGet/aotPointerSet`，`emitExpr` 支持 `&`/`*`，`emitAssign` 支持 `*p =`/`*p +=`（RHS 先行），类型名/Inspect/相等支持指针；`collectAssignedFuncs` 把 `&f` 视为可能改写函数绑定，关闭该函数静态直调快路径，使经函数指针重新赋值后直接调用与解释器一致
+- **测试/示例**：新增 `examples/cbe/pointer.chpp`、`TestCBackendPointerExample`、`TestAOTParityPointerCBEExample`、`TestLowerPointerExpressions`；覆盖基本/复合赋值、指针身份、类型化目标、const、函数指针、闭包、逃逸局部、嵌套指针、错误路径、RHS 求值顺序、数组/字典目标；既有 `TestPointer`/`TestPointerErrors` 继续覆盖解释器
+- **已知限制**：指针指向 traveller 并写入时的历史/rollback 细节与解释器有差异（核心值读写一致）；CBE 对未执行 `if`/`while` 分支中声明的局部变量仍按静态 cell 视为已定义，`&local` 可能不报未定义（AOT 已对齐）
+- **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`cbe.go` 帮助
+
 ## 未发布 —— `super` 属性赋值（三端对齐）
 
 - **语义**：`super.x = v` 与复合赋值（`+=` 等）更新直接父类声明的默认属性（与 `super.x` 读取同一位置）；不修改实例自身字段；父类已有实例保留旧值，新实例使用更新后的默认值；支持赋值表达式与嵌套闭包中的 `super`；父类无该属性报 `superclass has no member: X`，无父类/方法外错误对齐；父类字段类型约束存在时转换/检查

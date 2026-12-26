@@ -313,6 +313,32 @@ func (*ShadowedIdent) exprNode()        {}
 func (e *ShadowedIdent) Line() int      { return e.LineNo }
 func (e *ShadowedIdent) ExprType() Type { return e.Typ }
 
+// PointerOf creates a pointer to a variable binding. Var is the resolved
+// binding when available; Name is kept for runtime error messages and for
+// identifiers that are not statically bound (the interpreter reports that the
+// variable is not defined yet).
+type PointerOf struct {
+	Var    *Var
+	Name   string
+	LineNo int
+	Typ    Type
+}
+
+func (*PointerOf) exprNode()        {}
+func (e *PointerOf) Line() int      { return e.LineNo }
+func (e *PointerOf) ExprType() Type { return e.Typ }
+
+// Deref reads through a pointer value (*p).
+type Deref struct {
+	X      Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*Deref) exprNode()        {}
+func (e *Deref) Line() int      { return e.LineNo }
+func (e *Deref) ExprType() Type { return e.Typ }
+
 type Unary struct {
 	Op     string
 	X      Expr
@@ -860,6 +886,34 @@ type CompoundAssign struct {
 func (*CompoundAssign) exprNode()        {}
 func (e *CompoundAssign) Line() int      { return e.LineNo }
 func (e *CompoundAssign) ExprType() Type { return e.Typ }
+
+// PointerAssign writes through a pointer (*p = value).
+type PointerAssign struct {
+	Ptr    Expr
+	Value  Expr
+	LineNo int
+	Typ    Type
+}
+
+func (*PointerAssign) exprNode()        {}
+func (e *PointerAssign) Line() int      { return e.LineNo }
+func (e *PointerAssign) ExprType() Type { return e.Typ }
+
+// PointerCompoundAssign writes a compound assignment through a pointer
+// (*p += value). Ptr is evaluated once after the RHS, matching the
+// interpreter's assignment order.
+type PointerCompoundAssign struct {
+	Ptr     Expr
+	Op      string
+	Value   Expr
+	LineNo  int
+	Typ     Type
+	Postfix bool
+}
+
+func (*PointerCompoundAssign) exprNode()        {}
+func (e *PointerCompoundAssign) Line() int      { return e.LineNo }
+func (e *PointerCompoundAssign) ExprType() Type { return e.Typ }
 
 type IndexCompoundAssign struct {
 	Left    Expr

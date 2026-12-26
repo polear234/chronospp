@@ -1079,6 +1079,30 @@ func (g *cgen) expr(e ir.Expr) string {
 		return fmt.Sprintf("({ rt_errorf(\"identifier not found: %%s\", %s); rt_nil(); })", cQuoteBytes(x.Name))
 	case *ir.ShadowedIdent:
 		return fmt.Sprintf("rt_cell_get_or_builtin(%s, %s)", cVar(x.Var), cQuoteBytes(x.Name))
+	case *ir.PointerOf:
+		if x.Var != nil {
+			return fmt.Sprintf("rt_pointer_of(%s, %s)", cVar(x.Var), cQuoteBytes(x.Name))
+		}
+		return fmt.Sprintf("rt_pointer_missing(%s)", cQuoteBytes(x.Name))
+	case *ir.Deref:
+		return fmt.Sprintf("rt_pointer_get(%s)", g.expr(x.X))
+	case *ir.PointerAssign:
+		tVal := g.newTmp("pval")
+		tPtr := g.newTmp("pptr")
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; rt_pointer_set(%s, %s); })",
+			tVal, g.expr(x.Value), tPtr, g.expr(x.Ptr), tPtr, tVal)
+	case *ir.PointerCompoundAssign:
+		fn := arithFunc(x.Op)
+		tRhs := g.newTmp("prhs")
+		tPtr := g.newTmp("pptr")
+		tOld := g.newTmp("pold")
+		tNew := g.newTmp("pnew")
+		tail := ""
+		if x.Postfix {
+			tail = tOld + "; "
+		}
+		return fmt.Sprintf("({ RtValue %s = %s; RtValue %s = %s; RtValue %s = rt_pointer_get(%s); RtValue %s = %s(%s, %s); rt_pointer_set(%s, %s); %s})",
+			tRhs, g.expr(x.Value), tPtr, g.expr(x.Ptr), tOld, tPtr, tNew, fn, tOld, tRhs, tPtr, tNew, tail)
 	case *ir.FunctionLit:
 		return g.closureExpr(x)
 	case *ir.FuncRef:
