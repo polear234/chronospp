@@ -1,5 +1,17 @@
 # 更新日志
 
+## 未发布 —— CBE 错误调用栈/任务 ERROR 值、静态目录与 Unicode 大小写
+
+- **任务 ERROR 值对象**：CBE 的 `start()` 任务失败结果从字符串改为 `RT_ERROR` 值（`type(r[0]) == "ERROR"`），保存消息、出错行号与调用栈帧；`str(r)`/数组 Inspect 输出完整 `ERROR: ... (line N)` 与 `at fn() line N`，下标取出/let/type/print/str/len/调用实参时按解释器语义传播，try/catch 只取消息字符串，迭代变量未使用不传播；任务线程继承调用 `start()` 时的外层调用栈，`close`、任务 else、withSnapshot、transaction、函数 else 重抛保留原始错误帧
+- **运行时调用栈**：`rt_call` 维护函数调用帧，`rt_raise_message` 在抛出时快照；未捕获错误输出从内到外的调用栈帧；try/transaction/函数 else 的捕获与重抛保存/恢复 `RtError` 值并恢复调用栈深度；`rt_task_suspend`/`resume` 保存任务自己的调用栈与异常帧
+- **数组运算符错误文案**：数组/数组的 `-`/`*`/`/`/`%`/`<`/`<=`/`>`/`>=` 统一为解释器的 `数组不支持 X 运算`
+- **server.serve 静态目录**：支持目录 index.html、目录缺斜杠 301 重定向（保留查询串）、目录列表（排序/HTML 转义/URL 编码）、`/index.html` 重定向、文件尾斜杠重定向、更多常见 MIME；`TestCBackendServerStaticExample` 锁定
+- **Unicode 大小写**：字符串 `upper`/`lower` 改为 Go `unicode.ToUpper`/`unicode.ToLower` 简单映射表，覆盖全部 Unicode 码点；新增 `examples/cbe/unicode_case.chpp` 与 `TestCBackendUnicodeCaseExample`
+- **Windows randomBytes**：优先动态加载 `bcrypt.dll` 调用 `BCryptGenRandom`，失败才回退时间种子 PRNG
+- **FFI 整数参数上限**：Linux/macOS 的 `lib.call` 整数 ABI 从最多 8 个参数扩展到 16 个（Windows 仍为 8，与解释器 Windows 实现一致）
+- **测试**：新增 `TestCBackendTaskErrorValuesExample`、`TestCBackendTaskErrorUncaught`、`TestCBackendServerStaticExample`、`TestCBackendUnicodeCaseExample`
+- **文档**：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步更新
+
 ## 未发布 —— chpp 启动时自动检查并安装 chmm
 
 - **启动自检**：`chpp` 启动时检查 PATH、自身目录和用户目录中的 `chmm`；缺少时用 Go 代码直接下载 chronospp-model-manager 最新 Release 的对应二进制，校验 `--version` 后安装到 chpp 所在目录（无权限时回退到 `~/.chronos/bin`，Windows 回退到 `%LOCALAPPDATA%\chmm`）；下载失败只警告，不阻止 chpp 运行

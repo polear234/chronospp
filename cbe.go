@@ -125,7 +125,7 @@ type 为 POINTER、str/打印 <pointer to X>、按指针身份相等、不可作
 big float/long double 类型标注、隐式转换与零值；BigInt 任意精度十进制整数、BigFloat 256 位二进制浮点；
 + - * / % == != < <= > >= 与 int/float 混合、str/print/type/bool；格式化与错误文案对齐解释器；
 无独立 big float 字面量，一元 - 按解释器报 unknown operator）、
-ffi 模块（load/ptr/str/deref/alloc；FFI_LIB/FFI_PTR 类型与 Inspect；lib.call 整数 ABI 最多 8 参、
+ffi 模块（load/ptr/str/deref/alloc；FFI_LIB/FFI_PTR 类型与 Inspect；lib.call 整数 ABI Windows 最多 8 参、POSIX 最多 16 参、
 字符串参数保活、符号/参数/声明/方法错误文案；lib.declare/symbols；Windows 浮点调用报注册失败，
 Linux/macOS 单/双浮点参数直接调用）、
 process 模块（find/list/maps/readBytes/writeBytes/readInt/writeInt/readFloat/writeFloat/scanInt；
@@ -135,16 +135,19 @@ requests 模块（get/post/put/delete/head/getJson/download/quote；响应哈希
 默认 UA Chronospp/1.0，哈希 body 转 JSON 并带 Content-Type，下载写文件；Windows 用 WinHTTP 支持 HTTP/HTTPS，
 Linux/macOS 用 POSIX socket 支持 HTTP（HTTPS 报错））、
 server 模块（get/post/put/delete/route/getx/postx/putx/deletex 路由注册与覆盖规则、:param 匹配、routes()、
-listen(port)、serve(port, staticDir) 静态文件；请求上下文 method/path/query/headers/params/body；
-响应 nil/错误/哈希/其它值的状态、Content-Type 与 JSON 序列化；请求串行处理）、
+listen(port)、serve(port, staticDir) 静态文件（index.html、目录 301 重定向、目录列表、常见 MIME、/index.html 重定向）；
+请求上下文 method/path/query/headers/params/body；响应 nil/错误/哈希/其它值的状态、Content-Type 与 JSON 序列化；
+请求串行处理；handler 错误 500 带 ERROR 行号与调用栈）、
 start()/close()/startTime() 任务（Windows CreateThread / POSIX pthread 并行执行；全局 GIL 串行化脚本执行，
 while/for 每 1000 轮与 sleep 让出；任务独立输出缓冲按任务顺序整段刷出；每任务 else、start(...) else、
 prints(...) 任务内无换行；close(fn) 取消运行中任务，循环退出并返回 partial 结果；startTime() 总/分任务耗时；
-任务错误目前存为字符串（无 ERROR 值传播），嵌套 start 顺序内联执行）、
+任务错误为 ERROR 值对象：type 为 ERROR、str/数组 Inspect 带出错行号与任务创建/调用栈帧，
+下标取出/let/type/print/str/len/调用实参时传播，try/catch 捕获消息字符串，迭代变量未使用不传播；
+嵌套 start 顺序内联执行）、
 所有内置模块（math/json/fs/os/crypto/stream/test/ui/ffi/process/requests/server）与本地模块文件、
 ~/.chronos/packages 第三方包均已支持（隐式创建变量、普通内置函数名的隐式遮蔽、mark/restore/diff/withSnapshot/
 Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数名的隐式赋值已支持；同名带参数类型标注的顶层/嵌套函数重载已支持，单个带类型函数名赋值已支持）；
-限制：upper/lower 仅映射 ASCII 大小写；其余字符串操作按 UTF-8 rune；
+限制：upper/lower 按 Go unicode.ToUpper/ToLower 简单映射覆盖全部 Unicode 码点；其余字符串操作按 UTF-8 rune；
 字典无固定遍历顺序（解释器 Go map 顺序本就不确定，C 后端为插入顺序）；
 局部命名函数前向引用与互递归（同环境语句位置局部命名函数在作用域入口预声明为未定义隐式 cell，先创建的闭包捕获该 cell，声明执行前读取/调用报可捕获 identifier not found，声明执行后可用；含嵌套 if/while/try/match/transaction、函数体与 else、模块顶层；let/const 与表达式位置命名函数不预声明）；
 闭包与局部命名函数只能捕获其声明之前已声明的外层局部 let/const 变量（let/const 声明前向可见性仍为限制）；
@@ -152,7 +155,7 @@ Timeline 与 prints、start/close/startTime/inputs 与全局数组高阶函数�
 表达式位置 class/interface（let x = class C {...} / return interface I {...} 等）求值时定义名字
 （覆盖绑定清类型约束）并返回类/接口对象，属性/接口先于新名字绑定求值；
 同一作用域重复声明类/接口/局部命名函数/let/const 复用同一绑定（重声明清空历史；const 标记粘性保留；旧闭包/实例保留原语义）；
-异常输出无调用栈帧（运行时错误带行号，显式 throw 不带行号，未捕获退出码 1）；
+异常输出带调用栈帧（运行时错误带行号，显式 throw 不带行号但带栈帧，未捕获退出码 1）；
 transaction 回滚只恢复当前环境可见变量的绑定（浅快照，不撤销数组/对象内容变更），外层环境不回滚；
 变量声明在未执行 if/while 分支中时，C 后端静态 cell 仍会把该变量列入快照（解释器此时环境中没有该变量）；
 match 分支使用外层环境：分支声明的变量对后续分支/匹配之后可见（同 if 的静态解析限制），重复声明编译期拒绝；
@@ -175,7 +178,7 @@ os 参数按 Inspect 转字符串（数字/布尔等也可作路径或内容）�
 writeBinary 字节按低 8 位回绕，readBinary 返回 0-255 整数数组；错误前缀 os.X: 对齐但 OS 文本可能不同；
 os.run/os.exec 已支持（直接执行/经 shell、返回 {code,out,err} 或 stdout/stderr 字符串，缺参/ENOENT 文案对齐）；环境变量/工作目录修改只影响当前进程；
 crypto 哈希/HMAC/base64/hex 为纯 C 标准算法实现；base64 解码忽略 CR/LF、常见非法输入报错位置对齐；
-randomBytes 在 POSIX 读 /dev/urandom，Windows 使用时间种子 rand()（非密码学安全，仅保证长度/十六进制格式）；
+randomBytes 在 POSIX 读 /dev/urandom，Windows 优先动态加载 bcrypt.dll 调 BCryptGenRandom，失败才回退时间种子 rand()；
 stream 检测运行时名为 stream 的 MODULE 变量（别名导入不算，未导入/错左操作数是可被 catch 的运行时错误）；
 inputs >> 仅读取类型明确（显式标注或未标注初值推断）已声明变量；未导入/类型缺失/未声明在读取前报错，
 int/float 解析失败会先消费该行再报错；函数体顶层作用域导入顺序限制同静态解析；

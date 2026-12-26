@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"chronospp/cbackend"
 	"chronospp/interpreter"
@@ -96,6 +101,10 @@ func cbeCompareScriptInput(t *testing.T, srcPath string, lines []string) {
 
 func TestCBackendBasicExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "basic.chpp"))
+}
+
+func TestCBackendUnicodeCaseExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "unicode_case.chpp"))
 }
 
 func TestCBackendBigNumbersExample(t *testing.T) {
@@ -879,6 +888,132 @@ func TestCBackendServerExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_server_demo.chpp"))
 }
 
+// TestCBackendServerStaticExample 验证 server.serve 的静态文件语义：
+// 目录 index.html、目录缺斜杠 301 重定向（保留查询串）、目录列表（排序/转义/URL 编码）、
+// 常见 MIME、404 与 /index.html -> ./ 重定向，与解释器 Go http.FileServer 一致。
+func TestCBackendServerStaticExample(t *testing.T) {
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	if _, err := cbackend.FindCompiler(""); err != nil {
+		t.Skipf("find C compiler: %v", err)
+	}
+	dir := t.TempDir()
+	site := filepath.Join(dir, "site")
+	if err := os.MkdirAll(filepath.Join(site, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(site, "list", "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"index.html":      "<h1>home</h1>\n",
+		"hello.txt":       "hello txt\n",
+		"sub/index.html":  "<h1>sub</h1>\n",
+		"sub/app.js":      "<script>1</script>\n",
+		"list/a b.txt":    "a b\n",
+		"list/a/index.md": "# a\n",
+	}
+	for rel, content := range files {
+		if err := os.WriteFile(filepath.Join(site, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	script := fmt.Sprintf("import \"server\"\nserver.get(\"/api\", fn() { return \"api-ok\" })\nserver.serve(%d, %q)\n", port, filepath.ToSlash(site))
+	srcPath := filepath.Join(dir, "server_static.chpp")
+	if err := os.WriteFile(srcPath, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	outPath := filepath.Join(dir, "server_static"+suffix)
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdCBE failed code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	cmd := exec.Command(outPath)
+	var serverOut bytes.Buffer
+	cmd.Stdout = &serverOut
+	cmd.Stderr = &serverOut
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	var resp *http.Response
+	for i := 0; i < 100; i++ {
+		resp, err = client.Get(base + "/api")
+		if err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("server did not start: %v\n%s", err, serverOut.String())
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "api-ok" {
+		t.Fatalf("api route mismatch: status=%d body=%q", resp.StatusCode, body)
+	}
+	cases := []struct {
+		path     string
+		status   int
+		location string
+		ctype    string
+		body     string
+	}{
+		{"/", 200, "", "text/html; charset=utf-8", "<h1>home</h1>\n"},
+		{"/hello.txt", 200, "", "text/plain; charset=utf-8", "hello txt\n"},
+		{"/sub", 301, "sub/", "", ""},
+		{"/sub?x=1", 301, "sub/?x=1", "", ""},
+		{"/sub/", 200, "", "text/html; charset=utf-8", "<h1>sub</h1>\n"},
+		{"/sub/app.js", 200, "", "text/javascript; charset=utf-8", "<script>1</script>\n"},
+		{"/list/", 200, "", "text/html; charset=utf-8", "<pre>\n<a href=\"a/\">a/</a>\n<a href=\"a%20b.txt\">a b.txt</a>\n</pre>\n"},
+		{"/list/a%20b.txt", 200, "", "text/plain; charset=utf-8", "a b\n"},
+		{"/missing", 404, "", "text/plain; charset=utf-8", "404 page not found\n"},
+		{"/index.html", 301, "./", "", ""},
+	}
+	for _, c := range cases {
+		resp, err := client.Get(base + c.path)
+		if err != nil {
+			t.Errorf("%s: request failed: %v", c.path, err)
+			continue
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != c.status {
+			t.Errorf("%s: status=%d want %d", c.path, resp.StatusCode, c.status)
+		}
+		if got := resp.Header.Get("Location"); got != c.location {
+			t.Errorf("%s: Location=%q want %q", c.path, got, c.location)
+		}
+		if c.ctype != "" {
+			if got := resp.Header.Get("Content-Type"); got != c.ctype {
+				t.Errorf("%s: Content-Type=%q want %q", c.path, got, c.ctype)
+			}
+		}
+		if string(b) != c.body {
+			t.Errorf("%s: body=%q want %q", c.path, b, c.body)
+		}
+	}
+}
+
 // TestCBackendStartTasksExample start() 任务、任务输出缓冲、每任务 else、
 // start(...) else、prints 与 startTime()。
 func TestCBackendStartTasksExample(t *testing.T) {
@@ -888,6 +1023,52 @@ func TestCBackendStartTasksExample(t *testing.T) {
 // TestCBackendCloseCancelExample close(fn) 取消运行中任务、sleep 让出 GIL。
 func TestCBackendCloseCancelExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "aot_close_demo.chpp"))
+}
+
+// TestCBackendTaskErrorValuesExample start() 任务错误对象的值传播语义：
+// 下标取出/let/type/print/str/len/传参时传播、str(数组) 显示完整 Error.Inspect、
+// 迭代变量用于 print 时传播、未使用不传播；错误消息、行号与调用栈逐字节对齐解释器。
+func TestCBackendTaskErrorValuesExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "aot_task_error_demo.chpp"))
+}
+
+// TestCBackendTaskErrorUncaught 任务错误在函数里被取出使用后未捕获传播：
+// 输出保留任务出错行号与调用栈（含调用 start 的外层函数），退出码对齐解释器。
+func TestCBackendTaskErrorUncaught(t *testing.T) {
+	t.Setenv("CHPP_TOOLCHAINS_DIR", t.TempDir())
+	if _, err := cbackend.FindCompiler(""); err != nil {
+		t.Skipf("find C compiler: %v", err)
+	}
+	src := "fn failTask() { return [1] - [10] }\nfn outer() {\n    let r = start(failTask())\n    print(\"got len\", len(r))\n    let x = r[0]\n    return x\n}\nprint(outer())\n"
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "task_err_uncaught.chpp")
+	if err := os.WriteFile(srcPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var interpOut bytes.Buffer
+	oldOut := interpreter.SetOutput(&interpOut)
+	err := runFile(srcPath, &interpOut)
+	interpreter.SetOutput(oldOut)
+	if err == nil {
+		t.Fatal("interpreter expected runtime error, got success")
+	}
+	want := interpOut.String() + "error: runtime error\n"
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	outPath := filepath.Join(dir, "task_err_uncaught"+suffix)
+	var stdout, stderr bytes.Buffer
+	if code := cmdCBE([]string{srcPath, "-o", outPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdCBE failed code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	out, runErr := exec.Command(outPath).CombinedOutput()
+	if runErr == nil {
+		t.Fatalf("C backend binary expected non-zero exit, got success\n%s", out)
+	}
+	if string(out) != want {
+		t.Errorf("uncaught task error output differs\n--- interp ---\n%s\n--- cbe ---\n%s", want, string(out))
+	}
 }
 
 // TestCBackendInterfaceInheritanceExample 接口继承：父接口方法合并、多级继承、

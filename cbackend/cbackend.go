@@ -293,8 +293,7 @@ func (g *cgen) emitFunctionBody(body, alt []ir.Stmt) {
 	flow := g.newTmp("feflow")
 	ret := g.newTmp("feret")
 	hadErr := g.newTmp("feerr")
-	savedMsg := g.newTmp("femsg")
-	savedLine := g.newTmp("feline")
+	savedErr := g.newTmp("feerrv")
 	bodyDone := g.newTmp("febody")
 	bodyRes := g.newTmp("feber")
 	elseFrame := g.newTmp("elf")
@@ -302,12 +301,11 @@ func (g *cgen) emitFunctionBody(body, alt []ir.Stmt) {
 	elseRet := g.newTmp("elret")
 	elseDone := g.newTmp("eldone")
 	g.w("RtTryFrame %s;", frame)
-	g.w("%s.prev = rt_try_top;", frame)
+	g.w("rt_try_enter(&%s);", frame)
 	g.w("int %s = 0;", flow)
 	g.w("RtValue %s = rt_nil();", ret)
 	g.w("int %s = 0;", hadErr)
-	g.w("RtValue %s = rt_nil();", savedMsg)
-	g.w("int %s = 0;", savedLine)
+	g.w("RtValue %s = rt_nil();", savedErr)
 	g.w("rt_try_top = &%s;", frame)
 	g.w("if (setjmp(%s.jb) == 0) {", frame)
 	g.indent++
@@ -315,23 +313,22 @@ func (g *cgen) emitFunctionBody(body, alt []ir.Stmt) {
 	g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: bodyDone, frameVar: frame, noBreak: true})
 	g.emitStmts(body)
 	g.tryStack = g.tryStack[:len(g.tryStack)-1]
-	g.w("rt_try_top = %s.prev;", frame)
+	g.w("rt_try_leave(&%s);", frame)
 	g.indent--
 	g.w("} else {")
 	g.indent++
 	g.w("%s = 1;", hadErr)
-	g.w("%s = rt_exc_string();", savedMsg)
-	g.w("%s = rt_exc_line;", savedLine)
-	g.w("rt_try_top = %s.prev;", frame)
+	g.w("%s = rt_exc_error();", savedErr)
+	g.w("rt_try_leave(&%s);", frame)
 	g.indent--
 	g.w("}")
 	g.w("%s: ;", bodyDone)
-	g.w("rt_try_top = %s.prev;", frame)
+	g.w("rt_try_leave(&%s);", frame)
 	g.w("RtValue %s = (%s == 1) ? %s : _res;", bodyRes, flow, ret)
 	g.w("{")
 	g.indent++
 	g.w("RtTryFrame %s;", elseFrame)
-	g.w("%s.prev = rt_try_top;", elseFrame)
+	g.w("rt_try_enter(&%s);", elseFrame)
 	g.w("int %s = 0;", elseFlow)
 	g.w("RtValue %s = rt_nil();", elseRet)
 	g.w("rt_try_top = &%s;", elseFrame)
@@ -340,19 +337,19 @@ func (g *cgen) emitFunctionBody(body, alt []ir.Stmt) {
 	g.tryStack = append(g.tryStack, tryCtx{flowVar: elseFlow, retVar: elseRet, finallyLabel: elseDone, frameVar: elseFrame, noBreak: true})
 	g.emitStmts(alt)
 	g.tryStack = g.tryStack[:len(g.tryStack)-1]
-	g.w("rt_try_top = %s.prev;", elseFrame)
+	g.w("rt_try_leave(&%s);", elseFrame)
 	g.indent--
 	g.w("} else {")
 	g.indent++
-	g.w("rt_try_top = %s.prev;", elseFrame)
+	g.w("rt_try_leave(&%s);", elseFrame)
 	g.indent--
 	g.w("}")
 	g.w("%s: ;", elseDone)
-	g.w("rt_try_top = %s.prev;", elseFrame)
+	g.w("rt_try_leave(&%s);", elseFrame)
 	g.w("(void)%s; (void)%s;", elseFlow, elseRet)
 	g.indent--
 	g.w("}")
-	g.w("if (%s) rt_rethrow_value(%s, %s);", hadErr, savedMsg, savedLine)
+	g.w("if (%s) rt_rethrow_error(%s);", hadErr, savedErr)
 	g.w("return rt_unwrap_return_value(%s);", bodyRes)
 }
 
@@ -447,9 +444,9 @@ func (g *cgen) emitMain() {
 	}
 	for _, fn := range g.p.Funcs {
 		pt, pn := g.paramMetaArgs(g.fnNames[fn], fn.Params)
-		g.w("%s = rt_closure_new(%s, %d, 0, NULL, %s, %s, %s, %s, %s);",
+		g.w("%s = rt_closure_new(%s, %d, 0, NULL, %s, %s, %s, %s, %s, %d);",
 			g.fnValName(fn), g.wrapName(fn), len(fn.Params), cQuoteBytes(fn.Name), cQuoteBytes(fnDisplay(fn.Name, fn.Params)),
-			pt, pn, retMetaArg(fn.ReturnType))
+			pt, pn, retMetaArg(fn.ReturnType), fn.Line)
 	}
 	g.emitStmts(g.p.Stmts)
 	g.overloadTable = oldOv
@@ -659,7 +656,7 @@ func (g *cgen) emitMatchEscape(wrapped, code string) {
 		g.w("%s = %s;", tc.flowVar, code)
 		g.w("%s = %s;", tc.retVar, t)
 		if !tc.isFinally {
-			g.w("rt_try_top = %s.prev;", tc.frameVar)
+			g.w("rt_try_leave(&%s);", tc.frameVar)
 		}
 		g.w("goto %s;", tc.finallyLabel)
 		return
@@ -686,7 +683,7 @@ func (g *cgen) emitReturnStmt(s *ir.ReturnStmt) {
 		}
 		g.w("%s = 1;", ctx.flowVar)
 		g.w("%s = %s;", ctx.retVar, t)
-		g.w("rt_try_top = %s.prev;", ctx.frameVar)
+		g.w("rt_try_leave(&%s);", ctx.frameVar)
 		g.w("goto %s;", ctx.finallyLabel)
 		return
 	}
@@ -709,7 +706,7 @@ func (g *cgen) emitBreakStmt() {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		g.w("%s = 2;", ctx.flowVar)
 		if !ctx.isFinally {
-			g.w("rt_try_top = %s.prev;", ctx.frameVar)
+			g.w("rt_try_leave(&%s);", ctx.frameVar)
 		}
 		g.w("goto %s;", ctx.finallyLabel)
 		return
@@ -726,7 +723,7 @@ func (g *cgen) emitContinueStmt() {
 		ctx := &g.tryStack[len(g.tryStack)-1]
 		g.w("%s = 3;", ctx.flowVar)
 		if !ctx.isFinally {
-			g.w("rt_try_top = %s.prev;", ctx.frameVar)
+			g.w("rt_try_leave(&%s);", ctx.frameVar)
 		}
 		g.w("goto %s;", ctx.finallyLabel)
 		return
@@ -737,7 +734,6 @@ func (g *cgen) emitContinueStmt() {
 func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 	frame := g.newTmp("tf")
 	exc := g.newTmp("exc")
-	excLine := g.newTmp("excline")
 	state := g.newTmp("state")
 	unhandled := g.newTmp("unhandled")
 	flow := g.newTmp("flow")
@@ -749,9 +745,8 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 	hasCatch := s.CatchEnvID != 0
 
 	g.w("RtTryFrame %s;", frame)
-	g.w("%s.prev = rt_try_top;", frame)
+	g.w("rt_try_enter(&%s);", frame)
 	g.w("RtValue %s = rt_nil();", exc)
-	g.w("int %s = 0;", excLine)
 	g.w("volatile int %s = 0;", state)
 	g.w("volatile int %s = 0;", unhandled)
 	g.w("int %s = 0;", flow)
@@ -782,7 +777,7 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 			}
 		}
 		if s.CatchVar != nil {
-			g.w("rt_cell_set(%s, %s);", cVar(s.CatchVar), exc)
+			g.w("rt_cell_set(%s, rt_exc_string());", cVar(s.CatchVar))
 		}
 		g.w("_res = rt_nil();")
 		g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: finallyLabel, frameVar: frame})
@@ -802,8 +797,7 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 	g.indent--
 	g.w("} else {")
 	g.indent++
-	g.w("%s = rt_exc_string();", exc)
-	g.w("%s = rt_exc_line;", excLine)
+	g.w("%s = rt_exc_error();", exc)
 	if hasCatch {
 		g.w("if (%s == 0) {", state)
 		g.indent++
@@ -818,7 +812,7 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 	g.w("}")
 	g.indent--
 	g.w("}")
-	g.w("rt_try_top = %s.prev;", frame)
+	g.w("rt_try_leave(&%s);", frame)
 	g.w("%s: ;", finallyLabel)
 	g.w("RtValue %s_saved = _res;", frame)
 	g.tryStack = append(g.tryStack, tryCtx{isFinally: true, flowVar: finFlow, retVar: finRet, finallyLabel: finallyEnd})
@@ -828,7 +822,7 @@ func (g *cgen) emitTryStmt(s *ir.TryStmt) {
 	g.w("_res = %s_saved;", frame)
 	g.w("if (%s) {", unhandled)
 	g.indent++
-	g.w("rt_rethrow_value(%s, %s);", exc, excLine)
+	g.w("rt_rethrow_error(%s);", exc)
 	g.indent--
 	g.w("}")
 	g.w("if (%s != 0) {", flow)
@@ -854,7 +848,7 @@ func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
 	snaps := make([]string, len(s.Snap))
 	txdefs := make([]string, len(s.Snap))
 	g.w("RtTryFrame %s;", frame)
-	g.w("%s.prev = rt_try_top;", frame)
+	g.w("rt_try_enter(&%s);", frame)
 	g.w("int %s = 0;", flow)
 	g.w("RtValue %s = rt_nil();", ret)
 	for i, v := range s.Snap {
@@ -870,19 +864,19 @@ func (g *cgen) emitTransactionStmt(s *ir.TransactionStmt) {
 	g.tryStack = append(g.tryStack, tryCtx{flowVar: flow, retVar: ret, finallyLabel: done, frameVar: frame})
 	g.emitStmts(s.Body)
 	g.tryStack = g.tryStack[:len(g.tryStack)-1]
-	g.w("rt_try_top = %s.prev;", frame)
+	g.w("rt_try_leave(&%s);", frame)
 	g.indent--
 	g.w("} else {")
 	g.indent++
 	for i, v := range s.Snap {
 		g.w("if (%s) rt_cell_restore(%s, %s);", txdefs[i], cVar(v), snaps[i])
 	}
-	g.w("rt_try_top = %s.prev;", frame)
-	g.w("rt_rethrow_value(rt_exc_string(), rt_exc_line);")
+	g.w("rt_try_leave(&%s);", frame)
+	g.w("rt_rethrow_error(rt_exc_error());")
 	g.indent--
 	g.w("}")
 	g.w("%s: ;", done)
-	g.w("rt_try_top = %s.prev;", frame)
+	g.w("rt_try_leave(&%s);", frame)
 	g.w("if (%s != 0) {", flow)
 	g.indent++
 	g.emitFlowDisposition(flow, ret)
@@ -929,7 +923,7 @@ func (g *cgen) emitFlowDisposition(flow, ret string) {
 		g.w("%s = %s;", ctx.retVar, ret)
 		g.w("%s = %s;", ctx.flowVar, flow)
 		if !ctx.isFinally {
-			g.w("rt_try_top = %s.prev;", ctx.frameVar)
+			g.w("rt_try_leave(&%s);", ctx.frameVar)
 		}
 		g.w("goto %s;", ctx.finallyLabel)
 		return
@@ -1574,16 +1568,16 @@ func (g *cgen) closureExprNamed(lit *ir.FunctionLit, methodName string) string {
 	pt, pn := g.paramMetaArgs(g.litNames[lit], lit.Params)
 	retArg := retMetaArg(lit.ReturnType)
 	if len(lit.Captures) == 0 {
-		return fmt.Sprintf("rt_closure_new(%s, %d, 0, NULL, %s, %s, %s, %s, %s)",
-			g.litNames[lit], len(lit.Params), nameArg, cQuoteBytes(display), pt, pn, retArg)
+		return fmt.Sprintf("rt_closure_new(%s, %d, 0, NULL, %s, %s, %s, %s, %s, %d)",
+			g.litNames[lit], len(lit.Params), nameArg, cQuoteBytes(display), pt, pn, retArg, lit.LineNo)
 	}
 	caps := make([]string, 0, len(lit.Captures))
 	for _, v := range lit.Captures {
 		caps = append(caps, cVar(v))
 	}
 	arr := g.newTmp("caps")
-	return fmt.Sprintf("({ RtCell *%s[%d] = {%s}; rt_closure_new(%s, %d, %d, %s, %s, %s, %s, %s, %s); })",
-		arr, len(caps), strings.Join(caps, ", "), g.litNames[lit], len(lit.Params), len(caps), arr, nameArg, cQuoteBytes(display), pt, pn, retArg)
+	return fmt.Sprintf("({ RtCell *%s[%d] = {%s}; rt_closure_new(%s, %d, %d, %s, %s, %s, %s, %s, %s, %d); })",
+		arr, len(caps), strings.Join(caps, ", "), g.litNames[lit], len(lit.Params), len(caps), arr, nameArg, cQuoteBytes(display), pt, pn, retArg, lit.LineNo)
 }
 
 func (g *cgen) moduleCreateExpr(x *ir.ModuleCreateExpr) string {

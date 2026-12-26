@@ -1,0 +1,10 @@
+// 字符串 upper/lower：按 Go unicode.ToUpper/ToLower 的简单映射覆盖 Unicode（非 ASCII）
+print("héllo wörld".upper())
+print("HÉLLO WÖRLD".lower())
+print("привет".upper())
+print("ПРИВЕТ".lower())
+print("αβγ".upper())
+print("ΑΒΓ".lower())
+print("straße".upper())
+print("ǆungla".upper())
+print("İstanbul".lower())
