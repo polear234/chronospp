@@ -44,14 +44,25 @@ for ARCH in amd64 arm64; do
         echo "跳过 $ARCH：缺少 $EXE（先跑 make dist）" >&2
         continue
     fi
+    CHMM="${CHMM_WINDOWS_DIR:-$HERE/bin}/chmm-windows-$ARCH.exe"
+    if [ ! -f "$CHMM" ]; then
+        for cand in "$OUT/chmm-windows-$ARCH.exe" "$HERE/chmm-windows-$ARCH.exe"; do
+            if [ -f "$cand" ]; then CHMM="$cand"; break; fi
+        done
+    fi
+    if [ ! -f "$CHMM" ]; then
+        echo "错误：缺少 chmm-windows-$ARCH.exe（从 chronospp-model-manager 发布页下载，或放到 bin/）" >&2
+        exit 1
+    fi
 
     echo "==> $ARCH: MSI"
-    $RUN "$WIXL" -D "source=$EXE" -D "version=$VERSION" \
+    $RUN "$WIXL" -D "source=$EXE" -D "chmm=$CHMM" -D "version=$VERSION" \
         -o "$OUT/chronos-$VERSION-windows-$ARCH.msi" "$WXS"
 
     echo "==> $ARCH: 便携 ZIP"
     TMP="$(mktemp -d)"
     cp "$EXE" "$TMP/chpp.exe"
+    cp "$CHMM" "$TMP/chmm.exe"
     cp "$HERE/README.md" "$HERE/LICENSE" "$TMP/" 2>/dev/null || true
     mkdir -p "$TMP/examples"
     cp "$HERE"/examples/*.chpp "$TMP/examples/" 2>/dev/null || true

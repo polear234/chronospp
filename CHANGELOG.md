@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布 —— chmm 独立仓库与安装集成
+
+- **独立仓库**：`chmm` 包管理器源码与测试迁到 [polear234/chronospp-model-manager](https://github.com/polear234/chronospp-model-manager)（`cmd/chmm`，Go 标准库，无外部依赖）；独立仓库提供 Makefile、跨平台 Release 工作流、MIT 许可证与英文 README，首个版本 `v0.1.0` 发布 linux/darwin/windows amd64/arm64 六个二进制与 SHA256SUMS
+- **安装集成**：`scripts/install.sh` 与 `scripts/install.ps1` 在安装 `chpp` 后自动安装 `chmm`（优先使用同目录的本地二进制，否则从 chronospp-model-manager 最新 Release 下载；提供 `--no-chmm` / `-NoChmm` 跳过）
+- **打包集成**：chpp Release 工作流不再从本仓库编译 chmm，改为下载 chronospp-model-manager 最新 Release 的对应二进制；Windows MSI/便携 ZIP 与 Linux deb 包含 `chmm.exe`/`chmm`；`scripts/build-windows.sh` 与 MSI 定义支持 chmm 文件
+- **文档**：README.md / README.en.md 与 `docs/MODULES.md` 说明 chmm 的独立仓库与自动安装；Makefile 移除 chmm 构建目标
+
 ## 未发布 —— ffi 模块（CBE）
 
 - **CBE 补齐 `ffi` 模块**：`import "ffi"`；新增 `RT_FFI_LIB`/`RT_FFI_PTR` 标签与 `RtFfiLib`/`RtFfiPtr`；模块导出 `load/ptr/str/deref/alloc`，库对象支持 `call/declare/symbols`；`type`/`str`/身份相等/hash key 拒绝行为对齐解释器

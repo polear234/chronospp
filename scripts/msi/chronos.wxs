@@ -53,12 +53,16 @@
                          Action="set"
                          System="yes" />
           </Component>
+          <Component Id="ChmmExe" Guid="*" Win64="yes">
+            <File Id="ChmmExeFile" Source="$(var.chmm)" Name="chmm.exe" KeyPath="yes" />
+          </Component>
         </Directory>
       </Directory>
     </Directory>
 
     <Feature Id="MainFeature" Title="Chronospp" Level="1">
       <ComponentRef Id="ChronosExe" />
+      <ComponentRef Id="ChmmExe" />
     </Feature>
   </Product>
 </Wix>

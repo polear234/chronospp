@@ -57,15 +57,14 @@ Chronospp（简称 Chronos）是一门用 Go 实现的脚本语言，把状态�
 git clone https://github.com/polear234/chronospp.git
 cd chronospp
 
-# 构建命令行工具和包管理器
+# 构建命令行工具
 go build -o chpp .
-go build -o chmm ./cmd/chmm
 
 # 运行测试
 go test ./...
 ```
 
-上面的命令在 PowerShell 中同样适用；Windows 上生成的是 `chpp.exe` 和 `chmm.exe`。`chpp` 与 `chmm` 默认使用英文界面，设置 `CHPP_LANG=zh` 可切换为中文。
+上面的命令在 PowerShell 中同样适用；Windows 上生成的是 `chpp.exe`。包管理器 `chmm` 独立维护在 [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) 仓库中，安装 `chpp` 时会自动安装 `chmm`。`chpp` 默认使用英文界面，设置 `CHPP_LANG=zh` 可切换为中文。
 
 ## 使用示例
 
@@ -248,7 +247,7 @@ chpp cbe app.chpp --cc /path/to/gcc
 
 ## 包管理与内置模块
 
-`chmm` 默认使用英文界面，`chmm --install` 接受包名、本地 `.chm` 路径或 URL：
+`chmm` 独立维护在 [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) 仓库中，并会随 `chpp` 自动安装。它默认使用英文界面，`chmm --install` 接受包名、本地 `.chm` 路径或 URL：
 
 ```bash
 chmm --install string
@@ -331,6 +330,7 @@ chpp pack ./mypkg -o out.chm
 - [CHANGELOG.md](CHANGELOG.md) 和 [BENCHMARK.md](BENCHMARK.md)：更新日志与基准测试
 - [examples/](examples/)：示例脚本；[Releases](https://github.com/polear234/chronospp/releases) 与 [下载页](https://polear234.github.io/chronospp/)
 - [chronospp-studio](https://github.com/polear234/chronospp-studio)：桌面编辑器与 Android IDE 源码
+- [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager)：独立的 `chmm` 包管理器
 - [chronospp-packages](https://github.com/polear234/chronospp-packages)：官方包仓库
 
 ## 许可证

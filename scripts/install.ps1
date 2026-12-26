@@ -3,6 +3,7 @@
 #   .\install.ps1                      安装到用户目录 %LOCALAPPDATA%\chpp，并写入用户 PATH
 #   .\install.ps1 -Scope Machine       安装到 C:\Program Files\chpp（需要管理员）
 #   .\install.ps1 -InstallDir D:\tools  安装到自定义目录
+#   .\install.ps1 -NoChmm              只安装 chpp，不自动安装 chmm
 #
 # 自动检测 CPU 架构（amd64/arm64），选择对应二进制。
 
@@ -10,7 +11,8 @@ param(
     [ValidateSet("User", "Machine")]
     [string]$Scope = "User",
     [string]$InstallDir = "",
-    [switch]$Force
+    [switch]$Force,
+    [switch]$NoChmm
 )
 
 $ErrorActionPreference = "Stop"
@@ -135,6 +137,37 @@ if (Get-Command chpp -ErrorAction SilentlyContinue) {
 } else {
     Write-Host "✓ 已安装到 $Dest" -ForegroundColor Green
     Write-Host "  ⚠ 当前窗口可能未刷新 PATH，请重新打开终端后使用 chpp" -ForegroundColor Yellow
+}
+
+# ---- Install chmm from the standalone chronospp-model-manager repository ----
+if ($NoChmm) {
+    Write-Host ""
+    Write-Host "==> Skipped chmm (-NoChmm)" -ForegroundColor Yellow
+} else {
+    $ArchLower = $Arch.ToLower()
+    $ChmmBinary = "chmm-windows-$ArchLower.exe"
+    $ChmmDest = Join-Path $InstallDir "chmm.exe"
+    $ChmmSrc = ""
+    foreach ($cand in @((Join-Path $BinDir $ChmmBinary), (Join-Path $ScriptDir $ChmmBinary))) {
+        if (Test-Path $cand) { $ChmmSrc = $cand; break }
+    }
+    try {
+        if ($ChmmSrc -ne "") {
+            Copy-Item -Path $ChmmSrc -Destination $ChmmDest -Force
+        } else {
+            $ChmmUrl = "https://github.com/polear234/chronospp-model-manager/releases/latest/download/$ChmmBinary"
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Write-Host "==> Downloading chmm from $ChmmUrl" -ForegroundColor Cyan
+            Invoke-WebRequest -UseBasicParsing -Uri $ChmmUrl -OutFile $ChmmDest
+        }
+        $ChmmVersion = (& $ChmmDest --version 2>$null | Select-Object -First 1)
+        if (-not $ChmmVersion) { throw "chmm binary did not run" }
+        Write-Host "✓ chmm installed: $ChmmDest ($ChmmVersion)" -ForegroundColor Green
+    } catch {
+        Write-Host "✗ chpp installed, but chmm installation failed: $_" -ForegroundColor Red
+        Write-Host "  Install chmm manually from https://github.com/polear234/chronospp-model-manager/releases" -ForegroundColor Yellow
+        exit 1
+    }
 }
 
 Write-Host ""

@@ -57,15 +57,14 @@ You can also build from source. This requires Go 1.21 or newer:
 git clone https://github.com/polear234/chronospp.git
 cd chronospp
 
-# Build the CLI and package manager
+# Build the CLI
 go build -o chpp .
-go build -o chmm ./cmd/chmm
 
 # Run the test suite
 go test ./...
 ```
 
-The same commands work in PowerShell; on Windows the outputs are `chpp.exe` and `chmm.exe`. `chpp` and `chmm` use English CLI output by default; set `CHPP_LANG=zh` for the Chinese interface.
+The same commands work in PowerShell; on Windows the output is `chpp.exe`. The package manager `chmm` lives in the standalone [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) repository, and the Chronospp installer installs it automatically alongside `chpp`. `chpp` uses English CLI output by default; set `CHPP_LANG=zh` for the Chinese interface.
 
 ## Usage
 
@@ -248,7 +247,7 @@ chpp cbe app.chpp --cc /path/to/gcc
 
 ## Packages and Built-in Modules
 
-`chmm` uses English CLI output by default, and `chmm --install` accepts a package name, a local `.chm` path, or a URL:
+`chmm` is maintained in [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager) and installed automatically with `chpp`. It uses English CLI output by default, and `chmm --install` accepts a package name, a local `.chm` path, or a URL:
 
 ```bash
 chmm --install string
@@ -331,6 +330,7 @@ Engineering and development commands include `chpp test`, `lint`, `fmt`, `doc`, 
 - [CHANGELOG.md](CHANGELOG.md) and [BENCHMARK.md](BENCHMARK.md): release history and benchmarks
 - [examples/](examples/) for sample scripts; [Releases](https://github.com/polear234/chronospp/releases) and the [download page](https://polear234.github.io/chronospp/)
 - [chronospp-studio](https://github.com/polear234/chronospp-studio): desktop editor and Android IDE source
+- [chronospp-model-manager](https://github.com/polear234/chronospp-model-manager): standalone `chmm` package manager
 - [chronospp-packages](https://github.com/polear234/chronospp-packages): official package repository
 
 ## License

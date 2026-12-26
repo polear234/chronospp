@@ -5,6 +5,7 @@
 #   ./install.sh --user           安装到 ~/.local/bin（用户级，无需 root）
 #   ./install.sh --prefix=/opt    安装到自定义目录
 #   ./install.sh --force          跳过版本校验（安装旧二进制）
+#   ./install.sh --no-chmm        只安装 chpp，不自动安装 chmm
 #
 # 自动检测 CPU 架构（amd64/arm64），选择对应二进制安装并写入 PATH。
 # 安装前会执行 `chpp version` 校验版本号，避免装上空版本号的旧构建。
@@ -17,6 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="/usr/local"
 INSTALL_BIN_DIR="$PREFIX/bin"
 FORCE=0
+NO_CHMM=0
 
 for arg in "$@"; do
     case "$arg" in
@@ -31,6 +33,9 @@ for arg in "$@"; do
         --force|-f)
             FORCE=1
             ;;
+        --no-chmm)
+            NO_CHMM=1
+            ;;
         -h|--help)
             cat <<'EOF'
 Chronospp 安装脚本
@@ -40,9 +45,10 @@ Chronospp 安装脚本
   ./install.sh --user          安装到 ~/.local/bin（用户级，无需 root）
   ./install.sh --prefix=/opt   安装到自定义目录
   ./install.sh --force         跳过二进制版本校验
+  ./install.sh --no-chmm       不自动安装 chmm 包管理器
 
 说明:
-  自动检测 CPU 架构（amd64 / arm64），安装 chpp 并写入 PATH。
+  自动检测 CPU 架构（amd64 / arm64），安装 chpp 与 chmm 并写入 PATH。
   安装前会运行 `chpp version` 校验版本号；若二进制是旧构建（版本号不匹配），
   脚本会拒绝安装并提示重新编译（make dist）或从 release 重新下载。
 EOF
@@ -141,6 +147,53 @@ fi
 echo "  版本: ${INSTALLED:-未知}"
 if [ "$INSTALLED" != "$EXPECT" ]; then
     echo "  ⚠ 注意：装上的版本与脚本期望不符（$EXPECT）" >&2
+fi
+
+# ---- 安装 chmm（独立仓库 chronospp-model-manager）----
+if [ "$NO_CHMM" = "1" ]; then
+    echo ""
+    echo "==> 已跳过 chmm（--no-chmm）"
+else
+    CHMM_BIN="chmm-linux-$ARCH"
+    CHMM_SRC=""
+    CHMM_TMP=""
+    for cand in "$BIN_DIR/$CHMM_BIN" "$SCRIPT_DIR/$CHMM_BIN"; do
+        if [ -f "$cand" ]; then CHMM_SRC="$cand"; break; fi
+    done
+    if [ -z "$CHMM_SRC" ]; then
+        CHMM_URL="https://github.com/polear234/chronospp-model-manager/releases/latest/download/$CHMM_BIN"
+        CHMM_TMP="$(mktemp)"
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL --retry 2 -o "$CHMM_TMP" "$CHMM_URL" 2>/dev/null || true
+        elif command -v wget >/dev/null 2>&1; then
+            wget -q -O "$CHMM_TMP" "$CHMM_URL" 2>/dev/null || true
+        fi
+        if [ ! -s "$CHMM_TMP" ]; then
+            rm -f "$CHMM_TMP"
+            echo "✗ chpp 已安装，但 chmm 下载失败: $CHMM_URL" >&2
+            echo "  请手动从 https://github.com/polear234/chronospp-model-manager/releases 安装 chmm" >&2
+            exit 1
+        fi
+        CHMM_SRC="$CHMM_TMP"
+    fi
+    chmod +x "$CHMM_SRC" 2>/dev/null || true
+    CHMM_VERSION="$("$CHMM_SRC" --version 2>/dev/null | head -n1 | tr -d '\r' || true)"
+    if [ -z "$CHMM_VERSION" ]; then
+        [ -n "$CHMM_TMP" ] && rm -f "$CHMM_TMP"
+        echo "✗ chmm 二进制无法执行: $CHMM_SRC" >&2
+        exit 1
+    fi
+    if [ -w "$INSTALL_BIN_DIR" ]; then
+        cp "$CHMM_SRC" "$INSTALL_BIN_DIR/chmm"
+        chmod +x "$INSTALL_BIN_DIR/chmm"
+    else
+        echo "==> 需要权限，尝试 sudo 安装 chmm..."
+        sudo cp "$CHMM_SRC" "$INSTALL_BIN_DIR/chmm"
+        sudo chmod +x "$INSTALL_BIN_DIR/chmm"
+    fi
+    [ -n "$CHMM_TMP" ] && rm -f "$CHMM_TMP"
+    echo ""
+    echo "✓ chmm 安装成功: $INSTALL_BIN_DIR/chmm ($CHMM_VERSION)"
 fi
 
 echo ""

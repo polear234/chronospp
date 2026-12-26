@@ -59,8 +59,9 @@ jobs:
           mkdir -p dist
           go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
             -o "dist/chpp-${GOOS}-${GOARCH}${EXT}" .
-          go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
-            -o "dist/chmm-${GOOS}-${GOARCH}${EXT}" ./cmd/chmm
+          # chmm is maintained in the standalone chronospp-model-manager repository.
+          curl -fsSL --retry 3 -o "dist/chmm-${GOOS}-${GOARCH}${EXT}" \
+            "https://github.com/polear234/chronospp-model-manager/releases/latest/download/chmm-${GOOS}-${GOARCH}${EXT}"
           ls -lh dist/*
 
       - uses: actions/upload-artifact@v4
@@ -109,6 +110,8 @@ jobs:
           }
           $wix = "${{ steps.wix.outputs.bin }}"
           $src = "$PWD\dist\chpp-windows-${{ matrix.arch }}.exe"
+          $chmm = "$PWD\dist\chmm-windows-${{ matrix.arch }}.exe"
+          if (-not (Test-Path $chmm)) { throw "missing chmm binary: $chmm" }
           New-Item -ItemType Directory -Force -Path obj | Out-Null
           # MSI 的 Product Version 只能是数字段（如 2.5.1 / 2.5.1.0），
           # preview tag 的 2.5.1-preview1 不能直接传给 WiX，否则 candle 直接报错。
@@ -116,7 +119,7 @@ jobs:
           $MSI_VERSION = ($VERSION -split '-')[0]
           # WiX v3 的 -d 变量名区分大小写，需与 .wxs 中的 $(var.source)/$(var.version) 一致
           $lic = "$PWD\scripts\msi\LICENSE.rtf"
-          & "$wix\candle.exe" -dsource="$src" -dversion="$MSI_VERSION" `
+          & "$wix\candle.exe" -dsource="$src" -dchmm="$chmm" -dversion="$MSI_VERSION" `
             -darch="${{ matrix.arch }}" -dlicense="$lic" `
             -out "obj\chronos-${{ matrix.arch }}.wixobj" scripts/msi/chronos.wxs
           if ($LASTEXITCODE -ne 0) { throw "candle 失败" }
@@ -179,7 +182,9 @@ jobs:
           PKG="$(mktemp -d)"
           mkdir -p "$PKG/DEBIAN" "$PKG/usr/local/bin"
           cp "dist/chpp-linux-$ARCH" "$PKG/usr/local/bin/chpp"
+          cp "dist/chmm-linux-$ARCH" "$PKG/usr/local/bin/chmm"
           chmod 755 "$PKG/usr/local/bin/chpp"
+          chmod 755 "$PKG/usr/local/bin/chmm"
           cat > "$PKG/DEBIAN/control" <<EOF
           Package: chpp
           Version: $VERSION
