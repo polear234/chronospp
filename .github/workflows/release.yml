@@ -19,10 +19,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.21'
+      - name: Install Linux window host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
+      - name: Build Linux window host
+        run: sh nativeui/linux/build.sh
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test ./...
+        env:
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
+        run: xvfb-run -a go test ./...
 
   # ── 2. 交叉编译六平台二进制 ──────────────────────────────
   build:
@@ -159,12 +167,22 @@ jobs:
   # ── 4. Linux: deb 安装包 ────────────────────────────────
   package-deb:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        arch: [ amd64, arm64 ]
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux window host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Build Linux window host
+        run: sh nativeui/linux/build.sh
 
       - uses: actions/download-artifact@v4
         with:
@@ -179,12 +197,15 @@ jobs:
             VERSION="$(grep -E '^VERSION *:=' Makefile | sed 's/.*:= *//')"
           fi
           ARCH="${{ matrix.arch }}"
+          cp "nativeui/linux/bin/chronos-webview" "dist/chronos-webview-linux-$ARCH"
           PKG="$(mktemp -d)"
           mkdir -p "$PKG/DEBIAN" "$PKG/usr/local/bin"
           cp "dist/chpp-linux-$ARCH" "$PKG/usr/local/bin/chpp"
           cp "dist/chmm-linux-$ARCH" "$PKG/usr/local/bin/chmm"
+          cp "dist/chronos-webview-linux-$ARCH" "$PKG/usr/local/bin/chronos-webview"
           chmod 755 "$PKG/usr/local/bin/chpp"
           chmod 755 "$PKG/usr/local/bin/chmm"
+          chmod 755 "$PKG/usr/local/bin/chronos-webview"
           cat > "$PKG/DEBIAN/control" <<EOF
           Package: chpp
           Version: $VERSION
@@ -192,7 +213,7 @@ jobs:
           Priority: optional
           Architecture: $ARCH
           Maintainer: Chronospp Contributors <chronos@example.com>
-          Depends: libc6
+          Depends: libc6, libgtk-3-0, libwebkit2gtk-4.1-0
           Description: Chronospp - a lightweight scripting language
            Lightweight dynamically-typed scripting language implemented in Go.
            Features variable time-travel (rollback), transactional snapshots,
@@ -205,7 +226,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pkg-deb-${{ matrix.arch }}
-          path: dist/*.deb
+          path: |
+            dist/*.deb
+            dist/chronos-webview-linux-${{ matrix.arch }}
           retention-days: 7
 
   # ── 4.5 Android 原生可执行文件（供 MT 管理器 / 终端直接运行） ──
@@ -390,6 +413,12 @@ jobs:
             echo "::error::platform android.jar 缺失"; exit 1
           fi
 
+      - name: Build Android WebView host
+        run: |
+          sh nativeui/android/build.sh --test
+          mkdir -p dist
+          cp nativeui/android/bin/chronos-webview.apk dist/chronos-webview-android.apk
+
       - name: Restore signing keystore
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -462,7 +491,7 @@ jobs:
             printf '\n'
             printf '### 下载\n\n'
             printf '| 平台 | 文件 |\n|---|---|\n'
-            for f in dist/chpp-* dist/chmm-* dist/*.deb dist/chronos-ide-*.apk dist/chpp-android-*.tar.gz; do
+            for f in dist/chpp-* dist/chmm-* dist/chronos-webview-* dist/*.deb dist/chronos-ide-*.apk dist/chpp-android-*.tar.gz; do
               case "$f" in *SHA256*) continue;; esac
               [ -f "$f" ] || continue
               printf '| %s | `%s` |\n' "$(basename "$f")" "$(basename "$f")"

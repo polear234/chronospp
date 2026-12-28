@@ -1,0 +1,32 @@
+// Android 宿主启动包装器协议验收：CHRONOS_WEBVIEW_HOST 指向 chronos-webview-android，
+// 运行时仍使用同一套 window API；测试用 fake am 模拟 Android Activity 文件协议
+// （本机无 Android 设备，设备端 WebView 渲染尚未验证）。
+import "window"
+import "json"
+import "fs"
+import "os"
+
+let win = window.create("Android Wrapper", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Android Wrapper</h1></body></html>")
+win.onMessage(fn(msg) {
+    let data = json.parse(msg)
+    print("android message:", data["type"])
+    if data["type"] == "hello" {
+        win.emit("ping", {"answer": 42})
+    }
+    if data["type"] == "ack" {
+        print("android ack:", data["name"])
+        win.close()
+    }
+})
+win.onEvent(fn(ev) {
+    let data = json.parse(ev)
+    print("android event:", data["type"])
+})
+win.eval("'android-eval'")
+win.run()
+print("after android wrapper")
+let out = os.getenv("CHRONOS_WEBVIEW_EVAL_OUT")
+if out != "" {
+    print("android eval:", fs.read(out))
+}

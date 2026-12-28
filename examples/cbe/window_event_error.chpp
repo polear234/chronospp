@@ -1,0 +1,13 @@
+// 实时事件回调抛错：运行时终止宿主并原样传播错误，窗口不会继续挂起。
+import "window"
+import "json"
+let win = window.create("Chronospp Event Error", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Event Error</h1></body></html>")
+win.onEvent(fn(ev) {
+    let data = json.parse(ev)
+    if data["type"] == "load" {
+        throw "event boom"
+    }
+})
+try { win.run() } catch (e) { print("caught:", e) }
+print("after event error")

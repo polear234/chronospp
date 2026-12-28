@@ -1,0 +1,15 @@
+// 窗口事件：窗口打开期间实时回调 load / close 事件 JSON，消息同样实时回调。
+import "window"
+import "json"
+let win = window.create("Chronospp Events", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Events</h1></body></html>")
+win.onEvent(fn(ev) {
+    let data = json.parse(ev)
+    print("event:", data["type"])
+})
+win.onMessage(fn(msg) {
+    print("message:", msg)
+})
+win.eval("window.chronos.send({type: 'hello'})")
+win.run()
+print("after events")

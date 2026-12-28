@@ -57,8 +57,10 @@ make 无初始值声明（int→0、float→0、string→""、bool→false、arr
 import "test"（test.run 校验参数后跳过、test.skip；独立运行不在测试收集器上下文）、
 import "ui"（reset/title/text/button/input/checkbox/slider/select/list/progress/image/row/card/show/html；
 元素 ID 与回调 ID 共用 Seq、元素方法 update/set/id、type UI_ELEMENT/Inspect、完整 HTML 渲染与错误文案对齐；回调只登记 ID）、
-import "window"（open/openFile/openHtml：启动平台 WebView 宿主并阻塞到关闭；open 传 URL、openFile 传本地 HTML 路径、
-openHtml 写 UTF-8 临时文件后加载并清理；参数校验与宿主失败文案对齐；WASM 不可用）、
+import "window"（open/openFile/openHtml/pickFolder/pickFile/create：启动平台 WebView 宿主并阻塞到关闭；open 传 URL、openFile 传本地 HTML 路径、
+openHtml 写 UTF-8 临时文件后加载并清理；create 返回窗口句柄，提供 loadUrl/loadHtml/loadFile/setTitle/setSize/eval/onMessage/emit/onEvent/run/show/close/minimize/maximize/restore/hide，
+默认 about:blank；setTitle/setSize 在 run() 前设置下次窗口参数、在 run()/show() 期间实时修改当前窗口；eval 在页面加载后执行 JS 并写 CHRONOS_WEBVIEW_EVAL_OUT（运行期间调用立即执行）；onMessage 接收 window.chronos.send 消息：宿主在 CHRONOS_WEBVIEW_MESSAGES_STDOUT=1 时写到 stdout，运行时边读边实时回调原始 JSON（窗口仍打开时即可执行；回调抛错终止宿主并传播）；emit 在 run()/show() 期间把 {"type":"chronos:event","name":...,"data":...} 追加到控制文件（CHRONOS_WEBVIEW_CONTROL_OUT），宿主定时轮询并 PostWebMessageAsJson，页面 window.chronos.on(name, callback) 接收 data；onEvent 在 CHRONOS_WEBVIEW_EVENTS_STDOUT=1 时实时接收宿主以 @chronos-event 前缀写到 stdout 的 load/close/resize/minimize/maximize/restore/hide/show/title 事件（回调收到前缀后的原始 JSON，回调抛错终止宿主并传播）；close/minimize/maximize/restore/hide 在运行期间通过控制文件发送 @chronos-host 命令、运行外调用报 window.<方法> 只能在 run()/show() 期间调用；show 与 run 等价（同样阻塞到窗口关闭）；pickFolder/pickFile 调用宿主原生文件夹/文件选择（取消返回 nil）；Windows/Linux 宿主 JS 桥提供 window.chronos.pickFolder() 与 window.chronos.pickFile() Promise；Linux 宿主为 nativeui/linux/bin/chronos-webview（GTK3 + WebKit2GTK 4.1）；Android 通过 nativeui/android/host 的 chronos-webview-android 包装器接入宿主 APK（CHRONOS_WEBVIEW_HOST 指向包装器，CHRONOS_WEBVIEW_ANDROID_AM/CHRONOS_WEBVIEW_ANDROID_DIR 可覆盖；设备端 WebView 渲染待验证）；
+参数校验与宿主失败文案对齐；WASM 不可用）、
 assert/assertEq/assertThrows 内置（失败抛可捕获运行时错误；严格类型相等；assertThrows 捕获 throw/运行时错误）、
 数组字面量与下标读写、字符串下标、数组/字符串切片、数组拼接、push/pop、
 const 只读（赋值/复合赋值在运行时抛可 catch 的 cannot reassign to constant: X，检查先于类型转换；import 覆盖已有 const 绑定保留只读标记）、

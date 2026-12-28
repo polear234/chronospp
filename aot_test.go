@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -863,26 +864,16 @@ func TestAOTParityTravellerCBEExample(t *testing.T) {
 // TestAOTParityWindowOpenCBEExample window.open 在解释器与 Go AOT 上一致：
 // 启动 Windows WebView2 宿主，加载 about:blank，宿主自动关闭后继续输出。
 func TestAOTParityWindowOpenCBEExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.open 端到端测试当前仅覆盖 Windows WebView2 宿主")
-	}
-	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(host); err != nil {
-		t.Skipf("chronos-webview.exe 未构建: %v", err)
-	}
-	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	windowHostForTest(t)
 	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
-	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
 	aotCompareScript(t, filepath.Join("examples", "cbe", "window_open.chpp"))
 }
 
 // TestAOTParityWindowErrorsCBEExample window.open 参数校验与宿主启动失败文案对齐。
 func TestAOTParityWindowErrorsCBEExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.open 错误文案测试当前仅覆盖 Windows")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
 	}
 	t.Setenv("CHRONOS_WEBVIEW_HOST", "no-such-chronos-webview-host")
 	aotCompareScript(t, filepath.Join("examples", "cbe", "window_errors.chpp"))
@@ -890,38 +881,243 @@ func TestAOTParityWindowErrorsCBEExample(t *testing.T) {
 
 // TestAOTParityWindowHtmlCBEExample window.openHtml / window.openFile 三端一致。
 func TestAOTParityWindowHtmlCBEExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.openHtml / openFile 端到端测试当前仅覆盖 Windows WebView2 宿主")
-	}
-	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(host); err != nil {
-		t.Skipf("chronos-webview.exe 未构建: %v", err)
-	}
-	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	windowHostForTest(t)
 	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
-	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
 	aotCompareScript(t, filepath.Join("examples", "cbe", "window_html.chpp"))
 }
 
 // TestAOTParityWindowHtmlErrorsCBEExample openFile 读取不存在文件时的错误文案对齐。
 func TestAOTParityWindowHtmlErrorsCBEExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.openFile 错误文案测试当前仅覆盖 Windows")
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_html_errors.chpp"))
+}
+
+// TestAOTParityWindowVisualCBEExample 视觉渲染验收：Apple Design / App Craft Pro 风格页面
+// 的计算样式、动态强调色与原生↔JS 桥在解释器与 AOT 之间一致。
+func TestAOTParityWindowVisualCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_EVAL_OUT", filepath.Join(t.TempDir(), "eval.txt"))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_visual.chpp"))
+}
+
+// TestAOTParityWindowHandleCBEExample window.create 句柄 API 三端一致。
+func TestAOTParityWindowHandleCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_handle.chpp"))
+}
+
+// TestAOTParityWindowHandleErrorsCBEExample window.create 与句柄方法错误文案对齐。
+func TestAOTParityWindowHandleErrorsCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_handle_errors.chpp"))
+}
+
+// TestAOTParityWindowEvalCBEExample window.eval 在页面加载后执行 JS 并回读结果。
+func TestAOTParityWindowEvalCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_EVAL_OUT", filepath.Join(t.TempDir(), "eval.txt"))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_eval.chpp"))
+}
+
+// TestAOTParityWindowPickFolderCBEExample window.pickFolder 选中路径三端一致。
+func TestAOTParityWindowPickFolderCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
 	}
-	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+	windowHostForTest(t)
+	pickDir := filepath.Join(t.TempDir(), "选择 目录")
+	if err := os.MkdirAll(pickDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", pickDir)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_pick_folder.chpp"))
+}
+
+// TestAOTParityWindowPickFolderCancelCBEExample window.pickFolder 取消返回 nil。
+func TestAOTParityWindowPickFolderCancelCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "1")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_pick_folder.chpp"))
+}
+
+// TestAOTParityWindowMessageCBEExample window.onMessage 在 run() 返回后按顺序回调。
+func TestAOTParityWindowMessageCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	// Give WebKit/QEMU slow starts enough time to deliver the two page messages.
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_message.chpp"))
+}
+
+// TestAOTParityWindowLiveCBEExample window.onMessage 实时回调示例三端一致。
+func TestAOTParityWindowLiveCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_live.chpp"))
+}
+
+// TestAOTParityWindowLiveErrorCBEExample 实时消息回调抛错时终止宿主并传播错误。
+func TestAOTParityWindowLiveErrorCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "5000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_live_error.chpp"))
+}
+
+// TestAOTParityWindowBridgeCBEExample 原生 emit -> JS window.chronos.on -> JS 回复三端一致。
+func TestAOTParityWindowBridgeCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_bridge.chpp"))
+}
+
+// TestAOTParityWindowEventsCBEExample window.onEvent 接收 load/close 事件三端一致。
+func TestAOTParityWindowEventsCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_events.chpp"))
+}
+
+// TestAOTParityWindowShowCBEExample window.show 与 run 等价并保留回调三端一致。
+func TestAOTParityWindowShowCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_show.chpp"))
+}
+
+// TestAOTParityWindowControlCBEExample 实时窗口事件与动态窗口控制三端一致。
+func TestAOTParityWindowControlCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_control.chpp"))
+}
+
+// TestAOTParityWindowEventErrorCBEExample 实时事件回调抛错时终止宿主并传播错误。
+func TestAOTParityWindowEventErrorCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "5000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_event_error.chpp"))
+}
+
+// TestAOTParityWindowUrlCBEExample HTTP URL 加载与页面双向桥接三端一致。
+func TestAOTParityWindowUrlCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
+	}
+	windowHostForTest(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(host); err != nil {
-		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><body><h1>HTTP URL</h1><script>
+window.chronos.send({type:'http-loaded'});
+window.chronos.on('reply', function(data){ window.chronos.send({type:'http-reply', value:data.value}); });
+</script></body></html>`))
+	}))
+	server.Listener = listener
+	server.Start()
+	defer server.Close()
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	aotCompareScript(t, windowURLTestScript(t, server.URL+"/page.html"))
+}
+
+// TestAOTParityWindowJsPickFolderCBEExample JS 侧 window.chronos.pickFolder() 选中路径三端一致。
+func TestAOTParityWindowJsPickFolderCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
 	}
-	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
-	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
-	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
-	aotCompareScript(t, filepath.Join("examples", "cbe", "window_html_errors.chpp"))
+	windowHostForTest(t)
+	pickDir := filepath.Join(t.TempDir(), "选择 目录")
+	if err := os.MkdirAll(pickDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", pickDir)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_js_pick_folder.chpp"))
+}
+
+// TestAOTParityWindowJsPickFolderCancelCBEExample JS 侧 window.chronos.pickFolder() 取消返回 null。
+func TestAOTParityWindowJsPickFolderCancelCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "1")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_js_pick_folder.chpp"))
+}
+
+// TestAOTParityWindowJsPickFileCBEExample JS 侧 window.chronos.pickFile() 选中路径三端一致。
+func TestAOTParityWindowJsPickFileCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
+	}
+	windowHostForTest(t)
+	pickFile := filepath.Join(t.TempDir(), "选择 文件.txt")
+	if err := os.WriteFile(pickFile, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", pickFile)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_js_pick_file.chpp"))
+}
+
+// TestAOTParityWindowJsPickFileCancelCBEExample JS 侧 window.chronos.pickFile() 取消返回 null。
+func TestAOTParityWindowJsPickFileCancelCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "1")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_js_pick_file.chpp"))
+}
+
+// TestAOTParityWindowPickFileCBEExample window.pickFile 选中文件三端一致。
+func TestAOTParityWindowPickFileCBEExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
+	}
+	windowHostForTest(t)
+	pickFile := filepath.Join(t.TempDir(), "选择 文件.txt")
+	if err := os.WriteFile(pickFile, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", pickFile)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_pick_file.chpp"))
+}
+
+// TestAOTParityWindowPickFileCancelCBEExample window.pickFile 取消返回 nil。
+func TestAOTParityWindowPickFileCancelCBEExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "1")
+	aotCompareScript(t, filepath.Join("examples", "cbe", "window_pick_file.chpp"))
 }
 
 // TestAOTParityWithSnapshotTimelineCBEExample 锁定 withSnapshot/Timeline 三端一致

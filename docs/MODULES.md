@@ -159,14 +159,44 @@ import "window"
 window.open("我的应用", 1024, 700, "ui/index.html")
 window.openFile("我的应用", 1024, 700, "ui/index.html")
 window.openHtml("我的应用", 1024, 700, "<h1>Hello</h1>")
+window.pickFolder()
+window.pickFile()
+
+let win = window.create("我的应用", 1024, 700)
+win.loadFile("ui/index.html")
+win.eval("document.title = '我的应用'")
+win.onMessage(fn(msg) { print("js:", msg) })
+win.onEvent(fn(ev) { print("event:", ev) })
+win.setTitle("我的应用")
+win.setSize(1024, 700)
+win.run()
 ```
 
 `window.open(title, width, height, url)` 启动平台 WebView 宿主并阻塞到窗口关闭；`window.openFile` 直接加载本地
 HTML 文件（以 file:// 导航，相对 CSS/JS/图片可正常解析），`window.openHtml` 把内联 HTML 写入 UTF-8 临时文件后加载
-（窗口关闭后删除；相对资源请改用 `openFile` 或绝对地址）。当前 Windows 宿主为
-`nativeui/windows/bin/chronos-webview.exe`（WinForms + WebView2，用 `nativeui/windows/build.ps1` 构建）；
-可用环境变量 `CHRONOS_WEBVIEW_HOST` 指定宿主路径，默认 `chronos-webview`。Linux WebKit2GTK 与 Android WebView
-宿主、窗口对象与 JS 桥接仍在后续里程碑，详见 [NATIVE_UI.md](NATIVE_UI.md)。
+（窗口关闭后删除；相对资源请改用 `openFile` 或绝对地址）。`window.create(title, width, height)` 返回窗口句柄
+（当前以模块值承载，`type` 为 MODULE），提供 `loadUrl`/`loadHtml`/`loadFile`/`setTitle`/`setSize`/`eval`/`onMessage`/`emit`/`onEvent`/`run`/`show`/`close`/`minimize`/`maximize`/`restore`/`hide` 方法，
+默认内容为 `about:blank`；`setTitle`/`setSize` 在 `run()` 前设置下次窗口参数，在 `run()`/`show()` 期间则实时修改当前窗口。`eval(js)` 在页面加载后由宿主依次执行，
+结果写入 `CHRONOS_WEBVIEW_EVAL_OUT`。`onMessage(fn)` 接收页面 `window.chronos.send(message)` 的消息：宿主在 `CHRONOS_WEBVIEW_MESSAGES_STDOUT=1` 时把消息写到 stdout，运行时边读边实时回调（窗口仍打开时即可执行；回调抛错终止宿主并传播）；
+回调收到原始 JSON 字符串；`emit(name, data)` 在 `run()`/`show()` 期间把 `{"type":"chronos:event","name":...,"data":...}` 追加到控制文件（`CHRONOS_WEBVIEW_CONTROL_OUT`），宿主定时轮询并 `PostWebMessageAsJson`，页面 `window.chronos.on(name, callback)` 接收 `data`；`onEvent(fn)` 实时接收宿主写入的 `load`/`close`/`resize`/`minimize`/`maximize`/`restore`/`hide`/`show`/`title` 事件（宿主在 `CHRONOS_WEBVIEW_EVENTS_STDOUT=1` 时以 `@chronos-event ` 前缀写入 stdout，运行时边读边回调原始 JSON；回调抛错终止宿主并传播）；
+`close()`/`minimize()`/`maximize()`/`restore()`/`hide()` 在 `run()`/`show()` 期间向宿主发送控制命令，窗口仍打开时立即生效；`show()` 与 `run()` 等价（阻塞到窗口关闭）；`window.pickFolder()`/`window.pickFile()` 调用宿主原生文件夹/文件选择，返回选中路径，取消返回 nil；
+页面侧可用 `window.chronos.send(message)` 发送消息；Windows、Linux 与 Android 宿主还提供 `window.chronos.pickFolder()` 与 `window.chronos.pickFile()`，返回 Promise，
+选中路径或取消时的 null；
+视觉验收示例：`examples/window_apple_demo.html`（App Craft Pro V3.0 空间液态光学 / Apple Design 风格）配合
+`examples/cbe/window_visual.chpp` 验证计算样式、动态强调色与原生↔JS 桥；对应测试
+`TestCBackendWindowVisualExample`、`TestAOTParityWindowVisualCBEExample`。
+Windows 宿主为 `nativeui/windows/bin/chronos-webview.exe`（WinForms + WebView2，用 `nativeui/windows/build.ps1` 构建）；
+Linux 宿主为 `nativeui/linux/bin/chronos-webview`（GTK3 + WebKit2GTK 4.1，用 `nativeui/linux/build.sh` 构建，依赖
+`libgtk-3-dev`、`libwebkit2gtk-4.1-dev`）；两者使用同一套参数、环境变量、事件/消息/控制文件协议。
+可用环境变量 `CHRONOS_WEBVIEW_HOST` 指定宿主路径，默认 `chronos-webview`。
+Android WebView 宿主 APK 源码在 `nativeui/android/`（Activity + 系统 WebView + JavaScript 接口桥，Gradle-less 构建脚本
+`nativeui/android/build.sh`，输入 Intent extras 或 `request` JSON 文件，输出 `stdoutOut`/`eventsOut`/`controlOut`/`evalOut`/`resultOut` 文件）；
+`release.yml` 的 `package-android` 任务会运行宿主 JVM 测试并构建 `chronos-webview-android.apk` 随 Releases 发布；
+解释器/AOT/CBE 在 Android 上通过启动包装器 `nativeui/android/host`（`chronos-webview-android`）接入宿主：
+包装器把桌面宿主协议桥接到 Activity 的 request/输出文件协议，三端无需改动 `window` 模块。
+在设备上设置 `CHRONOS_WEBVIEW_HOST=/path/to/chronos-webview-android`（可用 `CHRONOS_WEBVIEW_ANDROID_AM` 覆盖
+`am`，`CHRONOS_WEBVIEW_ANDROID_DIR` 指定共享目录）；构建用 `sh nativeui/android/host/build.sh`。
+本地用 fake am 验证了三端协议转发，真实设备 WebView 渲染仍待验证，详见 [NATIVE_UI.md](NATIVE_UI.md) 的 Android 宿主与启动包装器章节。
 
 ### 浏览器 / WASM 里也能用的模块
 
@@ -180,7 +210,7 @@ HTML 文件（以 file:// 导航，相对 CSS/JS/图片可正常解析），`win
 | `requests` | ✅ 原生 HTTP | ✅ 同步 XMLHttpRequest | `get/getJson/post/put/delete/head` |
 | `stream` / `test` | ✅ | ✅ | 纯语言能力 |
 | `server` / `os.run` / `ffi` | ✅ | ❌ | 依赖本机系统能力 |
-| `window` | ✅ Windows（宿主待跨平台） | ❌ | 原生 WebView 窗口 |
+| `window` | ✅ Windows / Linux（Android 宿主 APK + 启动包装器已实现，设备端待验证） | ❌ | 原生 WebView 窗口 |
 
 `requests` 在浏览器里是**同步**的（Chronospp 没有 async/await），所以写法一样：
 `let r = requests.get(url)` 之后直接读 `r["text"]`。

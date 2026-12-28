@@ -1,0 +1,15 @@
+// window.show()：run() 的别名，显示窗口并阻塞到关闭；消息与事件均实时回调。
+import "window"
+import "json"
+let win = window.create("Chronospp Show", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Show</h1></body></html>")
+win.onMessage(fn(msg) {
+    print("show message:", msg)
+})
+win.onEvent(fn(ev) {
+    let data = json.parse(ev)
+    print("show event:", data["type"])
+})
+win.eval("window.chronos.send({type: 'shown'})")
+win.show()
+print("after show")

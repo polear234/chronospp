@@ -1,0 +1,35 @@
+// 视觉渲染验收：在原生 WebView 中加载 Apple Design / App Craft Pro 风格页面，
+// 验证计算样式（玻璃模糊、网格、字体、动画）、动态强调色与原生↔JS 双向桥。
+import "window"
+import "json"
+import "fs"
+import "os"
+
+let win = window.create("Chronospp Visual", 960, 720)
+win.loadFile("examples/window_apple_demo.html")
+win.onMessage(fn(msg) {
+    let data = json.parse(msg)
+    print("msg:", data["type"])
+    if data["type"] == "ready" {
+        assertEq(data["backdrop"], true)
+        assertEq(data["glass"], true)
+        assertEq(data["grid"], true)
+        assertEq(data["motion"], true)
+        assertEq(data["font"], true)
+        assertEq(data["accent"], "#0a84ff")
+        win.emit("setAccent", {"color": "#30d158"})
+    }
+    if data["type"] == "accent" {
+        assertEq(data["accent"], "#30d158")
+        assertEq(data["bridge"], true)
+        print("visual:", data["note"])
+        win.close()
+    }
+})
+win.eval("JSON.stringify({title: document.title, backdrop: CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)'), grid: CSS.supports('display', 'grid')})")
+win.run()
+let out = os.getenv("CHRONOS_WEBVIEW_EVAL_OUT")
+if out != "" {
+    print("eval:", fs.read(out))
+}
+print("done")

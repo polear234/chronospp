@@ -1,0 +1,4 @@
+// window.pickFolder：调用宿主原生文件夹选择；取消返回 nil。
+import "window"
+let picked = window.pickFolder()
+print("picked:", type(picked), picked)

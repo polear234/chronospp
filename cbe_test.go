@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1087,29 +1088,118 @@ func TestCBackendServerStaticExample(t *testing.T) {
 	}
 }
 
-// TestCBackendWindowOpenExample window.open 三端示例：启动 Windows WebView2 宿主，
-// 加载 about:blank，宿主自动关闭后继续输出；解释器与 CBE 输出逐字节一致。
-func TestCBackendWindowOpenExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.open 端到端测试当前仅覆盖 Windows WebView2 宿主")
-	}
-	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
+func windowTestDataDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "chronos-webview-data-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(host); err != nil {
-		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	// WebView2 的 BrowserMetrics 文件可能在宿主退出后短暂仍被占用；
+	// 不把清理失败算作测试失败，避免清理竞态掩盖真实断言结果。
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// windowHostForTest 定位当前平台的 chronos-webview 宿主并设置测试环境变量。
+// Windows 使用 nativeui/windows/bin/chronos-webview.exe，Linux 使用
+// nativeui/linux/bin/chronos-webview（先运行 nativeui/linux/build.sh）。
+func windowHostForTest(t *testing.T) {
+	t.Helper()
+	var host string
+	switch runtime.GOOS {
+	case "windows":
+		host = filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe")
+	case "linux":
+		host = filepath.Join("nativeui", "linux", "bin", "chronos-webview")
+	default:
+		t.Skipf("window 宿主测试仅支持 Windows 与 Linux（当前 %s）", runtime.GOOS)
 	}
-	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	abs, err := filepath.Abs(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(abs); err != nil {
+		t.Skipf("chronos-webview 宿主未构建: %v", err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_HOST", abs)
+}
+
+func windowURLTestScript(t *testing.T, url string) string {
+	t.Helper()
+	src := fmt.Sprintf(`import "window"
+import "json"
+let win = window.create("Chronospp URL", 640, 420)
+win.loadUrl(%q)
+win.onMessage(fn(msg) {
+    let data = json.parse(msg)
+    print("url message:", data["type"])
+    if data["type"] == "http-loaded" {
+        win.emit("reply", {"value": 7})
+    }
+    if data["type"] == "http-reply" {
+        win.close()
+    }
+})
+win.run()
+print("after url")
+`, url)
+	path := filepath.Join(t.TempDir(), "window_url_test.chpp")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestCBackendWindowUrlExample HTTP URL 加载与页面双向桥接三端一致。
+func TestCBackendWindowUrlExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
+	}
+	windowHostForTest(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><body><h1>HTTP URL</h1><script>
+window.chronos.send({type:'http-loaded'});
+window.chronos.on('reply', function(data){ window.chronos.send({type:'http-reply', value:data.value}); });
+</script></body></html>`))
+	}))
+	server.Listener = listener
+	server.Start()
+	defer server.Close()
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	srcPath := windowURLTestScript(t, server.URL+"/page.html")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err = runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "url message: http-loaded\nurl message: http-reply\nafter url\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowOpenExample window.open 三端示例：启动 Windows WebView2 宿主，
+// 加载 about:blank，宿主自动关闭后继续输出；解释器与 CBE 输出逐字节一致。
+func TestCBackendWindowOpenExample(t *testing.T) {
+	windowHostForTest(t)
 	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
-	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_open.chpp"))
 }
 
 // TestCBackendWindowErrorsExample window.open 参数校验与宿主启动失败文案对齐。
 func TestCBackendWindowErrorsExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.open 错误文案测试当前仅覆盖 Windows")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
 	}
 	t.Setenv("CHRONOS_WEBVIEW_HOST", "no-such-chronos-webview-host")
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_errors.chpp"))
@@ -1117,38 +1207,327 @@ func TestCBackendWindowErrorsExample(t *testing.T) {
 
 // TestCBackendWindowHtmlExample window.openHtml / window.openFile 加载 HTML 内容与本地文件。
 func TestCBackendWindowHtmlExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.openHtml / openFile 端到端测试当前仅覆盖 Windows WebView2 宿主")
-	}
-	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(host); err != nil {
-		t.Skipf("chronos-webview.exe 未构建: %v", err)
-	}
-	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
+	windowHostForTest(t)
 	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
-	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_html.chpp"))
 }
 
 // TestCBackendWindowHtmlErrorsExample openFile 读取不存在文件时的错误文案对齐。
 func TestCBackendWindowHtmlErrorsExample(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("window.openFile 错误文案测试当前仅覆盖 Windows")
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_html_errors.chpp"))
+}
+
+// TestCBackendWindowVisualExample 加载 Apple Design / App Craft Pro 风格页面，
+// 验证计算样式（玻璃模糊、网格、字体、动画）、动态强调色与原生↔JS 双向桥。
+func TestCBackendWindowVisualExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_EVAL_OUT", filepath.Join(t.TempDir(), "eval.txt"))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_visual.chpp"))
+}
+
+// TestCBackendWindowHandleExample window.create 句柄 API 的完整生命周期。
+func TestCBackendWindowHandleExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_handle.chpp"))
+}
+
+// TestCBackendWindowHandleErrorsExample window.create 与句柄方法错误文案对齐。
+func TestCBackendWindowHandleErrorsExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_handle_errors.chpp"))
+}
+
+// TestCBackendWindowEvalExample window.eval 在页面加载后执行 JS 并回读结果。
+func TestCBackendWindowEvalExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_EVAL_OUT", filepath.Join(t.TempDir(), "eval.txt"))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_eval.chpp"))
+}
+
+// TestCBackendWindowPickFolderExample window.pickFolder 选中路径与三端一致性。
+func TestCBackendWindowPickFolderExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
 	}
-	host, err := filepath.Abs(filepath.Join("nativeui", "windows", "bin", "chronos-webview.exe"))
-	if err != nil {
+	windowHostForTest(t)
+	pickDir := filepath.Join(t.TempDir(), "选择 目录")
+	if err := os.MkdirAll(pickDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(host); err != nil {
-		t.Skipf("chronos-webview.exe 未构建: %v", err)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", pickDir)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "")
+	srcPath := filepath.Join("examples", "cbe", "window_pick_folder.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
 	}
-	t.Setenv("CHRONOS_WEBVIEW_HOST", host)
-	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "500")
-	t.Setenv("CHRONOS_WEBVIEW_DATA", t.TempDir())
-	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_html_errors.chpp"))
+	if want := "picked: STRING " + pickDir + "\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowPickFolderCancelExample window.pickFolder 取消返回 nil。
+func TestCBackendWindowPickFolderCancelExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "1")
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_pick_folder.chpp"))
+}
+
+// TestCBackendWindowMessageExample window.onMessage 在 run() 返回后按顺序回调。
+func TestCBackendWindowMessageExample(t *testing.T) {
+	windowHostForTest(t)
+	// Give WebKit/QEMU slow starts enough time to deliver the two page messages.
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_message.chpp"))
+}
+
+// TestCBackendWindowLiveExample window.onMessage 实时回调示例三端一致。
+func TestCBackendWindowLiveExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_live.chpp"))
+}
+
+// TestCBackendWindowLiveErrorExample 实时消息回调抛错时终止宿主并传播错误。
+func TestCBackendWindowLiveErrorExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "5000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_live_error.chpp"))
+}
+
+// TestCBackendWindowBridgeExample 原生 emit -> JS window.chronos.on -> JS 回复三端一致。
+func TestCBackendWindowBridgeExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_bridge.chpp"))
+}
+
+// TestCBackendWindowJsPickFolderExample JS 侧 window.chronos.pickFolder() 选中路径。
+func TestCBackendWindowJsPickFolderExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
+	}
+	windowHostForTest(t)
+	pickDir := filepath.Join(t.TempDir(), "选择 目录")
+	if err := os.MkdirAll(pickDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", pickDir)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "")
+	srcPath := filepath.Join("examples", "cbe", "window_js_pick_folder.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "js picked: " + pickDir + "\nafter js pick\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowEventsExample window.onEvent 接收 load/close 事件。
+func TestCBackendWindowEventsExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	srcPath := filepath.Join("examples", "cbe", "window_events.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "event: load\nmessage: {\"type\":\"hello\"}\nevent: close\nafter events\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowShowExample window.show 与 run 等价并保留回调。
+func TestCBackendWindowShowExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	srcPath := filepath.Join("examples", "cbe", "window_show.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "show event: load\nshow message: {\"type\":\"shown\"}\nshow event: close\nafter show\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowControlExample 实时窗口事件与动态窗口控制三端一致。
+func TestCBackendWindowControlExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "3000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	srcPath := filepath.Join("examples", "cbe", "window_control.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	want := "event: load\nevent: title\ntitle: Chronospp 控制 2\nevent: resize\nevent: minimize\nevent: restore\nevent: maximize\nevent: restore\nevent: hide\nevent: show\nevent: close\nafter control\n"
+	if out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowEventErrorExample 实时事件回调抛错时终止宿主并传播错误。
+func TestCBackendWindowEventErrorExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "5000")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_event_error.chpp"))
+}
+
+// TestCBackendWindowJsPickFolderCancelExample JS 侧 window.chronos.pickFolder() 取消返回 null。
+func TestCBackendWindowJsPickFolderCancelExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_CANCEL", "1")
+	srcPath := filepath.Join("examples", "cbe", "window_js_pick_folder.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "js picked: nil\nafter js pick\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowJsPickFileExample JS 侧 window.chronos.pickFile() 选中路径。
+func TestCBackendWindowJsPickFileExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
+	}
+	windowHostForTest(t)
+	pickFile := filepath.Join(t.TempDir(), "选择 文件.txt")
+	if err := os.WriteFile(pickFile, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", pickFile)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "")
+	srcPath := filepath.Join("examples", "cbe", "window_js_pick_file.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "js picked file: " + pickFile + "\nafter js pick file\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowJsPickFileCancelExample JS 侧 window.chronos.pickFile() 取消返回 null。
+func TestCBackendWindowJsPickFileCancelExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_AUTO_CLOSE_MS", "1500")
+	t.Setenv("CHRONOS_WEBVIEW_DATA", windowTestDataDir(t))
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "1")
+	srcPath := filepath.Join("examples", "cbe", "window_js_pick_file.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "js picked file: nil\nafter js pick file\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowPickFileExample window.pickFile 选中文件与三端一致性。
+func TestCBackendWindowPickFileExample(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("window 宿主测试仅支持 Windows 与 Linux")
+	}
+	windowHostForTest(t)
+	pickFile := filepath.Join(t.TempDir(), "选择 文件.txt")
+	if err := os.WriteFile(pickFile, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", pickFile)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "")
+	srcPath := filepath.Join("examples", "cbe", "window_pick_file.chpp")
+	var out bytes.Buffer
+	oldOut := interpreter.SetOutput(&out)
+	interpreter.ResetUI()
+	err := runFile(srcPath, &out)
+	interpreter.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("interpreter run failed: %v", err)
+	}
+	if want := "picked: STRING " + pickFile + "\n"; out.String() != want {
+		t.Fatalf("unexpected interpreter output: got %q want %q", out.String(), want)
+	}
+	cbeCompareScript(t, srcPath)
+}
+
+// TestCBackendWindowPickFileCancelExample window.pickFile 取消返回 nil。
+func TestCBackendWindowPickFileCancelExample(t *testing.T) {
+	windowHostForTest(t)
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_TEST", "")
+	t.Setenv("CHRONOS_WEBVIEW_PICKER_FILE_CANCEL", "1")
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "window_pick_file.chpp"))
 }
 
 // TestCBackendStartTasksExample start() 任务、任务输出缓冲、每任务 else、

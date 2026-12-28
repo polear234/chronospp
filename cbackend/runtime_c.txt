@@ -48,6 +48,7 @@ extern int RT_WINAPI MultiByteToWideChar(uint32_t CodePage, uint32_t dwFlags, co
                                          int cbMultiByte, void *lpWideCharStr, int cchWideChar);
 extern void *RT_WINAPI OpenProcess(uint32_t dwDesiredAccess, int bInheritHandle, uint32_t dwProcessId);
 extern int RT_WINAPI CloseHandle(void *hObject);
+extern int RT_WINAPI TerminateProcess(void *hProcess, uint32_t uExitCode);
 extern int RT_WINAPI ReadProcessMemory(void *hProcess, const void *lpBaseAddress, void *lpBuffer,
                                        uintptr_t nSize, uintptr_t *lpNumberOfBytesRead);
 extern int RT_WINAPI WriteProcessMemory(void *hProcess, void *lpBaseAddress, const void *lpBuffer,
@@ -7642,6 +7643,9 @@ static RtValue rt_os_exec(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_window_open(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_window_open_file(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_window_open_html(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_window_pick_folder(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_window_pick_file(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_window_create(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_md5(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_sha1(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_sha256(RtClosure *self, int argc, RtValue *argv);
@@ -11687,6 +11691,9 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "listen", rt_server_listen);
         rt_module_export(exports, "serve", rt_server_serve);
     } else if (strcmp(name, "window") == 0) {
+        rt_module_export(exports, "create", rt_window_create);
+        rt_module_export(exports, "pickFolder", rt_window_pick_folder);
+        rt_module_export(exports, "pickFile", rt_window_pick_file);
         rt_module_export(exports, "open", rt_window_open);
         rt_module_export(exports, "openFile", rt_window_open_file);
         rt_module_export(exports, "openHtml", rt_window_open_html);
@@ -13423,6 +13430,55 @@ static RtValue rt_os_read_capture(FILE *f) {
 }
 
 #ifdef _WIN32
+static char *rt_win_quote_arg(const char *arg) {
+    size_t len = strlen(arg);
+    int need_quote = len == 0;
+    for (size_t i = 0; i < len; i++) {
+        if (arg[i] == ' ' || arg[i] == '\t' || arg[i] == '"') {
+            need_quote = 1;
+            break;
+        }
+    }
+    if (!need_quote) {
+        char *out = (char *)malloc(len + 1);
+        if (!out) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        memcpy(out, arg, len + 1);
+        return out;
+    }
+    char *out = (char *)malloc(len * 2 + 4);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t j = 0;
+    out[j++] = '"';
+    for (size_t i = 0; i < len;) {
+        size_t bs = 0;
+        while (i < len && arg[i] == '\\') {
+            bs++;
+            i++;
+        }
+        if (i == len) {
+            for (size_t k = 0; k < bs * 2; k++) out[j++] = '\\';
+            break;
+        }
+        if (arg[i] == '"') {
+            for (size_t k = 0; k < bs * 2 + 1; k++) out[j++] = '\\';
+            out[j++] = '"';
+            i++;
+        } else {
+            for (size_t k = 0; k < bs; k++) out[j++] = '\\';
+            out[j++] = arg[i++];
+        }
+    }
+    out[j++] = '"';
+    out[j] = '\0';
+    return out;
+}
+
 static int rt_os_spawn_capture(char *const argv[], RtValue *outv, RtValue *errv, int64_t *code, int *spawn_errno) {
     FILE *out = tmpfile();
     FILE *err = tmpfile();
@@ -13464,8 +13520,20 @@ static int rt_os_spawn_capture(char *const argv[], RtValue *outv, RtValue *errv,
         return -1;
     }
     if (saved_in >= 0 && null_in >= 0) (void)_dup2(null_in, 0);
-    intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+    int argc = 0;
+    while (argv[argc]) argc++;
+    char **qargv = (char **)malloc((size_t)(argc + 1) * sizeof(char *));
+    if (!qargv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    qargv[0] = (char *)argv[0];
+    for (int i = 1; i < argc; i++) qargv[i] = rt_win_quote_arg(argv[i]);
+    qargv[argc] = NULL;
+    intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)qargv);
     int saved = errno;
+    for (int i = 1; i < argc; i++) free(qargv[i]);
+    free(qargv);
     _dup2(saved_out, 1);
     _dup2(saved_err, 2);
     _close(saved_out);
@@ -13623,14 +13691,28 @@ static RtValue rt_os_exec(RtClosure *self, int argc, RtValue *argv) {
 
 /* ---- built-in window module：启动平台 WebView 宿主并等待窗口关闭 ---- */
 
+static void rt_window_set_env(const char *name, const char *value) {
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    setenv(name, value ? value : "", 1);
+#endif
+}
+
 static void rt_window_launch(const char *name, const char *title, int64_t width, int64_t height,
-                             const char *mode, const char *target, const char *cleanup_path) {
+                             const char *mode, const char *target, const char *cleanup_path,
+                             RtValue eval_scripts, const char *messages_path, const char *events_path) {
     char width_buf[32], height_buf[32];
     snprintf(width_buf, sizeof(width_buf), "%lld", (long long)width);
     snprintf(height_buf, sizeof(height_buf), "%lld", (long long)height);
     const char *host = getenv("CHRONOS_WEBVIEW_HOST");
     if (!host || !*host) host = "chronos-webview";
-    char *cargv[12];
+    int eval_count = (eval_scripts.tag == RT_ARRAY && eval_scripts.arr) ? (int)eval_scripts.arr->len : 0;
+    char **cargv = (char **)malloc((size_t)(10 + 2 * eval_count + 1) * sizeof(char *));
+    if (!cargv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
     int n = 0;
     cargv[n++] = (char *)host;
     cargv[n++] = (char *)"--title";
@@ -13641,14 +13723,26 @@ static void rt_window_launch(const char *name, const char *title, int64_t width,
     cargv[n++] = height_buf;
     cargv[n++] = (char *)mode;
     cargv[n++] = (char *)target;
+    for (int i = 0; i < eval_count; i++) {
+        cargv[n++] = (char *)"--eval-js";
+        cargv[n++] = (char *)rt_os_cstr(eval_scripts.arr->items[i]);
+    }
     cargv[n] = NULL;
+    if (messages_path) rt_window_set_env("CHRONOS_WEBVIEW_MESSAGES_OUT", messages_path);
+    if (events_path) rt_window_set_env("CHRONOS_WEBVIEW_EVENTS_OUT", events_path);
     RtValue outv = rt_nil(), errv = rt_nil();
     int64_t code = 0;
     int spawn_err = 0;
     if (rt_os_spawn_capture(cargv, &outv, &errv, &code, &spawn_err) != 0) {
+        if (messages_path) rt_window_set_env("CHRONOS_WEBVIEW_MESSAGES_OUT", "");
+        if (events_path) rt_window_set_env("CHRONOS_WEBVIEW_EVENTS_OUT", "");
+        free(cargv);
         if (cleanup_path) remove(cleanup_path);
         rt_os_spawn_fail(name, host, spawn_err);
     }
+    if (messages_path) rt_window_set_env("CHRONOS_WEBVIEW_MESSAGES_OUT", "");
+    if (events_path) rt_window_set_env("CHRONOS_WEBVIEW_EVENTS_OUT", "");
+    free(cargv);
     if (code != 0) {
         const char *message = rt_os_cstr(errv);
         if (cleanup_path) remove(cleanup_path);
@@ -13666,10 +13760,16 @@ static void rt_window_launch(const char *name, const char *title, int64_t width,
 static char *rt_window_write_temp_html(const char *html) {
 #ifdef _WIN32
     char dir[4096];
+    char base[4096];
     char path[4096];
     uint32_t n = GetTempPathA((uint32_t)sizeof(dir), dir);
     if (n == 0 || n >= (uint32_t)sizeof(dir)) return NULL;
-    if (GetTempFileNameA(dir, "chw", 0, path) == 0) return NULL;
+    if (GetTempFileNameA(dir, "chw", 0, base) == 0) return NULL;
+    int pn = snprintf(path, sizeof(path), "%s.html", base);
+    if (pn < 0 || (size_t)pn >= sizeof(path) || rename(base, path) != 0) {
+        remove(base);
+        return NULL;
+    }
     FILE *f = fopen(path, "wb");
     if (!f) {
         remove(path);
@@ -13689,11 +13789,18 @@ static char *rt_window_write_temp_html(const char *html) {
 #else
     const char *dir = getenv("TMPDIR");
     if (!dir || !*dir) dir = "/tmp";
+    char base[4096];
     char path[4096];
-    int n = snprintf(path, sizeof(path), "%s/chronos-window-XXXXXX", dir);
-    if (n < 0 || (size_t)n >= sizeof(path)) return NULL;
-    int fd = mkstemp(path);
+    int n = snprintf(base, sizeof(base), "%s/chronos-window-XXXXXX", dir);
+    if (n < 0 || (size_t)n >= sizeof(base)) return NULL;
+    int fd = mkstemp(base);
     if (fd < 0) return NULL;
+    int pn = snprintf(path, sizeof(path), "%s.html", base);
+    if (pn < 0 || (size_t)pn >= sizeof(path) || rename(base, path) != 0) {
+        close(fd);
+        remove(base);
+        return NULL;
+    }
     FILE *f = fdopen(fd, "wb");
     if (!f) {
         close(fd);
@@ -13714,6 +13821,501 @@ static char *rt_window_write_temp_html(const char *html) {
 #endif
 }
 
+static char *rt_window_temp_file_path(void) {
+#ifdef _WIN32
+    char dir[4096];
+    char path[4096];
+    uint32_t n = GetTempPathA((uint32_t)sizeof(dir), dir);
+    if (n == 0 || n >= (uint32_t)sizeof(dir)) return NULL;
+    if (GetTempFileNameA(dir, "chm", 0, path) == 0) return NULL;
+    return rt_ui_strdup(path);
+#else
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) dir = "/tmp";
+    char path[4096];
+    int n = snprintf(path, sizeof(path), "%s/chronos-window-XXXXXX", dir);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NULL;
+    int fd = mkstemp(path);
+    if (fd < 0) return NULL;
+    close(fd);
+    return rt_ui_strdup(path);
+#endif
+}
+
+/* ---- window 实时消息流：宿主 stdout 写入临时文件，运行时轮询并立即回调 ---- */
+
+typedef struct {
+#ifdef _WIN32
+    intptr_t handle;
+#else
+    pid_t pid;
+#endif
+    int done;
+    int code;
+} RtWindowProcess;
+
+static void rt_window_sleep_ms(int ms) {
+#ifdef _WIN32
+    Sleep((uint32_t)ms);
+#else
+    usleep((unsigned int)(ms * 1000));
+#endif
+}
+
+static int rt_window_spawn_live(char *const argv[], const char *out_path, const char *err_path,
+                                RtWindowProcess *proc) {
+#ifdef _WIN32
+    FILE *out = fopen(out_path, "wb");
+    FILE *err = fopen(err_path, "wb");
+    if (!out || !err) {
+        int saved = errno;
+        if (out) fclose(out);
+        if (err) fclose(err);
+        errno = saved;
+        return -1;
+    }
+    (void)SetHandleInformation((void *)(intptr_t)_get_osfhandle(_fileno(out)), 1u, 1u);
+    (void)SetHandleInformation((void *)(intptr_t)_get_osfhandle(_fileno(err)), 1u, 1u);
+    fflush(NULL);
+    int saved_out = _dup(1);
+    int saved_err = _dup(2);
+    int saved_in = _dup(0);
+    int null_in = _open("NUL", _O_RDONLY);
+    if (saved_out < 0 || saved_err < 0) {
+        int saved = errno;
+        if (saved_out >= 0) _close(saved_out);
+        if (saved_err >= 0) _close(saved_err);
+        if (saved_in >= 0) _close(saved_in);
+        if (null_in >= 0) _close(null_in);
+        fclose(out);
+        fclose(err);
+        errno = saved;
+        return -1;
+    }
+    if (_dup2(_fileno(out), 1) < 0 || _dup2(_fileno(err), 2) < 0) {
+        int saved = errno;
+        _dup2(saved_out, 1);
+        _dup2(saved_err, 2);
+        _close(saved_out);
+        _close(saved_err);
+        if (saved_in >= 0) _close(saved_in);
+        if (null_in >= 0) _close(null_in);
+        fclose(out);
+        fclose(err);
+        errno = saved;
+        return -1;
+    }
+    if (saved_in >= 0 && null_in >= 0) (void)_dup2(null_in, 0);
+    int argc = 0;
+    while (argv[argc]) argc++;
+    char **qargv = (char **)malloc((size_t)(argc + 1) * sizeof(char *));
+    if (!qargv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    qargv[0] = (char *)argv[0];
+    for (int i = 1; i < argc; i++) qargv[i] = rt_win_quote_arg(argv[i]);
+    qargv[argc] = NULL;
+    intptr_t h = _spawnvp(_P_NOWAIT, argv[0], (const char *const *)qargv);
+    int saved = errno;
+    for (int i = 1; i < argc; i++) free(qargv[i]);
+    free(qargv);
+    _dup2(saved_out, 1);
+    _dup2(saved_err, 2);
+    _close(saved_out);
+    _close(saved_err);
+    if (saved_in >= 0) {
+        (void)_dup2(saved_in, 0);
+        _close(saved_in);
+    }
+    if (null_in >= 0) _close(null_in);
+    fclose(out);
+    fclose(err);
+    if (h < 0) {
+        errno = saved;
+        return -1;
+    }
+    proc->handle = h;
+    proc->done = 0;
+    proc->code = 0;
+    return 0;
+#else
+    FILE *out = fopen(out_path, "wb");
+    FILE *err = fopen(err_path, "wb");
+    if (!out || !err) {
+        int saved = errno;
+        if (out) fclose(out);
+        if (err) fclose(err);
+        errno = saved;
+        return -1;
+    }
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        int saved = errno;
+        fclose(out);
+        fclose(err);
+        errno = saved;
+        return -1;
+    }
+    (void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0) {
+        int saved = errno;
+        close(pfd[0]);
+        close(pfd[1]);
+        fclose(out);
+        fclose(err);
+        errno = saved;
+        return -1;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            (void)dup2(devnull, STDIN_FILENO);
+            if (devnull > 2) close(devnull);
+        }
+        if (dup2(fileno(out), STDOUT_FILENO) < 0 || dup2(fileno(err), STDERR_FILENO) < 0) {
+            int e = errno;
+            if (write(pfd[1], &e, sizeof(e)) < 0) { /* nothing to do */ }
+            _exit(127);
+        }
+        execvp(argv[0], argv);
+        int e = errno;
+        if (write(pfd[1], &e, sizeof(e)) < 0) { /* nothing to do */ }
+        _exit(127);
+    }
+    close(pfd[1]);
+    int child_err = 0;
+    ssize_t got = read(pfd[0], &child_err, sizeof(child_err));
+    close(pfd[0]);
+    fclose(out);
+    fclose(err);
+    if (got == (ssize_t)sizeof(child_err) && child_err != 0) {
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        errno = child_err;
+        return -1;
+    }
+    proc->pid = pid;
+    proc->done = 0;
+    proc->code = 0;
+    return 0;
+#endif
+}
+
+static int rt_window_process_poll(RtWindowProcess *proc) {
+    if (proc->done) return 1;
+#ifdef _WIN32
+    uint32_t w = WaitForSingleObject((void *)proc->handle, 0);
+    if (w == 0) {
+        int status = 0;
+        (void)_cwait(&status, proc->handle, 0);
+        proc->code = status;
+        (void)CloseHandle((void *)proc->handle);
+        proc->handle = 0;
+        proc->done = 1;
+    } else if (w == 0xFFFFFFFFu) {
+        proc->code = -1;
+        proc->done = 1;
+        (void)CloseHandle((void *)proc->handle);
+        proc->handle = 0;
+    }
+#else
+    int status = 0;
+    pid_t r = waitpid(proc->pid, &status, WNOHANG);
+    if (r == proc->pid) {
+        if (WIFEXITED(status)) proc->code = WEXITSTATUS(status);
+        else proc->code = -1;
+        proc->done = 1;
+    } else if (r < 0 && errno == ECHILD) {
+        proc->code = -1;
+        proc->done = 1;
+    }
+#endif
+    return proc->done;
+}
+
+static void rt_window_process_terminate(RtWindowProcess *proc) {
+    if (proc->done) return;
+#ifdef _WIN32
+    (void)TerminateProcess((void *)proc->handle, 1);
+#else
+    (void)kill(proc->pid, SIGTERM);
+#endif
+}
+
+static void rt_window_process_wait(RtWindowProcess *proc) {
+    if (proc->done) return;
+#ifdef _WIN32
+    int status = 0;
+    (void)_cwait(&status, proc->handle, 0);
+    proc->code = status;
+    (void)CloseHandle((void *)proc->handle);
+    proc->handle = 0;
+#else
+    int status = 0;
+    while (waitpid(proc->pid, &status, 0) < 0 && errno == EINTR) {}
+    if (WIFEXITED(status)) proc->code = WEXITSTATUS(status);
+    else proc->code = -1;
+#endif
+    proc->done = 1;
+}
+
+typedef struct {
+    long offset;
+    char *pending;
+    size_t len;
+    size_t cap;
+} RtWindowStream;
+
+static void rt_window_stream_append(RtWindowStream *st, const char *data, size_t n) {
+    if (n == 0) return;
+    if (st->len + n > st->cap) {
+        size_t nc = st->cap ? st->cap : 256;
+        while (nc < st->len + n) nc *= 2;
+        char *next = (char *)realloc(st->pending, nc);
+        if (!next) {
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        st->pending = next;
+        st->cap = nc;
+    }
+    memcpy(st->pending + st->len, data, n);
+    st->len += n;
+}
+
+static void rt_window_stream_poll(const char *path, RtWindowStream *st, RtValue callback, RtValue event_callback) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    if (fseek(f, st->offset, SEEK_SET) != 0) {
+        fclose(f);
+        return;
+    }
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        st->offset += (long)n;
+        rt_window_stream_append(st, buf, n);
+    }
+    fclose(f);
+    size_t start = 0;
+    for (size_t i = 0; i < st->len; i++) {
+        if (st->pending[i] != '\n') continue;
+        size_t end = i;
+        while (end > start && st->pending[end - 1] == '\r') end--;
+        if (end > start) {
+            const char *event_prefix = "@chronos-event ";
+            size_t event_prefix_len = strlen(event_prefix);
+            if (end - start > event_prefix_len &&
+                memcmp(st->pending + start, event_prefix, event_prefix_len) == 0) {
+                if (event_callback.tag == RT_FUNCTION) {
+                    RtValue ev = rt_strn(st->pending + start + event_prefix_len,
+                                         end - start - event_prefix_len);
+                    RtValue argv[1] = { ev };
+                    (void)rt_call(event_callback, 1, argv);
+                }
+            } else if (callback.tag == RT_FUNCTION) {
+                RtValue msg = rt_strn(st->pending + start, end - start);
+                RtValue argv[1] = { msg };
+                (void)rt_call(callback, 1, argv);
+            }
+        }
+        start = i + 1;
+    }
+    if (start > 0) {
+        memmove(st->pending, st->pending + start, st->len - start);
+        st->len -= start;
+    }
+}
+
+static RtValue rt_window_read_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return rt_nil();
+    RtValue v = rt_os_read_capture(f);
+    fclose(f);
+    return v;
+}
+
+static void rt_window_launch_live(const char *name, const char *title, int64_t width, int64_t height,
+                                  const char *mode, const char *target, const char *cleanup_path,
+                                  RtValue eval_scripts, RtValue callback, RtValue event_callback) {
+    char width_buf[32], height_buf[32];
+    snprintf(width_buf, sizeof(width_buf), "%lld", (long long)width);
+    snprintf(height_buf, sizeof(height_buf), "%lld", (long long)height);
+    const char *host = getenv("CHRONOS_WEBVIEW_HOST");
+    if (!host || !*host) host = "chronos-webview";
+    int eval_count = (eval_scripts.tag == RT_ARRAY && eval_scripts.arr) ? (int)eval_scripts.arr->len : 0;
+    char **cargv = (char **)malloc((size_t)(10 + 2 * eval_count + 1) * sizeof(char *));
+    if (!cargv) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    int n = 0;
+    cargv[n++] = (char *)host;
+    cargv[n++] = (char *)"--title";
+    cargv[n++] = (char *)title;
+    cargv[n++] = (char *)"--width";
+    cargv[n++] = width_buf;
+    cargv[n++] = (char *)"--height";
+    cargv[n++] = height_buf;
+    cargv[n++] = (char *)mode;
+    cargv[n++] = (char *)target;
+    for (int i = 0; i < eval_count; i++) {
+        cargv[n++] = (char *)"--eval-js";
+        cargv[n++] = (char *)rt_os_cstr(eval_scripts.arr->items[i]);
+    }
+    cargv[n] = NULL;
+    char *out_path = rt_window_temp_file_path();
+    char *err_path = rt_window_temp_file_path();
+    if (!out_path || !err_path) {
+        free(out_path);
+        free(err_path);
+        free(cargv);
+        if (cleanup_path) remove(cleanup_path);
+        rt_errorf("%s: 创建临时文件失败", name);
+    }
+    if (callback.tag == RT_FUNCTION) rt_window_set_env("CHRONOS_WEBVIEW_MESSAGES_STDOUT", "1");
+    if (event_callback.tag == RT_FUNCTION) rt_window_set_env("CHRONOS_WEBVIEW_EVENTS_STDOUT", "1");
+    RtWindowProcess *proc = (RtWindowProcess *)calloc(1, sizeof(RtWindowProcess));
+    if (!proc) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    if (rt_window_spawn_live(cargv, out_path, err_path, proc) != 0) {
+        int spawn_err = errno;
+        rt_window_set_env("CHRONOS_WEBVIEW_MESSAGES_STDOUT", "");
+        rt_window_set_env("CHRONOS_WEBVIEW_EVENTS_STDOUT", "");
+        remove(out_path);
+        remove(err_path);
+        free(out_path);
+        free(err_path);
+        free(cargv);
+        free(proc);
+        if (cleanup_path) remove(cleanup_path);
+        rt_os_spawn_fail(name, host, spawn_err);
+    }
+    RtWindowStream *st = (RtWindowStream *)calloc(1, sizeof(RtWindowStream));
+    if (!st) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    int had_err = 0;
+    RtValue saved = rt_nil();
+    RtTryFrame tf;
+    rt_try_enter(&tf);
+    if (setjmp(tf.jb) == 0) {
+        for (;;) {
+            rt_window_stream_poll(out_path, st, callback, event_callback);
+            if (rt_window_process_poll(proc)) break;
+            rt_window_sleep_ms(10);
+        }
+        rt_window_stream_poll(out_path, st, callback, event_callback);
+        rt_try_leave(&tf);
+    } else {
+        had_err = 1;
+        saved = rt_exc_error();
+        rt_try_leave(&tf);
+        rt_window_process_terminate(proc);
+        rt_window_process_wait(proc);
+    }
+    RtValue errv = rt_window_read_file(err_path);
+    free(st->pending);
+    free(st);
+    remove(out_path);
+    remove(err_path);
+    free(out_path);
+    free(err_path);
+    rt_window_set_env("CHRONOS_WEBVIEW_MESSAGES_STDOUT", "");
+    rt_window_set_env("CHRONOS_WEBVIEW_EVENTS_STDOUT", "");
+    free(cargv);
+    if (cleanup_path) remove(cleanup_path);
+    if (had_err) {
+        free(proc);
+        rt_rethrow_error(saved);
+    }
+    int code = proc->code;
+    free(proc);
+    if (code != 0) {
+        const char *message = rt_os_cstr(errv);
+        int mlen = message ? (int)strlen(message) : 0;
+        while (mlen > 0 && (message[mlen - 1] == '\n' || message[mlen - 1] == '\r' ||
+                            message[mlen - 1] == ' ' || message[mlen - 1] == '\t')) {
+            mlen--;
+        }
+        if (mlen > 0) rt_errorf("%s: %.*s", name, mlen, message);
+        rt_errorf("%s: exit status %lld", name, (long long)code);
+    }
+}
+
+static void rt_window_dispatch_messages(const char *path, RtValue callback) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    RtValue content = rt_os_read_capture(f);
+    fclose(f);
+    if (content.tag != RT_STRING) return;
+    const char *text = content.s;
+    size_t len = content.len;
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i != len && text[i] != '\n') continue;
+        size_t end = i;
+        while (end > start && text[end - 1] == '\r') end--;
+        if (end > start) {
+            RtValue msg = rt_strn(text + start, end - start);
+            RtValue argv[1] = {msg};
+            rt_call(callback, 1, argv);
+        }
+        start = i + 1;
+    }
+}
+
+static RtValue rt_window_pick_path(const char *flag, const char *name) {
+    const char *host = getenv("CHRONOS_WEBVIEW_HOST");
+    if (!host || !*host) host = "chronos-webview";
+    char *cargv[3];
+    cargv[0] = (char *)host;
+    cargv[1] = (char *)flag;
+    cargv[2] = NULL;
+    RtValue outv = rt_nil(), errv = rt_nil();
+    int64_t code = 0;
+    int spawn_err = 0;
+    if (rt_os_spawn_capture(cargv, &outv, &errv, &code, &spawn_err) != 0) {
+        rt_os_spawn_fail(name, host, spawn_err);
+    }
+    if (code != 0) {
+        const char *message = rt_os_cstr(errv);
+        int mlen = message ? (int)strlen(message) : 0;
+        while (mlen > 0 && (message[mlen - 1] == '\n' || message[mlen - 1] == '\r' ||
+                            message[mlen - 1] == ' ' || message[mlen - 1] == '\t')) {
+            mlen--;
+        }
+        if (mlen > 0) rt_errorf("%s: %.*s", name, mlen, message);
+        rt_errorf("%s: exit status %lld", name, (long long)code);
+    }
+    if (outv.tag != RT_STRING) return rt_nil();
+    size_t len = outv.len;
+    while (len > 0 && (outv.s[len - 1] == '\n' || outv.s[len - 1] == '\r')) len--;
+    if (len == 0) return rt_nil();
+    return rt_strn(outv.s, len);
+}
+
+static RtValue rt_window_pick_folder(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argv;
+    if (argc != 0) rt_errorf("window.pickFolder 不需要参数");
+    return rt_window_pick_path("--pick-folder", "window.pickFolder 失败");
+}
+
+static RtValue rt_window_pick_file(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    (void)argv;
+    if (argc != 0) rt_errorf("window.pickFile 不需要参数");
+    return rt_window_pick_path("--pick-file", "window.pickFile 失败");
+}
+
 static RtValue rt_window_open(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
     if (argc != 4) rt_errorf("window.open 需要 4 个参数（标题, 宽度, 高度, URL）");
@@ -13722,7 +14324,7 @@ static RtValue rt_window_open(RtClosure *self, int argc, RtValue *argv) {
     if (argv[1].i <= 0 || argv[2].i <= 0) rt_errorf("window.open 的宽度和高度必须是正整数");
     if (argv[3].tag != RT_STRING) rt_errorf("window.open 的 URL 必须是字符串");
     rt_window_launch("window.open 失败", rt_os_cstr(argv[0]), argv[1].i, argv[2].i,
-                     "--url", rt_os_cstr(argv[3]), NULL);
+                     "--url", rt_os_cstr(argv[3]), NULL, rt_nil(), NULL, NULL);
     return rt_nil();
 }
 
@@ -13734,7 +14336,7 @@ static RtValue rt_window_open_file(RtClosure *self, int argc, RtValue *argv) {
     if (argv[1].i <= 0 || argv[2].i <= 0) rt_errorf("window.openFile 的宽度和高度必须是正整数");
     if (argv[3].tag != RT_STRING) rt_errorf("window.openFile 的文件路径必须是字符串");
     rt_window_launch("window.openFile 失败", rt_os_cstr(argv[0]), argv[1].i, argv[2].i,
-                     "--html-file", rt_os_cstr(argv[3]), NULL);
+                     "--html-file", rt_os_cstr(argv[3]), NULL, rt_nil(), NULL, NULL);
     return rt_nil();
 }
 
@@ -13748,9 +14350,383 @@ static RtValue rt_window_open_html(RtClosure *self, int argc, RtValue *argv) {
     char *path = rt_window_write_temp_html(rt_os_cstr(argv[3]));
     if (!path) rt_errorf("window.openHtml 失败: 创建临时文件失败");
     rt_window_launch("window.openHtml 失败", rt_os_cstr(argv[0]), argv[1].i, argv[2].i,
-                     "--html-file", path, path);
+                     "--html-file", path, path, rt_nil(), NULL, NULL);
     free(path);
     return rt_nil();
+}
+
+static RtValue rt_window_handle_state(RtClosure *self) {
+    if (!self || self->cap_count < 1 || !self->caps || !self->caps[0]) {
+        rt_errorf("window 句柄已失效");
+    }
+    return rt_cell_get(self->caps[0]);
+}
+
+static RtValue rt_window_handle_method(RtValue (*fn)(RtClosure *, int, RtValue *),
+                                       const char *name, RtCell *state_cell) {
+    RtCell *caps[1] = { state_cell };
+    RtValue v = rt_closure_new(fn, -1, 1, caps, name, "builtin function", NULL, NULL, NULL, 0);
+    v.cl->is_builtin = 1;
+    return v;
+}
+
+static char *rt_window_base64_encode(const char *data, size_t len) {
+    static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t out_len = ((len + 2) / 3) * 4;
+    char *out = (char *)malloc(out_len + 1);
+    if (!out) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    size_t i = 0;
+    size_t j = 0;
+    while (i + 3 <= len) {
+        unsigned int v = ((unsigned int)(unsigned char)data[i] << 16) |
+                         ((unsigned int)(unsigned char)data[i + 1] << 8) |
+                         (unsigned int)(unsigned char)data[i + 2];
+        out[j++] = table[(v >> 18) & 63];
+        out[j++] = table[(v >> 12) & 63];
+        out[j++] = table[(v >> 6) & 63];
+        out[j++] = table[v & 63];
+        i += 3;
+    }
+    if (i < len) {
+        unsigned int v = (unsigned int)(unsigned char)data[i] << 16;
+        if (i + 1 < len) v |= (unsigned int)(unsigned char)data[i + 1] << 8;
+        out[j++] = table[(v >> 18) & 63];
+        out[j++] = table[(v >> 12) & 63];
+        out[j++] = (i + 1 < len) ? table[(v >> 6) & 63] : '=';
+        out[j++] = '=';
+    }
+    out[j] = '\0';
+    return out;
+}
+
+static int rt_window_control_active(RtValue state) {
+    RtValue control = rt_hash_get(state, rt_cstr("control"));
+    return control.tag == RT_STRING && control.s && control.s[0];
+}
+
+static void rt_window_write_control(RtValue state, const char *line, const char *name) {
+    RtValue control = rt_hash_get(state, rt_cstr("control"));
+    if (control.tag != RT_STRING || !control.s || !control.s[0]) {
+        rt_errorf("window.%s 只能在 run()/show() 期间调用", name);
+    }
+    FILE *f = fopen(control.s, "ab");
+    if (!f) rt_errorf("window.%s 失败: 无法写入控制文件", name);
+    size_t len = strlen(line);
+    size_t written = fwrite(line, 1, len, f);
+    int close_err = fclose(f);
+    if (written != len || close_err != 0) {
+        rt_errorf("window.%s 失败: 无法写入控制文件", name);
+    }
+}
+
+static RtValue rt_window_handle_load_url(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("window.loadUrl 需要一个字符串");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.loadUrl 需要一个字符串");
+    RtValue state = rt_window_handle_state(self);
+    rt_hash_set(state, rt_cstr("mode"), rt_cstr("url"));
+    rt_hash_set(state, rt_cstr("target"), argv[0]);
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_load_html(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("window.loadHtml 需要一个字符串");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.loadHtml 需要一个字符串");
+    RtValue state = rt_window_handle_state(self);
+    rt_hash_set(state, rt_cstr("mode"), rt_cstr("html"));
+    rt_hash_set(state, rt_cstr("target"), argv[0]);
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_load_file(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("window.loadFile 需要一个字符串");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.loadFile 需要一个字符串");
+    RtValue state = rt_window_handle_state(self);
+    rt_hash_set(state, rt_cstr("mode"), rt_cstr("file"));
+    rt_hash_set(state, rt_cstr("target"), argv[0]);
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_set_title(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("window.setTitle 需要一个字符串");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.setTitle 需要一个字符串");
+    RtValue state = rt_window_handle_state(self);
+    rt_hash_set(state, rt_cstr("title"), argv[0]);
+    if (rt_window_control_active(state)) {
+        char *encoded = rt_window_base64_encode(argv[0].s, argv[0].len);
+        size_t need = strlen(encoded) + 48;
+        char *line = (char *)malloc(need);
+        if (!line) {
+            free(encoded);
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        snprintf(line, need, "@chronos-host setTitle %s\n", encoded);
+        rt_window_write_control(state, line, "setTitle");
+        free(line);
+        free(encoded);
+    }
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_set_size(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 2) rt_errorf("window.setSize 需要两个参数（宽度, 高度）");
+    if (argv[0].tag != RT_INT || argv[1].tag != RT_INT) {
+        rt_errorf("window.setSize 的宽度和高度必须是正整数");
+    }
+    if (argv[0].i <= 0 || argv[1].i <= 0) {
+        rt_errorf("window.setSize 的宽度和高度必须是正整数");
+    }
+    RtValue state = rt_window_handle_state(self);
+    rt_hash_set(state, rt_cstr("width"), argv[0]);
+    rt_hash_set(state, rt_cstr("height"), argv[1]);
+    if (rt_window_control_active(state)) {
+        char line[128];
+        snprintf(line, sizeof(line), "@chronos-host setSize %lld %lld\n",
+                 (long long)argv[0].i, (long long)argv[1].i);
+        rt_window_write_control(state, line, "setSize");
+    }
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_eval(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("window.eval 需要一个字符串");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.eval 需要一个字符串");
+    RtValue state = rt_window_handle_state(self);
+    if (rt_window_control_active(state)) {
+        char *encoded = rt_window_base64_encode(argv[0].s, argv[0].len);
+        size_t need = strlen(encoded) + 32;
+        char *line = (char *)malloc(need);
+        if (!line) {
+            free(encoded);
+            fputs("ERROR: out of memory\n", stderr);
+            exit(1);
+        }
+        snprintf(line, need, "@chronos-host eval %s\n", encoded);
+        rt_window_write_control(state, line, "eval");
+        free(line);
+        free(encoded);
+        return rt_nil();
+    }
+    RtValue evals = rt_hash_get(state, rt_cstr("eval"));
+    if (evals.tag != RT_ARRAY) {
+        evals = rt_array_new(0, NULL);
+        rt_hash_set(state, rt_cstr("eval"), evals);
+    }
+    rt_bpush(evals, argv[0]);
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_on_message(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("window.onMessage 需要一个函数");
+    if (argv[0].tag != RT_FUNCTION) rt_errorf("window.onMessage 需要一个函数");
+    RtValue state = rt_window_handle_state(self);
+    rt_hash_set(state, rt_cstr("onMessage"), argv[0]);
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_on_event(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 1) rt_errorf("window.onEvent 需要一个函数");
+    if (argv[0].tag != RT_FUNCTION) rt_errorf("window.onEvent 需要一个函数");
+    RtValue state = rt_window_handle_state(self);
+    rt_hash_set(state, rt_cstr("onEvent"), argv[0]);
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_close(RtClosure *self, int argc, RtValue *argv) {
+    (void)argv;
+    if (argc != 0) rt_errorf("window.close 不需要参数");
+    RtValue state = rt_window_handle_state(self);
+    rt_window_write_control(state, "@chronos-host close\n", "close");
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_minimize(RtClosure *self, int argc, RtValue *argv) {
+    (void)argv;
+    if (argc != 0) rt_errorf("window.minimize 不需要参数");
+    RtValue state = rt_window_handle_state(self);
+    rt_window_write_control(state, "@chronos-host minimize\n", "minimize");
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_maximize(RtClosure *self, int argc, RtValue *argv) {
+    (void)argv;
+    if (argc != 0) rt_errorf("window.maximize 不需要参数");
+    RtValue state = rt_window_handle_state(self);
+    rt_window_write_control(state, "@chronos-host maximize\n", "maximize");
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_restore(RtClosure *self, int argc, RtValue *argv) {
+    (void)argv;
+    if (argc != 0) rt_errorf("window.restore 不需要参数");
+    RtValue state = rt_window_handle_state(self);
+    rt_window_write_control(state, "@chronos-host restore\n", "restore");
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_hide(RtClosure *self, int argc, RtValue *argv) {
+    (void)argv;
+    if (argc != 0) rt_errorf("window.hide 不需要参数");
+    RtValue state = rt_window_handle_state(self);
+    rt_window_write_control(state, "@chronos-host hide\n", "hide");
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_emit(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 2) rt_errorf("window.emit 需要 2 个参数（事件名, 数据）");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.emit 的事件名必须是字符串");
+    RtValue state = rt_window_handle_state(self);
+    RtValue control = rt_hash_get(state, rt_cstr("control"));
+    if (control.tag != RT_STRING || !control.s || !control.s[0]) {
+        rt_errorf("window.emit 只能在 run()/show() 期间调用");
+    }
+    RtValue name_json = rt_json_marshal(argv[0], 0, "window.emit");
+    RtValue data_json = rt_json_marshal(argv[1], 0, "window.emit");
+    const char *name_text = name_json.s ? name_json.s : "null";
+    const char *data_text = data_json.s ? data_json.s : "null";
+    size_t need = strlen(name_text) + strlen(data_text) + 64;
+    char *line = (char *)malloc(need);
+    if (!line) {
+        fputs("ERROR: out of memory\n", stderr);
+        exit(1);
+    }
+    snprintf(line, need, "{\"type\":\"chronos:event\",\"name\":%s,\"data\":%s}\n",
+             name_text, data_text);
+    FILE *f = fopen(control.s, "ab");
+    if (!f) {
+        free(line);
+        rt_errorf("window.emit 失败: 无法写入控制文件");
+    }
+    size_t len = strlen(line);
+    size_t written = fwrite(line, 1, len, f);
+    int close_err = fclose(f);
+    free(line);
+    if (written != len || close_err != 0) {
+        rt_errorf("window.emit 失败: 无法写入控制文件");
+    }
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_run(RtClosure *self, int argc, RtValue *argv) {
+    (void)argv;
+    if (argc != 0) rt_errorf("window.run 不需要参数");
+    RtValue state = rt_window_handle_state(self);
+    const char *title = rt_os_cstr(rt_hash_get(state, rt_cstr("title")));
+    int64_t width = rt_hash_get(state, rt_cstr("width")).i;
+    int64_t height = rt_hash_get(state, rt_cstr("height")).i;
+    const char *mode = rt_os_cstr(rt_hash_get(state, rt_cstr("mode")));
+    const char *target = rt_os_cstr(rt_hash_get(state, rt_cstr("target")));
+    RtValue eval_scripts = rt_hash_get(state, rt_cstr("eval"));
+    RtValue callback = rt_hash_get(state, rt_cstr("onMessage"));
+    RtValue event_callback = rt_hash_get(state, rt_cstr("onEvent"));
+    char *control_path = rt_window_temp_file_path();
+    if (!control_path) {
+        rt_errorf("window.run 失败: 创建临时文件失败");
+    }
+    rt_window_set_env("CHRONOS_WEBVIEW_CONTROL_OUT", control_path);
+    rt_hash_set(state, rt_cstr("control"), rt_cstr(control_path));
+    int had_err = 0;
+    RtValue saved = rt_nil();
+    RtTryFrame tf;
+    rt_try_enter(&tf);
+    if (setjmp(tf.jb) == 0) {
+        if (strcmp(mode, "html") == 0) {
+            char *path = rt_window_write_temp_html(target);
+            if (!path) rt_errorf("window.run 失败: 创建临时文件失败");
+            if (callback.tag == RT_FUNCTION || event_callback.tag == RT_FUNCTION) {
+                rt_window_launch_live("window.run 失败", title, width, height, "--html-file", path, path, eval_scripts, callback, event_callback);
+            } else {
+                rt_window_launch("window.run 失败", title, width, height, "--html-file", path, path, eval_scripts, NULL, NULL);
+            }
+            free(path);
+        } else if (strcmp(mode, "file") == 0) {
+            if (callback.tag == RT_FUNCTION || event_callback.tag == RT_FUNCTION) {
+                rt_window_launch_live("window.run 失败", title, width, height, "--html-file", target, NULL, eval_scripts, callback, event_callback);
+            } else {
+                rt_window_launch("window.run 失败", title, width, height, "--html-file", target, NULL, eval_scripts, NULL, NULL);
+            }
+        } else {
+            if (callback.tag == RT_FUNCTION || event_callback.tag == RT_FUNCTION) {
+                rt_window_launch_live("window.run 失败", title, width, height, "--url", target, NULL, eval_scripts, callback, event_callback);
+            } else {
+                rt_window_launch("window.run 失败", title, width, height, "--url", target, NULL, eval_scripts, NULL, NULL);
+            }
+        }
+        rt_try_leave(&tf);
+    } else {
+        had_err = 1;
+        saved = rt_exc_error();
+        rt_try_leave(&tf);
+    }
+    rt_window_set_env("CHRONOS_WEBVIEW_CONTROL_OUT", "");
+    rt_hash_set(state, rt_cstr("control"), rt_nil());
+    remove(control_path);
+    free(control_path);
+    if (had_err) {
+        rt_rethrow_error(saved);
+    }
+    return rt_nil();
+}
+
+static RtValue rt_window_handle_show(RtClosure *self, int argc, RtValue *argv) {
+    if (argc != 0) rt_errorf("window.show 不需要参数");
+    return rt_window_handle_run(self, argc, argv);
+}
+
+static RtValue rt_window_create(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 3) rt_errorf("window.create 需要 3 个参数（标题, 宽度, 高度）");
+    if (argv[0].tag != RT_STRING) rt_errorf("window.create 的标题必须是字符串");
+    if (argv[1].tag != RT_INT || argv[2].tag != RT_INT) rt_errorf("window.create 的宽度和高度必须是正整数");
+    if (argv[1].i <= 0 || argv[2].i <= 0) rt_errorf("window.create 的宽度和高度必须是正整数");
+    RtValue state = rt_hash_new();
+    rt_hash_set(state, rt_cstr("title"), argv[0]);
+    rt_hash_set(state, rt_cstr("width"), argv[1]);
+    rt_hash_set(state, rt_cstr("height"), argv[2]);
+    rt_hash_set(state, rt_cstr("mode"), rt_cstr("url"));
+    rt_hash_set(state, rt_cstr("target"), rt_cstr("about:blank"));
+    rt_hash_set(state, rt_cstr("eval"), rt_array_new(0, NULL));
+    rt_hash_set(state, rt_cstr("onMessage"), rt_nil());
+    rt_hash_set(state, rt_cstr("onEvent"), rt_nil());
+    rt_hash_set(state, rt_cstr("control"), rt_nil());
+    RtCell *state_cell = rt_cell_new(state);
+    RtValue module = rt_module_new(rt_ui_strdup("window-handle"));
+    rt_hash_set(module.mod->exports, rt_cstr("loadUrl"),
+                rt_window_handle_method(rt_window_handle_load_url, "loadUrl", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("loadHtml"),
+                rt_window_handle_method(rt_window_handle_load_html, "loadHtml", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("loadFile"),
+                rt_window_handle_method(rt_window_handle_load_file, "loadFile", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("setTitle"),
+                rt_window_handle_method(rt_window_handle_set_title, "setTitle", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("setSize"),
+                rt_window_handle_method(rt_window_handle_set_size, "setSize", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("eval"),
+                rt_window_handle_method(rt_window_handle_eval, "eval", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("onMessage"),
+                rt_window_handle_method(rt_window_handle_on_message, "onMessage", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("onEvent"),
+                rt_window_handle_method(rt_window_handle_on_event, "onEvent", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("emit"),
+                rt_window_handle_method(rt_window_handle_emit, "emit", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("run"),
+                rt_window_handle_method(rt_window_handle_run, "run", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("show"),
+                rt_window_handle_method(rt_window_handle_show, "show", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("close"),
+                rt_window_handle_method(rt_window_handle_close, "close", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("minimize"),
+                rt_window_handle_method(rt_window_handle_minimize, "minimize", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("maximize"),
+                rt_window_handle_method(rt_window_handle_maximize, "maximize", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("restore"),
+                rt_window_handle_method(rt_window_handle_restore, "restore", state_cell));
+    rt_hash_set(module.mod->exports, rt_cstr("hide"),
+                rt_window_handle_method(rt_window_handle_hide, "hide", state_cell));
+    return module;
 }
 
 /* ---- built-in crypto module ---- */

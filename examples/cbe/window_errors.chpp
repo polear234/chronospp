@@ -8,4 +8,8 @@ try { window.open("t", 640, 420, "about:blank") } catch (e) { print("spawn:", e)
 try { window.openHtml("t", 0, 420, "<p>x</p>") } catch (e) { print("html-width:", e) }
 try { window.openHtml("t", 640, 420, 42) } catch (e) { print("html-type:", e) }
 try { window.openFile("t", 640, 420) } catch (e) { print("file-args:", e) }
+try { window.pickFolder(1) } catch (e) { print("pick-args:", e) }
+try { window.pickFolder() } catch (e) { print("pick-spawn:", e) }
+try { window.pickFile(1) } catch (e) { print("pickfile-args:", e) }
+try { window.pickFile() } catch (e) { print("pickfile-spawn:", e) }
 print("after")

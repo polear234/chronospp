@@ -1,0 +1,12 @@
+// window.onMessage：页面通过 window.chronos.send 发送 JSON，run() 返回后按顺序回调。
+import "window"
+import "json"
+let win = window.create("Chronospp Messages", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Messages</h1></body></html>")
+win.onMessage(fn(msg) {
+    let data = json.parse(msg)
+    print("message:", data["type"], data["n"])
+})
+win.eval("window.chronos.send({type: 'ping', n: 7}); window.chronos.send({type: 'pong', n: 8})")
+win.run()
+print("after messages")

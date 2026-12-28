@@ -1,5 +1,291 @@
 # 更新日志
 
+## 未发布 —— Android 宿主启动包装器（chronos-webview-android）与三端协议测试
+
+- **新增 `nativeui/android/host/`（Go 程序 `chronos-webview-android`）**：把桌面版 `chronos-webview` 的命令行/环境变量
+  协议桥接到 Android 宿主 APK 的 `request` JSON 与输出文件协议，解释器/Go AOT/CBE 的 `window` 模块无需改动，
+  在 Android 上把 `CHRONOS_WEBVIEW_HOST` 指向包装器即可。包装器负责：
+  - 在共享目录创建唯一会话目录（默认 `/sdcard/Android/data/com.chronos.webview/files/chronos-webview`，
+    `CHRONOS_WEBVIEW_ANDROID_DIR` 可覆盖），写 `request.json`，通过
+    `am start -n com.chronos.webview/.ChronosWebViewActivity --es request <path>` 启动 Activity；
+  - 15ms 轮询宿主的 `messagesOut`/`eventsOut`/`stderrOut`/`resultOut`，把消息/事件实时写到 stdout
+    （`@chronos-event ` 前缀与桌面宿主一致）或运行时指定的 `CHRONOS_WEBVIEW_MESSAGES_OUT`/`EVENTS_OUT` 文件；
+  - 把运行时 `CHRONOS_WEBVIEW_CONTROL_OUT` 的新增内容转发到宿主 control 文件（`emit` 事件与
+    `@chronos-host` 动态控制命令因此可用）；
+  - 复制宿主 `evalOut` 到运行时 `CHRONOS_WEBVIEW_EVAL_OUT`，`pickFolder`/`pickFile` 读取 `pickOut` 写到 stdout；
+    非零结果把宿主 stderr 原样返回并透传退出码；
+  - `openHtml`/`loadHtml` 的临时 HTML 复制到会话目录；`openFile`/`loadFile` 文件已在共享目录时直接使用，
+    否则只复制 HTML 文件（不复制同目录相对资源，文档已注明）。
+- **环境变量**：`CHRONOS_WEBVIEW_ANDROID_AM`（默认 `am`）、`CHRONOS_WEBVIEW_ANDROID_ACTIVITY`（默认
+  `com.chronos.webview/.ChronosWebViewActivity`）、`CHRONOS_WEBVIEW_ANDROID_DIR`、
+  `CHRONOS_WEBVIEW_ANDROID_KEEP`（保留会话目录排查）；`CHRONOS_WEBVIEW_DATA` 不传给 Android 宿主（系统管理 WebView 数据）。
+- **测试替身**：`nativeui/android/host/testdata/fakeam/` 模拟 `am start`（父进程立即返回、子进程按 Activity 文件协议
+  运行），测试用 `examples/cbe/window_android_wrapper.chpp` 验证消息/事件/`win.emit`/`win.close`/`evalOut` 往返。
+- **三端测试**：新增 `TestInterpreterWindowAndroidWrapperExample`、`TestCBackendWindowAndroidWrapperExample`、
+  `TestAOTParityWindowAndroidWrapperCBEExample`、`TestCBackendWindowAndroidWrapperPickFolderExample`、
+  `TestAOTParityWindowAndroidWrapperPickFolderCBEExample`、`TestCBackendWindowAndroidWrapperErrorsExample`、
+  `TestAOTParityWindowAndroidWrapperErrorsCBEExample`；全部通过（解释器/CBE/AOT 输出一致；fake host 失败错误文案一致）。
+- **文档**：`docs/NATIVE_UI.md` 新增 Android 启动包装器章节（流程图、构建、环境变量表、共享目录与权限限制）、
+  `docs/MODULES.md`、`docs/BACKEND.md`、`docs/AOT.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步更新。
+- **构建脚本**：新增 `nativeui/android/host/build.sh`（纯 Go，`CGO_ENABLED=0 GOOS=android GOARCH=arm64`，
+  不需要 NDK）。
+
+验证：
+
+- 本地交叉编译：`CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o chronos-webview-android ./nativeui/android/host`
+  成功（约 2.1 MB）；`GO=<go> sh nativeui/android/host/build.sh <out>` 成功；Windows 宿主沿用已构建的
+  `nativeui/windows/bin/chronos-webview.exe` 并通过全部窗口测试（本轮未重新构建 C# 宿主）。
+- 新测试：`go test -run '^(TestInterpreterWindowAndroidWrapperExample|TestCBackendWindowAndroidWrapper.*|TestAOTParityWindowAndroidWrapper.*)$' -v .`
+  → 7 项全部 PASS（`ok chronospp 49.622s`）。
+- 全量回归（Windows 本机，按组拆分；本轮所有新增/修改后重跑）：
+  `TestCBackendWindow*`（含 Android 包装器）`ok 342.144s`；`TestAOTParityWindow*` + `TestInterpreterWindow*`
+  `ok 240.223s`；非窗口 `TestCBackend*` `ok 549.062s`；非窗口 `TestAOT*` `ok 182.269s`；其余主包测试
+  `ok 24.352s`；子包 `go test ./ast ./cbackend ./examples/sqlite ./examples/todo ./interpreter ./ir ./lexer
+  ./nativeui/android/host ./object ./parser ./repl ./token` 中所有有测试的包 `ok`，无测试文件的包显示 `no test files`。
+- 基线：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`gofmt -l`（无输出）全部通过。
+- **未验证**：本机无 Android 设备，fake am 只验证包装器协议转发；真实 Activity 启动、Android WebView 渲染、
+  JS 桥与共享目录权限待设备验证。
+
+## 未发布 —— Apple Design / App Craft Pro 风格视觉验收页面与三端窗口测试
+
+- 新增 `examples/window_apple_demo.html`：按 App Craft Pro V3.0 空间液态光学与 Apple Design 思路制作的视觉演示页，
+  包含四极柔光底场、清透玻璃卡片、顶左镜面亮棱、同色焦散底影、同心圆角（外 32 / 内 22）、呼吸光球、翡翠星花与
+  「完成于 23:30」时间戳、日光 ↔ 暗夜 Mica 双主题、`prefers-reduced-motion` / `prefers-reduced-transparency` 降级、
+  纯 SVG 线性图标、开源思源字体栈与 `tabular-nums`。
+- 页面 JavaScript 读取计算样式并回传验收指标：`backdrop-filter` 支持（含 `-webkit-` 前缀回退）、实际玻璃模糊、
+  双列 CSS Grid、标题字号、呼吸动画名、CSS 变量 `--accent`；通过 `window.chronos.send/on` 与原生双向桥，
+  原生 `win.emit("setAccent", ...)` 后页面更新 `--accent` 并回传结果；`win.eval` 验证 `CSS.supports`。
+- 新增 `examples/cbe/window_visual.chpp`：加载演示页，在 `onMessage` 中 `assertEq` 校验指标，发出 `setAccent` 事件，
+  收到结果后关闭窗口并打印 `evalOut`；新增 `TestCBackendWindowVisualExample`、`TestAOTParityWindowVisualCBEExample`。
+- 文档：`docs/NATIVE_UI.md`、`docs/MODULES.md` 补充视觉验收示例与覆盖范围。
+
+验证（Windows WebView2 宿主，`nativeui/windows/bin/chronos-webview.exe`）：
+
+- App Craft Pro V3.0 `audit.mjs`：**100 / 100，0 FAIL，0 WARN，18 项全部 PASS**。
+- 手动运行解释器、AOT、CBE 三个版本，stdout 逐字节一致：
+  `msg: ready` / `msg: accent` / `visual: 桥接通过` / `eval: "{\"title\":\"Chronospp 空间液态光学\",\"backdrop\":true,\"grid\":true}"` / `done`。
+- `go test -run '^(TestCBackendWindowVisualExample|TestAOTParityWindowVisualCBEExample)$' -v .`：
+  `TestAOTParityWindowVisualCBEExample PASS (7.40s)`、`TestCBackendWindowVisualExample PASS (8.25s)`。
+- 全量测试按组拆分运行（Windows 本机，主包 `go test ./...` 单次会超过 10 分钟命令上限）：
+  `TestCBackendWindow*` 27 项 `ok 304.238s`；`TestAOTParityWindow*` + `TestInterpreterWindow*` 29 项 `ok 210.450s`；
+  非窗口 `TestCBackend*` 104 项 `ok 479.353s`；非窗口 `TestAOT*` 92 项 `ok 166.374s`；
+  其余主包测试 65 项 `ok 16.249s`；`go test ./interpreter ./ir ./lexer ./parser` 全部 `ok`。
+- `go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 全部通过；`gofmt -l` 无输出。
+- 本轮未在 Linux 实机或 Android 设备上运行该视觉测试；页面已为 Linux WebKitGTK 使用 `-webkit-backdrop-filter` 回退，
+  Linux CI 会在下一次发布流程中运行窗口测试；Android 运行时接入仍未完成。
+
+## 未发布 —— Android 宿主 APK 纳入 release 构建与发布资产
+
+- `.github/workflows/release.yml` 的 `package-android` 任务新增 `Build Android WebView host` 步骤：
+  复用该任务已安装的 JDK 17 与 Android SDK（build-tools 34.0.0 / platforms/android-34），执行
+  `sh nativeui/android/build.sh --test`（运行 `HostCoreTest` 72 项与 `HostOutputTest` 20 项并构建 APK），
+  然后把 `nativeui/android/bin/chronos-webview.apk` 复制为 `dist/chronos-webview-android.apk`。
+- `pkg-android` artifact 继续上传 `dist/*.apk`，因此会包含 `chronos-ide-<version>.apk` 与
+  `chronos-webview-android.apk`；release 任务的下载表已按 `dist/chronos-webview-*` 匹配，无需额外改动即可列出该资产。
+- 文档：`docs/NATIVE_UI.md` 更新 Android 宿主进度与发布流程说明；`docs/MODULES.md` 更新 Android 宿主条目。
+
+验证：
+
+- 本地用临时 Android SDK/JDK（`.aot-tmp/android-tools`）执行等价命令：
+  `ANDROID_HOME=... JAVA_HOME=... sh nativeui/android/build.sh --test` → `HostCoreTest OK (72 checks)`、
+  `HostOutputTest OK (20 checks)`、`nativeui/android/bin/chronos-webview.apk` 构建成功；复制到临时 `dist/` 后文件名与
+  release 下载表匹配。
+- 工作流文件通过 YAML 解析检查；本轮未推送/未打 tag，GitHub Actions 实际运行待下一次发布触发。
+
+## 未发布 —— Android 宿主协议核心抽离（HostOutput / HostCommand）与 JVM 测试
+
+- 新增 `nativeui/android/app/src/main/java/com/chronos/webview/HostOutput.java`：把 Android 宿主的输出协议从 Activity
+  抽成纯 Java（可 JVM 单测）：`truncateOutputs()` 清空 stdoutOut/stderrOut/messagesOut/resultOut/pickOut/evalOut
+  （保持 controlOut/eventsOut 追加语义，不截断）、`writeMessage`、`writeEvent`（`@chronos-event ` 前缀）、
+  `appendStdout`、`appendLine`、`writeTextFile`、`writeStderr`、`log`、`writeEvalOut`、`writeResult`，
+  并在写入失败时设置 exitCode=1、写 stderr 错误行。
+- `HostCore.java` 新增 `HostCommand` 与 `parseHostCommand(String)`：解析 `@chronos-host setTitle/setSize/close/minimize/maximize/restore/hide/eval`，
+  Base64 标题/eval 解码、setSize 参数解析与最小 100 限制、非法格式返回 null；`ChronosWebViewActivity` 改用该解析器。
+- `ChronosWebViewActivity.java` 改用 `HostOutput` 统一输出并删除重复的文件写入/截断实现；`exitCode`/`errorMessage`
+  由 `HostOutput` 管理，Activity 只保留 WebView 生命周期、控制状态与选择器逻辑。
+- 测试：`HostCoreTest` 扩展至 72 项（新增命令解析、Base64、setSize 限制/非法参数、CR 处理）；
+  新增 `HostOutputTest` 20 项（stdout/messages/events 输出顺序与截断策略、evalOut 多行、resultOut、log、写入失败与截断失败）。
+  `build.sh --test` 现在编译并运行两套测试，并为 JVM 测试指定 `-Djava.io.tmpdir=<build>/test-tmp`
+  （避免 Windows 用户临时目录权限问题）。
+- 文档：`docs/NATIVE_UI.md` Android 宿主章节更新协议核心、测试与 APK 验证信息。
+
+验证（本地 Windows + 临时 Android SDK/JDK，工具在 `.aot-tmp/android-tools`，不进入仓库）：
+
+- `sh nativeui/android/build.sh --test`：
+  - `HostCoreTest OK (72 checks)`
+  - `HostOutputTest OK (20 checks)`
+  - 构建生成 `nativeui/android/bin/chronos-webview.apk`（29,080 字节）。
+- `apksigner verify --verbose`：Verifies；v2/v3 签名通过；
+  `aapt2 dump badging`：包名 `com.chronos.webview`、`minSdk 26`/`targetSdk 34`、`INTERNET`、可启动 `ChronosWebViewActivity`；
+  `classes.dex` 含 `ChronosWebViewActivity`/`HostConfig`/`HostCore`/`HostOutput`。
+- 仍未在真实 Android 设备/可用模拟器上运行（本机无设备，Android Emulator 无硬件加速，强制 TCG 启动失败）；
+  Activity/WebView 实机行为与解释器/AOT/CBE 的 Android 运行时接入仍待后续验证。
+
+## 未发布 —— Android WebView 宿主 APK（Activity + 系统 WebView + JS 接口桥）
+
+- 新增 `nativeui/android/`：
+  - `app/src/main/AndroidManifest.xml`：包名 `com.chronos.webview`，`minSdk 26` / `targetSdk 34`，`INTERNET` 权限，
+    导出 `ChronosWebViewActivity`（`versionCode 1` / `versionName 2.6.0`）。
+  - `app/src/main/java/com/chronos/webview/ChronosWebViewActivity.java`：Activity + 系统 WebView；
+    支持 Intent extras 或 `request` JSON 文件配置，输入键兼容 `CHRONOS_WEBVIEW_*`、`--flag` 与 camelCase；
+    页面桥接 `window.chronos.send/on/pickFolder/pickFile`（通过 `window.ChronosBridge` Java 接口）；
+    本地 `htmlFile` 使用 `loadDataWithBaseURL` 并把桥接脚本置于文档最前面，`url` 模式在 `onPageStarted`/`onPageFinished` 注入；
+    事件 `load/close/title/resize/minimize/maximize/restore/hide/show`，控制命令 `setTitle/setSize/close/minimize/maximize/restore/hide/eval`，
+    eval 脚本顺序执行并写 `evalOut`，消息/事件写 `stdoutOut`/`messagesOut`/`eventsOut`，结束写 `resultOut`；
+    `pickFolder`/`pickFile` 支持测试钩子与 SAF 选择器（文件复制到应用缓存目录，文件夹尽量返回文件系统路径，否则返回 content URI）。
+  - `HostConfig.java`、`HostCore.java`：纯 Java 配置/协议核心（JSON request 解析、事件与结果 JSON、Base64 标题、桥接脚本）。
+  - `tests/HostCoreTest.java`：53 项 JVM 断言（JSON 转义、事件/结果、桥接脚本、Base64/picker id、request JSON 与 Intent extras 配置）。
+  - `build.sh`：Gradle-less 构建（aapt2 link → javac → d8.jar → 打包 classes.dex → zipalign → apksigner.jar），
+    支持 `--test` / `--test-only`，首次构建自动生成 `chronos-webview.keystore`。
+  - `examples/page.html`、`examples/request.json`、`examples/pong-event.txt`：Android 端手动/自动化测试样例。
+- `.gitignore` 增加 `/nativeui/android/bin/` 与 `/nativeui/android/.build/`。
+- 文档：`docs/NATIVE_UI.md` 新增 Android 宿主章节与当前限制；`docs/MODULES.md` 更新 `window` 模块 Android 状态。
+
+验证（本地 Windows + 临时 Android SDK/JDK，工具在 `.aot-tmp/android-tools`，不进入仓库）：
+
+- `sh nativeui/android/build.sh --test-only`：初始阶段 `HostCoreTest OK (53 checks)`（协议核心抽离后已扩展为
+  `HostCoreTest` 72 项 + `HostOutputTest` 20 项，见上一条）。
+- `sh nativeui/android/build.sh`：生成 `nativeui/android/bin/chronos-webview.apk`（29,080 字节）。
+- `apksigner verify --verbose --print-certs`：Verifies；v2/v3 签名通过（v1 false，minSdk 26 使用 v2/v3）；
+  签名证书 `CN=Chronospp WebView, OU=Dev, O=Chronospp, L=CN, ST=CN, C=CN`。
+- `aapt2 dump badging`：`package: name='com.chronos.webview' versionCode='1' versionName='2.6.0'`、
+  `sdkVersion:'26'`、`targetSdkVersion:'34'`、`uses-permission: android.permission.INTERNET`、
+  `launchable-activity: com.chronos.webview.ChronosWebViewActivity`；APK 内含 `AndroidManifest.xml`、`resources.arsc`、`classes.dex`。
+- 未在真实 Android 设备或可用模拟器上运行：本机无设备；Android Emulator 无硬件加速（`-accel off` 被要求设置
+  `ANDROID_I_WANT_MY_TCG=yes`，强制 TCG 启动在初始化后退出，未形成可连接设备）。因此 WebView 实际渲染、JS 桥与
+  Activity 生命周期的设备端到端验证尚未完成；解释器/AOT/CBE 的 Android 运行时接入也待后续。
+
+## 未发布 —— Linux 原生宿主（GTK3 + WebKit2GTK 4.1）
+
+- 新增 `nativeui/linux/ChronosWebView.c`：Linux 原生窗口宿主，使用 GTK3 窗口 + WebKit2GTK 4.1 WebView，
+  与 Windows 宿主共用同一套命令行（`--title/--width/--height/--url/--html-file/--eval-js/--pick-folder/--pick-file/--auto-close-ms`）、
+  环境变量（`CHRONOS_WEBVIEW_HOST/AUTO_CLOSE_MS/DATA/EVAL_OUT/MESSAGES_OUT/MESSAGES_STDOUT/EVENTS_OUT/EVENTS_STDOUT/CONTROL_OUT/LOG/PICKER_*`）、
+  事件/消息/控制文件协议（`@chronos-event`、`@chronos-host`、`chronos:event`）以及 JS 桥接 API
+  （`window.chronos.send/on/pickFolder/pickFile`）。
+- 新增 `nativeui/linux/build.sh`：通过 `pkg-config gtk+-3.0 webkit2gtk-4.1` 构建 `nativeui/linux/bin/chronos-webview`；
+  缺少依赖时给出 Debian/Ubuntu、Fedora、Arch 安装提示。
+- Linux 宿主实现：WebKit 用户内容管理器脚本消息桥接、`webkit_web_view_evaluate_javascript` 执行 `--eval-js`/动态 `eval`、
+  GTK 文件选择器（文件夹/文件，支持测试钩子）、窗口事件 `load/close/resize/minimize/maximize/restore/hide/show/title`、
+  运行期 `setTitle/setSize/eval/close/minimize/maximize/restore/hide` 控制命令、自动关闭计时器、导航失败/HTML 文件缺失/缺少显示环境错误提示。
+- 窗口测试守卫从仅 Windows 扩展为 Windows/Linux，新增 `windowHostForTest` 统一定位宿主；Linux 上运行
+  `nativeui/linux/build.sh` 后可直接运行 `TestCBackendWindow*`、`TestAOTParityWindow*`（无显示环境用 `xvfb-run`）。
+- 发布工作流：测试任务安装 GTK/WebKit 开发依赖、构建 Linux 宿主并在 `xvfb-run` 下运行测试；
+  deb 打包任务在 amd64/arm64 上构建对应宿主、安装到 `/usr/local/bin/chronos-webview`，声明
+  `libgtk-3-0`、`libwebkit2gtk-4.1-0` 依赖，并发布独立 `chronos-webview-linux-<arch>` 文件。
+- 窗口消息测试时序：`TestCBackendWindowMessageExample` 与 `TestAOTParityWindowMessageCBEExample` 的
+  `CHRONOS_WEBVIEW_AUTO_CLOSE_MS` 从 1000 调整为 3000，避免 QEMU 等慢速 Linux 环境中 AOT 窗口过早自动关闭、
+  页面消息来不及送达导致的偶发失败。
+- 文档：`docs/NATIVE_UI.md` 增加 Linux 宿主依赖、构建、Xvfb 测试与环境变量说明；`docs/MODULES.md`、`docs/BACKEND.md`、
+  `docs/AOT.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步。
+
+验证：在 Alpine Linux 3.20 x86_64（QEMU TCG，GTK 3.24.43 + WebKit2GTK 2.44.1）上构建 Linux 宿主成功，
+手动运行窗口示例输出与预期一致（`window_errors` 依赖宿主缺失路径，未在 VM 单独运行）。
+完整窗口测试套件（54 项，`-test.run '^(TestCBackendWindow|TestAOTParityWindow|TestInterpreterWindow)'`）在虚拟机内跑完：
+首轮 51 项通过、3 项失败；两项 URL 测试失败是虚拟机 loopback 未启用（`bind: cannot assign requested address`），
+启用 `lo` 后通过；AOT `window_message` 测试在 1000ms 自动关闭下未收到页面消息（上述时序调整后通过）。
+修正环境与测试后，三项失败测试和 CBE `window_message` 测试均用新测试二进制单独重跑通过。
+测试环境设置 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`。
+本地 amd64 deb：在 Alpine 3.20 + `dpkg-deb` 1.22.6 中按 `release.yml` 的 `package-deb` 内容组装
+`chpp_2.6.0_amd64.deb`（4,198,380 字节，包含 `chpp`/`chmm`/`chronos-webview` 到 `/usr/local/bin`，
+`Depends: libc6, libgtk-3-0, libwebkit2gtk-4.1-0`），`dpkg-deb -I/-c/-x` 检查通过，解包后 `chpp version` 输出
+`Chronospp 2.6.0`、`chmm --version` 输出 `chmm 0.3.0`。该本地宿主在 Alpine 上编译、链接 musl，
+不等同于 Ubuntu 24.04 glibc 包的实际安装验证；Ubuntu amd64/arm64 打包仍由工作流 `package-deb` 任务验证
+（本次未推送/触发 CI）。
+Windows 本机验证：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 通过；
+`go test -timeout 40m .` 通过（1182s；默认 10 分钟超时不足以覆盖整包窗口+CBE 测试，首次 `go test ./...` 在 600s 超时）；
+`go test ./interpreter` 重跑通过（首次 `TestStartTimeBasic` 因 Windows 时钟粒度偶发任务耗时 0s，重跑与 `-count=3` 均通过），
+`ir`/`lexer`/`parser` 包测试通过。
+
+## 未发布 —— 实时窗口事件、动态窗口控制与 HTTP URL 加载
+
+- 三端 `window.onEvent(fn)` 改为实时回调：宿主在 `CHRONOS_WEBVIEW_EVENTS_STDOUT=1` 时把事件以 `@chronos-event ` 前缀写到 stdout，运行时边读边调用回调（收到前缀后的原始 JSON 字符串）；与 `onMessage` 可同时注册；回调抛错时终止宿主并传播错误。
+- 窗口事件扩展为 `load`、`close`、`resize`（带 `width`/`height`）、`minimize`、`maximize`、`restore`、`hide`、`show`、`title`（带 `title`）；Windows 宿主通过 `Form.Resize`/`FormClosing`/控制命令触发，事件顺序与窗口状态变化一致。
+- 三端句柄新增动态控制：`setTitle`/`setSize` 在 `run()`/`show()` 期间通过 `@chronos-host` 控制命令实时修改当前窗口；`close()`/`minimize()`/`maximize()`/`restore()`/`hide()` 在运行期间发送控制命令，运行外调用报 `window.<方法> 只能在 run()/show() 期间调用`；`eval` 在运行期间立即执行，运行外排队到下次 `run()`。
+- Windows 宿主控制文件协议扩展：`@chronos-host setTitle <base64>`、`setSize <w> <h>`、`close`、`minimize`、`maximize`、`restore`、`hide`、`eval <base64>`；原有 `{"type":"chronos:event",...}` 行仍通过 `PostWebMessageAsJson` 推给页面。
+- Windows 宿主缺少 WebView2 Runtime 且未设置 `CHRONOS_WEBVIEW_BROWSER` 时给出明确的运行时缺失错误，不再只打印底层异常。
+- 新增示例 `examples/cbe/window_control.chpp`、`window_event_live.chpp`、`window_event_error.chpp`；扩展 `window_handle_errors.chpp`；新增测试 `TestCBackendWindowControlExample`、`TestAOTParityWindowControlCBEExample`、`TestCBackendWindowEventLiveTiming`、`TestAOTParityWindowEventLiveTiming`、`TestInterpreterWindowEventLiveTiming`、`TestCBackendWindowEventErrorExample`、`TestAOTParityWindowEventErrorCBEExample`。
+- 新增 HTTP URL 加载与页面双向桥接验证：`TestCBackendWindowUrlExample`、`TestAOTParityWindowUrlCBEExample`（本地 HTTP 服务页面 `window.chronos.send`/`on` 与原生 `emit`/`onMessage` 往返）。
+- 文档：`docs/NATIVE_UI.md` 记录已定稿的 Windows 侧 API 决策；`docs/MODULES.md`、`docs/BACKEND.md`、`docs/AOT.md`、`docs/AOT_PARITY.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.emit 与 window.chronos.on 双向桥接
+
+- 三端窗口句柄新增 `emit(name, data)`：`run()`/`show()` 期间创建控制文件并通过 `CHRONOS_WEBVIEW_CONTROL_OUT` 传给宿主，把 `{"type":"chronos:event","name":...,"data":...}` 追加到控制文件；宿主定时轮询并 `PostWebMessageAsJson` 给页面；`emit` 在 `run()`/`show()` 之外调用报 `window.emit 只能在 run()/show() 期间调用`，参数错误文案对齐。
+- Windows 宿主 JS 桥新增 `window.chronos.on(name, callback)`（可注册多个监听，返回取消函数），收到 `chronos:event` 时按事件名回调 `data`；`emit` 可把任意 JSON 兼容值作为 `data`（字符串/数字/布尔/数组/字典等）。
+- 解释器/AOT 使用 `encoding/json` 生成事件 JSON；CBE 复用 `rt_json_marshal` 生成事件 JSON；控制文件在 `run()`/`show()` 结束后清理并清空状态。
+- 新增示例 `examples/cbe/window_bridge.chpp`；扩展 `examples/cbe/window_handle_errors.chpp` 覆盖 `emit` 参数与调用时机错误；测试 `TestCBackendWindowBridgeExample`、`TestAOTParityWindowBridgeCBEExample`（JS `window.chronos.on` 收到原生事件后回发 ack，三端输出一致）。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.onMessage 实时回调
+
+- 三端 `window.onMessage(fn)` 改为实时回调：运行时设置 `CHRONOS_WEBVIEW_MESSAGES_STDOUT=1`，Windows 宿主把 `window.chronos.send` 的每条消息原始 JSON 写到 stdout；解释器/AOT 用 `StdoutPipe` 逐行扫描并立即调用回调，CBE 把宿主 stdout 重定向到临时文件并轮询，消息到达即回调（窗口仍打开时即可执行）。
+- 回调抛错时终止宿主并原样传播错误；当时 `onEvent` 仍为 `run()` 返回后的后置回调（后续条目已改为实时回调）；`CHRONOS_WEBVIEW_MESSAGES_OUT` 文件模式保留。
+- CBE 新增 `rt_window_launch_live` / `rt_window_stream_poll` / `rt_window_process_*`：Windows 用 `_spawnvp(_P_NOWAIT)` + `WaitForSingleObject` + `_cwait`，POSIX 用 `fork` + `waitpid(WNOHANG)`，轮询临时文件按行派发。
+- 新增示例 `examples/cbe/window_live.chpp`、`examples/cbe/window_live_error.chpp`；扩展 `examples/cbe/window_handle_errors.chpp`；测试 `TestCBackendWindowLiveExample`、`TestAOTParityWindowLiveCBEExample`、`TestCBackendWindowLiveErrorExample`、`TestAOTParityWindowLiveErrorCBEExample`、`TestCBackendWindowLiveTiming`、`TestAOTParityWindowLiveTiming`、`TestInterpreterWindowLiveTiming`（验证首条消息在宿主退出前至少 500ms 输出）。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.show 句柄方法
+
+- 三端窗口句柄新增 `show()`：与 `run()` 等价，显示窗口并阻塞到窗口关闭，保留 `eval`/`onMessage`/`onEvent` 语义；参数校验错误 `window.show 不需要参数`。
+- 新增示例 `examples/cbe/window_show.chpp`；扩展 `examples/cbe/window_handle_errors.chpp`；测试 `TestCBackendWindowShowExample`、`TestAOTParityWindowShowCBEExample`。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.onEvent 窗口事件
+
+- 三端句柄新增 `onEvent(fn)`：宿主把 `{"type":"load"}`（导航完成）与 `{"type":"close"}`（窗口关闭）事件 JSON 行写入 `CHRONOS_WEBVIEW_EVENTS_OUT`；`run()` 返回后先回调 `onMessage`，再按顺序回调 `onEvent`（回调收到原始 JSON 字符串，重复注册替换上一个）；参数校验与错误文案对齐。
+- 解释器修正：`onMessage` 回调成功时 `windowDispatchMessages` 返回 `NIL` 对象，原代码用 `errObj != nil` 误判为错误并提前返回，导致同时注册 `onEvent` 时不派发事件；改为 `isError(errObj)` 判断。
+- 新增示例 `examples/cbe/window_events.chpp`（同时验证 `onMessage` 与 `onEvent` 顺序）；扩展 `examples/cbe/window_handle_errors.chpp`；测试 `TestCBackendWindowEventsExample`、`TestAOTParityWindowEventsCBEExample`。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— JS 侧 window.chronos.pickFile() Promise 桥
+
+- Windows 宿主 JS 桥新增 `window.chronos.pickFile()`：返回 `Promise<string|null>`，经 `chronos:pickFile` / `chronos:pickFileResult` 与宿主通信；取消解析为 `null`，路径按 JSON 正确转义（含反斜杠、空格、中文）。
+- 宿主 `WebMessageReceived` 拦截 pickFile 请求并调用 `HostForm.ChooseFile`；`--pick-file` 命令行模式与 JS 桥共用同一文件选择实现及 `CHRONOS_WEBVIEW_PICKER_FILE_TEST` / `CHRONOS_WEBVIEW_PICKER_FILE_CANCEL` 测试钩子。
+- 新增示例 `examples/cbe/window_js_pick_file.chpp`；测试 `TestCBackendWindowJsPickFileExample`、`TestCBackendWindowJsPickFileCancelExample`、`TestAOTParityWindowJsPickFileCBEExample`、`TestAOTParityWindowJsPickFileCancelCBEExample`。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.pickFile 原生文件选择
+
+- 三端新增 `window.pickFile()`：启动宿主 `--pick-file` 模式，宿主用 `OpenFileDialog` 选择文件，把选中路径以 UTF-8 写到 stdout；取消返回 nil；参数错误与宿主失败文案三端对齐。
+- 宿主新增 `CHRONOS_WEBVIEW_PICKER_FILE_TEST`（跳过对话框返回指定文件路径）/`CHRONOS_WEBVIEW_PICKER_FILE_CANCEL=1`（模拟取消）测试钩子；`pickFolder` 与 `pickFile` 共用通用路径选择实现。
+- 新增示例 `examples/cbe/window_pick_file.chpp`；扩展 `examples/cbe/window_errors.chpp` 覆盖 `pickFile` 参数错误与缺失宿主；测试 `TestCBackendWindowPickFileExample`、`TestCBackendWindowPickFileCancelExample`、`TestAOTParityWindowPickFileCBEExample`、`TestAOTParityWindowPickFileCancelCBEExample`（含含空格/中文文件名）。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— JS 侧 window.chronos.pickFolder() Promise 桥
+
+- Windows 宿主 JS 桥新增 `window.chronos.pickFolder()`：返回 `Promise<string|null>`，通过 `chronos:pickFolder` / `chronos:pickFolderResult` 消息与宿主通信，复用原生文件夹选择与测试钩子；取消解析为 `null`，路径按 JSON 正确转义（含反斜杠/中文）。
+- 宿主注入的桥接脚本同时提供 `window.chronos.send(message)` 与 `window.chronos.pickFolder()`；宿主 `WebMessageReceived` 拦截 pickFolder 请求并回复，其余消息继续写入 `CHRONOS_WEBVIEW_MESSAGES_OUT`。
+- 新增示例 `examples/cbe/window_js_pick_folder.chpp`，测试 `TestCBackendWindowJsPickFolderExample`、`TestCBackendWindowJsPickFolderCancelExample`、`TestAOTParityWindowJsPickFolderCBEExample`、`TestAOTParityWindowJsPickFolderCancelCBEExample`（含中文/空格目录路径与取消）。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.onMessage 消息桥（排队回调）
+
+- 三端窗口句柄新增 `onMessage(fn)`：注册回调（重复注册替换上一个），`run()` 返回后按宿主收到消息的顺序调用，回调收到原始 JSON 字符串；可用 `json.parse` 解析。当前为排队后置回调，窗口打开期间的实时回调留待后续。
+- Windows 宿主注入 `window.chronos.send(message)`（`window.chrome.webview.postMessage`），`WebMessageReceived` 把消息原始 JSON 逐行写入 `CHRONOS_WEBVIEW_MESSAGES_OUT`；运行时为带回调的 `run()` 创建临时消息文件并把路径传给宿主，宿主退出后读取、回调、删除。
+- 新增示例 `examples/cbe/window_message.chpp`（发送 `ping`/`pong` 两条消息并解析回调）；扩展 `examples/cbe/window_handle_errors.chpp` 覆盖 `onMessage` 参数错误；测试 `TestCBackendWindowMessageExample`、`TestAOTParityWindowMessageCBEExample`。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.pickFolder 原生文件夹选择
+
+- 三端新增 `window.pickFolder()`：启动宿主 `--pick-folder` 模式，宿主用 `FolderBrowserDialog` 选择文件夹，把选中路径以 UTF-8 写到 stdout；取消返回 nil；参数错误与宿主失败文案三端对齐。
+- 宿主新增 `--pick-folder` 模式与 `CHRONOS_WEBVIEW_PICKER_TEST`（跳过对话框返回指定路径）/`CHRONOS_WEBVIEW_PICKER_CANCEL=1`（模拟取消）测试钩子；stdout 直接写 UTF-8 字节，避免中文路径按系统代码页编码。
+- 新增示例 `examples/cbe/window_pick_folder.chpp`；扩展 `examples/cbe/window_errors.chpp` 覆盖 `pickFolder` 参数错误与缺失宿主；测试 `TestCBackendWindowPickFolderExample`、`TestCBackendWindowPickFolderCancelExample`、`TestAOTParityWindowPickFolderCBEExample`、`TestAOTParityWindowPickFolderCancelCBEExample`（含含空格/中文目录路径）。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.eval 与 CBE Windows 参数/临时文件修复
+
+- 三端新增窗口句柄方法 `eval(js)`：按调用顺序记录脚本，`run()` 通过 `--eval-js` 传给宿主；宿主在页面导航完成后依次 `ExecuteScriptAsync`，把 JSON 结果写入 `CHRONOS_WEBVIEW_EVAL_OUT`（多脚本换行分隔），再开始自动关闭计时；参数校验与错误文案三端对齐。
+- 修复 CBE Windows `_spawnvp` 参数未按 Windows 规则加引号的问题：标题、JS 脚本等含空格参数不再被拆成多个参数；该修复同时覆盖 `os.run`/`os.exec` 的含空格参数。
+- 修复 CBE 临时 HTML 文件使用 `.tmp` 扩展名导致 WebView2 不按 HTML 解析的问题：`openHtml`/句柄 `loadHtml` 的临时文件现在使用 `.html` 扩展名。
+- 宿主自动关闭改为「Load 计时兜底 + 导航完成后重新计时」，避免 `about:blank` 不触发 `NavigationCompleted` 时测试窗口不关闭；测试数据目录清理不再因 WebView2 短暂占用文件而误报失败。
+- 新增示例 `examples/cbe/window_eval.chpp`，测试 `TestCBackendWindowEvalExample`、`TestAOTParityWindowEvalCBEExample`；扩展 `examples/cbe/window_handle_errors.chpp` 覆盖 `eval` 参数校验。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
+## 未发布 —— window.create 句柄式 API
+
+- 三端新增 `window.create(title, width, height)`：返回窗口句柄（当前以模块值承载，`type` 为 MODULE、`str` 为 `<module window-handle>`），提供 `loadUrl`/`loadHtml`/`loadFile`/`setTitle`/`setSize`/`run` 方法；默认 `about:blank`，`setTitle`/`setSize` 在下次 `run()` 生效，加载状态可复用；方法参数与宿主失败文案三端对齐。
+- 新增示例 `examples/cbe/window_handle.chpp`、`examples/cbe/window_handle_errors.chpp`，测试 `TestCBackendWindowHandleExample`、`TestCBackendWindowHandleErrorsExample`、`TestAOTParityWindowHandleCBEExample`、`TestAOTParityWindowHandleErrorsCBEExample`。
+- 文档：`docs/NATIVE_UI.md`、`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md`、`docs/MODULES.md`、`cbe.go` 帮助同步。
+
 ## 未发布 —— window.openFile / window.openHtml（本地文件与内联 HTML）
 
 - 三端新增 `window.openFile(title, width, height, path)` 与 `window.openHtml(title, width, height, html)`：`openFile` 直接把本地 HTML 文件交给宿主（`--html-file`，以 file:// 导航并保留相对 CSS/JS/图片解析）；`openHtml` 把内联 HTML 写入 UTF-8 临时文件后加载，宿主退出后删除；参数校验、宿主缺失/退出码错误与 HTML 文件读取失败文案三端对齐。

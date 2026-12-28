@@ -1,0 +1,15 @@
+// 原生 -> JS 推送：JS 用 window.chronos.on 监听，原生在实时 onMessage 回调里用 win.emit 发送。
+import "window"
+import "json"
+let win = window.create("Chronospp Bridge", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Bridge</h1><script>window.chronos.on('pong', function(data){ window.chronos.send({type:'ack', value:data.answer}); });</script></body></html>")
+win.onMessage(fn(msg) {
+    let data = json.parse(msg)
+    print("native got:", data["type"])
+    if data["type"] == "hello" {
+        win.emit("pong", {"answer": 42})
+    }
+})
+win.eval("window.chronos.send({type: 'hello'})")
+win.run()
+print("after bridge")

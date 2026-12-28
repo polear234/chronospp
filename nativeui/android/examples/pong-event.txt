@@ -1,0 +1,1 @@
+{"type":"chronos:event","name":"pong","data":{"answer":42}}

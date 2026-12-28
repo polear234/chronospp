@@ -1,0 +1,14 @@
+// window.eval：在页面加载后依次执行 JS，并从 CHRONOS_WEBVIEW_EVAL_OUT 读回结果。
+import "window"
+import "fs"
+import "os"
+let win = window.create("Chronospp Eval", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1 id='title'>Eval</h1></body></html>")
+win.eval("document.title = 'Eval OK'; document.title")
+win.eval("document.getElementById('title').textContent = 'Changed'; document.getElementById('title').textContent")
+win.run()
+print("after eval")
+let out = os.getenv("CHRONOS_WEBVIEW_EVAL_OUT")
+if out != "" {
+    print("eval results:", fs.read(out))
+}

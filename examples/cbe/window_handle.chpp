@@ -1,0 +1,15 @@
+// window.create 对象式 API：loadHtml / loadFile / loadUrl / setTitle / setSize / run。
+import "window"
+let win = window.create("Chronospp Handle", 640, 420)
+print("handle:", type(win), str(win))
+win.loadHtml("<html><body><h1>Handle HTML</h1></body></html>")
+win.run()
+print("after html")
+win.setTitle("Chronospp Handle 2")
+win.setSize(700, 480)
+win.loadFile("examples/window_demo.html")
+win.run()
+print("after file")
+win.loadUrl("about:blank")
+win.run()
+print("after url")

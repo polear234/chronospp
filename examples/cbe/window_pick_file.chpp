@@ -1,0 +1,4 @@
+// window.pickFile：调用宿主原生文件选择；取消返回 nil。
+import "window"
+let picked = window.pickFile()
+print("picked:", type(picked), picked)

@@ -1,0 +1,37 @@
+// window.create 参数校验、句柄方法参数校验与加载文件失败文案。
+import "window"
+let win = window.create("t", 640, 420)
+try { win.emit("x", 1) } catch (e) { print("emit-inactive:", e) }
+try { win.emit(42, 1) } catch (e) { print("emit-name:", e) }
+try { win.emit("x") } catch (e) { print("emit-args:", e) }
+try { window.create("t", 0, 420) } catch (e) { print("create:", e) }
+try { win.loadUrl(42) } catch (e) { print("url:", e) }
+try { win.loadHtml(42) } catch (e) { print("html:", e) }
+try { win.loadFile(42) } catch (e) { print("file:", e) }
+try { win.setTitle(42) } catch (e) { print("title:", e) }
+try { win.setSize(640, 0) } catch (e) { print("size:", e) }
+try { win.eval(42) } catch (e) { print("eval:", e) }
+try { win.eval() } catch (e) { print("eval-args:", e) }
+try { win.onMessage(42) } catch (e) { print("onmessage:", e) }
+try { win.onMessage() } catch (e) { print("onmessage-args:", e) }
+try { win.onEvent(42) } catch (e) { print("onevent:", e) }
+try { win.onEvent() } catch (e) { print("onevent-args:", e) }
+try { win.run(1) } catch (e) { print("runargs:", e) }
+try { win.show(1) } catch (e) { print("showargs:", e) }
+try { win.loadFile("examples/no-such-window-file.html"); win.run() } catch (e) { print("missing:", e) }
+try { win.emit("x", 1) } catch (e) { print("emit-after-run:", e) }
+try { win.close() } catch (e) { print("close-inactive:", e) }
+try { win.minimize() } catch (e) { print("minimize-inactive:", e) }
+try { win.maximize() } catch (e) { print("maximize-inactive:", e) }
+try { win.restore() } catch (e) { print("restore-inactive:", e) }
+try { win.hide() } catch (e) { print("hide-inactive:", e) }
+try { win.close(1) } catch (e) { print("close-args:", e) }
+try { win.minimize(1) } catch (e) { print("minimize-args:", e) }
+try { win.maximize(1) } catch (e) { print("maximize-args:", e) }
+try { win.restore(1) } catch (e) { print("restore-args:", e) }
+try { win.hide(1) } catch (e) { print("hide-args:", e) }
+let liveWin = window.create("t", 640, 420)
+liveWin.onMessage(fn(msg) { print("unexpected:", msg) })
+liveWin.loadFile("examples/no-such-window-file.html")
+try { liveWin.run() } catch (e) { print("missing-live:", e) }
+print("after")

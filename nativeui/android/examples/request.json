@@ -1,0 +1,18 @@
+{
+  "title": "Chronos Android Host",
+  "width": 640,
+  "height": 420,
+  "htmlFile": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/page.html",
+  "evalJs": ["document.title", "1+1"],
+  "evalOut": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/eval.txt",
+  "messagesOut": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/messages.txt",
+  "eventsOut": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/events.txt",
+  "controlOut": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/control.txt",
+  "stdoutOut": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/stdout.txt",
+  "stderrOut": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/stderr.txt",
+  "resultOut": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/result.json",
+  "log": "/sdcard/Android/data/com.chronos.webview/files/chronos-example/host.log",
+  "messagesStdout": true,
+  "eventsStdout": true,
+  "autoCloseMs": 3000
+}

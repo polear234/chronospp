@@ -1,0 +1,12 @@
+// JS 侧 window.chronos.pickFolder()：Promise 返回路径或 null，再通过 send 回传结果。
+import "window"
+import "json"
+let win = window.create("Chronospp JS Pick", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>JS Pick</h1></body></html>")
+win.onMessage(fn(msg) {
+    let data = json.parse(msg)
+    print("js picked:", data["path"])
+})
+win.eval("window.chronos.pickFolder().then(function(p){ window.chronos.send({type: 'picked', path: p}); }); 'requested'")
+win.run()
+print("after js pick")

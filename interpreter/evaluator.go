@@ -3523,6 +3523,10 @@ func nativeBoolToBooleanObject(b bool) *object.Boolean {
 }
 
 // 把 applyFunction 注入给测试框架，避免初始化环
+// windowApplyFn 由 init 注入，避免 builtinModules → newWindowModule → applyFunction 的初始化环。
+var windowApplyFn func(fn object.Object, args []object.Object, env *object.Environment) object.Object
+
 func init() {
 	SetTestApplyFunc(applyFunction)
+	windowApplyFn = applyFunction
 }

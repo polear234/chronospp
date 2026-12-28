@@ -1,0 +1,13 @@
+// window.onEvent 实时回调：load 事件在窗口仍打开时立即调用，而不是等 run() 返回。
+import "window"
+import "json"
+let win = window.create("Chronospp Event Live", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Event Live</h1></body></html>")
+win.onEvent(fn(ev) {
+    let data = json.parse(ev)
+    if data["type"] == "load" {
+        print("live-event: load")
+    }
+})
+win.run()
+print("after event live")

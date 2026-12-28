@@ -1,0 +1,39 @@
+// 实时窗口事件与动态控制：窗口仍打开时回调 load/resize/minimize/restore/maximize/hide/show/close，
+// 并在 load 回调里直接修改标题、尺寸、最小化、最大化、隐藏、恢复和关闭窗口。
+import "window"
+import "json"
+let win = window.create("Chronospp Control", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Control</h1></body></html>")
+let sawResize = false
+let started = false
+win.onEvent(fn(ev) {
+    let data = json.parse(ev)
+    let kind = data["type"]
+    if kind == "resize" {
+        if !sawResize {
+            sawResize = true
+            print("event: resize")
+        }
+        return nil
+    }
+    print("event:", kind)
+    if kind == "title" {
+        print("title:", data["title"])
+    }
+    if kind == "load" {
+        if !started {
+            started = true
+            win.setTitle("Chronospp 控制 2")
+            win.setSize(700, 480)
+            win.minimize()
+            win.restore()
+            win.maximize()
+            win.restore()
+            win.hide()
+            win.restore()
+            win.close()
+        }
+    }
+})
+win.run()
+print("after control")

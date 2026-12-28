@@ -1,0 +1,8 @@
+// 实时消息回调抛错：运行时终止宿主并原样传播错误，宿主不会继续挂起。
+import "window"
+let win = window.create("Chronospp Live Error", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Live Error</h1></body></html>")
+win.onMessage(fn(msg) { throw "live boom" })
+win.eval("window.chronos.send({type: 'x'})")
+try { win.run() } catch (e) { print("caught:", e) }
+print("after")

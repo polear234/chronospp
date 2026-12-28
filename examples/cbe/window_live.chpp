@@ -1,0 +1,12 @@
+// window.onMessage 实时回调：窗口仍打开时，消息到达就立即调用回调。
+import "window"
+import "json"
+let win = window.create("Chronospp Live", 640, 420)
+win.loadHtml("<!doctype html><html><body><h1>Live</h1></body></html>")
+win.onMessage(fn(msg) {
+    let data = json.parse(msg)
+    print("live:", data["type"])
+})
+win.eval("window.chronos.send({type: 'live'})")
+win.run()
+print("after live")
