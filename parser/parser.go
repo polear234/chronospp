@@ -1351,6 +1351,10 @@ func (p *Parser) parseArrayLiteral() ast.Expression {
 // 判断方法：空的就是空列表；否则先解析第一个元素，
 // 后面紧跟冒号就按字典走，否则按列表走。
 // 这样 [] 和 {} 两种写法都能表示列表，旧代码不用改。
+//
+// 空 {} 当空列表是历史包袱，别改——旧代码里一堆 `let xs = {}`。
+// 想造空字典只能写 `json.parse("{}")` 或者带 dict 标注，真他妈别扭。
+// FIXME: 等哪天允许破坏兼容再改成空字典。
 func (p *Parser) parseBraceLiteral() ast.Expression {
 	tok := p.curToken
 

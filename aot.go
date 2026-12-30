@@ -2873,6 +2873,8 @@ func (g *aotGen) emitStmt(s ast.Statement, inFunc bool, topLevel bool) error {
 
 // emitTransactionStatement 生成 transaction { ... }：开始前记录当前 env 值快照，
 // 体抛出运行时错误/aotThrown 时恢复快照并继续向上抛（对齐 evalTransactionStatement）。
+// 用 recover 兜运行时错误，恢复快照再原样 panic。return/break/continue 不走这条，
+// 所以不会回滚——跟解释器一样。快照是浅的，别指望它帮你复制数组/字典里的东西。
 func (g *aotGen) emitTransactionStatement(ts *ast.TransactionStatement, inFunc bool) error {
 	if ts.Body == nil {
 		return &aotError{line: aotNodeLine(ts), msg: "AOT: 不完整的 transaction"}
@@ -4451,6 +4453,8 @@ func (g *aotGen) emitExpr(e ast.Expression) (string, error) {
 		if id, ok := x.Object.(*ast.Identifier); ok {
 			if goVar, exists := g.lookupVar(id.Value); exists {
 				if g.isTrav(id.Value) {
+					// traveller 的特殊方法都在这里手写分派；解释器那些“参数个数不对就先报错、
+					// 别求值实参”的怪脾气，这里得照着抄，不然报错顺序对不上。
 					switch x.Method {
 					case "rollback":
 						if len(x.Arguments) != 0 {

@@ -42,6 +42,8 @@ func ffiSyscallN(fptr uintptr, args ...uintptr) (uintptr, uintptr, uintptr) {
 	//
 	// 实测症状：sqlite3_exec 有 5 个参数（db, sql, cb, arg, errmsg），
 	// 第 5 个被丢掉后进程直接 Exception 0xc0000005 段错误崩溃。
+	// 别把 default 改回 args[:4] —— sqlite3_exec 就是这么崩的。
+	// 8 个以上我也懒得继续展开，Windows x64 栈对齐这破事不想再碰。
 	switch len(args) {
 	case 0:
 		r, _, _ := syscall.SyscallN(fptr)

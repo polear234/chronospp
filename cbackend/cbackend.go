@@ -13,6 +13,9 @@ import (
 	"chronospp/ir"
 )
 
+// runtime_c.txt 是手写的 C 运行时，整段拼进生成的 C 文件里。它跟解释器/AOT
+// 的行为对齐全靠人肉，改一边别忘了另外两边。别问为什么不用 cgo，问就是不需要 Go 工具链。
+//
 //go:embed runtime_c.txt
 var runtimeSrc string
 
