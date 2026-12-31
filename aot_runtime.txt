@@ -1145,6 +1145,10 @@ func aotNewArray(elems ...any) *aotArray {
 	return &aotArray{elems: elems}
 }
 
+func aotIndexOutOfBounds(index, length int64) {
+	aotFail("index out of bounds: " + strconv.FormatInt(index, 10) + " (length " + strconv.FormatInt(length, 10) + ")")
+}
+
 func aotIndexGet(obj any, idx any) any {
 	switch o := obj.(type) {
 	case *aotArray:
@@ -1152,10 +1156,12 @@ func aotIndexGet(obj any, idx any) any {
 		if !ok {
 			aotFail("array index must be integer, got " + aotTypeName(idx))
 		}
+		orig := i
 		if i < 0 {
 			i = int64(len(o.elems)) + i
 		}
 		if i < 0 || i >= int64(len(o.elems)) {
+			aotIndexOutOfBounds(orig, int64(len(o.elems)))
 			return nil
 		}
 		return aotPropagateErrValue(o.elems[i])
@@ -1164,11 +1170,13 @@ func aotIndexGet(obj any, idx any) any {
 		if !ok {
 			aotFail("string index must be integer, got " + aotTypeName(idx))
 		}
+		orig := i
 		runes := []rune(o)
 		if i < 0 {
 			i = int64(len(runes)) + i
 		}
 		if i < 0 || i >= int64(len(runes)) {
+			aotIndexOutOfBounds(orig, int64(len(runes)))
 			return nil
 		}
 		return string(runes[i])
@@ -1196,7 +1204,8 @@ func aotIndexGetAssign(obj any, idx any) any {
 			aotFail("array index must be integer")
 		}
 		if i < 0 || i >= int64(len(o.elems)) {
-			aotFail("index out of bounds")
+			aotIndexOutOfBounds(i, int64(len(o.elems)))
+			return nil
 		}
 		return o.elems[i]
 	case *aotHash:
@@ -1221,7 +1230,8 @@ func aotIndexSet(obj any, idx any, val any) {
 			aotFail("array index must be integer")
 		}
 		if i < 0 || i >= int64(len(o.elems)) {
-			aotFail("index out of bounds")
+			aotIndexOutOfBounds(i, int64(len(o.elems)))
+			return
 		}
 		o.elems[i] = val
 		return

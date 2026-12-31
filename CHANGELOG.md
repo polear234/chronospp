@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布 —— 下标越界反馈：`index out of bounds: 下标 (length 长度)`
+
+- **行为变更（解释器 / AOT / CBE 三端一致）**：数组与字符串下标越界读取不再静默返回 `nil`，改为运行时可捕获错误，消息包含原始下标与容器长度，例如 `index out of bounds: 3 (length 3)`、`index out of bounds: -4 (length 3)`；字符串长度按 rune 计算（`"中文"[-3]` → `index out of bounds: -3 (length 2)`）。
+- 数组越界写、复合赋值、下标自增/自减与切片赋值目标的越界错误统一改为 `index out of bounds: 下标 (length 长度)`；负索引读仍支持（`a[-1]`），字典缺失键仍返回 `nil`，切片越界仍收敛不报错。
+- 解释器新增 `indexOutOfBoundsError` 统一数组/字符串读与各赋值目标路径；AOT 运行时新增 `aotIndexOutOfBounds`（`aotIndexGet`/`aotIndexGetAssign`/`aotIndexSet`）；CBE 运行时新增 `rt_index_out_of_bounds`（`rt_index_get`/`rt_index_get_assign`/`rt_index_set`）。
+- 示例/测试：新增 `examples/cbe/index_bounds.chpp`、`TestCBackendIndexBoundsExample`、`TestAOTParityIndexBoundsCBEExample`、`interpreter/index_bounds_test.go`（越界读/写/复合赋值、负索引、字符串 rune、字典缺失、切片收敛）。
+- `examples/cbe/collections.chpp` 的越界读取从“打印 nil”改为 `try/catch` 捕获并打印错误（跟随新语义）；`examples/cbe/collections.chpp` 的 `TestCBackendCollectionsExample` 随三端输出更新。
+- 文档：`docs/BACKEND.md`、`docs/AOT_PARITY.md`、`docs/AOT.md` 更新下标语义与测试说明。
+- 验证：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 通过；根包测试分组（CBE 非窗口 105、AOT 非窗口 91、其余 67、CBE 窗口 30、AOT/解释器窗口与 FFI 35）及 `./interpreter ./ir ./lexer ./parser` 全部通过（耗时拆分执行，无超时失败）。
+
 ## 未发布 —— Android 宿主启动包装器（chronos-webview-android）与三端协议测试
 
 - **新增 `nativeui/android/host/`（Go 程序 `chronos-webview-android`）**：把桌面版 `chronos-webview` 的命令行/环境变量

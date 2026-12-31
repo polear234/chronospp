@@ -1402,3 +1402,9 @@ func TestAOTParitySuperPropertyAssignCBEExample(t *testing.T) {
 func TestAOTParityPointerCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "pointer.chpp"))
 }
+
+// TestAOTParityIndexBoundsCBEExample 下标越界反馈三端一致：
+// 数组/字符串越界读、写、复合赋值与后缀自增均报 index out of bounds: 下标 (length 长度)。
+func TestAOTParityIndexBoundsCBEExample(t *testing.T) {
+	aotCompareScript(t, filepath.Join("examples", "cbe", "index_bounds.chpp"))
+}

@@ -104,6 +104,12 @@ func TestCBackendBasicExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "basic.chpp"))
 }
 
+// TestCBackendIndexBoundsExample 对比下标越界反馈：数组/字符串越界读报错（含下标与长度）、
+// 越界写/复合赋值/后缀自增报错、负索引合法读、字典缺失仍为 nil、切片越界收敛。
+func TestCBackendIndexBoundsExample(t *testing.T) {
+	cbeCompareScript(t, filepath.Join("examples", "cbe", "index_bounds.chpp"))
+}
+
 func TestCBackendUnicodeCaseExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "unicode_case.chpp"))
 }

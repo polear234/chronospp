@@ -1825,6 +1825,10 @@ func evalArrayLiteral(al *ast.ArrayLiteral, env *object.Environment) object.Obje
 	return &object.Array{Elements: elements}
 }
 
+func indexOutOfBoundsError(index, length int64) object.Object {
+	return newError("index out of bounds: %d (length %d)", index, length)
+}
+
 func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) object.Object {
 	left := Eval(ie.Left, env)
 	if isError(left) {
@@ -1853,7 +1857,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 			actualIdx = int64(len(l.Elements)) + actualIdx
 		}
 		if actualIdx < 0 || actualIdx >= int64(len(l.Elements)) {
-			return NIL
+			return indexOutOfBoundsError(idx.Value, int64(len(l.Elements)))
 		}
 		l.RLock()
 		defer l.RUnlock()
@@ -1869,7 +1873,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 			actualIdx = int64(len(runes)) + actualIdx
 		}
 		if actualIdx < 0 || actualIdx >= int64(len(runes)) {
-			return NIL
+			return indexOutOfBoundsError(idx.Value, int64(len(runes)))
 		}
 		return &object.String{Value: string(runes[actualIdx])}
 	case *object.Hash:
@@ -2139,7 +2143,7 @@ func evalAssignTargetRef(left ast.Expression, env *object.Environment) (*assignT
 				return nil, newError("array index must be integer")
 			}
 			if idx.Value < 0 || idx.Value >= int64(len(o.Elements)) {
-				return nil, newError("index out of bounds")
+				return nil, indexOutOfBoundsError(idx.Value, int64(len(o.Elements)))
 			}
 			return &assignTargetRef{kind: refIndexArray, arr: o, arrIdx: idx.Value}, nil
 		case *object.Hash:
@@ -2180,7 +2184,7 @@ func (r *assignTargetRef) read() object.Object {
 		r.arr.RLock()
 		if r.arrIdx < 0 || r.arrIdx >= int64(len(r.arr.Elements)) {
 			r.arr.RUnlock()
-			return newError("index out of bounds")
+			return indexOutOfBoundsError(r.arrIdx, int64(len(r.arr.Elements)))
 		}
 		val := r.arr.Elements[r.arrIdx]
 		r.arr.RUnlock()
@@ -2246,7 +2250,7 @@ func (r *assignTargetRef) write(newVal object.Object) object.Object {
 		r.arr.Lock()
 		if r.arrIdx < 0 || r.arrIdx >= int64(len(r.arr.Elements)) {
 			r.arr.Unlock()
-			return newError("index out of bounds")
+			return indexOutOfBoundsError(r.arrIdx, int64(len(r.arr.Elements)))
 		}
 		r.arr.Elements[r.arrIdx] = newVal
 		r.arr.Unlock()
@@ -2424,7 +2428,7 @@ func evalAssignTarget(left ast.Expression, env *object.Environment, newVals ...o
 				return newError("array index must be integer")
 			}
 			if idx.Value < 0 || idx.Value >= int64(len(o.Elements)) {
-				return newError("index out of bounds")
+				return indexOutOfBoundsError(idx.Value, int64(len(o.Elements)))
 			}
 			if assigning {
 				o.Lock()

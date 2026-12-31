@@ -1880,6 +1880,10 @@ static int rt_utf8_width(unsigned char c) {
     return 1;
 }
 
+static void rt_index_out_of_bounds(int64_t index, int64_t length) {
+    rt_errorf("index out of bounds: %lld (length %lld)", (long long)index, (long long)length);
+}
+
 static RtValue rt_index_get(RtValue obj, RtValue idx) {
     if (obj.tag == RT_HASH) {
         RtValue r = rt_hash_get(obj, idx);
@@ -1888,9 +1892,10 @@ static RtValue rt_index_get(RtValue obj, RtValue idx) {
     }
     if (obj.tag == RT_ARRAY) {
         if (idx.tag != RT_INT) rt_errorf("array index must be integer, got %s", rt_typename(idx));
+        int64_t orig = idx.i;
         int64_t i = idx.i;
         if (i < 0) i += obj.arr->len;
-        if (i < 0 || i >= obj.arr->len) return rt_nil();
+        if (i < 0 || i >= obj.arr->len) { rt_index_out_of_bounds(orig, obj.arr->len); return rt_nil(); }
         RtValue r = obj.arr->items[i];
         rt_propagate_error(r);
         return r;
@@ -1899,9 +1904,10 @@ static RtValue rt_index_get(RtValue obj, RtValue idx) {
         if (idx.tag != RT_INT) rt_errorf("string index must be integer, got %s", rt_typename(idx));
         int64_t count = 0;
         for (size_t p = 0; p < obj.len; p += (size_t)rt_utf8_width((unsigned char)obj.s[p])) count++;
+        int64_t orig = idx.i;
         int64_t i = idx.i;
         if (i < 0) i += count;
-        if (i < 0 || i >= count) return rt_nil();
+        if (i < 0 || i >= count) { rt_index_out_of_bounds(orig, count); return rt_nil(); }
         size_t p = 0;
         for (int64_t k = 0; k < i; k++) p += (size_t)rt_utf8_width((unsigned char)obj.s[p]);
         int w = rt_utf8_width((unsigned char)obj.s[p]);
@@ -1921,7 +1927,7 @@ static RtValue rt_index_get_assign(RtValue obj, RtValue idx) {
     }
     if (obj.tag == RT_ARRAY) {
         if (idx.tag != RT_INT) rt_errorf("array index must be integer");
-        if (idx.i < 0 || idx.i >= obj.arr->len) rt_errorf("index out of bounds");
+        if (idx.i < 0 || idx.i >= obj.arr->len) { rt_index_out_of_bounds(idx.i, obj.arr->len); return rt_nil(); }
         return obj.arr->items[idx.i];
     }
     rt_errorf("index assignment not supported on %s", rt_typename(obj));
@@ -1936,7 +1942,7 @@ static RtValue rt_index_set(RtValue obj, RtValue idx, RtValue val) {
     }
     if (obj.tag != RT_ARRAY) rt_errorf("index assignment not supported on %s", rt_typename(obj));
     if (idx.tag != RT_INT) rt_errorf("array index must be integer");
-    if (idx.i < 0 || idx.i >= obj.arr->len) rt_errorf("index out of bounds");
+    if (idx.i < 0 || idx.i >= obj.arr->len) { rt_index_out_of_bounds(idx.i, obj.arr->len); return rt_nil(); }
     obj.arr->items[idx.i] = val;
     return val;
 }

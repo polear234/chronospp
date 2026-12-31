@@ -1,0 +1,16 @@
+let a = [10, 20, 30]
+print("ok", a[0], a[-1], a[-3])
+print("str-ok", "abc"[0], "abc"[-1], "中文"[1])
+try { print(a[3]) } catch (e) { print("read+", e) }
+try { print(a[-4]) } catch (e) { print("read-", e) }
+try { print("abc"[3]) } catch (e) { print("str+", e) }
+try { print("中文"[-3]) } catch (e) { print("str-", e) }
+try { a[3] = 1 } catch (e) { print("write+", e) }
+try { a[-1] = 1 } catch (e) { print("write-", e) }
+try { a[3] += 1 } catch (e) { print("compound+", e) }
+try { a[-4] += 1 } catch (e) { print("compound-", e) }
+try { let y = a[9]++ } catch (e) { print("postfix", e) }
+let h = {"missing": 1}
+print("hash", h["nope"])
+print("slice", a[1:99])
+print("a", a)
