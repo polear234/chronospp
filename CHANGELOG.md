@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布 —— AOT Android 交叉编译修复与 nil 赋值表达式
+
+- **AOT Android 交叉编译**：`aot_ffi_unix.txt` 的平台标签排除 `android`，`aot_ffi_other.txt` 覆盖 `android`（与解释器 `builtin_ffi_android.go` 的不可用行为一致）；`chpp aot landrop.chpp --target android arm64` 现在可生成 PIE ELF 原生可执行文件，用于打包进 Android APK。
+- **nil 赋值表达式**：AOT 赋值表达式生成的临时变量（`__as`/`__rhs`/`__obj` 等）改为显式 `var ... any = ...`，修复 `STATE["uploads"][id] = nil` 等代码生成 `__as := nil` 导致的 Go 编译错误；不影响已有非 nil 赋值语义。
+- 验证：`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build`、`TestAOTParityLooseTypesAndIndexAssign`、`TestAOTParitySliceAssignSemantics`、`TestAOTParityIncDec`、`TestAOTParityAssignmentOrderCBEExample`、`TestAOTParityPointerCBEExample`、`TestAOTParityFFIModule*` 通过；Windows/Android 目标均可编译 LanDrop（Android 产物 9.4 MB）。
+- 文档：`docs/AOT.md` 补充 Android 目标说明。
+
 ## 未发布 —— 下标越界反馈：`index out of bounds: 下标 (length 长度)`
 
 - **行为变更（解释器 / AOT / CBE 三端一致）**：数组与字符串下标越界读取不再静默返回 `nil`，改为运行时可捕获错误，消息包含原始下标与容器长度，例如 `index out of bounds: 3 (length 3)`、`index out of bounds: -4 (length 3)`；字符串长度按 rune 计算（`"中文"[-3]` → `index out of bounds: -3 (length 2)`）。

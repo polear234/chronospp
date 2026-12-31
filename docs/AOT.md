@@ -15,6 +15,9 @@ chpp aot script.chpp --target linux/amd64 -o app-linux  # 交叉编译（GOOS/GO
 chpp aot --help
 ```
 
+支持 `linux/windows/darwin/android` 目标；Android 产物是动态链接的 PIE ELF（arm64 等），可由 Android APK
+作为原生可执行文件打包运行（例如 LanDrop 的 `lib/arm64-v8a/liblandrop.so`）。Android 上 `ffi` 模块保持不可用。
+
 Go 工具链查找顺序：
 1. `CHPP_GO` 显式指定的 `go` 可执行文件；
 2. 受管缓存 `~/.chronos/toolchains/go1.23.5/`（`CHPP_TOOLCHAINS_DIR` 可覆盖受管目录）；

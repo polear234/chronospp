@@ -3841,7 +3841,7 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 				}
 				tmp := g.newName("__rhs")
 				old := g.newName("__old")
-				g.line("%s := %s", tmp, rhs)
+				g.line("var %s any = %s", tmp, rhs)
 				g.line("%s := aotEnvReadDual(%s, %q)", old, cur, target.Value)
 				g.line("_res = aotEnvAssignName(%s, %q, %s(%s, %s))", cur, target.Value, op, old, tmp)
 				return nil
@@ -3849,7 +3849,7 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 			if ae.Token.Type != token.ASSIGN {
 				// 解释器复合赋值先求值 RHS，再读旧值（未定义 → identifier not found）
 				tmp := g.newName("__rhs")
-				g.line("%s := %s", tmp, rhs)
+				g.line("var %s any = %s", tmp, rhs)
 				g.line("_ = %s", tmp)
 				g.line("aotFail(%q)", "identifier not found: "+target.Value)
 				return nil
@@ -3873,7 +3873,7 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 				}
 				tmp := g.newName("__rhs")
 				old := g.newName("__old")
-				g.line("%s := %s", tmp, rhs)
+				g.line("var %s any = %s", tmp, rhs)
 				g.line("var %s any", old)
 				g.line("if %s {", flag)
 				g.indent++
@@ -3907,7 +3907,7 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		// 解释器复合赋值先求值 RHS，再读取旧值；先把 RHS 存入临时变量，避免在
 		// aotAdd(goVar, rhs) 这类 Go 调用参数中先读 goVar 再求值 rhs。
 		tmp := g.newName("__rhs")
-		g.line("%s := %s", tmp, rhs)
+		g.line("var %s any = %s", tmp, rhs)
 		g.line("_ = %s", tmp)
 		if trav {
 			g.line("aotTravSet(&%s, %s(%s, %s))", goVar, op, goVar, tmp)
@@ -3929,8 +3929,8 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		rhsVar := g.newName("__rhs")
 		ptrVar := g.newName("__ptr")
 		// 对齐解释器：先求值 RHS，再求值指针表达式；指针表达式只求值一次。
-		g.line("%s := %s", rhsVar, rhs)
-		g.line("%s := %s", ptrVar, ptrExpr)
+		g.line("var %s any = %s", rhsVar, rhs)
+		g.line("var %s any = %s", ptrVar, ptrExpr)
 		if ae.Token.Type == token.ASSIGN {
 			g.line("_res = aotPointerSet(%s, %s)", ptrVar, rhsVar)
 			return nil
@@ -3962,7 +3962,7 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		objVar := g.newName("__obj")
 		idxVar := g.newName("__idx")
 		tmp := g.newName("__as")
-		g.line("%s := %s", tmp, rhs)
+		g.line("var %s any = %s", tmp, rhs)
 		g.line("_ = %s", tmp)
 		// 对齐解释器：先求值 RHS，再求值目标对象与下标（各一次）。
 		g.line("var %s any = %s", objVar, obj)
@@ -3989,7 +3989,7 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 				superExpr = g.superStack[len(g.superStack)-1]
 			}
 			rhsVar := g.newName("__rhs")
-			g.line("%s := %s", rhsVar, rhs)
+			g.line("var %s any = %s", rhsVar, rhs)
 			if ae.Token.Type == token.ASSIGN {
 				g.line("_res = aotSuperSet(%s, %s, %q, %s)", thisExpr, superExpr, target.Property, rhsVar)
 				return nil
@@ -4009,8 +4009,8 @@ func (g *aotGen) emitAssign(ae *ast.AssignExpression) error {
 		}
 		rhsVar := g.newName("__rhs")
 		objVar := g.newName("__obj")
-		g.line("%s := %s", rhsVar, rhs)
-		g.line("%s := %s", objVar, objExpr)
+		g.line("var %s any = %s", rhsVar, rhs)
+		g.line("var %s any = %s", objVar, objExpr)
 		if ae.Token.Type == token.ASSIGN {
 			g.line("aotFieldSet(%s, %q, %s)", objVar, target.Property, rhsVar)
 			g.line("_res = %s", rhsVar)
