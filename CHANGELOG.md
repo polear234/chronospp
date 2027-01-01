@@ -1,5 +1,13 @@
 # 更新日志
 
+## 未发布 —— crypto.sha256File、server 4MB 请求体与 CBE 64 位文件状态
+
+- **`crypto.sha256File(path)`（解释器/AOT/CBE 三端）**：按块流式读取文件并返回小写 SHA-256，不把整个文件读入内存；参数个数/类型与打开/读取错误文案三端一致。解释器用 Go `sha256.New` + `io.Copy`，AOT 运行时同样流式读取，CBE 运行时新增增量 SHA-256 上下文（`RtSha256Stream`）和 `rt_crypto_sha256file`。
+- **server 请求体上限 1MB → 4MB**：解释器、AOT、CBE 的 HTTP server 模块统一提升；CBE 服务端原始请求缓冲上限提升到 8MB，支持 1MB base64 分片请求。
+- **CBE Windows 大文件支持**：`stat` 统一走 `RtStat`（Windows `_stat64`，POSIX `stat`），修复超过 2GB 文件 `fs.exists/fs.isDir/fs.size/os.exists` 失败的问题；LanDrop 2GB 上传验证依赖此修复。
+- **验证**：三端 `sha256File` 边界探针（0/1/55/56/63/64/65/127/128/129/65535/65536/65537/1MB±1/2MB+1）与 Node `crypto` 一致；CBE 2GB+10 字节稀疏文件 `fs.exists/fs.size` 正常；LanDrop CBE/解释器 smoke 与真实 2GB 上传探针通过；`go build -o chpp.exe .`、`go vet ./...`、`GOOS=js GOARCH=wasm go build` 通过；`./interpreter ./ir ./lexer ./parser` 包测试通过；根包定向测试（`TestCBackendCryptoSha256File`、`TestAOTParityCryptoSha256File`、CBE/AOT Server/Fs/Os/Modules）通过；根包完整 `go test ./...` 在工具 10 分钟上限内未跑完（326 个测试，日志未见失败）。
+- **文档**：`docs/BACKEND.md`（server 4MB、crypto `sha256File`）、`docs/AOT_PARITY.md`（crypto/server 行）、`README.md` / `README.en.md` 模块表同步。
+
 ## 未发布 —— AOT Android 交叉编译修复与 nil 赋值表达式
 
 - **AOT Android 交叉编译**：`aot_ffi_unix.txt` 的平台标签排除 `android`，`aot_ffi_other.txt` 覆盖 `android`（与解释器 `builtin_ffi_android.go` 的不可用行为一致）；`chpp aot landrop.chpp --target android arm64` 现在可生成 PIE ELF 原生可执行文件，用于打包进 Android APK。

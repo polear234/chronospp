@@ -1620,3 +1620,27 @@ func TestCBackendPointerExample(t *testing.T) {
 func TestCBackendFunctionElseErrorsExample(t *testing.T) {
 	cbeCompareScript(t, filepath.Join("examples", "cbe", "function_else_errors.chpp"))
 }
+
+// cryptoFileTestScript 生成一个临时文件与三端对比脚本：sha256File 哈希与参数错误文案。
+func cryptoFileTestScript(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	data := filepath.Join(dir, "sha-data.bin")
+	if err := os.WriteFile(data, bytes.Repeat([]byte("0123456789abcdef"), 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := `import "crypto"
+print(crypto.sha256File("` + filepath.ToSlash(data) + `"))
+try { crypto.sha256File() } catch (e) { print("e0:", e) }
+try { crypto.sha256File(123) } catch (e) { print("e1:", e) }
+`
+	p := filepath.Join(dir, "sha_file.chpp")
+	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestCBackendCryptoSha256File(t *testing.T) {
+	cbeCompareScript(t, cryptoFileTestScript(t))
+}

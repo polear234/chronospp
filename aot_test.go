@@ -1408,3 +1408,7 @@ func TestAOTParityPointerCBEExample(t *testing.T) {
 func TestAOTParityIndexBoundsCBEExample(t *testing.T) {
 	aotCompareScript(t, filepath.Join("examples", "cbe", "index_bounds.chpp"))
 }
+
+func TestAOTParityCryptoSha256File(t *testing.T) {
+	aotCompareScript(t, cryptoFileTestScript(t))
+}

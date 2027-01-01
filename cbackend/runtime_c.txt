@@ -7655,6 +7655,7 @@ static RtValue rt_window_create(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_md5(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_sha1(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_sha256(RtClosure *self, int argc, RtValue *argv);
+static RtValue rt_crypto_sha256file(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_sha512(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_hmacsha256(RtClosure *self, int argc, RtValue *argv);
 static RtValue rt_crypto_b64encode(RtClosure *self, int argc, RtValue *argv);
@@ -10923,7 +10924,14 @@ static int rt_server_handle_route(RtSock conn, RtServerRoute *rt, RtValue ctx) {
 
 static int rt_fs_list_names(const char *path, char ***out_names, int *out_count);
 static void rt_fs_free_names(char **names, int n);
-static int rt_fs_mode_isdir(const struct stat *st);
+#ifdef _WIN32
+typedef struct _stat64 RtStat;
+static int rt_stat_path(const char *path, RtStat *st) { return _stat64(path, st); }
+#else
+typedef struct stat RtStat;
+static int rt_stat_path(const char *path, RtStat *st) { return stat(path, st); }
+#endif
+static int rt_fs_mode_isdir(const RtStat *st);
 static char *rt_fs_dup(const char *s);
 
 static const char *rt_server_mime_type(const char *name) {
@@ -11149,8 +11157,8 @@ static int rt_server_send_static_file(RtSock conn, const char *filePath, const c
         rt_server_send_error_ex(conn, 404, "404 page not found", isHead);
         return 1;
     }
-    struct stat st;
-    int haveStat = stat(filePath, &st) == 0;
+    RtStat st;
+    int haveStat = rt_stat_path(filePath, &st) == 0;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     if (sz < 0) sz = 0;
@@ -11290,8 +11298,8 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
     char *statPath = rt_fs_dup(fp.data ? fp.data : "");
     size_t sl = strlen(statPath);
     while (sl > 1 && (statPath[sl - 1] == '/' || statPath[sl - 1] == '\\')) statPath[--sl] = '\0';
-    struct stat st;
-    int isDir = stat(statPath, &st) == 0 && rt_fs_mode_isdir(&st);
+    RtStat st;
+    int isDir = rt_stat_path(statPath, &st) == 0 && rt_fs_mode_isdir(&st);
     if (isDir) {
         if (pathLen == 0 || path[pathLen - 1] != '/') {
             const char *base = strrchr(statPath, '/');
@@ -11313,8 +11321,8 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
         rt_http_buf_cstr(&idx, fp.data ? fp.data : "");
         if (idx.len == 0 || idx.data[idx.len - 1] != '/') rt_http_buf_cstr(&idx, "/");
         rt_http_buf_cstr(&idx, "index.html");
-        struct stat ist;
-        if (stat(idx.data ? idx.data : "", &ist) == 0 && !rt_fs_mode_isdir(&ist)) {
+        RtStat ist;
+        if (rt_stat_path(idx.data ? idx.data : "", &ist) == 0 && !rt_fs_mode_isdir(&ist)) {
             int ok = rt_server_send_static_file(conn, idx.data ? idx.data : "", "index.html", method, reqHeaders);
             free(idx.data);
             free(statPath);
@@ -11339,8 +11347,8 @@ static int rt_server_static_file(RtSock conn, const char *path, const char *quer
             rt_http_buf_cstr(&entry, statPath);
             rt_http_buf_cstr(&entry, "/");
             rt_http_buf_cstr(&entry, names[i]);
-            struct stat est;
-            int entryDir = stat(entry.data ? entry.data : "", &est) == 0 && rt_fs_mode_isdir(&est);
+            RtStat est;
+            int entryDir = rt_stat_path(entry.data ? entry.data : "", &est) == 0 && rt_fs_mode_isdir(&est);
             free(entry.data);
             rt_http_buf_cstr(&body, "<a href=\"");
             rt_server_append_url_escaped(&body, names[i]);
@@ -11423,10 +11431,10 @@ static void rt_server_handle_conn(RtSock conn) {
     if (rt_http_get_header(reqHeaders, "content-length", clbuf, sizeof(clbuf))) {
         long long cl = strtoll(clbuf, NULL, 10);
         if (cl > 0) wantBody = (size_t)cl;
-        if (wantBody > 1024u * 1024u) wantBody = 1024u * 1024u;
+        if (wantBody > 4u * 1024u * 1024u) wantBody = 4u * 1024u * 1024u;
     }
     size_t bodyStart = headerEnd + 4;
-    while (raw.len - bodyStart < wantBody && raw.len < 2u * 1024u * 1024u) {
+    while (raw.len - bodyStart < wantBody && raw.len < 8u * 1024u * 1024u) {
         int n = rt_server_sock_recv(conn, tmp, sizeof(tmp));
         if (n <= 0) break;
         rt_http_buf_append(&raw, tmp, (size_t)n);
@@ -11629,6 +11637,7 @@ static RtValue rt_builtin_module(const char *name) {
         rt_module_export(exports, "md5", rt_crypto_md5);
         rt_module_export(exports, "sha1", rt_crypto_sha1);
         rt_module_export(exports, "sha256", rt_crypto_sha256);
+        rt_module_export(exports, "sha256File", rt_crypto_sha256file);
         rt_module_export(exports, "sha512", rt_crypto_sha512);
         rt_module_export(exports, "hmacSha256", rt_crypto_hmacsha256);
         rt_module_export(exports, "base64Encode", rt_crypto_b64encode);
@@ -12748,7 +12757,7 @@ static int rt_fs_path_arg(int argc, RtValue *argv, const char *fname, const char
     return 1;
 }
 
-static int rt_fs_mode_isdir(const struct stat *st) {
+static int rt_fs_mode_isdir(const RtStat *st) {
 #ifdef _WIN32
     return (st->st_mode & _S_IFMT) == _S_IFDIR;
 #else
@@ -12851,8 +12860,8 @@ static int rt_fs_mkdir_all(const char *path) {
             *p = '\0';
             if (tmp[0]) {
                 if (rt_fs_mkdir_one(tmp) != 0) {
-                    struct stat st;
-                    if (stat(tmp, &st) != 0 || !rt_fs_mode_isdir(&st)) {
+                    RtStat st;
+                    if (rt_stat_path(tmp, &st) != 0 || !rt_fs_mode_isdir(&st)) {
                         int saved = errno;
                         *p = save;
                         free(tmp);
@@ -12866,8 +12875,8 @@ static int rt_fs_mkdir_all(const char *path) {
     }
     int rc = rt_fs_mkdir_one(tmp);
     if (rc != 0) {
-        struct stat st;
-        if (stat(tmp, &st) != 0 || !rt_fs_mode_isdir(&st)) {
+        RtStat st;
+        if (rt_stat_path(tmp, &st) != 0 || !rt_fs_mode_isdir(&st)) {
             int saved = errno;
             free(tmp);
             errno = saved;
@@ -12879,8 +12888,8 @@ static int rt_fs_mkdir_all(const char *path) {
 }
 
 static int rt_fs_remove_all(const char *path) {
-    struct stat st;
-    if (stat(path, &st) != 0) {
+    RtStat st;
+    if (rt_stat_path(path, &st) != 0) {
         int saved = errno;
         if (saved == ENOENT) return 0;
         return -1;
@@ -13000,16 +13009,16 @@ static RtValue rt_fs_exists(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
     const char *path = NULL;
     if (!rt_fs_path_arg(argc, argv, "fs.exists", &path)) return rt_nil();
-    struct stat st;
-    return rt_bool(stat(path, &st) == 0);
+    RtStat st;
+    return rt_bool(rt_stat_path(path, &st) == 0);
 }
 
 static RtValue rt_fs_isdir(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
     const char *path = NULL;
     if (!rt_fs_path_arg(argc, argv, "fs.isDir", &path)) return rt_nil();
-    struct stat st;
-    if (stat(path, &st) != 0) return rt_bool(0);
+    RtStat st;
+    if (rt_stat_path(path, &st) != 0) return rt_bool(0);
     return rt_bool(rt_fs_mode_isdir(&st));
 }
 
@@ -13017,8 +13026,8 @@ static RtValue rt_fs_size(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
     const char *path = NULL;
     if (!rt_fs_path_arg(argc, argv, "fs.size", &path)) return rt_nil();
-    struct stat st;
-    if (stat(path, &st) != 0) rt_errorf("fs.size 失败: stat %s: %s", path, strerror(errno));
+    RtStat st;
+    if (rt_stat_path(path, &st) != 0) rt_errorf("fs.size 失败: stat %s: %s", path, strerror(errno));
     return rt_int((int64_t)st.st_size);
 }
 
@@ -13054,8 +13063,8 @@ static RtValue rt_fs_remove(RtClosure *self, int argc, RtValue *argv) {
     if (recursive) {
         rc = rt_fs_remove_all(path);
     } else {
-        struct stat st;
-        int isdir = stat(path, &st) == 0 && rt_fs_mode_isdir(&st);
+        RtStat st;
+        int isdir = rt_stat_path(path, &st) == 0 && rt_fs_mode_isdir(&st);
 #ifdef _WIN32
         rc = isdir ? _rmdir(path) : remove(path);
 #else
@@ -13274,16 +13283,16 @@ static RtValue rt_os_exists(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
     if (argc < 1) rt_errorf("os.exists 需要一个路径");
     const char *path = rt_os_cstr(argv[0]);
-    struct stat st;
-    return rt_bool(stat(path, &st) == 0);
+    RtStat st;
+    return rt_bool(rt_stat_path(path, &st) == 0);
 }
 
 static RtValue rt_os_remove(RtClosure *self, int argc, RtValue *argv) {
     (void)self;
     if (argc < 1) rt_errorf("os.remove 需要一个路径");
     const char *path = rt_os_cstr(argv[0]);
-    struct stat st;
-    int isdir = stat(path, &st) == 0 && rt_fs_mode_isdir(&st);
+    RtStat st;
+    int isdir = rt_stat_path(path, &st) == 0 && rt_fs_mode_isdir(&st);
     int rc;
 #ifdef _WIN32
     rc = isdir ? _rmdir(path) : remove(path);
@@ -14960,6 +14969,64 @@ static void rt_sha256_bytes(const unsigned char *data, size_t len, unsigned char
     }
 }
 
+typedef struct {
+    uint32_t st[8];
+    unsigned char buf[64];
+    size_t buflen;
+    uint64_t total;
+} RtSha256Stream;
+
+static void rt_sha256_stream_init(RtSha256Stream *c) {
+    static const uint32_t init[8] = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+                                     0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+    memcpy(c->st, init, sizeof(init));
+    c->buflen = 0;
+    c->total = 0;
+}
+
+static void rt_sha256_stream_update(RtSha256Stream *c, const unsigned char *data, size_t len) {
+    c->total += (uint64_t)len;
+    size_t pos = 0;
+    if (c->buflen > 0) {
+        size_t need = 64 - c->buflen;
+        if (need > len) need = len;
+        memcpy(c->buf + c->buflen, data, need);
+        c->buflen += need;
+        pos += need;
+        if (c->buflen == 64) {
+            rt_sha256_transform(c->st, c->buf);
+            c->buflen = 0;
+        }
+    }
+    while (pos + 64 <= len) {
+        rt_sha256_transform(c->st, data + pos);
+        pos += 64;
+    }
+    if (pos < len) {
+        memcpy(c->buf, data + pos, len - pos);
+        c->buflen = len - pos;
+    }
+}
+
+static void rt_sha256_stream_final(RtSha256Stream *c, unsigned char out[32]) {
+    uint64_t bits = c->total * 8;
+    c->buf[c->buflen++] = 0x80;
+    if (c->buflen > 56) {
+        memset(c->buf + c->buflen, 0, 64 - c->buflen);
+        rt_sha256_transform(c->st, c->buf);
+        c->buflen = 0;
+    }
+    memset(c->buf + c->buflen, 0, 56 - c->buflen);
+    for (int b = 0; b < 8; b++) c->buf[56 + b] = (unsigned char)(bits >> (56 - 8 * b));
+    rt_sha256_transform(c->st, c->buf);
+    for (int j = 0; j < 8; j++) {
+        out[j * 4] = (unsigned char)(c->st[j] >> 24);
+        out[j * 4 + 1] = (unsigned char)(c->st[j] >> 16);
+        out[j * 4 + 2] = (unsigned char)(c->st[j] >> 8);
+        out[j * 4 + 3] = (unsigned char)c->st[j];
+    }
+}
+
 static void rt_sha512_transform(uint64_t st[8], const unsigned char block[128]) {
     static const uint64_t K[80] = {
         0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
@@ -15090,6 +15157,29 @@ static RtValue rt_crypto_sha256(RtClosure *self, int argc, RtValue *argv) {
     RtValue s = rt_crypto_str_arg(argc, argv);
     unsigned char out[32];
     rt_sha256_bytes((const unsigned char *)(s.s ? s.s : ""), s.len, out);
+    return rt_crypto_hex_str(out, 32);
+}
+
+static RtValue rt_crypto_sha256file(RtClosure *self, int argc, RtValue *argv) {
+    (void)self;
+    if (argc != 1) rt_errorf("sha256File 需要 1 个字符串参数");
+    if (argv[0].tag != RT_STRING) rt_errorf("sha256File 的路径必须是字符串");
+    const char *path = argv[0].s ? argv[0].s : "";
+    FILE *f = fopen(path, "rb");
+    if (!f) rt_errorf("sha256File 失败: %s", strerror(errno));
+    RtSha256Stream ctx;
+    rt_sha256_stream_init(&ctx);
+    unsigned char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) rt_sha256_stream_update(&ctx, buf, n);
+    if (ferror(f)) {
+        int err = errno;
+        fclose(f);
+        rt_errorf("sha256File 失败: %s", strerror(err));
+    }
+    fclose(f);
+    unsigned char out[32];
+    rt_sha256_stream_final(&ctx, out);
     return rt_crypto_hex_str(out, 32);
 }
 

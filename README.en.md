@@ -283,7 +283,7 @@ There are 12 built-in modules:
 | `json` | JSON parsing, serialization, pretty-printing, and validation |
 | `fs` | File, directory, and path operations |
 | `os` | Environment variables, working directory, system and binary file operations |
-| `crypto` | MD5/SHA/HMAC, Base64/Hex, and random bytes |
+| `crypto` | MD5/SHA/HMAC, streaming `sha256File`, Base64/Hex, and random bytes |
 | `stream` | `prints`/`cout <<` output and `inputs >>` input |
 | `test` | Test collection and skipping for `chpp test` |
 | `requests` | HTTP requests |

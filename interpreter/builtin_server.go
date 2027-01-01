@@ -200,7 +200,7 @@ func buildMux(routes []*serverRoute, staticDir *string) http.Handler {
 func buildRequestContext(r *http.Request, params map[string]string) *object.Hash {
 	body := ""
 	if r.Body != nil {
-		b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)) // 1 MB 上限
+		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20)) // 4 MB 上限
 		if err == nil {
 			body = string(b)
 		}

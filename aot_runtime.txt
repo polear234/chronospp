@@ -3987,6 +3987,25 @@ func aotCryptoModule() *aotModule {
 			sum := sha256.Sum256([]byte(s))
 			return hex.EncodeToString(sum[:])
 		},
+		"sha256File": func(args ...any) any {
+			if len(args) != 1 {
+				aotFail("sha256File 需要 1 个字符串参数")
+			}
+			p, ok := args[0].(string)
+			if !ok {
+				aotFail("sha256File 的路径必须是字符串")
+			}
+			f, err := os.Open(p)
+			if err != nil {
+				aotFail(fmt.Sprintf("sha256File 失败: %v", err))
+			}
+			defer f.Close()
+			h := sha256.New()
+			if _, err := io.Copy(h, f); err != nil {
+				aotFail(fmt.Sprintf("sha256File 失败: %v", err))
+			}
+			return hex.EncodeToString(h.Sum(nil))
+		},
 		"sha512": func(args ...any) any {
 			s := strArg(args)
 			sum := sha512.Sum512([]byte(s))
@@ -5508,7 +5527,7 @@ func aotServerRegister(method string, args []any, wantsReq bool) any {
 func aotServerRequestContext(r *http.Request, params map[string]string) *aotHash {
 	body := ""
 	if r.Body != nil {
-		b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		if err == nil {
 			body = string(b)
 		}

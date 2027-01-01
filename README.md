@@ -283,7 +283,7 @@ chpp pack ./mypkg -o out.chm
 | `json` | JSON 解析、序列化、格式化与校验 |
 | `fs` | 文件、目录与路径操作 |
 | `os` | 环境变量、工作目录、系统与二进制文件操作 |
-| `crypto` | MD5/SHA/HMAC、Base64/Hex、随机字节 |
+| `crypto` | MD5/SHA/HMAC、`sha256File` 流式文件哈希、Base64/Hex、随机字节 |
 | `stream` | `prints`/`cout <<` 输出与 `inputs >>` 输入 |
 | `test` | `chpp test` 的测试收集与跳过 |
 | `requests` | HTTP 请求 |
